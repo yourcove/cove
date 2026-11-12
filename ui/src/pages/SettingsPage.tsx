@@ -47,6 +47,7 @@ import {
   system,
   jobs,
   metadata,
+  fileHealth,
   database,
   plugins as pluginsApi,
   logs as logsApi,
@@ -500,7 +501,8 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
   "operations-scan-generate": "Scan library roots and generate supporting media artifacts.",
   "operations-downloads": "Import a URL list from a text file and queue downloads.",
   "operations-duplicates": "Open duplicate detection and cleanup tools.",
-  "operations-maintenance": "Clean orphaned records, generated files, imports, and database statistics.",
+  "operations-maintenance":
+    "Clean orphaned records, check file health, clean generated files, and optimize the database.",
   "operations-backup-restore": "Database/config backup, restore, import/export, and wipe operations.",
   "operations-extension-tasks": "Run tasks provided by enabled extensions.",
   "data-sources-scrapers": "Legacy YAML scraper directories, scraper preferences, and discovered scrapers.",
@@ -578,7 +580,18 @@ const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
   "operations-scan-generate": ["scan", "generate", "covers", "thumbnails", "previews", "sprites", "phash", "md5"],
   "operations-downloads": ["download", "download from file", "url file", "batch download", "import urls"],
   "operations-duplicates": ["duplicates", "duplicate finder", "exact duplicate", "cleanup"],
-  "operations-maintenance": ["clean", "clean generated", "orphaned", "optimize", "vacuum", "analyse"],
+  "operations-maintenance": [
+    "clean",
+    "file health",
+    "missing files",
+    "unreadable",
+    "corrupt",
+    "clean generated",
+    "orphaned",
+    "optimize",
+    "vacuum",
+    "analyse",
+  ],
   "operations-backup-restore": ["backup", "restore", "export", "import", "config backup", "wipe", "danger zone"],
   "data-sources-downloader-paths": [
     "downloader",
@@ -6272,6 +6285,13 @@ function DataManagementSection({ refetchJobs, mode }: { refetchJobs: () => void;
     mutationFn: () => metadata.clean({ dryRun: cleanDryRun }),
     onSuccess: () => refetchJobs(),
   });
+  const fileHealthSummary = useQuery({
+    queryKey: ["file-health", "summary"],
+    queryFn: () => fileHealth.summary(),
+    enabled: mode === "maintenance",
+    retry: false,
+    staleTime: 30_000,
+  });
   const cleanGenMut = useMutation({
     mutationFn: () => metadata.cleanGenerated(cleanGenOpts),
     onSuccess: () => refetchJobs(),
@@ -6425,6 +6445,25 @@ function DataManagementSection({ refetchJobs, mode }: { refetchJobs: () => void;
                 />
               </div>
             </TaskCard>
+
+            {/* File Health */}
+            <TaskCard
+              label="File Health"
+              description="Find missing files, unreadable media and failed asset generation, then review and fix them."
+              onRun={() => navigateToUrl("/file-health", { state: { page: "file-health" } })}
+              isPending={false}
+              runLabel="Open"
+              statusMessage={
+                fileHealthSummary.data
+                  ? fileHealthSummary.data.open > 0
+                    ? {
+                        type: "error",
+                        text: `${fileHealthSummary.data.open.toLocaleString()} open ${fileHealthSummary.data.open === 1 ? "issue" : "issues"}`,
+                      }
+                    : { type: "success", text: "No open issues" }
+                  : null
+              }
+            />
 
             {/* Clean Generated Files */}
             <TaskCard

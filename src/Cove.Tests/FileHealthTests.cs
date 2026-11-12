@@ -1,0 +1,1104 @@
+using System.Runtime.CompilerServices;
+using Cove.Api.Controllers;
+using Cove.Api.Services;
+using Cove.Api.Services.Health;
+using Cove.Api.Services.Health.Checks;
+using Cove.Api.Services.Health.Fixes;
+using Cove.Core.Auth;
+using Cove.Core.Entities;
+using Cove.Core.Interfaces;
+using Cove.Data;
+using Cove.Tests.Postgres;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Cove.Tests;
+
+[RequiresPostgres]
+public sealed class FileHealthTests : IAsyncLifetime
+{
+    private string root = null!;
+    private CovePostgresDatabase database = null!;
+    private DbContextOptions<CoveContext> options = null!;
+    private ServiceProvider provider = null!;
+    private FakeThumbnails thumbnails = null!;
+    private FakeValidator validator = null!;
+    private DuplicateSearchJobTests.CapturingJobService jobs = null!;
+    private FakeScanService scans = null!;
+    private readonly Cove.Core.Events.EventBus eventBus = new();
+
+    public async ValueTask InitializeAsync()
+    {
+        root = Path.Combine(Path.GetTempPath(), $"cove-health-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        database = await CovePostgresDatabase.CreateAsync();
+        options = database.CreateOptions();
+        thumbnails = new FakeThumbnails(Path.Combine(root, "generated"));
+        validator = new FakeValidator();
+        jobs = new DuplicateSearchJobTests.CapturingJobService();
+        scans = new FakeScanService();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(options);
+        services.AddScoped(_ => new CoveContext(options));
+        services.AddScoped<ICurrentPrincipalAccessor>(_ => new CurrentPrincipalAccessor());
+        services.AddSingleton<IJobService>(jobs);
+        services.AddSingleton<IThumbnailService>(thumbnails);
+        services.AddSingleton<IScanFileValidator>(validator);
+        services.AddSingleton(new Cove.Core.Interfaces.CoveConfiguration { CovePaths = [new Cove.Core.Interfaces.CovePath { Path = Path.Combine(root, "library") }] });
+        services.AddSingleton<IHealthCheck, MissingFilesHealthCheck>();
+        services.AddSingleton<IHealthCheck, UnreadableMediaHealthCheck>();
+        services.AddSingleton<IHealthCheck, MissingAssetsHealthCheck>();
+        services.AddSingleton<IHealthFix, IgnoreFix>();
+        services.AddSingleton<IHealthFix, RelinkFileFix>();
+        services.AddSingleton<IHealthFix, RemoveRecordFix>();
+        services.AddSingleton<IHealthFix, ReprobeFix>();
+        services.AddSingleton<IHealthFix, RegenerateAssetsFix>();
+        services.AddSingleton<IHealthFix, RescanLibraryFix>();
+        services.AddSingleton<IScanService>(scans);
+        services.AddSingleton(sp => new HealthCheckRegistry(sp.GetServices<IHealthCheck>(), sp.GetServices<IHealthFix>()));
+        services.AddScoped<FileHealthRunService>();
+        services.AddScoped<FileHealthExecutionService>();
+        services.AddScoped<FileHealthFixService>();
+        services.AddScoped<FileHealthIssueRecorder>();
+        // Remove record deletes whole entities through the user deletion path, as Clean does.
+        services.AddSingleton<Cove.Core.Events.IEventBus>(eventBus);
+        services.AddScoped<CustomFieldService>();
+        services.AddScoped<IBlobService>(sp => new DeletionSafetyTests.ReferenceAwareBlobService(sp.GetRequiredService<CoveContext>()));
+        services.AddScoped(sp => new ImageDeletionService(sp.GetRequiredService<CoveContext>(), sp.GetRequiredService<CustomFieldService>(),
+            sp.GetRequiredService<IThumbnailService>(), blobService: sp.GetRequiredService<IBlobService>()));
+        services.AddScoped(sp => new BulkEntityDeletionService(sp.GetRequiredService<CoveContext>(), sp.GetRequiredService<CustomFieldService>(),
+            sp.GetRequiredService<ImageDeletionService>(), sp.GetRequiredService<IThumbnailService>(), sp.GetRequiredService<IBlobService>(),
+            sp.GetRequiredService<Cove.Core.Events.IEventBus>()));
+        provider = services.BuildServiceProvider();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await provider.DisposeAsync();
+        await database.DisposeAsync();
+        Directory.Delete(root, recursive: true);
+    }
+
+    private CoveContext NewDb() => new(options);
+
+    private async Task<(Video Video, VideoFile File)> AddVideoAsync(CoveContext db, string name, bool createFile = true, string? folderPath = null)
+    {
+        var folderDir = folderPath ?? Path.Combine(root, "library");
+        Directory.CreateDirectory(folderDir);
+        var storedFolder = folderDir.Replace('\\', '/');
+        var folder = await db.Folders.FirstOrDefaultAsync(item => item.Path == storedFolder) ?? new Folder { Path = storedFolder };
+        var path = Path.Combine(folderDir, name);
+        if (createFile) await File.WriteAllBytesAsync(path, new byte[1024]);
+        var file = new VideoFile
+        {
+            Basename = name,
+            ParentFolder = folder,
+            Size = 1024,
+            ModTime = createFile ? ScanPath.NormalizeFileModTime(File.GetLastWriteTimeUtc(path)) : DateTime.UtcNow,
+        };
+        var video = new Video { Title = name, Files = [file] };
+        db.Videos.Add(video);
+        await db.SaveChangesAsync();
+        return (video, file);
+    }
+
+    private static async Task<(Guid RunId, IJobProgress Progress)> StartAndRunAsync(ServiceProvider provider, DuplicateSearchJobTests.CapturingJobService jobs, FileHealthRunRequest? request = null)
+    {
+        Guid runId;
+        using (var scope = provider.CreateScope())
+        {
+            var started = await scope.ServiceProvider.GetRequiredService<FileHealthRunService>().StartAsync(null, null, request ?? new FileHealthRunRequest(), CancellationToken.None);
+            runId = started.RunId;
+        }
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        await using (var db = new CoveContext(provider.GetRequiredService<DbContextOptions<CoveContext>>()))
+        {
+            var run = await db.FileHealthRuns.AsNoTracking().Include(item => item.Checks).SingleAsync(item => item.Id == runId);
+            Assert.All(run.Checks, check => Assert.True(check.Status == FileHealthRunStatus.Completed, $"{check.CheckId}: {check.Status} {check.Error}"));
+        }
+        return (runId, new SilentProgress());
+    }
+
+    [Fact]
+    public async Task StartPersistsRunAndEnqueuesNonExclusiveJobWithResultUrl()
+    {
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<FileHealthRunService>();
+        var started = await service.StartAsync(null, null, new FileHealthRunRequest([HealthCheckIds.MissingFiles]), CancellationToken.None);
+
+        Assert.Equal("file-health", jobs.Type);
+        Assert.Equal($"/file-health?run={started.RunId:D}", jobs.ResultUrl);
+        await using var db = NewDb();
+        var run = await db.FileHealthRuns.Include(item => item.Checks).SingleAsync();
+        Assert.Equal(FileHealthRunStatus.Pending, run.Status);
+        Assert.Equal("duplicate-job", run.JobId);
+        Assert.Equal([HealthCheckIds.MissingFiles], run.CheckIds);
+        Assert.Single(run.Checks);
+    }
+
+    [Fact]
+    public async Task StartRejectsUnknownChecksAndConcurrentRuns()
+    {
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<FileHealthRunService>();
+        await Assert.ThrowsAsync<ArgumentException>(() => service.StartAsync(null, null, new FileHealthRunRequest(["nope"]), CancellationToken.None));
+
+        var jobsWithRunning = new DuplicateSearchJobTests.CapturingJobService
+        {
+            ReturnedJob = new Cove.Core.Interfaces.JobInfo("duplicate-job", "file-health", "x", JobStatus.Running, 0, null, DateTime.UtcNow, null, null),
+        };
+        var running = new FileHealthRunService(scope.ServiceProvider.GetRequiredService<CoveContext>(), jobsWithRunning,
+            scope.ServiceProvider.GetRequiredService<IServiceScopeFactory>(), scope.ServiceProvider.GetRequiredService<HealthCheckRegistry>());
+        await running.StartAsync(null, null, new FileHealthRunRequest(), CancellationToken.None);
+        await Assert.ThrowsAsync<FileHealthRunActiveException>(() => running.StartAsync(null, null, new FileHealthRunRequest(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MissingFilesCheckReportsMissingFilesOrphansAndDanglingRowsAndSkipsClips()
+    {
+        int presentId, missingFileId, orphanId, clipId, danglingId;
+        await using (var db = NewDb())
+        {
+            var (present, _) = await AddVideoAsync(db, "present.mp4");
+            var (missingSeed, missingFileSeed) = await AddVideoAsync(db, "missing.mp4", createFile: false);
+            var (orphanSeed, _) = await AddVideoAsync(db, "orphan.mp4", createFile: false);
+            // Give the missing-file video a second, present file so it is not an orphan.
+            var folder = await db.Folders.FirstAsync();
+            await File.WriteAllBytesAsync(Path.Combine(root, "library", "second.mp4"), new byte[10]);
+            missingSeed.Files.Add(new VideoFile { Basename = "second.mp4", ParentFolder = folder, Size = 10, ModTime = DateTime.UtcNow });
+            var clip = new Video { Title = "clip", ParentVideoId = present.Id };
+            db.Videos.Add(clip);
+            var danglingSeed = new VideoFile { Basename = "dangling.mp4", ParentFolder = folder, Size = 1, ModTime = DateTime.UtcNow };
+            db.VideoFiles.Add(danglingSeed);
+            await db.SaveChangesAsync();
+            (presentId, missingFileId, orphanId, clipId, danglingId) = (present.Id, missingFileSeed.Id, orphanSeed.Id, clip.Id, danglingSeed.Id);
+        }
+
+        var (runId, _) = await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+
+        await using var verify = NewDb();
+        var issues = await verify.FileHealthIssues.ToListAsync();
+        var missingFile = Assert.Single(issues, issue => issue.Code == MissingFilesHealthCheck.MissingFileCode);
+        Assert.Equal(missingFileId, missingFile.FileId);
+        Assert.Contains(HealthFixIds.RelinkManually, missingFile.ApplicableFixes);
+        Assert.Contains(HealthFixIds.RemoveRecord, missingFile.ApplicableFixes);
+        var orphan = Assert.Single(issues, issue => issue.Code == MissingFilesHealthCheck.OrphanCode);
+        Assert.Equal(orphanId, orphan.EntityId);
+        Assert.Equal(0, orphan.FileId);
+        var dangling = Assert.Single(issues, issue => issue.Code == MissingFilesHealthCheck.DanglingFileCode);
+        Assert.Equal(danglingId, dangling.FileId);
+        Assert.Equal([HealthFixIds.Reprobe, HealthFixIds.RemoveRecord, HealthFixIds.Ignore], dangling.ApplicableFixes);
+        Assert.DoesNotContain(issues, issue => issue.EntityKind == "video" && (issue.EntityId == presentId || issue.EntityId == clipId));
+        Assert.All(issues, issue => Assert.Equal(runId, issue.LastSeenRunId));
+        var run = await verify.FileHealthRuns.Include(item => item.Checks).SingleAsync();
+        Assert.Equal(FileHealthRunStatus.Completed, run.Status);
+        Assert.Equal(3, run.Checks.Single().NewCount);
+    }
+
+    [Fact]
+    public async Task LeftoverArchiveEntriesAreReportedOncePerArchiveOnItsGalleryAndRemovedTogether()
+    {
+        var archivePath = Path.Combine(root, "library", "set.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
+        await File.WriteAllBytesAsync(archivePath, new byte[8]);
+        var keptPath = Path.Combine(root, "library", "kept.jpg");
+        await File.WriteAllBytesAsync(keptPath, new byte[3]);
+        int galleryId, archiveId, mixedImageId;
+        int[] oldImageIds;
+        await using (var db = NewDb())
+        {
+            var libraryFolder = new Folder { Path = Path.Combine(root, "library").Replace('\\', '/') };
+            var archiveAsFolder = new Folder { Path = archivePath.Replace('\\', '/') };
+            // Folders are saved first so each has its id before file paths are derived from them.
+            db.Folders.AddRange(libraryFolder, archiveAsFolder);
+            await db.SaveChangesAsync();
+            // The older import: the archive is a plain folder and the entries carry no archive link.
+            var old = Enumerable.Range(1, 3).Select(index => new Image
+            {
+                Title = $"old {index}",
+                Files = [new ImageFile { Basename = $"{index}.jpg", ParentFolder = archiveAsFolder, Size = 3, ModTime = DateTime.UtcNow }],
+            }).ToList();
+            // An image that also has a real file keeps its record; only the leftover file row goes.
+            var mixed = new Image
+            {
+                Title = "mixed",
+                Files =
+                [
+                    new ImageFile { Basename = "kept.jpg", ParentFolder = libraryFolder, Size = 3, ModTime = DateTime.UtcNow },
+                    new ImageFile { Basename = "4.jpg", ParentFolder = archiveAsFolder, Size = 3, ModTime = DateTime.UtcNow },
+                ],
+            };
+            db.Images.AddRange(old);
+            db.Images.Add(mixed);
+            var gallery = new Gallery { Title = "set", Files = [new GalleryFile { Basename = "set.zip", ParentFolder = libraryFolder, Size = 8, ModTime = DateTime.UtcNow }] };
+            db.Galleries.Add(gallery);
+            await db.SaveChangesAsync();
+            oldImageIds = old.Select(image => image.Id).ToArray();
+            mixedImageId = mixed.Id;
+            galleryId = gallery.Id;
+            archiveId = gallery.Files.Single().Id;
+        }
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using (var verify = NewDb())
+        {
+            var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+            Assert.Equal(MissingFilesHealthCheck.LeftoverArchiveEntriesCode, issue.Code);
+            Assert.Equal((HealthEntityKinds.Gallery, galleryId, archiveId), (issue.EntityKind, issue.EntityId, issue.FileId));
+            Assert.Equal(archivePath.Replace('\\', '/'), issue.Path!.Replace('\\', '/'));
+            Assert.Contains("\"entries\":4", issue.DataJson);
+            Assert.Contains("\"linkedTwins\":0", issue.DataJson);
+            Assert.Contains(HealthFixIds.RescanLibrary, issue.ApplicableFixes);
+        }
+
+        // The current scanner imports every entry as a linked record.
+        await using (var db = NewDb())
+        {
+            var virtualFolder = new Folder { Path = archivePath.Replace('\\', '/') + "#virtual" };
+            db.Folders.Add(virtualFolder);
+            await db.SaveChangesAsync();
+            db.Images.AddRange(Enumerable.Range(1, 4).Select(index => new Image
+            {
+                Title = $"new {index}",
+                Files = [new ImageFile { Basename = $"{index}.jpg", ParentFolder = virtualFolder, ZipFileId = archiveId, Size = 3, ModTime = DateTime.UtcNow }],
+            }));
+            await db.SaveChangesAsync();
+        }
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var verify = NewDb())
+        {
+            // The same issue is refreshed rather than a second one opened.
+            var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+            Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+            Assert.Contains("\"linkedTwins\":4", issue.DataJson);
+            Assert.DoesNotContain(HealthFixIds.RescanLibrary, issue.ApplicableFixes);
+            Assert.Contains("leftover duplicates", issue.Detail);
+            issueId = issue.Id;
+        }
+
+        // Removing the archive's leftovers deletes the old records and the mixed image's leftover file row only.
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.RemoveRecord, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        await using (var verify = NewDb())
+        {
+            Assert.False(await verify.Images.AnyAsync(image => oldImageIds.Contains(image.Id)));
+            var mixed = await verify.Images.Include(image => image.Files).SingleAsync(image => image.Id == mixedImageId);
+            Assert.Equal("kept.jpg", Assert.Single(mixed.Files).Basename);
+            Assert.Equal(4, await verify.Images.CountAsync(image => image.Title!.StartsWith("new")));
+            Assert.True(await verify.Galleries.AnyAsync(gallery => gallery.Id == galleryId));
+            Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync()).Status);
+        }
+    }
+
+    [Fact]
+    public async Task LeftoverArchiveTwinsMatchTheEntryPathInsideTheArchiveAndReprobeTracksTheArchive()
+    {
+        var archivePath = Path.Combine(root, "library", "nested.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
+        await File.WriteAllBytesAsync(archivePath, new byte[8]);
+        await using (var db = NewDb())
+        {
+            var libraryFolder = new Folder { Path = Path.Combine(root, "library").Replace('\\', '/') };
+            var innerFolder = new Folder { Path = archivePath.Replace('\\', '/') + "/pages" };
+            var virtualFolder = new Folder { Path = archivePath.Replace('\\', '/') + "#virtual" };
+            db.Folders.AddRange(libraryFolder, innerFolder, virtualFolder);
+            await db.SaveChangesAsync();
+            var gallery = new Gallery { Title = "nested", Files = [new GalleryFile { Basename = "nested.zip", ParentFolder = libraryFolder, Size = 8, ModTime = DateTime.UtcNow }] };
+            db.Galleries.Add(gallery);
+            await db.SaveChangesAsync();
+            var archiveId = gallery.Files.Single().Id;
+            // Old rows live under a folder inside the archive.
+            db.Images.AddRange(new[] { "1.jpg", "2.jpg" }.Select(name => new Image
+            {
+                Title = $"old {name}",
+                Files = [new ImageFile { Basename = name, ParentFolder = innerFolder, Size = 3, ModTime = DateTime.UtcNow }],
+            }));
+            // The scanner stores the full entry path as the basename. Only pages/1.jpg has a true twin; the root-level
+            // 2.jpg shares a file name with pages/2.jpg but is a different entry.
+            db.Images.AddRange(new[] { "pages/1.jpg", "2.jpg" }.Select(name => new Image
+            {
+                Title = $"new {name}",
+                Files = [new ImageFile { Basename = name, ParentFolder = virtualFolder, ZipFileId = archiveId, Size = 3, ModTime = DateTime.UtcNow }],
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var verify = NewDb())
+        {
+            var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+            Assert.Equal(MissingFilesHealthCheck.LeftoverArchiveEntriesCode, issue.Code);
+            Assert.Contains("\"entries\":2", issue.DataJson);
+            Assert.Contains("\"linkedTwins\":1", issue.DataJson);
+            Assert.Contains(HealthFixIds.RescanLibrary, issue.ApplicableFixes);
+            issueId = issue.Id;
+        }
+
+        // The missing twin gets imported; checking again refreshes the issue instead of resolving it.
+        await using (var db = NewDb())
+        {
+            var archiveId = (await db.GalleryFiles.SingleAsync()).Id;
+            var virtualFolder = await db.Folders.SingleAsync(folder => folder.Path.EndsWith("#virtual"));
+            db.Images.Add(new Image { Title = "new pages/2.jpg", Files = [new ImageFile { Basename = "pages/2.jpg", ParentFolder = virtualFolder, ZipFileId = archiveId, Size = 3, ModTime = DateTime.UtcNow }] });
+            await db.SaveChangesAsync();
+        }
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.Reprobe, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        await using (var verify = NewDb())
+        {
+            var issue = await verify.FileHealthIssues.SingleAsync();
+            Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+            Assert.Contains("\"linkedTwins\":2", issue.DataJson);
+            Assert.DoesNotContain(HealthFixIds.RescanLibrary, issue.ApplicableFixes);
+        }
+
+        // Once the archive itself is gone, its entries are ordinary missing files and the grouped issue resolves.
+        File.Delete(archivePath);
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.Reprobe, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task LeftoverArchiveEntriesWithoutAnArchiveRecordAreStillReportedPerEntry()
+    {
+        var archivePath = Path.Combine(root, "library", "loose.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
+        await File.WriteAllBytesAsync(archivePath, new byte[8]);
+        int[] imageIds;
+        await using (var db = NewDb())
+        {
+            var archiveAsFolder = new Folder { Path = archivePath.Replace('\\', '/') };
+            db.Folders.Add(archiveAsFolder);
+            await db.SaveChangesAsync();
+            var images = Enumerable.Range(1, 2).Select(index => new Image
+            {
+                Title = $"old {index}",
+                Files = [new ImageFile { Basename = $"{index}.jpg", ParentFolder = archiveAsFolder, Size = 3, ModTime = DateTime.UtcNow }],
+            }).ToList();
+            db.Images.AddRange(images);
+            await db.SaveChangesAsync();
+            imageIds = images.Select(image => image.Id).ToArray();
+        }
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using var verify = NewDb();
+        var issues = await verify.FileHealthIssues.OrderBy(issue => issue.EntityId).ToListAsync();
+        Assert.All(issues, issue => Assert.Equal((MissingFilesHealthCheck.UnlinkedArchiveEntryCode, HealthEntityKinds.Image, 0), (issue.Code, issue.EntityKind, issue.FileId)));
+        Assert.Equal(imageIds, issues.Select(issue => issue.EntityId).ToArray());
+    }
+
+    [Fact]
+    public async Task SecondRunRefreshesStillPresentClosesVanishedKeepsIgnoredAndReopensRecurrences()
+    {
+        string missingPath;
+        await using (var db = NewDb())
+        {
+            var (_, missing) = await AddVideoAsync(db, "gone.mp4", createFile: false);
+            await AddVideoAsync(db, "gone-too.mp4", createFile: false);
+            missingPath = Path.Combine(root, "library", "gone.mp4");
+        }
+        var (firstRun, _) = await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long ignoredId, restoredId;
+        await using (var db = NewDb())
+        {
+            var issues = await db.FileHealthIssues.OrderBy(issue => issue.Id).ToListAsync();
+            Assert.Equal(2, issues.Count);
+            issues[0].Status = FileHealthIssueStatus.Ignored;
+            ignoredId = issues[0].Id;
+            restoredId = issues[1].Id;
+            await db.SaveChangesAsync();
+        }
+        // The second file comes back; the ignored one stays missing.
+        await File.WriteAllBytesAsync(Path.Combine(root, "library", "gone-too.mp4"), new byte[1024]);
+        var (secondRun, _) = await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+
+        await using (var verify = NewDb())
+        {
+            var ignored = await verify.FileHealthIssues.SingleAsync(issue => issue.Id == ignoredId);
+            Assert.Equal(FileHealthIssueStatus.Ignored, ignored.Status);
+            Assert.Equal(secondRun, ignored.LastSeenRunId);
+            var restored = await verify.FileHealthIssues.SingleAsync(issue => issue.Id == restoredId);
+            Assert.Equal(FileHealthIssueStatus.Resolved, restored.Status);
+            Assert.Equal(FileHealthIssueStore.NotFoundReason, restored.ResolvedReason);
+            Assert.Equal(firstRun, restored.LastSeenRunId);
+            var check = (await verify.FileHealthRuns.Include(run => run.Checks).SingleAsync(run => run.Id == secondRun)).Checks.Single();
+            Assert.Equal((0, 1, 1), (check.NewCount, check.StillPresentCount, check.ResolvedCount));
+        }
+
+        // It vanishes again: the resolved issue recurs as open instead of a duplicate row.
+        File.Delete(Path.Combine(root, "library", "gone-too.mp4"));
+        var (thirdRun, _) = await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using (var verify = NewDb())
+        {
+            Assert.Equal(2, await verify.FileHealthIssues.CountAsync());
+            var recurred = await verify.FileHealthIssues.SingleAsync(issue => issue.Id == restoredId);
+            Assert.Equal(FileHealthIssueStatus.Open, recurred.Status);
+            Assert.Equal(thirdRun, recurred.FirstSeenRunId);
+            Assert.Null(recurred.ResolvedReason);
+        }
+        _ = missingPath;
+    }
+
+    [Fact]
+    public async Task MissingAssetsCheckDescribesItsFindings()
+    {
+        int staleId, healthyId;
+        await using (var db = NewDb())
+        {
+            var (staleSeed, _) = await AddVideoAsync(db, "stale.mp4");
+            var (healthy, _) = await AddVideoAsync(db, "healthy.mp4");
+            (staleId, healthyId) = (staleSeed.Id, healthy.Id);
+        }
+        thumbnails.Create(healthyId, "cover", "preview", "sprite");
+        thumbnails.Create(staleId, "cover");
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingAssets],
+            Options: new Dictionary<string, string> { [MissingAssetsHealthCheck.AssetKindsOption] = "cover,preview" }));
+
+        await using var verify = NewDb();
+        var assets = await verify.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingAssets).ToListAsync();
+        Assert.DoesNotContain(assets, issue => issue.EntityId == healthyId);
+        var stale = Assert.Single(assets, issue => issue.EntityId == staleId);
+        Assert.Equal(["preview"], MissingAssetsHealthCheck.DeserializeKinds(stale.DataJson));
+        Assert.Contains("preview", stale.Detail);
+        Assert.DoesNotContain("sprite", stale.Detail);
+    }
+
+    [Fact]
+    public async Task UnreadableMediaCheckRecordsValidatorVerdictsAndReprobeClearsThem()
+    {
+        int badId;
+        await using (var db = NewDb())
+        {
+            var (bad, badFile) = await AddVideoAsync(db, "bad.mp4");
+            await AddVideoAsync(db, "good.mp4");
+            badId = badFile.Id;
+        }
+        validator.Verdicts[Path.Combine(root, "library", "bad.mp4")] = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+        // A retired or unknown mode falls back to re-probing open issues and never sweeps the library.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia],
+            Options: new Dictionary<string, string> { [UnreadableMediaHealthCheck.ProbeModeOption] = "changedFiles" }));
+        await using (var verify = NewDb())
+            Assert.Empty(await verify.FileHealthIssues.ToListAsync());
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia],
+            Options: new Dictionary<string, string> { [UnreadableMediaHealthCheck.ProbeModeOption] = UnreadableMediaHealthCheck.FullMode }));
+        await using (var verify = NewDb())
+        {
+            var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+            Assert.Equal(UnreadableMediaHealthCheck.ContainerTruncatedCode, issue.Code);
+            Assert.Equal(badId, issue.FileId);
+            // The file exists, so the fix that only removes records of missing files must not be offered.
+            Assert.Equal([HealthFixIds.Reprobe, HealthFixIds.Ignore], issue.ApplicableFixes);
+        }
+
+        validator.Verdicts.Clear();
+        // The default mode only re-probes open issues, which is enough to close the recovered one.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using (var verify = NewDb())
+        {
+            var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+            Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status);
+        }
+    }
+
+    [Fact]
+    public async Task RemoveRecordFixRemovesAnOrphanThroughTheUserDeletionPath()
+    {
+        var deletedEventIds = new List<int>();
+        using var subscription = eventBus.Subscribe<Cove.Core.Events.EntityEvent>(evt =>
+        {
+            if (evt.Type == Cove.Core.Events.EventType.VideoDeleted) deletedEventIds.Add(evt.EntityId);
+        });
+        int orphanId, clipId, liveId;
+        await using (var db = NewDb())
+        {
+            var (orphan, _) = await AddVideoAsync(db, "gone.mp4", createFile: false);
+            var (live, _) = await AddVideoAsync(db, "live.mp4");
+            var clip = new Video { Title = "orphan clip", ParentVideo = orphan };
+            var tag = new Tag { Name = "tag" };
+            var definition = new CustomFieldDefinition { Key = "health_fixture", Label = "Health fixture", EntityTypes = [CustomFieldEntityTypes.Video] };
+            db.AddRange(clip, tag, definition);
+            await db.SaveChangesAsync();
+            (orphanId, clipId, liveId) = (orphan.Id, clip.Id, live.Id);
+            foreach (var hostId in new[] { orphanId, clipId, liveId })
+            {
+                db.AddRange(
+                    new TagApplication { HostType = AffinityHostType.Video, HostId = hostId, TagId = tag.Id, SourceKey = "test" },
+                    new Segment { HostType = SegmentHostType.Video, HostId = hostId, StartSec = 1, SourceKey = "test" },
+                    new CustomFieldValue { DefinitionId = definition.Id, EntityType = CustomFieldEntityTypes.Video, EntityId = hostId, TextValue = "x" });
+            }
+            await db.SaveChangesAsync();
+        }
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var db = NewDb())
+            issueId = (await db.FileHealthIssues.SingleAsync(issue => issue.EntityId == orphanId && issue.Code == MissingFilesHealthCheck.OrphanCode)).Id;
+
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.RemoveRecord, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+
+        // The orphan goes with its clip, and neither leaves tag applications, segments or custom field values behind.
+        await using var verify = NewDb();
+        Assert.Equal([liveId], await verify.Videos.Select(video => video.Id).ToListAsync());
+        Assert.Equal([liveId], await verify.TagApplications.Select(item => item.HostId).ToListAsync());
+        Assert.Equal([liveId], await verify.Segments.Select(item => item.HostId).ToListAsync());
+        Assert.Equal([liveId], await verify.CustomFieldValues.Select(item => item.EntityId).ToListAsync());
+        Assert.Equal(new[] { orphanId, clipId }.Order(), deletedEventIds.Order());
+        Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync(issue => issue.Id == issueId)).Status);
+    }
+
+    [Fact]
+    public async Task RemoveRecordFixRemovesADanglingRowWhoseFileExistsAndLeavesTheFile()
+    {
+        var filePath = Path.Combine(root, "library", "ownerless.mp4");
+        int danglingId;
+        await using (var db = NewDb())
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            await File.WriteAllBytesAsync(filePath, new byte[16]);
+            var folder = await db.Folders.FirstOrDefaultAsync() ?? new Folder { Path = Path.Combine(root, "library").Replace('\\', '/') };
+            var dangling = new VideoFile { Basename = "ownerless.mp4", ParentFolder = folder, Size = 16, ModTime = DateTime.UtcNow };
+            db.VideoFiles.Add(dangling);
+            await db.SaveChangesAsync();
+            danglingId = dangling.Id;
+        }
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var db = NewDb())
+            issueId = (await db.FileHealthIssues.SingleAsync(issue => issue.Code == MissingFilesHealthCheck.DanglingFileCode)).Id;
+
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.RemoveRecord, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+
+        // Like Clean, the fix removes the row although its file exists; the file stays for the next scan to import.
+        await using var verify = NewDb();
+        Assert.False(await verify.VideoFiles.AnyAsync(file => file.Id == danglingId));
+        Assert.True(File.Exists(filePath));
+        Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync(issue => issue.Id == issueId)).Status);
+    }
+
+    [Fact]
+    public async Task RemoveRecordFixDeletesOnlyStillMissingRecordsAndResolvesSiblings()
+    {
+        int missingVideoId, missingFileId, orphanId, reappearedId;
+        await using (var db = NewDb())
+        {
+            var (missing, missingFile) = await AddVideoAsync(db, "partly.mp4", createFile: false);
+            var folder = await db.Folders.FirstAsync();
+            await File.WriteAllBytesAsync(Path.Combine(root, "library", "partly-2.mp4"), new byte[10]);
+            missing.Files.Add(new VideoFile { Basename = "partly-2.mp4", ParentFolder = folder, Size = 10, ModTime = DateTime.UtcNow });
+            var (orphan, _) = await AddVideoAsync(db, "orphan.mp4", createFile: false);
+            var (reappeared, _) = await AddVideoAsync(db, "back.mp4", createFile: false);
+            await db.SaveChangesAsync();
+            (missingVideoId, missingFileId, orphanId, reappearedId) = (missing.Id, missingFile.Id, orphan.Id, reappeared.Id);
+        }
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        // Add an unrelated missing-assets issue for the orphan so sibling resolution is observable.
+        long siblingId;
+        await using (var db = NewDb())
+        {
+            var siblingSeed = new FileHealthIssue { CheckId = HealthCheckIds.MissingAssets, EntityKind = "video", EntityId = orphanId, Code = MissingAssetsHealthCheck.MissingAssetsCode, ApplicableFixes = [HealthFixIds.RegenerateAssets] };
+            db.FileHealthIssues.Add(siblingSeed);
+            await db.SaveChangesAsync();
+            siblingId = siblingSeed.Id;
+        }
+        await File.WriteAllBytesAsync(Path.Combine(root, "library", "back.mp4"), new byte[1024]);
+
+        FileHealthFixResult result;
+        using (var scope = provider.CreateScope())
+        {
+            var fixes = scope.ServiceProvider.GetRequiredService<FileHealthFixService>();
+            result = await fixes.ApplyAsync(HealthFixIds.RemoveRecord, new FileHealthFixRequest(All: true, Filter: new FileHealthIssueFilter(CheckId: HealthCheckIds.MissingFiles)), null, CancellationToken.None);
+        }
+        Assert.Equal(3, result.Queued);
+        Assert.Equal("file-health-fix", jobs.Type);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+
+        await using var verify = NewDb();
+        Assert.False(await verify.VideoFiles.AnyAsync(file => file.Id == missingFileId));
+        Assert.True(await verify.Videos.AnyAsync(video => video.Id == missingVideoId), "a video with a remaining file keeps its record");
+        Assert.False(await verify.Videos.AnyAsync(video => video.Id == orphanId));
+        Assert.True(await verify.Videos.AnyAsync(video => video.Id == reappearedId), "a file that exists again is never removed");
+        var issues = await verify.FileHealthIssues.ToListAsync();
+        var back = Assert.Single(issues, issue => issue.EntityId == reappearedId);
+        Assert.Equal(FileHealthIssueStatus.Open, back.Status);
+        Assert.Equal(FileHealthFixStatus.Failed, back.LastFixStatus);
+        Assert.Contains("exists again", back.LastFixError);
+        Assert.All(issues.Where(issue => issue.EntityId != reappearedId), issue => Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status));
+        var sibling = issues.Single(issue => issue.Id == siblingId);
+        Assert.Equal(FileHealthIssueStore.RecordRemovedReason, sibling.ResolvedReason);
+        Assert.All(issues, issue => Assert.Null(issue.FixJobId));
+    }
+
+    [Fact]
+    public async Task ApplySkipsInapplicableResolvedAndBusyIssuesAndIgnoreIsInline()
+    {
+        long applicable, resolved, busy, wrongFix;
+        await using (var db = NewDb())
+        {
+            FileHealthIssue Make(string code, string[] fixes, FileHealthIssueStatus status = FileHealthIssueStatus.Open, FileHealthFixStatus? fixStatus = null)
+                => new() { CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = Random.Shared.Next(1, 100000), Code = code, ApplicableFixes = fixes, Status = status, LastFixStatus = fixStatus };
+            var a = Make("missing-file", [HealthFixIds.Ignore, HealthFixIds.RemoveRecord]);
+            var r = Make("missing-file", [HealthFixIds.Ignore], FileHealthIssueStatus.Resolved);
+            // A live claim token marks a worker that is still running; a stale one without a claim is released instead.
+            var b = Make("missing-file", [HealthFixIds.Ignore], fixStatus: FileHealthFixStatus.Processing);
+            b.FixJobId = "~live-claim";
+            var w = Make("dangling-file", [HealthFixIds.RemoveRecord]);
+            db.FileHealthIssues.AddRange(a, r, b, w);
+            await db.SaveChangesAsync();
+            (applicable, resolved, busy, wrongFix) = (a.Id, r.Id, b.Id, w.Id);
+        }
+        using var scope = provider.CreateScope();
+        var fixes = scope.ServiceProvider.GetRequiredService<FileHealthFixService>();
+        var result = await fixes.ApplyAsync(HealthFixIds.Ignore, new FileHealthFixRequest([applicable, resolved, busy, wrongFix, 999]), null, CancellationToken.None);
+
+        Assert.Null(result.JobId);
+        Assert.Equal(0, result.Queued);
+        var reasons = result.Skipped.ToDictionary(item => item.IssueId, item => item.Reason);
+        Assert.Contains("already resolved", reasons[resolved]);
+        Assert.Contains("still running", reasons[busy]);
+        Assert.Contains("does not apply", reasons[wrongFix]);
+        Assert.Contains("no longer exists", reasons[999]);
+        await using var verify = NewDb();
+        Assert.Equal(FileHealthIssueStatus.Ignored, (await verify.FileHealthIssues.SingleAsync(issue => issue.Id == applicable)).Status);
+        Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(issue => issue.Id == busy)).Status);
+    }
+
+    [Fact]
+    public async Task RelinkVerifiesSizeAndRepointsTheFileRow()
+    {
+        int fileId;
+        long issueId;
+        await using (var db = NewDb())
+        {
+            var (_, fileSeed) = await AddVideoAsync(db, "moved.mp4", createFile: false);
+            fileId = fileSeed.Id;
+            var issueSeed = new FileHealthIssue { CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = fileSeed.VideoId!.Value, FileId = fileId, Code = "missing-file", ApplicableFixes = [HealthFixIds.RelinkManually] };
+            db.FileHealthIssues.Add(issueSeed);
+            await db.SaveChangesAsync();
+            issueId = issueSeed.Id;
+        }
+        var outside = Path.Combine(root, "outside");
+        Directory.CreateDirectory(outside);
+        var outsidePath = Path.Combine(outside, "moved.mp4");
+        await File.WriteAllBytesAsync(outsidePath, new byte[1024]);
+        var elsewhere = Path.Combine(root, "library", "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        var wrongSize = Path.Combine(elsewhere, "wrong.mp4");
+        await File.WriteAllBytesAsync(wrongSize, new byte[3]);
+        var rightSize = Path.Combine(elsewhere, "right.mp4");
+        await File.WriteAllBytesAsync(rightSize, new byte[1024]);
+
+        using var scope = provider.CreateScope();
+        var fixes = scope.ServiceProvider.GetRequiredService<FileHealthFixService>();
+        var rejected = await fixes.ApplyAsync(HealthFixIds.RelinkManually, new FileHealthFixRequest([issueId], Input: $$"""{"newPath":{{System.Text.Json.JsonSerializer.Serialize(wrongSize)}}}"""), null, CancellationToken.None);
+        Assert.Equal(0, rejected.Applied);
+        var outsideLibrary = await fixes.ApplyAsync(HealthFixIds.RelinkManually, new FileHealthFixRequest([issueId], Input: $$"""{"newPath":{{System.Text.Json.JsonSerializer.Serialize(outsidePath)}}}"""), null, CancellationToken.None);
+        Assert.Equal(0, outsideLibrary.Applied);
+        Assert.Contains("configured library folder", (await NewDb().FileHealthIssues.AsNoTracking().SingleAsync(item => item.Id == issueId)).LastFixError);
+        // A path another record already uses, as when the moved file was scanned again as a new record, is refused rather than colliding.
+        var taken = Path.Combine(elsewhere, "taken.mp4");
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "taken.mp4", folderPath: elsewhere);
+        var collision = await fixes.ApplyAsync(HealthFixIds.RelinkManually, new FileHealthFixRequest([issueId], Input: $$"""{"newPath":{{System.Text.Json.JsonSerializer.Serialize(taken)}}}"""), null, CancellationToken.None);
+        Assert.Equal(0, collision.Applied);
+        Assert.Contains("already uses the new path", (await NewDb().FileHealthIssues.AsNoTracking().SingleAsync(item => item.Id == issueId)).LastFixError);
+        var accepted = await fixes.ApplyAsync(HealthFixIds.RelinkManually, new FileHealthFixRequest([issueId], Input: $$"""{"newPath":{{System.Text.Json.JsonSerializer.Serialize(rightSize)}}}"""), null, CancellationToken.None);
+        Assert.Equal(1, accepted.Applied);
+
+        await using var verify = NewDb();
+        var file = await verify.VideoFiles.SingleAsync(item => item.Id == fileId);
+        Assert.Equal(rightSize.Replace('\\', '/'), file.Path);
+        var issue = await verify.FileHealthIssues.SingleAsync(item => item.Id == issueId);
+        Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status);
+        Assert.Equal(FileHealthIssueStore.FixedReason(HealthFixIds.RelinkManually), issue.ResolvedReason);
+        Assert.Contains("size only", issue.LastFixError);
+    }
+
+    private async Task<int> SeedRescannableIssuesAsync(int count)
+    {
+        await using var db = NewDb();
+        // The file rows do not exist, so the re-probe after the scan finds nothing left and resolves each issue.
+        db.FileHealthIssues.AddRange(Enumerable.Range(1, count).Select(index => new FileHealthIssue
+        {
+            CheckId = HealthCheckIds.MissingFiles,
+            EntityKind = HealthEntityKinds.Video,
+            EntityId = index,
+            FileId = 1_000_000 + index,
+            Code = MissingFilesHealthCheck.MissingFileCode,
+            ApplicableFixes = [HealthFixIds.RescanLibrary],
+        }));
+        await db.SaveChangesAsync();
+        return count;
+    }
+
+    private async Task<FileHealthFixResult> QueueRescanAsync()
+    {
+        using var scope = provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<FileHealthFixService>()
+            .ApplyAsync(HealthFixIds.RescanLibrary, new FileHealthFixRequest(All: true), null, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task RescanLibraryFixScansOnceForAJobSpanningSeveralBatches()
+    {
+        var count = await SeedRescannableIssuesAsync(FileHealthFixService.WorkerBatchSize * 2 + 10);
+
+        var result = await QueueRescanAsync();
+        Assert.Equal(count, result.Queued);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+
+        Assert.Equal(1, scans.Started);
+        await using var verify = NewDb();
+        var issues = await verify.FileHealthIssues.ToListAsync();
+        Assert.Equal(count, issues.Count);
+        Assert.All(issues, issue =>
+        {
+            Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status);
+            Assert.Equal(FileHealthFixStatus.Succeeded, issue.LastFixStatus);
+            Assert.Null(issue.FixJobId);
+        });
+    }
+
+    [Fact]
+    public async Task RescanLibraryFixFailsEveryIssueWithTheReasonWhenTheScanCannotRun()
+    {
+        var count = await SeedRescannableIssuesAsync(3);
+        scans.Failure = new InvalidOperationException("The scan could not start.");
+
+        await QueueRescanAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.Work!(new SilentProgress(), CancellationToken.None));
+
+        await using var verify = NewDb();
+        var issues = await verify.FileHealthIssues.ToListAsync();
+        Assert.Equal(count, issues.Count);
+        Assert.All(issues, issue =>
+        {
+            Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+            Assert.Equal(FileHealthFixStatus.Failed, issue.LastFixStatus);
+            Assert.Equal("The scan could not start.", issue.LastFixError);
+            Assert.Null(issue.FixJobId);
+        });
+    }
+
+    [Fact]
+    public async Task RecoveryInterruptsRunsAndFailsInFlightFixes()
+    {
+        await using var db = NewDb();
+        db.FileHealthRuns.Add(new FileHealthRun { Status = FileHealthRunStatus.Running, Checks = [new FileHealthRunCheck { CheckId = "x", Status = FileHealthRunStatus.Running }] });
+        db.FileHealthRuns.Add(new FileHealthRun { Status = FileHealthRunStatus.Completed, ExpiresAt = DateTime.UtcNow.AddDays(-1) });
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "x", EntityKind = "video", EntityId = 1, Code = "c", LastFixStatus = FileHealthFixStatus.Processing, FixJobId = "job" });
+        // Resolved issues expire with the same retention as runs; recent ones and anything unresolved stay.
+        var stale = DateTime.UtcNow - FileHealthRunService.RunRetention - TimeSpan.FromDays(1);
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "x", EntityKind = "video", EntityId = 2, Code = "c", Status = FileHealthIssueStatus.Resolved, ResolvedAt = stale });
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "x", EntityKind = "video", EntityId = 3, Code = "c", Status = FileHealthIssueStatus.Resolved, ResolvedAt = DateTime.UtcNow });
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "x", EntityKind = "video", EntityId = 4, Code = "c", Status = FileHealthIssueStatus.Ignored, FirstSeenAt = stale, LastSeenAt = stale });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        await FileHealthRecoveryService.RecoverAsync(db, DateTime.UtcNow, CancellationToken.None);
+
+        var run = await db.FileHealthRuns.Include(item => item.Checks).SingleAsync();
+        Assert.Equal(FileHealthRunStatus.Interrupted, run.Status);
+        Assert.Equal(FileHealthRunStatus.Interrupted, run.Checks.Single().Status);
+        Assert.Equal([1, 3, 4], await db.FileHealthIssues.OrderBy(item => item.EntityId).Select(item => item.EntityId).ToListAsync());
+        var issue = await db.FileHealthIssues.SingleAsync(item => item.EntityId == 1);
+        Assert.Equal(FileHealthFixStatus.Failed, issue.LastFixStatus);
+        Assert.Null(issue.FixJobId);
+        Assert.Equal(FileHealthRecoveryService.InterruptedFixError, issue.LastFixError);
+    }
+
+    [Fact]
+    public async Task RecorderClosesAssetIssuesOnlyWhenEveryNamedAssetExists()
+    {
+        int videoId;
+        await using (var db = NewDb())
+        {
+            var (video, _) = await AddVideoAsync(db, "assets.mp4");
+            videoId = video.Id;
+        }
+        using var scope = provider.CreateScope();
+        var recorder = scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>();
+        await recorder.RecordAssetFailureAsync(videoId, null, ["cover", "preview"], "boom", CancellationToken.None);
+        thumbnails.Create(videoId, "cover");
+        await recorder.RecordAssetsGeneratedAsync([videoId], CancellationToken.None);
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync()).Status);
+        thumbnails.Create(videoId, "preview");
+        await recorder.RecordAssetsGeneratedAsync([videoId], CancellationToken.None);
+        await using (var verify = NewDb())
+        {
+            var issue = await verify.FileHealthIssues.SingleAsync();
+            Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status);
+            Assert.Equal(FileHealthIssueStore.GeneratedReason, issue.ResolvedReason);
+        }
+    }
+
+    [Fact]
+    public async Task ControllerListsIssuesWithTitlesAndHidesPathsWithoutFileRead()
+    {
+        int videoId;
+        await using (var db = NewDb())
+        {
+            var (video, file) = await AddVideoAsync(db, "titled.mp4", createFile: false);
+            videoId = video.Id;
+            db.FileHealthIssues.Add(new FileHealthIssue { CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = video.Id, FileId = file.Id, Code = "missing-file", Path = file.Path, ApplicableFixes = [HealthFixIds.Ignore] });
+            await db.SaveChangesAsync();
+        }
+        using var scope = provider.CreateScope();
+        var accessor = new CurrentPrincipalAccessor();
+        accessor.Set(new CovePrincipal { UserId = 1, Username = "viewer", Kind = PrincipalKind.User, Permissions = new HashSet<string> { Permissions.SystemRead }, Roles = new HashSet<string>() });
+        var controller = new FileHealthController(
+            scope.ServiceProvider.GetRequiredService<CoveContext>(),
+            scope.ServiceProvider.GetRequiredService<HealthCheckRegistry>(),
+            scope.ServiceProvider.GetRequiredService<FileHealthRunService>(),
+            scope.ServiceProvider.GetRequiredService<FileHealthFixService>(),
+            jobs,
+            accessor);
+        var result = await controller.ListIssues(ct: CancellationToken.None);
+        var page = Assert.IsType<FileHealthIssuePage>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(result.Result).Value);
+        var view = Assert.Single(page.Items);
+        Assert.Equal("titled.mp4", view.EntityTitle);
+        Assert.Equal("titled.mp4", view.Path);
+        Assert.Equal(videoId, view.EntityId);
+        Assert.Equal(1, page.Counts.Open);
+        var catalog = Assert.IsType<FileHealthCatalog>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(controller.GetCatalog().Result).Value);
+        Assert.Equal(3, catalog.Checks.Count);
+        Assert.Contains(catalog.Fixes, fix => fix.Id == HealthFixIds.RemoveRecord && fix.Destructive);
+    }
+
+    private sealed class FakeScanService : IScanService
+    {
+        public int Started { get; private set; }
+        public Exception? Failure { get; set; }
+
+        public string StartScan(ScanOperationOptions? options = null)
+        {
+            if (Failure is not null) throw Failure;
+            Started++;
+            // The capturing job service knows no such job, which the fix treats as a scan that already finished.
+            return "scan-job";
+        }
+
+        public Task<int> ImportDownloadedVideoAsync(string path, int? videoId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> ImportDownloadedImageAsync(string path, int? imageId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> ImportDownloadedGalleryAsync(string path, int? galleryId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> ImportDownloadedAudioAsync(string path, int? audioId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> ImportDownloadedTextAsync(string path, int? textDocumentId, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    private sealed class SilentProgress : IJobProgress
+    {
+        public void Report(double progress, string? subTask = null) { }
+    }
+
+    private sealed class FakeValidator : IScanFileValidator
+    {
+        public Dictionary<string, ScanFileValidationResult> Verdicts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Task<ScanFileValidationResult> ValidateAsync(string path, long discoveredSize, DateTime discoveredModTime, ScanMediaKind kind, CancellationToken ct = default)
+            => Task.FromResult(Verdicts.TryGetValue(path, out var verdict) ? verdict : ScanFileValidationResult.Ready());
+
+        public Task<ScanFileValidationResult> ValidateImageContentAsync(string path, CancellationToken ct = default)
+            => Task.FromResult(ScanFileValidationResult.Ready());
+    }
+
+    private sealed class FakeThumbnails(string directory) : IThumbnailService
+    {
+        public void Create(int videoId, params string[] kinds)
+        {
+            Directory.CreateDirectory(directory);
+            foreach (var kind in kinds)
+            {
+                var path = kind switch { "cover" => GetThumbnailPathForVideo(videoId), "preview" => GetPreviewPath(videoId), _ => GetSpritePath(videoId) };
+                File.WriteAllBytes(path, [1]);
+                if (kind == "sprite") File.WriteAllText(GetSpriteVttPath(videoId), "WEBVTT");
+            }
+        }
+
+        public string GetThumbnailPathForVideo(int videoId) => Path.Combine(directory, $"{videoId}.jpg");
+        public string GetPreviewPath(int videoId) => Path.Combine(directory, $"{videoId}.webm");
+        public string GetSpritePath(int videoId) => Path.Combine(directory, $"{videoId}_sprite.jpg");
+        public string GetSpriteVttPath(int videoId) => Path.Combine(directory, $"{videoId}_sprite.vtt");
+        public string GetTimestampedThumbnailPath(int videoId, double seconds) => Path.Combine(directory, $"{videoId}_{seconds}.jpg");
+        public string GetSegmentAnimatedPreviewPath(int videoId, double seconds) => Path.Combine(directory, $"{videoId}_{seconds}.webm");
+        public Task<string?> GetVideoThumbnailPathAsync(int videoId, CancellationToken ct = default) => Task.FromResult<string?>(null);
+        public Task<string?> GetImageFilePathAsync(int imageId, CancellationToken ct = default) => Task.FromResult<string?>(null);
+        public Task<(Stream stream, string contentType, bool supportsRangeRequests)?> GetImageStreamAsync(int imageId, CancellationToken ct = default) => Task.FromResult<(Stream, string, bool)?>(null);
+        public Task<(Stream stream, string contentType, bool supportsRangeRequests)?> GetImageThumbnailStreamAsync(int imageId, int maxDimension = 640, CancellationToken ct = default) => Task.FromResult<(Stream, string, bool)?>(null);
+        public Task<(Stream stream, string contentType, bool supportsRangeRequests)?> GetBlobImageThumbnailStreamAsync(string blobId, int maxDimension = 640, CancellationToken ct = default) => Task.FromResult<(Stream, string, bool)?>(null);
+        public Task DeleteVideoGeneratedFilesAsync(int videoId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task DeleteImageGeneratedFilesAsync(int imageId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task DeleteBlobGeneratedFilesAsync(string blobId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task GenerateVideoThumbnailAsync(int videoId, double? atSeconds = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> GenerateImageThumbnailAsync(int imageId, int maxDimension = 640, bool overwrite = false, CancellationToken ct = default) => Task.FromResult(true);
+        public Task GenerateVideoPreviewAsync(int videoId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task GenerateSegmentAnimatedPreviewAsync(int videoId, double startSec, double? endSec = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task GenerateVideoSpriteAsync(int videoId, CancellationToken ct = default) => Task.CompletedTask;
+        public string StartGenerateAllThumbnails() => "job";
+    }
+}
+
+public sealed class FileHealthStoreTests
+{
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ResolvingAnIssueClearsAnInFlightFixSoItCannotStayQueuedForever()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "c", EntityKind = "video", EntityId = 1, FileId = 5, Code = "missing-file", LastFixStatus = FileHealthFixStatus.Queued, FixJobId = "job" });
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "c", EntityKind = "video", EntityId = 2, FileId = 6, Code = "missing-file", LastFixStatus = FileHealthFixStatus.Succeeded });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        await FileHealthIssueStore.ResolveForFilesAsync(db, [5, 6], null, FileHealthIssueStore.RecordRemovedReason, DateTime.UtcNow, CancellationToken.None);
+
+        db.ChangeTracker.Clear();
+        var issues = await db.FileHealthIssues.OrderBy(issue => issue.EntityId).ToListAsync();
+        Assert.All(issues, issue => Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status));
+        Assert.Null(issues[0].LastFixStatus);
+        Assert.Null(issues[0].FixJobId);
+        Assert.Equal(FileHealthFixStatus.Succeeded, issues[1].LastFixStatus);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ResolveUnseenKeepsIssuesThatAScanRecordedWhileTheCheckRan()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var startedAt = DateTime.UtcNow.AddMinutes(-10);
+        // One issue was last seen before the check started; a scan running alongside recorded the other one (no run id).
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = HealthCheckIds.UnreadableMedia, EntityKind = "video", EntityId = 1, Code = "probe-invalid", Path = "/lib/old.mp4", LastSeenAt = startedAt.AddMinutes(-1) });
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = HealthCheckIds.UnreadableMedia, EntityKind = "video", EntityId = 2, Code = "container-truncated", Path = "/lib/new.mp4", LastSeenAt = startedAt.AddMinutes(5) });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        Assert.Equal(1, await FileHealthIssueStore.ResolveUnseenAsync(db, HealthCheckIds.UnreadableMedia, Guid.NewGuid(), [], null, DateTime.UtcNow, CancellationToken.None, startedAt));
+        db.ChangeTracker.Clear();
+        Assert.Equal(FileHealthIssueStatus.Resolved, (await db.FileHealthIssues.SingleAsync(issue => issue.Path == "/lib/old.mp4")).Status);
+        Assert.Equal(FileHealthIssueStatus.Open, (await db.FileHealthIssues.SingleAsync(issue => issue.Path == "/lib/new.mp4")).Status);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ResolveUnseenHonoursClosableCodes()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var runId = Guid.NewGuid();
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "missing-assets", EntityKind = "video", EntityId = 1, Code = "missing-assets", Path = "/lib/a.mp4" });
+        db.FileHealthIssues.Add(new FileHealthIssue { CheckId = "missing-assets", EntityKind = "video", EntityId = 2, Code = "asset-generation-failed", Path = "/lib/b.mp4" });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var startedAt = DateTime.UtcNow;
+        Assert.Equal(0, await FileHealthIssueStore.ResolveUnseenAsync(db, "missing-assets", runId, [], [], DateTime.UtcNow, CancellationToken.None, startedAt));
+        Assert.Equal(1, await FileHealthIssueStore.ResolveUnseenAsync(db, "missing-assets", runId, [], ["missing-assets"], DateTime.UtcNow, CancellationToken.None, startedAt));
+        db.ChangeTracker.Clear();
+        var failed = await db.FileHealthIssues.SingleAsync(issue => issue.Code == "asset-generation-failed");
+        Assert.Equal(FileHealthIssueStatus.Open, failed.Status);
+    }
+
+    [Fact]
+    public void MissingAssetsRunClosesNothingWhenItsAssetKindsAreNarrowed()
+    {
+        var check = new MissingAssetsHealthCheck(null!);
+        HealthCheckContext Context(string? kinds) => new(null!, null!, [], null, kinds is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["assetKinds"] = kinds });
+        Assert.Equal(["missing-assets"], check.ClosableCodes(Context(null)));
+        Assert.Equal(["missing-assets"], check.ClosableCodes(Context("cover,preview,sprite")));
+        Assert.Empty(check.ClosableCodes(Context("cover"))!);
+    }
+}
+
+public sealed class FileHealthIssueQueryTests
+{
+    [Fact]
+    [RequiresPostgres]
+    public async Task FixableAndFixIdFiltersTranslateOnPostgres()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        db.FileHealthIssues.AddRange(
+            new FileHealthIssue { CheckId = "c", EntityKind = "video", EntityId = 1, Code = "a", ApplicableFixes = [HealthFixIds.Reprobe, HealthFixIds.Ignore] },
+            new FileHealthIssue { CheckId = "c", EntityKind = "video", EntityId = 2, Code = "a", ApplicableFixes = [HealthFixIds.Ignore] },
+            new FileHealthIssue { CheckId = "c", EntityKind = "video", EntityId = 3, Code = "a", ApplicableFixes = [HealthFixIds.RemoveRecord] });
+        await db.SaveChangesAsync();
+
+        var fixable = await FileHealthIssueQuery.Apply(db.FileHealthIssues, new FileHealthIssueFilter(Fixable: true)).Select(issue => issue.EntityId).OrderBy(id => id).ToListAsync();
+        var unfixable = await FileHealthIssueQuery.Apply(db.FileHealthIssues, new FileHealthIssueFilter(Fixable: false)).Select(issue => issue.EntityId).ToListAsync();
+        var byFix = await FileHealthIssueQuery.Apply(db.FileHealthIssues, new FileHealthIssueFilter(FixId: HealthFixIds.RemoveRecord)).Select(issue => issue.EntityId).ToListAsync();
+        var searched = await FileHealthIssueQuery.Apply(db.FileHealthIssues, new FileHealthIssueFilter(Query: "%")).CountAsync();
+
+        Assert.Equal([1, 3], fixable);
+        Assert.Equal([2], unfixable);
+        Assert.Equal([3], byFix);
+        Assert.Equal(0, searched);
+    }
+}
+
+public sealed class LibraryFileInspectorTests
+{
+    [Theory]
+    [InlineData("/lib/set.zip/1.jpg", "/lib/set.zip", true)]
+    [InlineData("/lib/Set.CBZ/pages/2.jpg", "/lib/Set.CBZ", true)]
+    [InlineData("/lib/set.zip/1.jpg", "/lib/other.zip", false)]
+    [InlineData("/lib/plain/1.jpg", "/lib/plain", false)]
+    [InlineData("/lib/archive.zip", "/lib/archive.zip", false)]
+    public void ArchivePrefixExistsResolvesTheEnclosingArchive(string path, string existing, bool expected)
+        => Assert.Equal(expected, LibraryFileInspector.ArchivePrefixExists(path, candidate => candidate == existing));
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task UnlinkedArchiveEntriesStayMissingForCleanButAreMarkedAsLeftoversWhileTheirArchiveExists()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"cove-inspector-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        await using var database = await CovePostgresDatabase.CreateAsync();
+        try
+        {
+            var options = database.CreateOptions();
+            var archive = Path.Combine(root, "set.zip");
+            await File.WriteAllBytesAsync(archive, new byte[4]);
+            await using (var db = new CoveContext(options))
+            {
+                // Older imports stored archive entries with the archive as a folder and no ZipFileId link.
+                var folder = new Folder { Path = archive.Replace('\\', '/') };
+                db.Images.Add(new Image { Title = "entry", Files = [new ImageFile { Basename = "1.jpg", ParentFolder = folder, Size = 1, ModTime = DateTime.UtcNow }] });
+                await db.SaveChangesAsync();
+            }
+            async Task<(int Missing, int Leftovers)> InspectAsync()
+            {
+                await using var db = new CoveContext(options);
+                var missing = 0;
+                var leftovers = 0;
+                await LibraryFileInspector.InspectAsync(db, "image", [], batch =>
+                {
+                    missing += batch.Entities.Sum(entity => entity.MissingFiles.Count);
+                    leftovers += batch.Entities.Sum(entity => entity.UnlinkedArchiveEntries.Count);
+                    return Task.CompletedTask;
+                }, NullProgress.Instance, CancellationToken.None);
+                return (missing, leftovers);
+            }
+            // The clean job keeps seeing the row as missing, exactly as before; the leftover marker is additive.
+            Assert.Equal((1, 1), await InspectAsync());
+            File.Delete(archive);
+            Assert.Equal((1, 0), await InspectAsync());
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+}

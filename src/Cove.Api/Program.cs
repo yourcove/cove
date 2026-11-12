@@ -13,6 +13,9 @@ using Serilog;
 using Serilog.Events;
 using Cove.Api.Hubs;
 using Cove.Api.Services;
+using Cove.Api.Services.Health;
+using Cove.Api.Services.Health.Checks;
+using Cove.Api.Services.Health.Fixes;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities.Auth;
@@ -427,6 +430,20 @@ try
     builder.Services.AddScoped<DuplicateSearchExecutionService>();
     builder.Services.AddScoped<DuplicateResolutionService>();
     builder.Services.AddScoped<VideoMergeService>();
+    builder.Services.AddSingleton(provider => new HealthCheckRegistry(provider.GetServices<IHealthCheck>(), provider.GetServices<IHealthFix>()));
+    builder.Services.AddSingleton<IHealthCheck, MissingFilesHealthCheck>();
+    builder.Services.AddSingleton<IHealthCheck, UnreadableMediaHealthCheck>();
+    builder.Services.AddSingleton<IHealthCheck, MissingAssetsHealthCheck>();
+    builder.Services.AddSingleton<IHealthFix, IgnoreFix>();
+    builder.Services.AddSingleton<IHealthFix, RelinkFileFix>();
+    builder.Services.AddSingleton<IHealthFix, RemoveRecordFix>();
+    builder.Services.AddSingleton<IHealthFix, ReprobeFix>();
+    builder.Services.AddSingleton<IHealthFix, RegenerateAssetsFix>();
+    builder.Services.AddSingleton<IHealthFix, RescanLibraryFix>();
+    builder.Services.AddScoped<FileHealthRunService>();
+    builder.Services.AddScoped<FileHealthExecutionService>();
+    builder.Services.AddScoped<FileHealthFixService>();
+    builder.Services.AddScoped<FileHealthIssueRecorder>();
     builder.Services.AddSingleton<VideoAlignmentExtractor>();
     builder.Services.AddScoped<IFieldProvenanceService, FieldProvenanceService>();
     builder.Services.AddScoped<IFieldProvenanceBatchRecorder, FieldProvenanceService>();
@@ -533,6 +550,7 @@ try
     // Recovery touches the database during startup, so it must run after the managed PostgreSQL
     // service has made that database reachable.
     builder.Services.AddHostedService<DuplicateSearchRecoveryService>();
+    builder.Services.AddHostedService<FileHealthRecoveryService>();
     builder.Services.AddHostedService<PhysicalFileDeletionRecoveryService>();
 
     // Auth bootstrap (must run AFTER PostgresManagerService so the DB is reachable).

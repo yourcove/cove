@@ -1,3 +1,5 @@
+using Cove.Api.Services.Health;
+using Cove.Api.Services.Health.Checks;
 using System.Runtime.CompilerServices;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
@@ -157,14 +159,23 @@ public sealed class GenerateJobService(
                 unit.Complete(JobUnitOutcome.Skipped, "Selected video or source file is no longer available");
                 reporter.RecordSkipped();
             }
+            var health = new VideoHealthOutcomes();
             await jobService.RunBatchAsync(
                 workItems,
                 parallelism,
-                (item, unit, token) => GenerateVideoAsync(item, OptionsFor(item, options), new RecordingJobUnit(unit), reporter, token),
+                (item, unit, token) => GenerateVideoAsync(item, OptionsFor(item, options), new RecordingJobUnit(unit), reporter, health, token),
                 progress,
                 unitIdFactory: (item, _) => item.Video.Id.ToString(),
                 labelFactory: item => item.Video.Title,
                 ct: ct);
+            if (!health.Failures.IsEmpty || !health.Generated.IsEmpty)
+            {
+                await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
+                {
+                    await recorder.RecordAssetFailuresAsync(health.Failures.ToArray(), ct);
+                    await recorder.RecordAssetsGeneratedAsync(health.Generated.ToArray(), ct);
+                });
+            }
         }
 
         reporter.ReportCompleted();
@@ -303,6 +314,7 @@ public sealed class GenerateJobService(
         GenerateOptionsDto options,
         RecordingJobUnit unit,
         GenerateProgressReporter reporter,
+        VideoHealthOutcomes health,
         CancellationToken ct)
     {
         var startedAt = DateTime.UtcNow;
@@ -329,6 +341,8 @@ public sealed class GenerateJobService(
             }
 
             await GeneratePrimaryVideoAssetsAsync(item, options, unit, ct);
+            if ((options.Thumbnails || options.Previews || options.Sprites) && unit.Outcome is null)
+                health.Generated.Add(item.Video.Id);
 
             if (options.Phashes && (options.Overwrite || !item.HasPhash))
             {
@@ -352,6 +366,12 @@ public sealed class GenerateJobService(
         {
             logger.LogWarning(ex, "Skipped video {VideoId} during generate after an error", item.Video.Id);
             unit.Complete(JobUnitOutcome.Failed, ex.Message);
+            var requestedAssetKinds = new List<string>(3);
+            if (options.Thumbnails) requestedAssetKinds.Add(MissingAssetsHealthCheck.Cover);
+            if (options.Previews) requestedAssetKinds.Add(MissingAssetsHealthCheck.Preview);
+            if (options.Sprites) requestedAssetKinds.Add(MissingAssetsHealthCheck.Sprite);
+            if (requestedAssetKinds.Count > 0)
+                health.Failures.Add(new FileHealthIssueRecorder.AssetFailure(item.Video.Id, item.Path, requestedAssetKinds, ex.Message));
         }
         finally
         {
@@ -555,4 +575,11 @@ public sealed class GenerateJobService(
                 unit.Complete(JobUnitOutcome.Failed, $"Segment cover generation failed for {failed} of {times.Count} frames");
         }
     }
+}
+
+/// <summary>Health outcomes collected across a generate job and written once at the end.</summary>
+internal sealed class VideoHealthOutcomes
+{
+    public System.Collections.Concurrent.ConcurrentBag<FileHealthIssueRecorder.AssetFailure> Failures { get; } = [];
+    public System.Collections.Concurrent.ConcurrentBag<int> Generated { get; } = [];
 }

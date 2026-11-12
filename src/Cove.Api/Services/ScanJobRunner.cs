@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Cove.Core.Common;
 using Cove.Core.Entities;
 using Cove.Core.Events;
+using Cove.Api.Services.Health;
 using Cove.Core.Interfaces;
 using Cove.Data;
 using Cove.Plugins;
@@ -102,6 +103,10 @@ internal sealed class ScanJobRunner(
             var deferredFileCount = 0;
             var failedCount = 0;
             var assetGenerationFailureCount = 0;
+            // Health state noticed in passing; flushed once at the end so the parallel loop stays free of extra writes.
+            var unreadableFiles = new ConcurrentBag<(string Path, ScanFileValidationResult Validation)>();
+            var validatedKnownPaths = new ConcurrentBag<string>();
+            var relinkedEntities = new ConcurrentBag<(string Kind, int EntityId)>();
 
             if (files.Count > 0)
             {
@@ -361,7 +366,7 @@ internal sealed class ScanJobRunner(
                                     file.ObservedModTime,
                                     ScanExistingFileIndex.ToMediaKind(kind),
                                     ct);
-                                if (!RecordValidationOutcome(file, validation))
+                                if (!RecordValidationOutcome(file, validation, isKnownFile))
                                     return false;
 
                                 if (videoExts.Contains(file.Extension))
@@ -374,6 +379,7 @@ internal sealed class ScanJobRunner(
                                         RecordPersistedFile(isKnownFile || moved);
                                         if (!videoFile.VideoId.HasValue) return;
                                         PublishScanEntityEvent("Video", videoFile.VideoId.Value, isKnownFile || relinked);
+                                        if (moved) relinkedEntities.Add((HealthEntityKinds.Video, videoFile.VideoId.Value));
                                         if (contentChanged)
                                             changedVideoIds.TryAdd(videoFile.VideoId.Value);
                                     });
@@ -400,6 +406,7 @@ internal sealed class ScanJobRunner(
                                     {
                                         RecordPersistedFile(isKnownFile || moved);
                                         PublishScanEntityEvent("Image", image.Id, isKnownFile || relinked);
+                                        if (moved) relinkedEntities.Add((HealthEntityKinds.Image, image.Id));
                                     });
                                 }
                                 else if (audioExts.Contains(file.Extension))
@@ -411,6 +418,7 @@ internal sealed class ScanJobRunner(
                                     {
                                         RecordPersistedFile(isKnownFile || moved);
                                         PublishScanEntityEvent("Audio", audio.Id, isKnownFile || relinked);
+                                        if (moved) relinkedEntities.Add((HealthEntityKinds.Audio, audio.Id));
                                     });
                                 }
                                 else if (textExts.Contains(file.Extension))
@@ -422,6 +430,7 @@ internal sealed class ScanJobRunner(
                                     {
                                         RecordPersistedFile(isKnownFile || moved);
                                         PublishScanEntityEvent("Text", textDocument.Id, isKnownFile || relinked);
+                                        if (moved) relinkedEntities.Add((HealthEntityKinds.Text, textDocument.Id));
                                     });
                                 }
 
@@ -444,7 +453,7 @@ internal sealed class ScanJobRunner(
                                             file.ObservedModTime,
                                             ScanMediaKind.Gallery,
                                             ct);
-                                        if (!RecordValidationOutcome(file, validation))
+                                        if (!RecordValidationOutcome(file, validation, isKnownFile))
                                             return;
 
                                         var gallery = await galleryProcessor.ProcessAsync(workerDb, file.Path, null, ct, file.Stat, null, parentFolderId: ResolveFolderId(file), prevalidatedEntries: validation.GalleryEntries, contentChanged: work.ContentChanged);
@@ -642,6 +651,13 @@ internal sealed class ScanJobRunner(
                 }
             }
 
+            await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
+            {
+                await recorder.RecordUnreadablePathsAsync(unreadableFiles.ToArray(), ct);
+                await recorder.RecordValidatedPathsAsync(validatedKnownPaths.ToArray(), ct);
+                await recorder.RecordRelinkedEntitiesAsync(relinkedEntities.ToArray(), ct);
+            });
+
             var completionSummary = $"Scan complete: {importedCount:N0} imported, {updatedCount:N0} updated, {FormatCount(invalidMediaSkippedCount, "invalid media file", "invalid media files")} skipped, {FormatCount(deferredFileCount, "unsettled file", "unsettled files")} deferred, {FormatCount(failedCount, "file failure", "file failures")}, {FormatCount(assetGenerationFailureCount, "asset generation failure", "asset generation failures")}.";
             progress.Report(1, completionSummary);
             logger.LogInformation("Scan completed. {Summary} Processed {Count} core files, {ParticipantCount} extension participant(s)", completionSummary, files.Count, participants.Count);
@@ -656,11 +672,12 @@ internal sealed class ScanJobRunner(
                     Interlocked.Increment(ref importedCount);
             }
 
-            bool RecordValidationOutcome(DiscoveredFile file, ScanFileValidationResult validation)
+            bool RecordValidationOutcome(DiscoveredFile file, ScanFileValidationResult validation, bool isKnownFile = false)
             {
                 switch (validation.Status)
                 {
                     case ScanFileValidationStatus.Ready:
+                        if (isKnownFile) validatedKnownPaths.Add(file.StoredPath);
                         return true;
                     case ScanFileValidationStatus.Deferred:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
@@ -670,12 +687,14 @@ internal sealed class ScanJobRunner(
                         return false;
                     case ScanFileValidationStatus.Invalid:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
+                        unreadableFiles.Add((file.StoredPath, validation));
                         Interlocked.Increment(ref invalidMediaSkippedCount);
                         logger.LogWarning("Skipping invalid media file; it will be retried on the next scan. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
                         progress.Report(0.85, $"Skipped invalid media file {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                     default:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
+                        unreadableFiles.Add((file.StoredPath, validation));
                         Interlocked.Increment(ref failedCount);
                         logger.LogError("Unable to validate scan file. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
                         progress.Report(0.85, $"Failed to validate {Path.GetFileName(file.Path)}: {validation.Reason}");
