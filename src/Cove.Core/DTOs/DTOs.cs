@@ -65,6 +65,9 @@ public record VideoDto(
     /// lookup. Null on detail responses, which carry the full tags.
     /// </summary>
     public List<int>? TagIds { get; init; }
+
+    /// <summary>Open file health issues recorded for the video; non-positional for the same binary-compatibility reason.</summary>
+    public int OpenHealthIssueCount { get; init; }
 }
 
 /// <summary>How a VR video should be projected. <paramref name="FieldOfView"/> is the horizontal

@@ -1,0 +1,210 @@
+using Cove.Api.Services.Health.Checks;
+using Cove.Core.Entities;
+using Cove.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Cove.Api.Services.Health;
+
+/// <summary>
+/// Lets scans and asset generation record problems they notice in passing, and clear issues that
+/// stopped applying, without a health run. Every method swallows failures: recording health must
+/// never break the job that observed it.
+/// </summary>
+public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService thumbnails, ILogger<FileHealthIssueRecorder>? logger = null)
+{
+    public sealed record UnreadableFile(string EntityKind, int EntityId, int FileId, string Path, ScanFileValidationResult Validation);
+
+    /// <summary>Runs a recording action in its own scope so callers outside a request (singletons, job workers) can use it.</summary>
+    public static async Task RunAsync(IServiceScopeFactory scopeFactory, Func<FileHealthIssueRecorder, Task> action)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            await action(scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>());
+        }
+        catch (Exception ex)
+        {
+            using var scope = scopeFactory.CreateScope();
+            scope.ServiceProvider.GetService<ILogger<FileHealthIssueRecorder>>()?.LogDebug(ex, "Failed to record file health state.");
+        }
+    }
+
+    public async Task RecordUnreadableAsync(IReadOnlyList<UnreadableFile> files, CancellationToken ct)
+    {
+        if (files.Count == 0) return;
+        try
+        {
+            var findings = files.Select(file => UnreadableMediaHealthCheck.Describe(file.EntityKind, file.EntityId, file.FileId, file.Path, file.Validation)).ToList();
+            await FileHealthIssueStore.UpsertAsync(db, HealthCheckIds.UnreadableMedia, findings, null, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to record unreadable media issues.");
+        }
+    }
+
+    /// <summary>A file the scan validated and imported successfully is readable and current.</summary>
+    public async Task RecordValidatedAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct)
+    {
+        if (fileIds.Count == 0) return;
+        try
+        {
+            foreach (var chunk in fileIds.Chunk(FileHealthIssueStore.BatchSize))
+                await FileHealthIssueStore.ResolveForFilesAsync(db, chunk, [HealthCheckIds.UnreadableMedia],
+                    FileHealthIssueStore.ValidatedReason, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve validated file issues.");
+        }
+    }
+
+    public sealed record AssetFailure(int VideoId, string? Path, IReadOnlyList<string> RequestedKinds, string? Error);
+
+    public Task RecordAssetFailureAsync(int videoId, string? path, IReadOnlyList<string> requestedKinds, string? error, CancellationToken ct)
+        => RecordAssetFailuresAsync([new AssetFailure(videoId, path, requestedKinds, error)], ct);
+
+    /// <summary>Jobs collect failures and record them in one batch so the parallel generation loop stays free of writes.</summary>
+    public async Task RecordAssetFailuresAsync(IReadOnlyList<AssetFailure> failures, CancellationToken ct)
+    {
+        if (failures.Count == 0) return;
+        try
+        {
+            var findings = failures.Select(failure =>
+            {
+                var kinds = failure.RequestedKinds.Count == 0 ? MissingAssetsHealthCheck.AllAssetKinds : failure.RequestedKinds;
+                return new HealthFinding(HealthEntityKinds.Video, failure.VideoId, 0, MissingAssetsHealthCheck.GenerationFailedCode, failure.Path,
+                    string.IsNullOrWhiteSpace(failure.Error) ? $"Generating {string.Join(", ", kinds)} failed." : $"Generating {string.Join(", ", kinds)} failed: {failure.Error}",
+                    MissingAssetsHealthCheck.SerializeKinds(kinds), MissingAssetsHealthCheck.Fixes);
+            }).ToList();
+            await FileHealthIssueStore.UpsertAsync(db, HealthCheckIds.MissingAssets, findings, null, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to record an asset generation failure.");
+        }
+    }
+
+    /// <summary>Assets were (re)generated; issues close only once every asset they name exists on disk.</summary>
+    public async Task RecordAssetsGeneratedAsync(IReadOnlyCollection<int> videoIds, CancellationToken ct)
+    {
+        if (videoIds.Count == 0) return;
+        try
+        {
+            var check = new MissingAssetsHealthCheck(thumbnails);
+            foreach (var chunk in videoIds.Chunk(FileHealthIssueStore.BatchSize))
+            {
+                var open = await db.FileHealthIssues.AsNoTracking()
+                    .Where(issue => issue.CheckId == HealthCheckIds.MissingAssets && issue.EntityKind == HealthEntityKinds.Video
+                        && chunk.Contains(issue.EntityId) && issue.Status != FileHealthIssueStatus.Resolved)
+                    .Select(issue => new { issue.Id, issue.EntityId, issue.DataJson })
+                    .ToListAsync(ct);
+                if (open.Count == 0) continue;
+                var openIds = open.Select(issue => issue.EntityId).Distinct().ToArray();
+                var blobs = await db.Videos.AsNoTracking().Where(video => openIds.Contains(video.Id))
+                    .Select(video => new { video.Id, video.ImageBlobId }).ToDictionaryAsync(video => video.Id, video => video.ImageBlobId, ct);
+                var resolved = open.Where(issue => check.MissingKinds(issue.EntityId, blobs.GetValueOrDefault(issue.EntityId), MissingAssetsHealthCheck.DeserializeKinds(issue.DataJson)).Count == 0)
+                    .Select(issue => issue.Id).ToArray();
+                if (resolved.Length > 0)
+                    await FileHealthIssueStore.ResolveAsync(db, db.FileHealthIssues.Where(issue => resolved.Contains(issue.Id)), FileHealthIssueStore.GeneratedReason, DateTime.UtcNow, ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve generated asset issues.");
+        }
+    }
+
+    /// <summary>The scan re-pointed a missing file row at a new path, so it and its entity are no longer missing.</summary>
+    public async Task RecordRelinkedAsync(string entityKind, int entityId, int fileId, CancellationToken ct)
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            await FileHealthIssueStore.ResolveForFilesAsync(db, [fileId], [HealthCheckIds.MissingFiles], FileHealthIssueStore.RelinkedReason, now, ct);
+            await FileHealthIssueStore.ResolveAsync(db, db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles
+                && issue.Code == MissingFilesHealthCheck.OrphanCode && issue.EntityKind == entityKind && issue.EntityId == entityId
+                && issue.Status != FileHealthIssueStatus.Resolved), FileHealthIssueStore.RelinkedReason, now, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve relinked file issues.");
+        }
+    }
+
+    /// <summary>Scan validation verdicts keyed by stored path; rows are resolved here so the scan loop never queries for them.</summary>
+    public async Task RecordUnreadablePathsAsync(IReadOnlyList<(string Path, ScanFileValidationResult Validation)> files, CancellationToken ct)
+    {
+        if (files.Count == 0) return;
+        try
+        {
+            var byPath = files.GroupBy(file => file.Path, Cove.Core.Common.FilesystemPaths.PathComparer).ToDictionary(group => group.Key, group => group.Last().Validation, Cove.Core.Common.FilesystemPaths.PathComparer);
+            var unreadable = new List<UnreadableFile>();
+            foreach (var chunk in byPath.Keys.Chunk(FileHealthIssueStore.BatchSize))
+            {
+                foreach (var file in await db.VideoFiles.AsNoTracking().Where(file => chunk.Contains(file.Path) && file.VideoId != null)
+                    .Select(file => new { file.Id, EntityId = file.VideoId!.Value, file.Path }).ToListAsync(ct))
+                    unreadable.Add(new UnreadableFile(HealthEntityKinds.Video, file.EntityId, file.Id, file.Path, byPath[file.Path]));
+                foreach (var file in await db.AudioFiles.AsNoTracking().Where(file => chunk.Contains(file.Path) && file.AudioId != null)
+                    .Select(file => new { file.Id, EntityId = file.AudioId!.Value, file.Path }).ToListAsync(ct))
+                    unreadable.Add(new UnreadableFile(HealthEntityKinds.Audio, file.EntityId, file.Id, file.Path, byPath[file.Path]));
+                foreach (var file in await db.ImageFiles.AsNoTracking().Where(file => chunk.Contains(file.Path) && file.ImageId != null)
+                    .Select(file => new { file.Id, EntityId = file.ImageId!.Value, file.Path }).ToListAsync(ct))
+                    unreadable.Add(new UnreadableFile(HealthEntityKinds.Image, file.EntityId, file.Id, file.Path, byPath[file.Path]));
+            }
+            await RecordUnreadableAsync(unreadable, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to record unreadable media issues from a scan.");
+        }
+    }
+
+    public async Task RecordValidatedPathsAsync(IReadOnlyList<string> storedPaths, CancellationToken ct)
+    {
+        if (storedPaths.Count == 0) return;
+        try
+        {
+            foreach (var chunk in storedPaths.Distinct(Cove.Core.Common.FilesystemPaths.PathComparer).Chunk(FileHealthIssueStore.BatchSize))
+            {
+                var ids = await db.Set<BaseFileEntity>().AsNoTracking().Where(file => chunk.Contains(file.Path)).Select(file => file.Id).ToListAsync(ct);
+                await RecordValidatedAsync(ids, ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve validated file issues from a scan.");
+        }
+    }
+
+    /// <summary>The scan relinked moved files of these entities, so their missing-file and orphan issues are moot.</summary>
+    public async Task RecordRelinkedEntitiesAsync(IReadOnlyList<(string Kind, int EntityId)> entities, CancellationToken ct)
+    {
+        if (entities.Count == 0) return;
+        try
+        {
+            foreach (var group in entities.GroupBy(entity => entity.Kind))
+                foreach (var chunk in group.Select(entity => entity.EntityId).Distinct().Chunk(FileHealthIssueStore.BatchSize))
+                    await FileHealthIssueStore.ResolveForEntitiesAsync(db, group.Key, chunk, [HealthCheckIds.MissingFiles], FileHealthIssueStore.RelinkedReason, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve relinked file issues from a scan.");
+        }
+    }
+
+    /// <summary>An entity was deleted through another path; its issues are moot.</summary>
+    public async Task ResolveForEntitiesAsync(string entityKind, IReadOnlyCollection<int> entityIds, CancellationToken ct)
+    {
+        if (entityIds.Count == 0) return;
+        try
+        {
+            foreach (var chunk in entityIds.Chunk(FileHealthIssueStore.BatchSize))
+                await FileHealthIssueStore.ResolveForEntitiesAsync(db, entityKind, chunk, null, FileHealthIssueStore.RecordRemovedReason, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve issues of deleted entities.");
+        }
+    }
+}

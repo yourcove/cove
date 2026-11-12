@@ -60,6 +60,7 @@ import {
   Box,
   Images as ImagesIcon,
   Heart,
+  AlertTriangle,
   Eye,
   ThumbsUp,
   Mic2,
@@ -1423,6 +1424,16 @@ export function VideoCard({
           <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/40 z-[6]">
             <div className="h-full bg-accent" style={{ width: `${progressPercent}%` }} />
           </div>
+        )}
+        {(video.openHealthIssueCount ?? 0) > 0 && (
+          <span
+            data-testid="health-badge"
+            className="absolute right-1.5 top-1.5 z-[6] inline-flex items-center gap-0.5 rounded bg-amber-500/90 px-1 py-0.5 text-[10px] font-semibold text-black shadow"
+            title={`${video.openHealthIssueCount} open file health ${video.openHealthIssueCount === 1 ? "issue" : "issues"}`}
+          >
+            <AlertTriangle className="h-3 w-3" />
+            {video.openHealthIssueCount}
+          </span>
         )}
         <RatingBanner rating={engagement?.rating} />
       </VideoPreviewThumbnail>

@@ -6,6 +6,8 @@ export type { VrDescriptor };
 
 export interface Video {
   id: number;
+  /** Open file health issues recorded for the video. */
+  openHealthIssueCount?: number;
   title?: string;
   code?: string;
   details?: string;
@@ -4676,4 +4678,167 @@ export interface HttpsStatus {
   port?: number | null;
   hostNames: string[];
   certificateAuthorityUrl?: string | null;
+}
+
+// ===== File health =====
+export type FileHealthRunStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+export type FileHealthIssueStatus = "open" | "ignored" | "resolved";
+export type FileHealthFixStatus = "queued" | "processing" | "succeeded" | "failed";
+
+export interface FileHealthCheckInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  entityKinds: string[];
+  supportedFixes: string[];
+}
+
+export interface FileHealthFixInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  destructive: boolean;
+  runsInBackground: boolean;
+  requiredPermission: string;
+  requiresInput: boolean;
+}
+
+export interface FileHealthCatalog {
+  checks: FileHealthCheckInfo[];
+  fixes: FileHealthFixInfo[];
+}
+
+export interface FileHealthRunRequest {
+  checkIds?: string[];
+  includePaths?: string[];
+  options?: Record<string, string>;
+}
+
+export interface FileHealthRunStarted {
+  runId: string;
+  jobId: string;
+}
+
+export interface FileHealthRunCheckInfo {
+  checkId: string;
+  status: FileHealthRunStatus;
+  error?: string | null;
+  scanned: number;
+  newCount: number;
+  stillPresentCount: number;
+  resolvedCount: number;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface FileHealthRunInfo {
+  id: string;
+  jobId?: string | null;
+  status: FileHealthRunStatus;
+  error?: string | null;
+  checkIds: string[];
+  includePaths: string[];
+  options: Record<string, string>;
+  createdAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  checks: FileHealthRunCheckInfo[];
+}
+
+export interface FileHealthLastFix {
+  fixId: string;
+  status: FileHealthFixStatus;
+  error?: string | null;
+  at?: string | null;
+  jobId?: string | null;
+}
+
+export interface FileHealthIssue {
+  id: number;
+  checkId: string;
+  entityKind: string;
+  entityId: number;
+  fileId?: number | null;
+  entityTitle?: string | null;
+  code: string;
+  path?: string | null;
+  detail?: string | null;
+  data?: string | null;
+  applicableFixes: string[];
+  status: FileHealthIssueStatus;
+  resolvedReason?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt?: string | null;
+  ignoredAt?: string | null;
+  lastFix?: FileHealthLastFix | null;
+}
+
+export interface FileHealthStatusCounts {
+  open: number;
+  ignored: number;
+  resolved: number;
+  fixFailed: number;
+}
+
+export interface FileHealthIssuePage {
+  items: FileHealthIssue[];
+  totalCount: number;
+  page: number;
+  perPage: number;
+  counts: FileHealthStatusCounts;
+}
+
+export interface FileHealthCheckSummary {
+  checkId: string;
+  open: number;
+  ignored: number;
+  fixFailed: number;
+  openByCode: Record<string, number>;
+}
+
+export interface FileHealthSummary {
+  open: number;
+  ignored: number;
+  fixFailed: number;
+  checks: FileHealthCheckSummary[];
+  lastRun?: FileHealthRunInfo | null;
+  activeRun?: FileHealthRunInfo | null;
+}
+
+export interface FileHealthIssueFilter {
+  checkId?: string;
+  status?: FileHealthIssueStatus;
+  code?: string;
+  entityKind?: string;
+  entityId?: number;
+  query?: string;
+  fixable?: boolean;
+  fixId?: string;
+  fixFailed?: boolean;
+}
+
+export interface FileHealthIssueQuery extends FileHealthIssueFilter {
+  page?: number;
+  perPage?: number;
+  sort?: "lastSeen" | "firstSeen" | "path" | "code";
+}
+
+export interface FileHealthFixRequest {
+  issueIds?: number[];
+  all?: boolean;
+  filter?: FileHealthIssueFilter;
+  input?: string;
+}
+
+export interface FileHealthSkippedIssue {
+  issueId: number;
+  reason: string;
+}
+
+export interface FileHealthFixResult {
+  queued: number;
+  applied: number;
+  skipped: FileHealthSkippedIssue[];
+  jobId?: string | null;
 }

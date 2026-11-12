@@ -47,6 +47,7 @@ import {
   system,
   jobs,
   metadata,
+  fileHealth,
   database,
   plugins as pluginsApi,
   logs as logsApi,
@@ -500,7 +501,7 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
   "operations-scan-generate": "Scan library roots and generate supporting media artifacts.",
   "operations-downloads": "Import a URL list from a text file and queue downloads.",
   "operations-duplicates": "Open duplicate detection and cleanup tools.",
-  "operations-maintenance": "Clean orphaned records, generated files, imports, and database statistics.",
+  "operations-maintenance": "Check file health, clean generated files, and optimize the database.",
   "operations-backup-restore": "Database/config backup, restore, import/export, and wipe operations.",
   "operations-extension-tasks": "Run tasks provided by enabled extensions.",
   "data-sources-scrapers": "Legacy YAML scraper directories, scraper preferences, and discovered scrapers.",
@@ -578,7 +579,18 @@ const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
   "operations-scan-generate": ["scan", "generate", "covers", "thumbnails", "previews", "sprites", "phash", "md5"],
   "operations-downloads": ["download", "download from file", "url file", "batch download", "import urls"],
   "operations-duplicates": ["duplicates", "duplicate finder", "exact duplicate", "cleanup"],
-  "operations-maintenance": ["clean", "clean generated", "orphaned", "optimize", "vacuum", "analyse"],
+  "operations-maintenance": [
+    "clean",
+    "file health",
+    "missing files",
+    "unreadable",
+    "corrupt",
+    "clean generated",
+    "orphaned",
+    "optimize",
+    "vacuum",
+    "analyse",
+  ],
   "operations-backup-restore": ["backup", "restore", "export", "import", "config backup", "wipe", "danger zone"],
   "data-sources-downloader-paths": [
     "downloader",
@@ -6247,7 +6259,6 @@ function LibraryTasksSection({ refetchJobs, mode }: { refetchJobs: () => void; m
 // ---- Data Management ----
 function DataManagementSection({ refetchJobs, mode }: { refetchJobs: () => void; mode: "maintenance" | "backup" }) {
   const queryClient = useQueryClient();
-  const [cleanDryRun, setCleanDryRun] = useState(false);
   const [showCleanGenOpts, setShowCleanGenOpts] = useState(false);
   const [cleanGenOpts, setCleanGenOpts] = useState<CleanGeneratedOptions>({
     screenshots: true,
@@ -6268,9 +6279,12 @@ function DataManagementSection({ refetchJobs, mode }: { refetchJobs: () => void;
     includeGroups: true,
   });
 
-  const cleanMut = useMutation({
-    mutationFn: () => metadata.clean({ dryRun: cleanDryRun }),
-    onSuccess: () => refetchJobs(),
+  const fileHealthSummary = useQuery({
+    queryKey: ["file-health", "summary"],
+    queryFn: () => fileHealth.summary(),
+    enabled: mode === "maintenance",
+    retry: false,
+    staleTime: 30_000,
   });
   const cleanGenMut = useMutation({
     mutationFn: () => metadata.cleanGenerated(cleanGenOpts),
@@ -6410,21 +6424,24 @@ function DataManagementSection({ refetchJobs, mode }: { refetchJobs: () => void;
       <div className="space-y-4">
         {mode === "maintenance" && (
           <>
-            {/* Clean */}
+            {/* File Health replaces the former Clean job; the clean API endpoints remain available. */}
             <TaskCard
-              label="Clean"
-              description="Find and remove database entries for files that no longer exist on disk."
-              onRun={() => cleanMut.mutate()}
-              isPending={cleanMut.isPending}
-            >
-              <div className="pt-3 border-t border-border/50">
-                <CheckboxLabel
-                  label="Dry run (report only, don't delete)"
-                  checked={cleanDryRun}
-                  onChange={setCleanDryRun}
-                />
-              </div>
-            </TaskCard>
+              label="File Health"
+              description="Find missing files, unreadable media, missing thumbnails and files changed since their last scan, then review and fix them."
+              onRun={() => navigateToUrl("/file-health", { state: { page: "file-health" } })}
+              isPending={false}
+              runLabel="Open"
+              statusMessage={
+                fileHealthSummary.data
+                  ? fileHealthSummary.data.open > 0
+                    ? {
+                        type: "error",
+                        text: `${fileHealthSummary.data.open.toLocaleString()} open ${fileHealthSummary.data.open === 1 ? "issue" : "issues"}`,
+                      }
+                    : { type: "success", text: "No open issues" }
+                  : null
+              }
+            />
 
             {/* Clean Generated Files */}
             <TaskCard

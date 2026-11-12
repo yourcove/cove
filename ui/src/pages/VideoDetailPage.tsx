@@ -41,12 +41,12 @@ import {
   Image,
   Merge,
   ExternalLink,
+  AlertTriangle,
   Download,
   X,
   Sparkles,
   Volume2,
   Scissors,
-  AlertTriangle,
   FileVideoCamera,
   CloudUpload,
   Glasses,
@@ -67,7 +67,7 @@ import type {
   TagProvenance,
   VideoFilterCriteria,
 } from "../api/types";
-import type { Route } from "../router/location";
+import { navigateToUrl, type Route } from "../router/location";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
 import { InteractiveRating } from "../components/Rating";
@@ -942,6 +942,21 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         <span className="inline-flex items-center justify-center rounded bg-green-600 p-1 text-white" title="Organized">
           <Check className="h-4 w-4" />
         </span>
+      ) : null}
+
+      {(video.openHealthIssueCount ?? 0) > 0 ? (
+        <a
+          href={`/file-health?entityKind=video&entityId=${video.id}`}
+          onClick={(event) => {
+            event.preventDefault();
+            navigateToUrl(`/file-health?entityKind=video&entityId=${video.id}`, { state: { page: "file-health" } });
+          }}
+          className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-xs text-amber-300 transition hover:bg-amber-500/25"
+          title="Open file health issues for this video"
+        >
+          <AlertTriangle className="h-4 w-4" />
+          {video.openHealthIssueCount} {video.openHealthIssueCount === 1 ? "issue" : "issues"}
+        </a>
       ) : null}
 
       {file && video.parentVideoId == null ? (
