@@ -9,6 +9,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  Settings2,
   Trash2,
   X,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import type {
   FileHealthIssueStatus,
   FileHealthRunInfo,
   FileHealthRunRequest,
+  FileHealthSettingsUpdate,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -27,8 +29,10 @@ import { AnchoredPopover } from "../components/duplicates/AnchoredPopover";
 import { FileHealthFixDialog, type FixTarget } from "../components/health/FileHealthFixDialog";
 import { FileHealthIssueRow } from "../components/health/FileHealthIssueRow";
 import { FileHealthRunSetup } from "../components/health/FileHealthRunSetup";
+import { FileHealthSettingsDialog } from "../components/health/FileHealthSettingsDialog";
 import {
   ENTITY_KIND_LABELS,
+  isCheckEnabled,
   PAGE_SIZES,
   RELINK_FIX,
   REMOVE_RECORD_FIX,
@@ -121,6 +125,7 @@ export function FileHealthPage({ onNavigate }: Props) {
   const [pageSize, setPageSize] = useState<number>(50);
   const [queryDraft, setQueryDraft] = useState(url.q);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [fixTarget, setFixTarget] = useState<
@@ -151,6 +156,14 @@ export function FileHealthPage({ onNavigate }: Props) {
     () => new Map<string, FileHealthFixInfo>((catalogQuery.data?.fixes ?? []).map((fix) => [fix.id, fix])),
     [catalogQuery.data],
   );
+
+  const settingsQuery = useQuery({
+    queryKey: ["file-health", "settings"],
+    queryFn: () => fileHealth.settings(),
+    staleTime: 60_000,
+  });
+  const settings = settingsQuery.data ?? null;
+  const disabledChecks = checks.filter((check) => !isCheckEnabled(settings, check.id));
 
   const summaryQuery = useQuery({
     queryKey: ["file-health", "summary"],
@@ -241,6 +254,19 @@ export function FileHealthPage({ onNavigate }: Props) {
       void invalidate();
     },
   });
+  const saveSettingsMutation = useMutation({
+    mutationFn: (update: FileHealthSettingsUpdate) => fileHealth.saveSettings(update),
+    onSuccess: () => {
+      setSettingsOpen(false);
+      setNotice({ tone: "success", message: "File Health settings saved." });
+      void invalidate();
+      // Video badges and the scan and generate defaults read these settings too.
+      void queryClient.invalidateQueries({ queryKey: ["videos"] });
+      void queryClient.invalidateQueries({ queryKey: ["video"] });
+      void queryClient.invalidateQueries({ queryKey: ["system-config"] });
+    },
+  });
+
   const deleteRunMutation = useMutation({
     mutationFn: (runId: string) => fileHealth.deleteRun(runId),
     onError: reportError("Could not delete the run"),
@@ -316,7 +342,8 @@ export function FileHealthPage({ onNavigate }: Props) {
   const codeOptions = useMemo(() => {
     const counts =
       summary?.checks
-        .filter((check) => !url.check || check.checkId === url.check)
+        // The All tab hides turned-off checks, so their codes are not offered there.
+        .filter((check) => (url.check ? check.checkId === url.check : check.enabled !== false))
         .flatMap((check) => Object.entries(check.openByCode)) ?? [];
     const merged = new Map<string, number>();
     for (const [code, count] of counts) merged.set(code, (merged.get(code) ?? 0) + count);
@@ -342,7 +369,7 @@ export function FileHealthPage({ onNavigate }: Props) {
         <div>
           <h1 className="text-xl font-semibold text-foreground">File Health</h1>
           <p className="mt-1 max-w-2xl text-sm text-secondary">
-            Missing files, unreadable media and absent generated assets. Findings stay here until you fix them, ignore
+            Missing files, unreadable media and failed asset generation. Findings stay here until you fix them, ignore
             them, or a later run no longer sees them.
           </p>
           {summary?.lastRun ? (
@@ -353,6 +380,17 @@ export function FileHealthPage({ onNavigate }: Props) {
           ) : null}
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!settings}
+            onClick={() => {
+              saveSettingsMutation.reset();
+              setSettingsOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-2 text-sm text-secondary hover:text-foreground disabled:opacity-60"
+          >
+            <Settings2 className="h-4 w-4" /> Settings
+          </button>
           <button
             ref={historyButtonRef}
             type="button"
@@ -440,6 +478,7 @@ export function FileHealthPage({ onNavigate }: Props) {
               label={check.displayName}
               count={stats?.open}
               failed={stats?.fixFailed}
+              off={!isCheckEnabled(settings, check.id)}
               active={url.check === check.id}
               onClick={() => updateUrl({ check: check.id, code: undefined, page: 1 })}
             />
@@ -447,6 +486,19 @@ export function FileHealthPage({ onNavigate }: Props) {
         })}
       </nav>
       {activeCheck ? <p className="-mt-2 text-xs text-secondary">{activeCheck.description}</p> : null}
+      {activeCheck && !isCheckEnabled(settings, activeCheck.id) ? (
+        <p className="-mt-2 text-xs text-amber-200">
+          This check is turned off. Its issues are kept but hidden everywhere else, and it does not run until you turn
+          it on in the settings.
+        </p>
+      ) : null}
+      {!activeCheck && disabledChecks.length > 0 ? (
+        <p className="-mt-2 text-xs text-muted">
+          Issues of {disabledChecks.map((check) => check.displayName).join(", ")} are hidden because{" "}
+          {disabledChecks.length === 1 ? "that check is" : "those checks are"} turned off. Open a check&apos;s tab to
+          see them.
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Status">
@@ -646,10 +698,22 @@ export function FileHealthPage({ onNavigate }: Props) {
         <FileHealthRunSetup
           open
           checks={checks}
+          settings={settings}
           isPending={startMutation.isPending}
           error={startMutation.error instanceof Error ? startMutation.error.message : null}
           onStart={(request) => startMutation.mutate(request)}
           onClose={() => setSetupOpen(false)}
+        />
+      ) : null}
+      {settingsOpen && settings ? (
+        <FileHealthSettingsDialog
+          checks={checks}
+          settings={settings}
+          canEdit={hasPermission("system.settings.write")}
+          isPending={saveSettingsMutation.isPending}
+          error={saveSettingsMutation.error instanceof Error ? saveSettingsMutation.error.message : null}
+          onSave={(update) => saveSettingsMutation.mutate(update)}
+          onClose={() => setSettingsOpen(false)}
         />
       ) : null}
       <FileHealthFixDialog
@@ -685,12 +749,14 @@ function CheckTab({
   label,
   count,
   failed,
+  off,
   active,
   onClick,
 }: {
   label: string;
   count?: number;
   failed?: number;
+  off?: boolean;
   active: boolean;
   onClick: () => void;
 }) {
@@ -701,7 +767,10 @@ function CheckTab({
       aria-current={active ? "page" : undefined}
       className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${active ? "border-accent text-foreground" : "border-transparent text-secondary hover:text-foreground"}`}
     >
-      {label}
+      <span className={off ? "opacity-60" : undefined}>{label}</span>
+      {off ? (
+        <span className="rounded-full bg-black/20 px-1.5 text-[11px] uppercase tracking-wide text-muted">Off</span>
+      ) : null}
       {count != null ? (
         <span
           className={`rounded-full px-1.5 text-[11px] ${count > 0 ? "bg-accent/15 text-accent" : "bg-black/20 text-muted"}`}

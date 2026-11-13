@@ -2446,6 +2446,19 @@ export function SettingsPage() {
                               }))
                             }
                           />
+                          <CheckboxLabel
+                            label="May be offline"
+                            description="For an external or network drive that is often disconnected. File Health does not report the folder as a problem while it is missing, empty or cannot be read. Clean never removes records of such a folder, with or without this."
+                            checked={path.mayBeOffline ?? false}
+                            onChange={(checked) =>
+                              updateDraft((current) => ({
+                                ...current,
+                                covePaths: current.covePaths.map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, mayBeOffline: checked } : item,
+                                ),
+                              }))
+                            }
+                          />
                           <button
                             onClick={() =>
                               updateDraft((current) => ({

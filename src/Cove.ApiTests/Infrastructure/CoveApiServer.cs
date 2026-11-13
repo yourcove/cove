@@ -98,6 +98,7 @@ internal sealed partial class CoveApiServer : IAsyncDisposable
         {
             Directory.CreateDirectory(dataRoot);
             Directory.CreateDirectory(libraryPath);
+            ApiTestFileSystem.WriteLibraryPlaceholder(libraryPath);
             fileManagerRecorder = ApiTestFileManagerRecorder.Create(dataRoot);
             InstallFaceSuggestionProvider(dataRoot);
             await WriteFaceSuggestionPlanAsync(

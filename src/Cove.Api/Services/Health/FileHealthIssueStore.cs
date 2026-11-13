@@ -95,7 +95,11 @@ internal static class FileHealthIssueStore
         return new UpsertCounts(created, refreshed);
     }
 
-    /// <summary>Closes open issues of a check that a completed run did not report again, within the run's scope.</summary>
+    /// <summary>
+    /// Closes open issues of a check that a completed run did not report again, within the run's scope. Issues under
+    /// <paramref name="preservedPaths"/> stay open because the run could not look at them; the library-folder issue
+    /// that explains why is still closed normally.
+    /// </summary>
     public static async Task<int> ResolveUnseenAsync(
         CoveContext db,
         string checkId,
@@ -103,8 +107,10 @@ internal static class FileHealthIssueStore
         IReadOnlyList<string> includePaths,
         IReadOnlyCollection<string>? closableCodes,
         DateTime now,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<string>? preservedPaths = null)
     {
+        preservedPaths ??= [];
         // Only codes the run could have re-reported may close; an empty set closes nothing.
         if (closableCodes is { Count: 0 }) return 0;
         var unseen = db.FileHealthIssues.Where(issue => issue.CheckId == checkId
@@ -115,7 +121,7 @@ internal static class FileHealthIssueStore
             var codes = closableCodes.ToArray();
             unseen = unseen.Where(issue => codes.Contains(issue.Code));
         }
-        if (includePaths.Count == 0)
+        if (includePaths.Count == 0 && preservedPaths.Count == 0)
             return await ResolveAsync(db, unseen, NotFoundReason, now, ct);
 
         var resolved = 0;
@@ -123,10 +129,14 @@ internal static class FileHealthIssueStore
         while (true)
         {
             var page = await unseen.AsNoTracking().Where(issue => afterId == null || issue.Id > afterId)
-                .OrderBy(issue => issue.Id).Take(BatchSize).Select(issue => new { issue.Id, issue.Path }).ToListAsync(ct);
+                .OrderBy(issue => issue.Id).Take(BatchSize).Select(issue => new { issue.Id, issue.Path, issue.EntityKind }).ToListAsync(ct);
             if (page.Count == 0) return resolved;
             afterId = page[^1].Id;
-            var ids = page.Where(issue => issue.Path != null && GeneratePathFilter.Contains(issue.Path, includePaths)).Select(issue => issue.Id).ToArray();
+            var ids = page
+                .Where(issue => includePaths.Count == 0 || (issue.Path != null && GeneratePathFilter.Contains(issue.Path, includePaths)))
+                .Where(issue => preservedPaths.Count == 0 || issue.EntityKind == HealthEntityKinds.LibraryPath
+                    || issue.Path == null || !preservedPaths.Any(root => LibraryRootAvailability.IsUnder(issue.Path, root)))
+                .Select(issue => issue.Id).ToArray();
             if (ids.Length > 0)
                 resolved += await ResolveAsync(db, db.FileHealthIssues.Where(issue => ids.Contains(issue.Id)), NotFoundReason, now, ct);
         }

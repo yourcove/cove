@@ -37,6 +37,13 @@ internal sealed class ReprobeFix(IEnumerable<IHealthCheck> checks) : IHealthFix
                 outcomes.Failed(issue.Id, "The originating check is not registered.");
                 continue;
             }
+            // Nothing under an unreachable library folder can be confirmed or ruled out; say so instead of
+            // reporting the old finding as still present. The folder's own issue is probed normally.
+            if (issue.EntityKind != HealthEntityKinds.LibraryPath && checkContext.Roots.UnreachableRootFor(issue.Path) is { } offline)
+            {
+                outcomes.Skipped(issue.Id, $"Not checked: the library folder {offline.Path} is missing, empty or cannot be read.");
+                continue;
+            }
             HealthFinding? finding;
             try
             {
@@ -66,13 +73,13 @@ internal sealed class ReprobeFix(IEnumerable<IHealthCheck> checks) : IHealthFix
     }
 }
 
-/// <summary>Regenerates the cover, preview or sprite a video is missing.</summary>
+/// <summary>Regenerates the cover, preview, sprite or VR stereo assets a video is missing.</summary>
 internal sealed class RegenerateAssetsFix(IThumbnailService thumbnails) : IHealthFix
 {
     public HealthFixDescriptor Descriptor { get; } = new(
         HealthFixIds.RegenerateAssets,
         "Regenerate assets",
-        "Generate the missing cover, preview or sprite sheet for the video.",
+        "Generate the missing cover, preview, sprite sheet or VR stereo assets for the video.",
         Destructive: false,
         RunsInBackground: true,
         RequiredPermission: Permissions.JobsRun,
@@ -89,7 +96,7 @@ internal sealed class RegenerateAssetsFix(IThumbnailService thumbnails) : IHealt
                 continue;
             }
             var video = await context.Db.Videos.AsNoTracking().Where(item => item.Id == issue.EntityId)
-                .Select(item => new { item.Id, item.ImageBlobId }).FirstOrDefaultAsync(ct);
+                .Select(item => new { item.Id, item.ImageBlobId, item.IsVr }).FirstOrDefaultAsync(ct);
             if (video is null)
             {
                 outcomes.Succeeded(issue.Id, "The video no longer exists.");
@@ -104,6 +111,9 @@ internal sealed class RegenerateAssetsFix(IThumbnailService thumbnails) : IHealt
                     failed.Add(MissingAssetsHealthCheck.Cover);
                 if (kinds.Contains(MissingAssetsHealthCheck.Preview) && !await thumbnails.RegenerateVideoPreviewAsync(video.Id, ct))
                     failed.Add(MissingAssetsHealthCheck.Preview);
+                if (kinds.Contains(MissingAssetsHealthCheck.VrStereo) && video.IsVr
+                    && (!await thumbnails.GenerateVrCardAsync(video.Id, overwrite: true, ct) | !await thumbnails.GenerateVrPreviewAsync(video.Id, overwrite: true, ct)))
+                    failed.Add(MissingAssetsHealthCheck.VrStereo);
                 if (kinds.Contains(MissingAssetsHealthCheck.Sprite) && !await thumbnails.RegenerateVideoSpriteAsync(video.Id, ct))
                     failed.Add(MissingAssetsHealthCheck.Sprite);
             }
@@ -124,6 +134,8 @@ internal sealed class RegenerateAssetsFix(IThumbnailService thumbnails) : IHealt
                 stillMissing.Add(MissingAssetsHealthCheck.Preview);
             if (kinds.Contains(MissingAssetsHealthCheck.Sprite) && (!File.Exists(thumbnails.GetSpritePath(video.Id)) || !File.Exists(thumbnails.GetSpriteVttPath(video.Id))))
                 stillMissing.Add(MissingAssetsHealthCheck.Sprite);
+            if (kinds.Contains(MissingAssetsHealthCheck.VrStereo) && video.IsVr && (!thumbnails.HasVrCard(video.Id) || !thumbnails.HasVrPreview(video.Id)))
+                stillMissing.Add(MissingAssetsHealthCheck.VrStereo);
             var problems = failed.Union(stillMissing).ToList();
             if (problems.Count == 0)
                 outcomes.Succeeded(issue.Id);

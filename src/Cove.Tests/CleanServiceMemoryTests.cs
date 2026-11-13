@@ -119,6 +119,60 @@ public sealed class CleanServiceMemoryTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CleanLeavesEverythingOnAnUnreachableLibraryFolderAndStillCleansTheOthers(bool emptyInsteadOfMissing, bool dryRun)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var root = Path.Combine(Path.GetTempPath(), $"cove-clean-offline-{Guid.NewGuid():N}");
+        var online = Path.Combine(root, "online");
+        var offline = Path.Combine(root, "external");
+        Directory.CreateDirectory(online);
+        try
+        {
+            var options = database.CreateOptions();
+            var services = new ServiceCollection();
+            services.AddScoped(_ => new CoveContext(options));
+            services.AddSingleton(new CoveConfiguration { CovePaths = [new CovePath { Path = online }, new CovePath { Path = offline }] });
+            AddDeletionServices(services);
+            await using var provider = services.BuildServiceProvider();
+            int liveId, orphanId;
+            await using (var db = new CoveContext(options))
+            {
+                await File.WriteAllBytesAsync(Path.Combine(online, "live.mp4"), [1], TestContext.Current.CancellationToken);
+                var onlineFolder = new Folder { Path = online.Replace('\\', '/') };
+                var offlineFolder = new Folder { Path = offline.Replace('\\', '/') };
+                var live = new Video { Title = "live", Files = [new VideoFile { ParentFolder = onlineFolder, Basename = "live.mp4" }] };
+                var orphan = new Video { Title = "orphan", Files = [new VideoFile { ParentFolder = onlineFolder, Basename = "gone.mp4" }] };
+                db.Videos.AddRange(live, orphan);
+                // Nothing on the unplugged drive can be told apart from deleted, so all of it must survive.
+                db.Videos.AddRange(Enumerable.Range(0, 3).Select(index => new Video { Title = $"external {index}", Files = [new VideoFile { ParentFolder = offlineFolder, Basename = $"{index}.mp4" }] }));
+                db.Images.Add(new Image { Title = "external image", Files = [new ImageFile { ParentFolder = offlineFolder, Basename = "a.jpg" }] });
+                db.Galleries.Add(new Gallery { Title = "external folder", Folder = new Folder { Path = (offline + "/set").Replace('\\', '/') } });
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+                (liveId, orphanId) = (live.Id, orphan.Id);
+            }
+            if (emptyInsteadOfMissing) Directory.CreateDirectory(offline);
+
+            var jobs = new CapturingJobs(new InspectionGuard(), TestContext.Current.CancellationToken);
+            new CleanService(jobs, provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<CleanService>.Instance).StartClean(dryRun: dryRun);
+            await jobs.Completion;
+
+            await using var verify = new CoveContext(options);
+            var videos = await verify.Videos.Select(video => video.Id).ToListAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(dryRun ? 5 : 4, videos.Count);
+            Assert.Contains(liveId, videos);
+            Assert.Equal(!dryRun, !videos.Contains(orphanId));
+            Assert.Equal(1, await verify.Images.CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(1, await verify.Galleries.CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(dryRun ? 6 : 5, await verify.Set<BaseFileEntity>().CountAsync(TestContext.Current.CancellationToken));
+            Assert.Contains(jobs.Summaries, summary => summary?.Contains("missing, empty or cannot be read") == true);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public async Task CleanRemovesOrphansThroughTheUserDeletionPath()
     {
@@ -538,9 +592,10 @@ public sealed class CleanServiceMemoryTests
     private sealed class CapturingJobs(InspectionGuard guard, CancellationToken ct) : IJobService
     {
         public Task Completion { get; private set; } = Task.CompletedTask;
+        public List<string?> Summaries { get; } = [];
         public string Enqueue(string type, string description, Func<IJobProgress, CancellationToken, Task> work, bool exclusive = true)
         {
-            Completion = work(new Progress(guard), ct);
+            Completion = work(new Progress(guard, Summaries), ct);
             return "clean-test";
         }
         public bool Cancel(string id) => false;
@@ -549,9 +604,9 @@ public sealed class CleanServiceMemoryTests
         public IReadOnlyList<JobInfo> GetAllJobs() => [];
         public IReadOnlyList<JobInfo> GetJobHistory() => [];
     }
-    private sealed class Progress(InspectionGuard guard) : IJobProgress
+    private sealed class Progress(InspectionGuard guard, List<string?> summaries) : IJobProgress
     {
-        public void Report(double progress, string? subTask = null) => guard.Inspect();
+        public void Report(double progress, string? subTask = null) { summaries.Add(subTask); guard.Inspect(); }
     }
     private sealed class InspectionGuard : DbCommandInterceptor
     {

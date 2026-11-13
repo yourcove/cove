@@ -71,7 +71,9 @@ public sealed record FileHealthIssueView(
     DateTime LastSeenAt,
     DateTime? ResolvedAt,
     DateTime? IgnoredAt,
-    FileHealthLastFix? LastFix);
+    FileHealthLastFix? LastFix,
+    /// <summary>The check was turned back on after this issue was last seen, so it may no longer apply until the check runs again.</summary>
+    bool Stale = false);
 
 public sealed record FileHealthStatusCounts(int Open, int Ignored, int Resolved, int FixFailed);
 
@@ -82,7 +84,7 @@ public sealed record FileHealthIssuePage(
     int PerPage,
     FileHealthStatusCounts Counts);
 
-public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignored, int FixFailed, IReadOnlyDictionary<string, int> OpenByCode);
+public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignored, int FixFailed, IReadOnlyDictionary<string, int> OpenByCode, bool Enabled = true, bool ShowOnVideos = true);
 
 public sealed record FileHealthSummary(int Open, int Ignored, int FixFailed, IReadOnlyList<FileHealthCheckSummary> Checks, FileHealthRunInfo? LastRun, FileHealthRunInfo? ActiveRun);
 
@@ -95,7 +97,9 @@ public sealed record FileHealthIssueFilter(
     string? Query = null,
     bool? Fixable = null,
     string? FixId = null,
-    bool? FixFailed = null);
+    bool? FixFailed = null,
+    /// <summary>Also list issues of checks turned off in the settings. Naming a check in <see cref="CheckId"/> includes it either way.</summary>
+    bool IncludeDisabledChecks = false);
 
 public sealed record FileHealthRelinkRequest(string NewPath);
 
@@ -109,3 +113,14 @@ public sealed record FileHealthFixRequest(
 public sealed record FileHealthSkippedIssue(long IssueId, string Reason);
 
 public sealed record FileHealthFixResult(int Queued, int Applied, IReadOnlyList<FileHealthSkippedIssue> Skipped, string? JobId);
+
+public sealed record FileHealthCheckSettingsView(string CheckId, bool Enabled, bool ShowOnVideos, DateTime? EnabledAt);
+
+/// <summary>The File Health settings of every registered check.</summary>
+public sealed record FileHealthSettingsView(IReadOnlyList<FileHealthCheckSettingsView> Checks);
+
+/// <summary>One check's settings; a flag left out (null) keeps its current value.</summary>
+public sealed record FileHealthCheckSettingsUpdate(string CheckId, bool? Enabled = null, bool? ShowOnVideos = null);
+
+/// <summary>A partial update: checks left out keep their settings.</summary>
+public sealed record FileHealthSettingsUpdate(IReadOnlyList<FileHealthCheckSettingsUpdate>? Checks = null);

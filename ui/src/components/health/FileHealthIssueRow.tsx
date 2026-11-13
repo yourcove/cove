@@ -84,6 +84,14 @@ export function FileHealthIssueRow({
               {describeResolution(issue.resolvedReason)}
             </span>
           ) : null}
+          {issue.stale ? (
+            <span
+              className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200"
+              title="The check was turned back on after this was last seen. Run the check or use Check again to confirm it still applies."
+            >
+              Stale
+            </span>
+          ) : null}
         </div>
         {issue.path ? (
           <p className="mt-0.5 truncate font-mono text-[11px] text-muted" title={issue.path}>

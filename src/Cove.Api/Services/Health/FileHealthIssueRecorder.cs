@@ -10,7 +10,7 @@ namespace Cove.Api.Services.Health;
 /// stopped applying, without a health run. Every method swallows failures: recording health must
 /// never break the job that observed it.
 /// </summary>
-public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService thumbnails, ILogger<FileHealthIssueRecorder>? logger = null)
+public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService thumbnails, ILogger<FileHealthIssueRecorder>? logger = null, Cove.Core.Interfaces.CoveConfiguration? config = null)
 {
     public sealed record UnreadableFile(string EntityKind, int EntityId, int FileId, string Path, ScanFileValidationResult Validation);
 
@@ -31,7 +31,8 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
 
     public async Task RecordUnreadableAsync(IReadOnlyList<UnreadableFile> files, CancellationToken ct)
     {
-        if (files.Count == 0) return;
+        // A disabled check records nothing new. Resolving issues that stopped applying is not gated, so its issues stay accurate.
+        if (files.Count == 0 || !FileHealthSettings.IsEnabled(config, HealthCheckIds.UnreadableMedia)) return;
         try
         {
             var findings = files.Select(file => UnreadableMediaHealthCheck.Describe(file.EntityKind, file.EntityId, file.FileId, file.Path, file.Validation)).ToList();
@@ -67,14 +68,14 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
     /// <summary>Jobs collect failures and record them in one batch so the parallel generation loop stays free of writes.</summary>
     public async Task RecordAssetFailuresAsync(IReadOnlyList<AssetFailure> failures, CancellationToken ct)
     {
-        if (failures.Count == 0) return;
+        if (failures.Count == 0 || !FileHealthSettings.IsEnabled(config, HealthCheckIds.MissingAssets)) return;
         try
         {
             var findings = failures.Select(failure =>
             {
                 var kinds = failure.RequestedKinds.Count == 0 ? MissingAssetsHealthCheck.AllAssetKinds : failure.RequestedKinds;
                 return new HealthFinding(HealthEntityKinds.Video, failure.VideoId, 0, MissingAssetsHealthCheck.GenerationFailedCode, failure.Path,
-                    string.IsNullOrWhiteSpace(failure.Error) ? $"Generating {string.Join(", ", kinds)} failed." : $"Generating {string.Join(", ", kinds)} failed: {failure.Error}",
+                    string.IsNullOrWhiteSpace(failure.Error) ? $"Generating {MissingAssetsHealthCheck.Describe(kinds)} failed." : $"Generating {MissingAssetsHealthCheck.Describe(kinds)} failed: {failure.Error}",
                     MissingAssetsHealthCheck.SerializeKinds(kinds), MissingAssetsHealthCheck.Fixes);
             }).ToList();
             await FileHealthIssueStore.UpsertAsync(db, HealthCheckIds.MissingAssets, findings, null, DateTime.UtcNow, ct);
@@ -102,8 +103,8 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
                 if (open.Count == 0) continue;
                 var openIds = open.Select(issue => issue.EntityId).Distinct().ToArray();
                 var blobs = await db.Videos.AsNoTracking().Where(video => openIds.Contains(video.Id))
-                    .Select(video => new { video.Id, video.ImageBlobId }).ToDictionaryAsync(video => video.Id, video => video.ImageBlobId, ct);
-                var resolved = open.Where(issue => check.MissingKinds(issue.EntityId, blobs.GetValueOrDefault(issue.EntityId), MissingAssetsHealthCheck.DeserializeKinds(issue.DataJson)).Count == 0)
+                    .Select(video => new { video.Id, video.ImageBlobId, IsVr = video.IsVr && !(video.VrProjection == Cove.Core.Enums.VrProjection.Flat && video.VrStereoMode == Cove.Core.Enums.VrStereoMode.Mono) }).ToDictionaryAsync(video => video.Id, ct);
+                var resolved = open.Where(issue => check.MissingKinds(issue.EntityId, blobs.GetValueOrDefault(issue.EntityId)?.ImageBlobId, blobs.GetValueOrDefault(issue.EntityId)?.IsVr == true, MissingAssetsHealthCheck.DeserializeKinds(issue.DataJson)).Count == 0)
                     .Select(issue => issue.Id).ToArray();
                 if (resolved.Length > 0)
                     await FileHealthIssueStore.ResolveAsync(db, db.FileHealthIssues.Where(issue => resolved.Contains(issue.Id)), FileHealthIssueStore.GeneratedReason, DateTime.UtcNow, ct);

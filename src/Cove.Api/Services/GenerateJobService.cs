@@ -341,7 +341,7 @@ public sealed class GenerateJobService(
             }
 
             await GeneratePrimaryVideoAssetsAsync(item, options, unit, ct);
-            if ((options.Thumbnails || options.Previews || options.Sprites) && unit.Outcome is null)
+            if ((options.Thumbnails || options.Previews || options.Sprites || (options.VrStereo && item.Video.IsVr)) && unit.Outcome is null)
                 health.Generated.Add(item.Video.Id);
 
             if (options.Phashes && (options.Overwrite || !item.HasPhash))
@@ -366,10 +366,11 @@ public sealed class GenerateJobService(
         {
             logger.LogWarning(ex, "Skipped video {VideoId} during generate after an error", item.Video.Id);
             unit.Complete(JobUnitOutcome.Failed, ex.Message);
-            var requestedAssetKinds = new List<string>(3);
+            var requestedAssetKinds = new List<string>(4);
             if (options.Thumbnails) requestedAssetKinds.Add(MissingAssetsHealthCheck.Cover);
             if (options.Previews) requestedAssetKinds.Add(MissingAssetsHealthCheck.Preview);
             if (options.Sprites) requestedAssetKinds.Add(MissingAssetsHealthCheck.Sprite);
+            if (options.VrStereo && item.Video.IsVr) requestedAssetKinds.Add(MissingAssetsHealthCheck.VrStereo);
             if (requestedAssetKinds.Count > 0)
                 health.Failures.Add(new FileHealthIssueRecorder.AssetFailure(item.Video.Id, item.Path, requestedAssetKinds, ex.Message));
         }

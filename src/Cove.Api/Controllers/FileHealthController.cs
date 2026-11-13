@@ -1,3 +1,4 @@
+using Cove.Api.Services;
 using Cove.Api.Services.Health;
 using Cove.Core.Auth;
 using Cove.Core.Entities;
@@ -20,6 +21,8 @@ public sealed class FileHealthController(
     FileHealthRunService runService,
     FileHealthFixService fixService,
     IJobService jobService,
+    CoveConfiguration config,
+    ConfigService configService,
     ICurrentPrincipalAccessor? principalAccessor = null) : ControllerBase
 {
     private const int MaximumPerPage = 200;
@@ -31,6 +34,46 @@ public sealed class FileHealthController(
         => Ok(new FileHealthCatalog(
             registry.Checks.Select(check => new FileHealthCheckInfo(check.Id, check.DisplayName, check.Description, check.EntityKinds, check.SupportedFixIds)).ToList(),
             registry.Fixes.Select(fix => new FileHealthFixInfo(fix.Id, fix.DisplayName, fix.Description, fix.Destructive, fix.RunsInBackground, fix.RequiredPermission, fix.RequiresInput)).ToList()));
+
+    [HttpGet("settings")]
+    public ActionResult<FileHealthSettingsView> GetSettings() => Ok(BuildSettings());
+
+    [HttpPut("settings")]
+    [RequiresPermission(Permissions.SystemSettingsWrite)]
+    public async Task<ActionResult<FileHealthSettingsView>> SaveSettings([FromBody] FileHealthSettingsUpdate? request)
+    {
+        if (request is null) return BadRequest(new { message = "Settings are required." });
+        if (request.Checks?.Any(check => check is null) == true) return BadRequest(new { message = "Check settings cannot be null." });
+        var known = registry.CheckIds.ToHashSet(StringComparer.Ordinal);
+        var unknown = (request.Checks ?? []).Select(check => check.CheckId).Where(id => !known.Contains(id ?? string.Empty)).ToArray();
+        if (unknown.Length > 0) return BadRequest(new { message = $"Unknown health check: {string.Join(", ", unknown)}." });
+
+        await configService.UpdateFileHealthConfigAsync(current =>
+        {
+            var checks = new Dictionary<string, Cove.Core.DTOs.FileHealthCheckConfigDto>(current.Checks, StringComparer.Ordinal);
+            foreach (var check in request.Checks ?? [])
+            {
+                var before = checks.GetValueOrDefault(check.CheckId) ?? new Cove.Core.DTOs.FileHealthCheckConfigDto();
+                checks[check.CheckId] = before with
+                {
+                    Enabled = check.Enabled ?? before.Enabled,
+                    ShowOnVideos = check.ShowOnVideos ?? before.ShowOnVideos,
+                };
+            }
+            return current with { Checks = checks };
+        });
+        return Ok(BuildSettings());
+    }
+
+    private FileHealthSettingsView BuildSettings()
+        => new(
+            registry.CheckIds.Select(id =>
+            {
+                var settings = FileHealthSettings.For(config, id);
+                return new FileHealthCheckSettingsView(id, settings.Enabled, settings.ShowOnVideos, settings.EnabledAt);
+            }).ToList());
+
+    private string[] DisabledCheckIds => FileHealthSettings.DisabledCheckIds(config, registry.CheckIds);
 
     [HttpPost("runs")]
     [RequiresPermission(Permissions.LibraryClean, Permissions.JobsRun)]
@@ -95,6 +138,7 @@ public sealed class FileHealthController(
         [FromQuery] bool? fixable = null,
         [FromQuery] string? fixId = null,
         [FromQuery] bool? fixFailed = null,
+        [FromQuery] bool includeDisabled = false,
         [FromQuery] string? sort = "lastSeen",
         [FromQuery] int page = 1,
         [FromQuery] int perPage = 50,
@@ -102,8 +146,8 @@ public sealed class FileHealthController(
     {
         page = Math.Max(1, page);
         perPage = Math.Clamp(perPage, 1, MaximumPerPage);
-        var filter = new FileHealthIssueFilter(checkId, status ?? FileHealthIssueStatus.Open, code, entityKind, entityId, q, fixable, fixId, fixFailed);
-        var query = FileHealthIssueQuery.Apply(db.FileHealthIssues.AsNoTracking(), filter, searchPaths: CanReadFiles);
+        var filter = new FileHealthIssueFilter(checkId, status ?? FileHealthIssueStatus.Open, code, entityKind, entityId, q, fixable, fixId, fixFailed, includeDisabled);
+        var query = FileHealthIssueQuery.Apply(db.FileHealthIssues.AsNoTracking(), filter, searchPaths: CanReadFiles, DisabledCheckIds);
         var total = await query.CountAsync(ct);
         query = sort switch
         {
@@ -128,20 +172,24 @@ public sealed class FileHealthController(
         var checks = registry.Checks.Select(check =>
         {
             var mine = rows.Where(row => row.CheckId == check.Id).ToList();
+            var settings = FileHealthSettings.For(config, check.Id);
             return new FileHealthCheckSummary(
                 check.Id,
                 mine.Where(row => row.Status == FileHealthIssueStatus.Open).Sum(row => row.Count),
                 mine.Where(row => row.Status == FileHealthIssueStatus.Ignored).Sum(row => row.Count),
                 mine.Where(row => row.Status == FileHealthIssueStatus.Open && row.FixFailed).Sum(row => row.Count),
-                mine.Where(row => row.Status == FileHealthIssueStatus.Open).GroupBy(row => row.Code).ToDictionary(group => group.Key, group => group.Sum(row => row.Count)));
+                mine.Where(row => row.Status == FileHealthIssueStatus.Open).GroupBy(row => row.Code).ToDictionary(group => group.Key, group => group.Sum(row => row.Count)),
+                settings.Enabled,
+                settings.ShowOnVideos);
         }).ToList();
         var runs = await db.FileHealthRuns.AsNoTracking().Include(run => run.Checks).OrderByDescending(run => run.CreatedAt).Take(5).ToListAsync(ct);
         var active = runs.FirstOrDefault(run => run.Status is FileHealthRunStatus.Pending or FileHealthRunStatus.Running);
         var last = runs.FirstOrDefault(run => run.Status is not (FileHealthRunStatus.Pending or FileHealthRunStatus.Running));
         return Ok(new FileHealthSummary(
-            checks.Sum(check => check.Open),
-            checks.Sum(check => check.Ignored),
-            checks.Sum(check => check.FixFailed),
+            // Totals count only checks that are turned on; a disabled check still reports its own numbers.
+            checks.Where(check => check.Enabled).Sum(check => check.Open),
+            checks.Where(check => check.Enabled).Sum(check => check.Ignored),
+            checks.Where(check => check.Enabled).Sum(check => check.FixFailed),
             checks,
             last is null ? null : MapRun(last),
             active is null ? null : MapRun(active)));
@@ -150,8 +198,12 @@ public sealed class FileHealthController(
     [HttpGet("entities/{entityKind}/{entityId:int}/issues")]
     public async Task<ActionResult<IReadOnlyList<FileHealthIssueView>>> GetEntityIssues(string entityKind, int entityId, CancellationToken ct)
     {
+        // A video page shows what its cards count: checks turned off or set not to show on videos are left out.
+        var hidden = entityKind == HealthEntityKinds.Video
+            ? FileHealthSettings.HiddenOnVideosCheckIds(config, registry.CheckIds)
+            : DisabledCheckIds;
         var items = await db.FileHealthIssues.AsNoTracking()
-            .Where(issue => issue.EntityKind == entityKind && issue.EntityId == entityId && issue.Status != FileHealthIssueStatus.Resolved)
+            .Where(issue => issue.EntityKind == entityKind && issue.EntityId == entityId && issue.Status != FileHealthIssueStatus.Resolved && !hidden.Contains(issue.CheckId))
             .OrderByDescending(issue => issue.LastSeenAt).ToListAsync(ct);
         var titles = await LoadTitlesAsync(items, ct);
         return Ok(items.Select(issue => MapIssue(issue, titles)).ToList());
@@ -233,7 +285,7 @@ public sealed class FileHealthController(
 
     private async Task<FileHealthStatusCounts> CountStatusesAsync(FileHealthIssueFilter filter, CancellationToken ct)
     {
-        var unfiltered = FileHealthIssueQuery.Apply(db.FileHealthIssues.AsNoTracking(), filter with { Status = null, FixFailed = null }, searchPaths: CanReadFiles);
+        var unfiltered = FileHealthIssueQuery.Apply(db.FileHealthIssues.AsNoTracking(), filter with { Status = null, FixFailed = null }, searchPaths: CanReadFiles, DisabledCheckIds);
         var rows = await unfiltered.GroupBy(issue => new { issue.Status, FixFailed = issue.LastFixStatus == FileHealthFixStatus.Failed })
             .Select(group => new { group.Key.Status, group.Key.FixFailed, Count = group.Count() }).ToListAsync(ct);
         return new FileHealthStatusCounts(
@@ -286,7 +338,10 @@ public sealed class FileHealthController(
             issue.ResolvedAt,
             issue.IgnoredAt,
             issue.LastFixId is null || issue.LastFixStatus is null ? null
-                : new FileHealthLastFix(issue.LastFixId, issue.LastFixStatus.Value, issue.LastFixError, issue.LastFixAt, issue.FixJobId));
+                : new FileHealthLastFix(issue.LastFixId, issue.LastFixStatus.Value, issue.LastFixError, issue.LastFixAt, issue.FixJobId),
+            // Generation failures are not re-checked by runs, so they would never stop looking stale.
+            issue.Status == FileHealthIssueStatus.Open && issue.Code != Services.Health.Checks.MissingAssetsHealthCheck.GenerationFailedCode
+                && FileHealthSettings.For(config, issue.CheckId).EnabledAt is { } enabledAt && issue.LastSeenAt < enabledAt);
     }
 
     private FileHealthRunInfo MapRun(FileHealthRun run) => new(

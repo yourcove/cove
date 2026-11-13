@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, Loader2, X } from "lucide-react";
 import { metadata } from "../../api/client";
-import type { FileHealthCheckInfo, FileHealthRunRequest } from "../../api/types";
+import type { FileHealthCheckInfo, FileHealthRunRequest, FileHealthSettings } from "../../api/types";
 import { DuplicateDialog } from "../duplicates/DuplicateDialog";
 import { LibraryFolderTree } from "../LibraryFolderTree";
+import { isCheckEnabled } from "./healthModel";
 
 const PROBE_MODES = [
   {
@@ -18,15 +19,11 @@ const PROBE_MODES = [
     hint: "Slow on large libraries: runs ffprobe on every video, audio and image file.",
   },
 ];
-const ASSET_KINDS = [
-  { value: "cover", label: "Cover" },
-  { value: "preview", label: "Preview" },
-  { value: "sprite", label: "Sprite sheet" },
-];
 
 export function FileHealthRunSetup({
   open,
   checks,
+  settings,
   isPending,
   error,
   onStart,
@@ -34,25 +31,29 @@ export function FileHealthRunSetup({
 }: {
   open: boolean;
   checks: FileHealthCheckInfo[];
+  settings?: FileHealthSettings | null;
   isPending: boolean;
   error?: string | null;
   onStart: (request: FileHealthRunRequest) => void;
   onClose: () => void;
 }) {
-  const [selected, setSelected] = useState<string[]>(() => checks.map((check) => check.id));
-  // The catalog may still be loading when the dialog opens; select every check once it arrives, but
-  // never override a selection the person has already touched.
+  const runnable = checks.filter((check) => isCheckEnabled(settings, check.id));
+  const [selected, setSelected] = useState<string[]>(() => runnable.map((check) => check.id));
+  // The catalog and settings may still be loading when the dialog opens; select every check that is turned
+  // on once they arrive, but never override a selection the person has already touched.
   const touched = useRef(false);
+  const runnableKey = runnable.map((check) => check.id).join(",");
   useEffect(() => {
-    if (checks.length > 0 && !touched.current) setSelected(checks.map((check) => check.id));
-  }, [checks]);
+    if (runnableKey && !touched.current) setSelected(runnableKey.split(","));
+  }, [runnableKey]);
   const [includePaths, setIncludePaths] = useState<string[]>([]);
   const [probeMode, setProbeMode] = useState("openIssuesOnly");
-  const [assetKinds, setAssetKinds] = useState<string[]>(ASSET_KINDS.map((kind) => kind.value));
   const [folderDialog, setFolderDialog] = useState(false);
-  const enabled = checks.filter((check) => selected.includes(check.id));
-  const toggle = (id: string) =>
+  const enabled = runnable.filter((check) => selected.includes(check.id));
+  const toggle = (id: string) => {
+    touched.current = true;
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  };
 
   return (
     <DuplicateDialog
@@ -79,7 +80,7 @@ export function FileHealthRunSetup({
               onStart({
                 checkIds: enabled.map((check) => check.id),
                 includePaths,
-                options: { probeMode, assetKinds: assetKinds.join(",") },
+                options: { probeMode },
               })
             }
             className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
@@ -94,62 +95,47 @@ export function FileHealthRunSetup({
         <fieldset>
           <legend className="text-xs font-semibold uppercase tracking-wide text-muted">Checks</legend>
           <ul className="mt-2 space-y-2">
-            {checks.map((check) => (
-              <li key={check.id}>
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(check.id)}
-                    onChange={() => toggle(check.id)}
-                    className="mt-0.5 h-4 w-4 accent-accent"
-                  />
-                  <span>
-                    <span className="font-medium text-foreground">{check.displayName}</span>
-                    <span className="block text-xs text-secondary">{check.description}</span>
-                  </span>
-                </label>
-                {check.id === "unreadable-media" && selected.includes(check.id) ? (
-                  <div className="ml-6 mt-2 space-y-1">
-                    {PROBE_MODES.map((mode) => (
-                      <label key={mode.value} className="flex items-start gap-2 text-xs">
-                        <input
-                          type="radio"
-                          name="probeMode"
-                          checked={probeMode === mode.value}
-                          onChange={() => setProbeMode(mode.value)}
-                          className="mt-0.5 accent-accent"
-                        />
-                        <span>
-                          <span className="text-foreground">{mode.label}</span>
-                          <span className="block text-muted">{mode.hint}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                ) : null}
-                {check.id === "missing-assets" && selected.includes(check.id) ? (
-                  <div className="ml-6 mt-2 flex flex-wrap gap-3">
-                    {ASSET_KINDS.map((kind) => (
-                      <label key={kind.value} className="inline-flex items-center gap-1.5 text-xs text-foreground">
-                        <input
-                          type="checkbox"
-                          checked={assetKinds.includes(kind.value)}
-                          onChange={() =>
-                            setAssetKinds((current) =>
-                              current.includes(kind.value)
-                                ? current.filter((item) => item !== kind.value)
-                                : [...current, kind.value],
-                            )
-                          }
-                          className="h-3.5 w-3.5 accent-accent"
-                        />
-                        {kind.label}
-                      </label>
-                    ))}
-                  </div>
-                ) : null}
-              </li>
-            ))}
+            {checks.map((check) => {
+              const turnedOff = !isCheckEnabled(settings, check.id);
+              return (
+                <li key={check.id}>
+                  <label className={`flex items-start gap-2 text-sm ${turnedOff ? "opacity-60" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={!turnedOff && selected.includes(check.id)}
+                      disabled={turnedOff}
+                      onChange={() => toggle(check.id)}
+                      className="mt-0.5 h-4 w-4 accent-accent"
+                    />
+                    <span>
+                      <span className="font-medium text-foreground">{check.displayName}</span>
+                      <span className="block text-xs text-secondary">
+                        {turnedOff ? "Turned off in the File Health settings." : check.description}
+                      </span>
+                    </span>
+                  </label>
+                  {check.id === "unreadable-media" && !turnedOff && selected.includes(check.id) ? (
+                    <div className="ml-6 mt-2 space-y-1">
+                      {PROBE_MODES.map((mode) => (
+                        <label key={mode.value} className="flex items-start gap-2 text-xs">
+                          <input
+                            type="radio"
+                            name="probeMode"
+                            checked={probeMode === mode.value}
+                            onChange={() => setProbeMode(mode.value)}
+                            className="mt-0.5 accent-accent"
+                          />
+                          <span>
+                            <span className="text-foreground">{mode.label}</span>
+                            <span className="block text-muted">{mode.hint}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </fieldset>
         <div>

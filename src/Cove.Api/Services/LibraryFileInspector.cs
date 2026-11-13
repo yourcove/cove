@@ -34,13 +34,19 @@ internal static class LibraryFileInspector
     /// archive that exists on disk although the row carries no archive link. Older imports wrote such rows;
     /// the bytes are reachable, but the library no longer recognizes the record. They stay in
     /// <see cref="MissingFiles"/> so the clean job behaves as it always has.
+    /// <para>
+    /// <see cref="OfflineFiles"/> are files (or the gallery folder, as a pseudo file with id 0) under a library folder that
+    /// cannot be reached. Whether they exist is unknown, so they are never in <see cref="MissingFiles"/>, and an entity
+    /// with any of them is never an orphan.
+    /// </para>
     /// </remarks>
     internal sealed record InspectedEntityResult(
         InspectedEntity Entity,
         IReadOnlyList<InspectedFile> MissingFiles,
         bool Orphan,
         bool Refresh,
-        IReadOnlyList<InspectedFile> UnlinkedArchiveEntries);
+        IReadOnlyList<InspectedFile> UnlinkedArchiveEntries,
+        IReadOnlyList<InspectedFile> OfflineFiles);
 
     internal sealed record InspectionBatch(string Kind, IReadOnlyList<InspectedEntityResult> Entities, int Checked, int Total);
 
@@ -69,6 +75,7 @@ internal static class LibraryFileInspector
         CoveContext db,
         string kind,
         IReadOnlyList<string> paths,
+        LibraryRootAvailability roots,
         Func<InspectionBatch, Task> onBatch,
         IJobProgress progress,
         CancellationToken ct,
@@ -105,26 +112,35 @@ internal static class LibraryFileInspector
             string PhysicalPath(string path, int? archiveId) => archiveId is int id && archives.TryGetValue(id, out var archive) ? archive : path;
             bool InScope(string path, int? archiveId) => GeneratePathFilter.Contains(PhysicalPath(path, archiveId), paths);
             bool FileExists(InspectedFile file) => file.ZipFileId is int id ? archives.TryGetValue(id, out var archive) && Exists(archive) : Exists(file.Path);
+            bool Offline(string path, int? archiveId) => roots.UnreachableRootFor(PhysicalPath(path, archiveId)) is not null;
             var results = new List<InspectedEntityResult>(batch.Count);
             foreach (var entity in batch)
             {
                 ct.ThrowIfCancellationRequested();
-                var missing = entity.Files.Where(file => InScope(file.Path, file.ZipFileId) && !FileExists(file)).ToList();
+                var offline = entity.Files.Where(file => InScope(file.Path, file.ZipFileId) && Offline(file.Path, file.ZipFileId)).ToList();
+                var offlineIds = offline.Select(file => file.Id).ToHashSet();
+                var missing = entity.Files.Where(file => !offlineIds.Contains(file.Id) && InScope(file.Path, file.ZipFileId) && !FileExists(file)).ToList();
                 var missingIds = missing.Select(file => file.Id).ToHashSet();
-                var orphan = (paths.Count == 0 || missingIds.Count > 0) && entity.Files.All(file => missingIds.Contains(file.Id));
+                var orphan = offline.Count == 0 && (paths.Count == 0 || missingIds.Count > 0) && entity.Files.All(file => missingIds.Contains(file.Id));
                 if (kind == "gallery")
                 {
                     if (entity.Folder is { } folder)
                     {
-                        orphan = InScope(folder.Path, folder.ZipFileId)
-                            && !(folder.ZipFileId is int id ? archives.TryGetValue(id, out var archive) && Exists(archive) : Directory.Exists(folder.Path));
+                        if (InScope(folder.Path, folder.ZipFileId) && Offline(folder.Path, folder.ZipFileId))
+                        {
+                            offline.Add(new InspectedFile(0, folder.Path, folder.ZipFileId));
+                            orphan = false;
+                        }
+                        else
+                            orphan = InScope(folder.Path, folder.ZipFileId)
+                                && !(folder.ZipFileId is int id ? archives.TryGetValue(id, out var archive) && Exists(archive) : Directory.Exists(folder.Path));
                     }
                     else
-                        orphan = entity.Files.Count > 0 && missingIds.Count > 0 && entity.Files.All(file => missingIds.Contains(file.Id));
+                        orphan = offline.Count == 0 && entity.Files.Count > 0 && missingIds.Count > 0 && entity.Files.All(file => missingIds.Contains(file.Id));
                 }
                 var refresh = !orphan && missingIds.Count > 0 && kind is "audio" or "text";
                 var unlinked = missing.Where(file => file.ZipFileId is null && ArchivePrefixExists(file.Path, Exists)).ToList();
-                results.Add(new InspectedEntityResult(entity, missing, orphan, refresh, unlinked));
+                results.Add(new InspectedEntityResult(entity, missing, orphan, refresh, unlinked, offline));
             }
             checkedCount += batch.Count;
             await onBatch(new InspectionBatch(kind, results, checkedCount, total));
@@ -174,14 +190,18 @@ internal static class LibraryFileInspector
     /// <summary>Whether a stored file row's bytes are reachable, looking through its backing archive when it is a virtual entry.</summary>
     internal static async Task<bool> FileExistsAsync(CoveContext db, int fileId, CancellationToken ct)
     {
+        var path = await PhysicalPathAsync(db, fileId, ct);
+        return !string.IsNullOrEmpty(path) && File.Exists(path);
+    }
+
+    /// <summary>The on-disk path holding a file row's bytes: the row's own path, or its backing archive for a virtual entry.</summary>
+    internal static async Task<string?> PhysicalPathAsync(CoveContext db, int fileId, CancellationToken ct)
+    {
         var file = await db.Set<BaseFileEntity>().AsNoTracking().Where(item => item.Id == fileId)
             .Select(item => new { item.Path, item.ZipFileId }).FirstOrDefaultAsync(ct);
-        if (file is null) return false;
+        if (file is null) return null;
         if (file.ZipFileId is int zipId)
-        {
-            var archive = await db.Set<BaseFileEntity>().AsNoTracking().Where(item => item.Id == zipId).Select(item => item.Path).FirstOrDefaultAsync(ct);
-            return !string.IsNullOrEmpty(archive) && File.Exists(archive);
-        }
-        return !string.IsNullOrEmpty(file.Path) && File.Exists(file.Path);
+            return await db.Set<BaseFileEntity>().AsNoTracking().Where(item => item.Id == zipId).Select(item => item.Path).FirstOrDefaultAsync(ct);
+        return file.Path;
     }
 }

@@ -117,6 +117,7 @@ public class ConfigService
                 ExcludeImage = p.ExcludeImage,
                 ExcludeAudio = p.ExcludeAudio,
                 ExcludeText = p.ExcludeText,
+                MayBeOffline = p.MayBeOffline,
             }).ToList(),
             GeneratedPath = cfg.GeneratedPath,
             CachePath = cfg.CachePath,
@@ -236,6 +237,7 @@ public class ConfigService
                 },
             },
             Updates = GetUpdatesConfig(),
+            FileHealth = GetFileHealthConfig(),
             PluginConfigurations = cfg.PluginConfigurations,
             DisabledPlugins = [.. cfg.DisabledPlugins],
         };
@@ -295,6 +297,77 @@ public class ConfigService
                 ? dto.AutoUpdateWindow!.Trim()
                 : defaults.AutoUpdateWindow,
         };
+    }
+
+    public FileHealthConfigDto GetFileHealthConfig()
+    {
+        var health = _config.FileHealth;
+        return new FileHealthConfigDto
+        {
+            Checks = health.Checks.ToDictionary(
+                pair => pair.Key,
+                pair => new FileHealthCheckConfigDto { Enabled = pair.Value.Enabled, ShowOnVideos = pair.Value.ShowOnVideos, EnabledAt = pair.Value.EnabledAt },
+                StringComparer.Ordinal),
+        };
+    }
+
+    /// <summary>
+    /// Atomically update only the File Health settings. The general config save ignores this section so a
+    /// settings page holding an older copy cannot revert it.
+    /// </summary>
+    public async Task<FileHealthConfigDto> UpdateFileHealthConfigAsync(Func<FileHealthConfigDto, FileHealthConfigDto> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+
+        await _lock.WaitAsync();
+        try
+        {
+            var updated = update(GetFileHealthConfig())
+                ?? throw new InvalidOperationException("The File Health configuration update returned null.");
+            _config.FileHealth = NormalizeFileHealthConfig(updated, _config.FileHealth);
+
+            await PersistCurrentConfigAsync();
+            return GetFileHealthConfig();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Stamps <c>EnabledAt</c> when a check goes from off to on
+    /// relative to <paramref name="previous"/>. An API update (<paramref name="replacesWholeSection"/> false) never takes
+    /// the time from the caller, and checks it leaves out keep their settings. Applying a stored config or a backup
+    /// (true) replaces the section and keeps its stored times unless a check turns on.
+    /// </summary>
+    internal static FileHealthConfig NormalizeFileHealthConfig(FileHealthConfigDto dto, FileHealthConfig? previous, DateTime? now = null, bool replacesWholeSection = false)
+    {
+        var checks = new Dictionary<string, FileHealthCheckConfig>(StringComparer.Ordinal);
+        foreach (var (id, settings) in dto.Checks ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(id) || settings is null) continue;
+            var key = id.Trim();
+            var before = previous?.Checks.GetValueOrDefault(key);
+            var turnedOn = settings.Enabled && before is { Enabled: false };
+            checks[key] = new FileHealthCheckConfig
+            {
+                Enabled = settings.Enabled,
+                ShowOnVideos = settings.ShowOnVideos,
+                EnabledAt = turnedOn ? now ?? DateTime.UtcNow
+                    : replacesWholeSection ? settings.EnabledAt ?? before?.EnabledAt
+                    : before?.EnabledAt,
+            };
+        }
+        // A check left out of an update keeps what it had.
+        if (previous is not null && !replacesWholeSection)
+            foreach (var (id, settings) in previous.Checks)
+                checks.TryAdd(id, settings);
+        // A replacement without an entry for a check that was off turns it back on (the default), so that counts too.
+        if (previous is not null && replacesWholeSection)
+            foreach (var id in previous.Checks.Where(pair => !pair.Value.Enabled).Select(pair => pair.Key))
+                checks.TryAdd(id, new FileHealthCheckConfig { EnabledAt = now ?? DateTime.UtcNow });
+        return new FileHealthConfig { Checks = checks };
     }
 
     /// <summary>
@@ -471,6 +544,7 @@ public class ConfigService
             ExcludeImage = p.ExcludeImage,
             ExcludeAudio = p.ExcludeAudio,
             ExcludeText = p.ExcludeText,
+            MayBeOffline = p.MayBeOffline,
         }).ToList();
 
         if (!string.IsNullOrEmpty(dto.GeneratedPath))
@@ -616,6 +690,9 @@ public class ConfigService
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList(),
         };
+
+        if (dto.FileHealth is { } fileHealth)
+            cfg.FileHealth = NormalizeFileHealthConfig(fileHealth, cfg.FileHealth, replacesWholeSection: true);
 
         if (dto.Updates is { } updates)
             cfg.Updates = NormalizeUpdatesConfig(updates);

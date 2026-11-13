@@ -106,6 +106,57 @@ public sealed class FileHealthApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("GET", "/api/file-health/settings")]
+    [CoversEndpoint("PUT", "/api/file-health/settings")]
+    public async Task GivenACheckHiddenOrTurnedOff_WhenIssuesAreRead_ThenVideosAndListsLeaveThemOutAndRunsRefuseIt()
+    {
+        var owner = AsUser();
+        var ct = TestContext.Current.CancellationToken;
+        var suffix = Guid.NewGuid().ToString("N");
+        var ffmpeg = await owner.GetFfmpegCapabilitiesAsync(ct);
+        var fileSystem = AsTestFileSystem();
+        var path = await fileSystem.CreateSyntheticVideoAsync(ffmpeg.FfmpegPath!, $"health-settings-{suffix}.mp4", 16, 16, 1, "red", ct);
+        var video = await owner.CreateVideoFromFileAsync(path, ct);
+        fileSystem.DeleteLibraryFile(path);
+        await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([MissingFiles]), ct);
+        (await owner.GetVideoByIdAsync(video.Id, ct)).OpenHealthIssueCount.Should().Be(1);
+
+        var initial = await owner.GetFileHealthSettingsAsync(ct);
+        initial.Checks.Should().OnlyContain(check => check.Enabled && check.ShowOnVideos);
+        try
+        {
+            // Shown on File Health only: the video no longer counts it, the list still has it.
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, true, false)]), ct);
+            (await owner.GetVideoByIdAsync(video.Id, ct)).OpenHealthIssueCount.Should().Be(0);
+            (await owner.GetEntityFileHealthIssuesAsync("video", video.Id, ct)).Should().BeEmpty();
+            (await owner.GetFileHealthIssuesAsync($"?entityKind=video&entityId={video.Id}", ct)).Items.Should().ContainSingle();
+
+            // Turned off: hidden unless asked for, and it cannot be run.
+            var off = await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, false, true)]), ct);
+            off.Checks.Single(check => check.CheckId == MissingFiles).Enabled.Should().BeFalse();
+            (await owner.GetFileHealthIssuesAsync($"?entityKind=video&entityId={video.Id}", ct)).Items.Should().BeEmpty();
+            (await owner.GetFileHealthIssuesAsync($"?entityKind=video&entityId={video.Id}&includeDisabled=true", ct)).Items.Should().ContainSingle();
+            (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == MissingFiles).Enabled.Should().BeFalse();
+            await owner.AssertResponseAsync(HttpMethod.Post, "/api/file-health/runs", HttpStatusCode.BadRequest, new FileHealthRunRequest([MissingFiles]), ct);
+
+            // Changing settings needs the settings permission.
+            var token = await owner.CreateApiTokenAsync($"File health settings reader {suffix}", [Permissions.SystemRead], cancellationToken: ct);
+            await AsUser(token).AssertResponseAsync(HttpMethod.Put, "/api/file-health/settings", HttpStatusCode.Forbidden, new FileHealthSettingsUpdate([new(MissingFiles, true, true)]), ct);
+
+            // Back on: the old issue returns marked stale until the check runs again.
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, true, true)]), ct);
+            (await owner.GetFileHealthIssuesAsync($"?entityKind=video&entityId={video.Id}", ct)).Items.Should().ContainSingle().Which.Stale.Should().BeTrue();
+            await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([MissingFiles]), ct);
+            (await owner.GetFileHealthIssuesAsync($"?entityKind=video&entityId={video.Id}", ct)).Items.Should().ContainSingle().Which.Stale.Should().BeFalse();
+        }
+        finally
+        {
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate(
+                initial.Checks.Select(check => new FileHealthCheckSettingsUpdate(check.CheckId, check.Enabled, check.ShowOnVideos)).ToList()), CancellationToken.None);
+        }
+    }
+
+    [Fact]
     [CoversEndpoint("POST", "/api/file-health/issues/{issueId:long}/relink")]
     public async Task GivenAFileMovedOutsideTheLibrary_WhenRelinkedManually_ThenTheRecordPointsAtTheNewPath()
     {

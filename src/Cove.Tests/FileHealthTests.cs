@@ -26,6 +26,8 @@ public sealed class FileHealthTests : IAsyncLifetime
     private FakeValidator validator = null!;
     private DuplicateSearchJobTests.CapturingJobService jobs = null!;
     private FakeScanService scans = null!;
+    private CoveConfiguration config = null!;
+    private ConfigService configService = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -45,7 +47,12 @@ public sealed class FileHealthTests : IAsyncLifetime
         services.AddSingleton<IJobService>(jobs);
         services.AddSingleton<IThumbnailService>(thumbnails);
         services.AddSingleton<IScanFileValidator>(validator);
-        services.AddSingleton(new Cove.Core.Interfaces.CoveConfiguration { CovePaths = [new Cove.Core.Interfaces.CovePath { Path = Path.Combine(root, "library") }] });
+        // A library folder that exists but is empty counts as unreachable, so it holds a placeholder.
+        Directory.CreateDirectory(Path.Combine(root, "library"));
+        File.WriteAllBytes(Path.Combine(root, "library", ".keep"), [1]);
+        config = new CoveConfiguration { CovePaths = [new CovePath { Path = Path.Combine(root, "library") }] };
+        configService = new ConfigService(config, Microsoft.Extensions.Logging.Abstractions.NullLogger<ConfigService>.Instance, Path.Combine(root, "cove-config.json"));
+        services.AddSingleton(config);
         services.AddSingleton<IHealthCheck, MissingFilesHealthCheck>();
         services.AddSingleton<IHealthCheck, UnreadableMediaHealthCheck>();
         services.AddSingleton<IHealthCheck, MissingAssetsHealthCheck>();
@@ -439,28 +446,39 @@ public sealed class FileHealthTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MissingAssetsCheckDescribesItsFindings()
+    public async Task AssetRunsRecheckGenerationFailuresOnlyAndCloseRetiredMissingAssetIssues()
     {
-        int staleId, healthyId;
+        int failedId, retiredId, untouchedId;
         await using (var db = NewDb())
         {
-            var (staleSeed, _) = await AddVideoAsync(db, "stale.mp4");
-            var (healthy, _) = await AddVideoAsync(db, "healthy.mp4");
-            (staleId, healthyId) = (staleSeed.Id, healthy.Id);
+            failedId = (await AddVideoAsync(db, "failed.mp4")).Video.Id;
+            retiredId = (await AddVideoAsync(db, "retired.mp4")).Video.Id;
+            // No assets and no recorded failure: the check no longer guesses what a video should have.
+            untouchedId = (await AddVideoAsync(db, "untouched.mp4")).Video.Id;
+            // An issue from the retired missing-asset scan.
+            db.FileHealthIssues.Add(new FileHealthIssue { CheckId = HealthCheckIds.MissingAssets, EntityKind = "video", EntityId = retiredId, Code = MissingAssetsHealthCheck.MissingAssetsCode, Path = "/library/retired.mp4", ApplicableFixes = MissingAssetsHealthCheck.Fixes });
+            await db.SaveChangesAsync();
         }
-        thumbnails.Create(healthyId, "cover", "preview", "sprite");
-        thumbnails.Create(staleId, "cover");
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>().RecordAssetFailureAsync(failedId, null, ["cover", "preview"], "boom", CancellationToken.None);
+        thumbnails.Create(failedId, "cover");
 
-        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingAssets],
-            Options: new Dictionary<string, string> { [MissingAssetsHealthCheck.AssetKindsOption] = "cover,preview" }));
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingAssets]));
+        await using (var verify = NewDb())
+        {
+            var issues = await verify.FileHealthIssues.ToListAsync();
+            Assert.DoesNotContain(issues, issue => issue.EntityId == untouchedId);
+            Assert.Equal(FileHealthIssueStatus.Resolved, Assert.Single(issues, issue => issue.EntityId == retiredId).Status);
+            var failed = Assert.Single(issues, issue => issue.EntityId == failedId);
+            Assert.Equal(FileHealthIssueStatus.Open, failed.Status);
+            Assert.Equal(["preview"], MissingAssetsHealthCheck.DeserializeKinds(failed.DataJson));
+            Assert.Contains("boom", failed.Detail);
+        }
 
-        await using var verify = NewDb();
-        var assets = await verify.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingAssets).ToListAsync();
-        Assert.DoesNotContain(assets, issue => issue.EntityId == healthyId);
-        var stale = Assert.Single(assets, issue => issue.EntityId == staleId);
-        Assert.Equal(["preview"], MissingAssetsHealthCheck.DeserializeKinds(stale.DataJson));
-        Assert.Contains("preview", stale.Detail);
-        Assert.DoesNotContain("sprite", stale.Detail);
+        thumbnails.Create(failedId, "preview");
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingAssets]));
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync(issue => issue.EntityId == failedId)).Status);
     }
 
     [Fact]
@@ -771,6 +789,8 @@ public sealed class FileHealthTests : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<FileHealthRunService>(),
             scope.ServiceProvider.GetRequiredService<FileHealthFixService>(),
             jobs,
+            config,
+            configService,
             accessor);
         var result = await controller.ListIssues(ct: CancellationToken.None);
         var page = Assert.IsType<FileHealthIssuePage>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(result.Result).Value);
@@ -782,6 +802,277 @@ public sealed class FileHealthTests : IAsyncLifetime
         var catalog = Assert.IsType<FileHealthCatalog>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(controller.GetCatalog().Result).Value);
         Assert.Equal(3, catalog.Checks.Count);
         Assert.Contains(catalog.Fixes, fix => fix.Id == HealthFixIds.RemoveRecord && fix.Destructive);
+    }
+
+    private FileHealthController NewController(IServiceScope scope, params string[] permissions)
+    {
+        var accessor = new CurrentPrincipalAccessor();
+        accessor.Set(new CovePrincipal { UserId = 1, Username = "admin", Kind = PrincipalKind.User, Permissions = new HashSet<string>(permissions.Length == 0 ? [Permissions.SystemRead, Permissions.FilesRead] : permissions), Roles = new HashSet<string>() });
+        return new FileHealthController(
+            scope.ServiceProvider.GetRequiredService<CoveContext>(),
+            scope.ServiceProvider.GetRequiredService<HealthCheckRegistry>(),
+            scope.ServiceProvider.GetRequiredService<FileHealthRunService>(),
+            scope.ServiceProvider.GetRequiredService<FileHealthFixService>(),
+            jobs, config, configService, accessor);
+    }
+
+    private static T Ok<T>(Microsoft.AspNetCore.Mvc.ActionResult<T> result)
+        => Assert.IsAssignableFrom<T>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(result.Result).Value);
+
+    private Task SetCheckAsync(string checkId, bool enabled, bool showOnVideos = true)
+        => configService.UpdateFileHealthConfigAsync(current => current with
+        {
+            Checks = new Dictionary<string, Cove.Core.DTOs.FileHealthCheckConfigDto>(current.Checks)
+            {
+                [checkId] = new() { Enabled = enabled, ShowOnVideos = showOnVideos },
+            },
+        });
+
+    [Fact]
+    public async Task DisabledChecksCannotRunAreLeftOutOfDefaultRunsAndRecordNothing()
+    {
+        await SetCheckAsync(HealthCheckIds.MissingAssets, enabled: false);
+        using (var scope = provider.CreateScope())
+        {
+            var runs = scope.ServiceProvider.GetRequiredService<FileHealthRunService>();
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() => runs.StartAsync(null, null, new FileHealthRunRequest([HealthCheckIds.MissingAssets]), CancellationToken.None));
+            Assert.Contains(HealthCheckIds.MissingAssets, refused.Message);
+            Assert.Equal([HealthCheckIds.MissingFiles, HealthCheckIds.UnreadableMedia], runs.NormalizeCheckIds(null));
+        }
+
+        int videoId;
+        await using (var db = NewDb())
+            videoId = (await AddVideoAsync(db, "failing.mp4")).Video.Id;
+        using (var scope = provider.CreateScope())
+        {
+            var recorder = scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>();
+            await recorder.RecordAssetFailureAsync(videoId, null, ["cover"], "boom", CancellationToken.None);
+        }
+        await using (var verify = NewDb())
+            Assert.Empty(await verify.FileHealthIssues.ToListAsync());
+
+        await SetCheckAsync(HealthCheckIds.MissingFiles, enabled: false);
+        await SetCheckAsync(HealthCheckIds.UnreadableMedia, enabled: false);
+        using (var scope = provider.CreateScope())
+            Assert.Throws<ArgumentException>(() => scope.ServiceProvider.GetRequiredService<FileHealthRunService>().NormalizeCheckIds(null));
+    }
+
+    [Fact]
+    public async Task DisabledAndHiddenChecksAreLeftOutOfListsTotalsAndVideoPagesAndReturnStale()
+    {
+        int videoId;
+        await using (var db = NewDb())
+        {
+            var (video, file) = await AddVideoAsync(db, "hidden.mp4", createFile: false);
+            videoId = video.Id;
+            db.FileHealthIssues.AddRange(
+                new FileHealthIssue { CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = video.Id, FileId = file.Id, Code = "missing-file", Path = file.Path, ApplicableFixes = [HealthFixIds.Ignore], LastSeenAt = DateTime.UtcNow.AddDays(-1) },
+                new FileHealthIssue { CheckId = HealthCheckIds.MissingAssets, EntityKind = "video", EntityId = video.Id, Code = "missing-assets", Path = file.Path, ApplicableFixes = [HealthFixIds.Ignore], LastSeenAt = DateTime.UtcNow.AddDays(-1) });
+            await db.SaveChangesAsync();
+        }
+
+        // Shown on the File Health page but not on videos.
+        await SetCheckAsync(HealthCheckIds.MissingAssets, enabled: true, showOnVideos: false);
+        using (var scope = provider.CreateScope())
+        {
+            var controller = NewController(scope);
+            Assert.Equal(2, Ok(await controller.ListIssues(ct: CancellationToken.None)).TotalCount);
+            var onVideo = Ok(await controller.GetEntityIssues("video", videoId, CancellationToken.None));
+            Assert.Equal([HealthCheckIds.MissingFiles], onVideo.Select(issue => issue.CheckId));
+            Assert.Equal([HealthCheckIds.MissingAssets], FileHealthSettings.HiddenOnVideosCheckIds(config, scope.ServiceProvider.GetRequiredService<HealthCheckRegistry>().CheckIds));
+        }
+
+        // Turned off: hidden from the list, totals and the video unless asked for.
+        await SetCheckAsync(HealthCheckIds.MissingAssets, enabled: false);
+        using (var scope = provider.CreateScope())
+        {
+            var controller = NewController(scope);
+            var page = Ok(await controller.ListIssues(ct: CancellationToken.None));
+            Assert.Equal([HealthCheckIds.MissingFiles], page.Items.Select(issue => issue.CheckId));
+            Assert.Equal(1, page.Counts.Open);
+            Assert.Equal(2, Ok(await controller.ListIssues(includeDisabled: true, ct: CancellationToken.None)).TotalCount);
+            Assert.Single(Ok(await controller.ListIssues(checkId: HealthCheckIds.MissingAssets, ct: CancellationToken.None)).Items);
+            var summary = Ok(await controller.GetSummary(CancellationToken.None));
+            Assert.Equal(1, summary.Open);
+            var assets = Assert.Single(summary.Checks, check => check.CheckId == HealthCheckIds.MissingAssets);
+            Assert.False(assets.Enabled);
+            Assert.Equal(1, assets.Open);
+        }
+
+        // Turned back on: the old issue returns, marked stale until the check runs again.
+        await SetCheckAsync(HealthCheckIds.MissingAssets, enabled: true);
+        Assert.NotNull(config.FileHealth.Checks[HealthCheckIds.MissingAssets].EnabledAt);
+        using (var scope = provider.CreateScope())
+        {
+            var page = Ok(await NewController(scope).ListIssues(ct: CancellationToken.None));
+            Assert.True(Assert.Single(page.Items, issue => issue.CheckId == HealthCheckIds.MissingAssets).Stale);
+            Assert.False(Assert.Single(page.Items, issue => issue.CheckId == HealthCheckIds.MissingFiles).Stale);
+        }
+    }
+
+    [Fact]
+    public async Task SettingsEndpointRejectsUnknownChecksAndKeepsWhatAnUpdateLeavesOut()
+    {
+        using var scope = provider.CreateScope();
+        var controller = NewController(scope);
+        var initial = Ok(controller.GetSettings());
+        Assert.All(initial.Checks, check => Assert.True(check.Enabled && check.ShowOnVideos));
+
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>((await controller.SaveSettings(new FileHealthSettingsUpdate([new("nope", true, true)]))).Result);
+
+        Ok(await controller.SaveSettings(new FileHealthSettingsUpdate([new(HealthCheckIds.UnreadableMedia, Enabled: false)])));
+        var saved = Ok(await controller.SaveSettings(new FileHealthSettingsUpdate([new(HealthCheckIds.MissingFiles, ShowOnVideos: false)])));
+        var unreadable = Assert.Single(saved.Checks, check => check.CheckId == HealthCheckIds.UnreadableMedia);
+        Assert.False(unreadable.Enabled);
+        Assert.True(unreadable.ShowOnVideos);
+        var missing = Assert.Single(saved.Checks, check => check.CheckId == HealthCheckIds.MissingFiles);
+        Assert.True(missing.Enabled);
+        Assert.False(missing.ShowOnVideos);
+        // The settings outlive a restart, and a general config save cannot revert them.
+        var reloaded = await configService.LoadSavedConfigAsync();
+        Assert.False(reloaded!.FileHealth!.Checks[HealthCheckIds.UnreadableMedia].Enabled);
+        await configService.SaveConfigAsync(configService.GetConfig() with { FileHealth = null });
+        Assert.False(config.FileHealth.Checks[HealthCheckIds.UnreadableMedia].Enabled);
+    }
+
+    [Fact]
+    public async Task AFailedVrStereoGenerationStaysOpenOnlyForVideosThatCanHaveIt()
+    {
+        int vrId, flatMonoId;
+        await using (var db = NewDb())
+        {
+            var (vr, _) = await AddVideoAsync(db, "vr.mp4");
+            var (flatMono, _) = await AddVideoAsync(db, "flat-mono.mp4");
+            vr.IsVr = true;
+            // Flagged VR but laid out as a flat single-eye video: there is no second eye to make stereo assets from.
+            flatMono.IsVr = true;
+            flatMono.VrProjection = Cove.Core.Enums.VrProjection.Flat;
+            flatMono.VrStereoMode = Cove.Core.Enums.VrStereoMode.Mono;
+            await db.SaveChangesAsync();
+            (vrId, flatMonoId) = (vr.Id, flatMono.Id);
+        }
+        using (var scope = provider.CreateScope())
+        {
+            var recorder = scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>();
+            await recorder.RecordAssetFailureAsync(vrId, null, ["vrStereo"], null, CancellationToken.None);
+            await recorder.RecordAssetFailureAsync(flatMonoId, null, ["vrStereo"], null, CancellationToken.None);
+        }
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingAssets]));
+        await using var verify = NewDb();
+        var vrIssue = await verify.FileHealthIssues.SingleAsync(issue => issue.EntityId == vrId);
+        Assert.Equal(FileHealthIssueStatus.Open, vrIssue.Status);
+        Assert.Contains("VR stereo", vrIssue.Detail);
+        Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync(issue => issue.EntityId == flatMonoId)).Status);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AnUnreachableLibraryFolderIsReportedOnceAndKeepsTheIssuesUnderIt(bool emptyInsteadOfMissing, bool mayBeOffline)
+    {
+        var offline = Path.Combine(root, "external");
+        config.CovePaths.Add(new CovePath { Path = offline, MayBeOffline = mayBeOffline });
+        int keptVideoId, goneVideoId;
+        long previousIssueId;
+        await using (var db = NewDb())
+        {
+            var (kept, keptFile) = await AddVideoAsync(db, "on-drive.mp4", folderPath: offline);
+            await AddVideoAsync(db, "also-on-drive.mp4", folderPath: offline);
+            goneVideoId = (await AddVideoAsync(db, "gone.mp4", createFile: false)).Video.Id;
+            keptVideoId = kept.Id;
+            // Recorded while the drive was connected; the run must not close it just because it cannot look.
+            var previous = new FileHealthIssue { CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = kept.Id, FileId = keptFile.Id, Code = "missing-file", Path = keptFile.Path, ApplicableFixes = [HealthFixIds.Reprobe, HealthFixIds.RemoveRecord] };
+            db.FileHealthIssues.Add(previous);
+            await db.SaveChangesAsync();
+            previousIssueId = previous.Id;
+        }
+        Directory.Delete(offline, recursive: true);
+        if (emptyInsteadOfMissing) Directory.CreateDirectory(offline);
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using (var verify = NewDb())
+        {
+            var open = await verify.FileHealthIssues.Where(issue => issue.Status == FileHealthIssueStatus.Open).ToListAsync();
+            Assert.Contains(open, issue => issue.EntityId == goneVideoId && issue.Code == MissingFilesHealthCheck.OrphanCode);
+            Assert.Contains(open, issue => issue.Id == previousIssueId);
+            Assert.DoesNotContain(open, issue => issue.EntityId == keptVideoId && issue.Id != previousIssueId);
+            var rootIssues = open.Where(issue => issue.Code == MissingFilesHealthCheck.LibraryPathOfflineCode).ToList();
+            if (mayBeOffline)
+                Assert.Empty(rootIssues);
+            else
+            {
+                var rootIssue = Assert.Single(rootIssues);
+                Assert.Equal(HealthEntityKinds.LibraryPath, rootIssue.EntityKind);
+                Assert.Equal(LibraryRootAvailability.StableId(offline), rootIssue.EntityId);
+                Assert.Contains("2 records", rootIssue.Detail);
+            }
+        }
+
+        // Checking it again says it could not be checked instead of confirming it.
+        DateTime seenBefore;
+        await using (var db = NewDb())
+            seenBefore = (await db.FileHealthIssues.SingleAsync(issue => issue.Id == previousIssueId)).LastSeenAt;
+        using (var scope = provider.CreateScope())
+        {
+            var result = await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.Reprobe, new FileHealthFixRequest([previousIssueId]), null, CancellationToken.None);
+            Assert.NotNull(result.JobId);
+            await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        }
+        await using (var verify = NewDb())
+        {
+            var reprobed = await verify.FileHealthIssues.SingleAsync(issue => issue.Id == previousIssueId);
+            Assert.Equal(FileHealthIssueStatus.Open, reprobed.Status);
+            Assert.StartsWith("Not checked", reprobed.LastFixError);
+            Assert.Equal(seenBefore, reprobed.LastSeenAt);
+        }
+
+        // Removing a record on the unreachable folder is refused.
+        using (var scope = provider.CreateScope())
+        {
+            var result = await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.RemoveRecord, new FileHealthFixRequest([previousIssueId]), null, CancellationToken.None);
+            Assert.NotNull(result.JobId);
+            await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        }
+        await using (var verify = NewDb())
+        {
+            Assert.True(await verify.VideoFiles.AnyAsync(file => file.VideoId == keptVideoId));
+            var skipped = await verify.FileHealthIssues.SingleAsync(issue => issue.Id == previousIssueId);
+            Assert.Equal(FileHealthIssueStatus.Open, skipped.Status);
+            Assert.Contains("missing, empty or cannot be read", skipped.LastFixError);
+        }
+
+        // The drive comes back: its folder issue closes and the files are judged again.
+        Directory.CreateDirectory(offline);
+        await File.WriteAllBytesAsync(Path.Combine(offline, "on-drive.mp4"), new byte[1024]);
+        await File.WriteAllBytesAsync(Path.Combine(offline, "also-on-drive.mp4"), new byte[1024]);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using (var verify = NewDb())
+        {
+            var open = await verify.FileHealthIssues.Where(issue => issue.Status == FileHealthIssueStatus.Open).ToListAsync();
+            Assert.DoesNotContain(open, issue => issue.Code == MissingFilesHealthCheck.LibraryPathOfflineCode);
+            Assert.DoesNotContain(open, issue => issue.Id == previousIssueId);
+        }
+    }
+
+    [Fact]
+    public async Task UnreadableMediaIssuesOnAnUnreachableFolderStayOpen()
+    {
+        var offline = Path.Combine(root, "external");
+        config.CovePaths.Add(new CovePath { Path = offline });
+        long issueId;
+        await using (var db = NewDb())
+        {
+            var (video, file) = await AddVideoAsync(db, "broken.mp4", folderPath: offline);
+            var issue = new FileHealthIssue { CheckId = HealthCheckIds.UnreadableMedia, EntityKind = "video", EntityId = video.Id, FileId = file.Id, Code = "probe-invalid", Path = file.Path, ApplicableFixes = UnreadableMediaHealthCheck.Fixes };
+            db.FileHealthIssues.Add(issue);
+            await db.SaveChangesAsync();
+            issueId = issue.Id;
+        }
+        Directory.Delete(offline, recursive: true);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using var verify = NewDb();
+        Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(issue => issue.Id == issueId)).Status);
     }
 
     private sealed class FakeScanService : IScanService
@@ -898,16 +1189,6 @@ public sealed class FileHealthStoreTests
         var failed = await db.FileHealthIssues.SingleAsync(issue => issue.Code == "asset-generation-failed");
         Assert.Equal(FileHealthIssueStatus.Open, failed.Status);
     }
-
-    [Fact]
-    public void MissingAssetsRunClosesNothingWhenItsAssetKindsAreNarrowed()
-    {
-        var check = new MissingAssetsHealthCheck(null!);
-        HealthCheckContext Context(string? kinds) => new(null!, null!, [], null, kinds is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["assetKinds"] = kinds });
-        Assert.Equal(["missing-assets"], check.ClosableCodes(Context(null)));
-        Assert.Equal(["missing-assets"], check.ClosableCodes(Context("cover,preview,sprite")));
-        Assert.Empty(check.ClosableCodes(Context("cover"))!);
-    }
 }
 
 public sealed class FileHealthIssueQueryTests
@@ -971,7 +1252,7 @@ public sealed class LibraryFileInspectorTests
                 await using var db = new CoveContext(options);
                 var missing = 0;
                 var leftovers = 0;
-                await LibraryFileInspector.InspectAsync(db, "image", [], batch =>
+                await LibraryFileInspector.InspectAsync(db, "image", [], new LibraryRootAvailability([]), batch =>
                 {
                     missing += batch.Entities.Sum(entity => entity.MissingFiles.Count);
                     leftovers += batch.Entities.Sum(entity => entity.UnlinkedArchiveEntries.Count);

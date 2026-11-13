@@ -33,6 +33,8 @@ internal static class HealthEntityKinds
     public const string Gallery = "gallery";
     /// <summary>A file row without a parent entity.</summary>
     public const string File = "file";
+    /// <summary>A configured library folder. Its entity id is <see cref="LibraryRootAvailability.StableId"/> of the folder path.</summary>
+    public const string LibraryPath = "library-path";
 }
 
 internal static class FileHealthMigration
@@ -89,6 +91,17 @@ internal sealed class HealthCheckContext(
 
     public string? Option(string key) => Options.TryGetValue(key, out var value) ? value : null;
     public bool InScope(string path) => IncludePaths.Count == 0 || GeneratePathFilter.Contains(path, IncludePaths);
+
+    private LibraryRootAvailability? roots;
+    /// <summary>Reachability of the configured library folders, probed once per context.</summary>
+    public LibraryRootAvailability Roots => roots ??= LibraryRootAvailability.FromConfiguration(
+        Services.GetService<CoveConfiguration>() ?? new CoveConfiguration());
+
+    /// <summary>
+    /// Folders whose existing issues a check could not verify this run, such as a library folder that cannot be
+    /// reached. A completed run leaves unseen issues under them open instead of closing them.
+    /// </summary>
+    public List<string> PreservedPaths { get; } = [];
 }
 
 internal interface IHealthCheck
