@@ -247,6 +247,8 @@ import type {
   FileHealthSummary,
   FileHealthFixRequest,
   FileHealthFixResult,
+  FileHealthSettings,
+  FileHealthSettingsUpdate,
 } from "./types";
 
 const API_BASE = "/api";
@@ -890,12 +892,16 @@ export const fileHealth = {
         fixable: query.fixable,
         fixId: query.fixId,
         fixFailed: query.fixFailed,
+        includeDisabled: query.includeDisabledChecks || undefined,
         sort: query.sort,
         page: query.page,
         perPage: query.perPage,
       })}`,
     ),
   summary: () => request<FileHealthSummary>("/file-health/issues/summary"),
+  settings: () => request<FileHealthSettings>("/file-health/settings"),
+  saveSettings: (body: FileHealthSettingsUpdate) =>
+    request<FileHealthSettings>("/file-health/settings", { method: "PUT", body: JSON.stringify(body) }),
   entityIssues: (entityKind: string, entityId: number) =>
     request<FileHealthIssue[]>(`/file-health/entities/${encodeURIComponent(entityKind)}/${entityId}/issues`),
   ignoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "POST" }),

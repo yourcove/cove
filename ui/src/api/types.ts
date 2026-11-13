@@ -2642,6 +2642,8 @@ export interface CoveConfig {
   security: SecurityConfig;
   scraping: ScrapingConfig;
   customFieldDefinitions: CustomFieldDefinition[];
+  /** File Health settings; changed only through the File Health settings endpoint. */
+  fileHealth?: FileHealthConfig | null;
 }
 
 /** Verified ffmpeg hardware capabilities reported by the server (GET /system/ffmpeg-capabilities). */
@@ -2661,6 +2663,8 @@ export interface CovePathConfig {
   excludeImage: boolean;
   excludeAudio: boolean;
   excludeText: boolean;
+  /** On a drive that is often disconnected; File Health does not report it while it cannot be reached. */
+  mayBeOffline?: boolean;
 }
 
 export interface DownloaderPathOverrideConfig {
@@ -4772,6 +4776,8 @@ export interface FileHealthIssue {
   resolvedAt?: string | null;
   ignoredAt?: string | null;
   lastFix?: FileHealthLastFix | null;
+  /** The check was turned back on after this issue was last seen; it may no longer apply until the check runs again. */
+  stale?: boolean;
 }
 
 export interface FileHealthStatusCounts {
@@ -4795,6 +4801,8 @@ export interface FileHealthCheckSummary {
   ignored: number;
   fixFailed: number;
   openByCode: Record<string, number>;
+  enabled?: boolean;
+  showOnVideos?: boolean;
 }
 
 export interface FileHealthSummary {
@@ -4816,6 +4824,8 @@ export interface FileHealthIssueFilter {
   fixable?: boolean;
   fixId?: string;
   fixFailed?: boolean;
+  /** Also list issues of checks turned off in the settings. */
+  includeDisabledChecks?: boolean;
 }
 
 export interface FileHealthIssueQuery extends FileHealthIssueFilter {
@@ -4841,4 +4851,24 @@ export interface FileHealthFixResult {
   applied: number;
   skipped: FileHealthSkippedIssue[];
   jobId?: string | null;
+}
+
+export interface FileHealthCheckSettings {
+  checkId: string;
+  enabled: boolean;
+  showOnVideos: boolean;
+  enabledAt?: string | null;
+}
+
+export interface FileHealthSettings {
+  checks: FileHealthCheckSettings[];
+}
+
+export interface FileHealthSettingsUpdate {
+  checks?: { checkId: string; enabled?: boolean; showOnVideos?: boolean }[];
+}
+
+/** The File Health section of the server configuration (read-only here; saved through the File Health settings). */
+export interface FileHealthConfig {
+  checks: Record<string, { enabled: boolean; showOnVideos: boolean; enabledAt?: string | null }>;
 }

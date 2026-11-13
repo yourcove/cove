@@ -18,7 +18,8 @@ public sealed class FileHealthRunService(
     CoveContext db,
     IJobService jobService,
     IServiceScopeFactory scopeFactory,
-    HealthCheckRegistry registry)
+    HealthCheckRegistry registry,
+    CoveConfiguration? config = null)
 {
     internal const string JobType = "file-health";
     internal static readonly TimeSpan RunRetention = TimeSpan.FromDays(30);
@@ -113,11 +114,18 @@ public sealed class FileHealthRunService(
     internal string[] NormalizeCheckIds(IReadOnlyList<string>? requested)
     {
         var known = registry.CheckIds.ToArray();
-        if (requested is null || requested.Count == 0) return known;
+        if (requested is null || requested.Count == 0)
+        {
+            var enabled = known.Where(id => FileHealthSettings.IsEnabled(config, id)).ToArray();
+            return enabled.Length > 0 ? enabled : throw new ArgumentException("Every file health check is turned off in the File Health settings.");
+        }
         var ids = requested.Select(id => id?.Trim() ?? string.Empty).Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         var unknown = ids.Where(id => !known.Contains(id, StringComparer.Ordinal)).ToArray();
         if (unknown.Length > 0)
             throw new ArgumentException($"Unknown health check: {string.Join(", ", unknown)}.");
+        var disabled = ids.Where(id => !FileHealthSettings.IsEnabled(config, id)).ToArray();
+        if (disabled.Length > 0)
+            throw new ArgumentException($"Turned off in the File Health settings: {string.Join(", ", disabled)}.");
         // Keep registry order so runs are predictable regardless of request order.
         return known.Where(id => ids.Contains(id, StringComparer.Ordinal)).ToArray();
     }
@@ -259,7 +267,7 @@ public sealed class FileHealthExecutionService(
             refreshed += counts.StillPresent;
         }
         ct.ThrowIfCancellationRequested();
-        var resolved = await FileHealthIssueStore.ResolveUnseenAsync(db, check.Descriptor.Id, runId, includePaths, check.ClosableCodes(context), DateTime.UtcNow, ct, startedAt);
+        var resolved = await FileHealthIssueStore.ResolveUnseenAsync(db, check.Descriptor.Id, runId, includePaths, check.ClosableCodes(context), DateTime.UtcNow, ct, startedAt, context.PreservedPaths);
         return new CheckCounts(created, refreshed, resolved, scanned);
     }
 

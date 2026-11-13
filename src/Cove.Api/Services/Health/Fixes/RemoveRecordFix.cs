@@ -26,6 +26,10 @@ internal sealed class RemoveRecordFix : IHealthFix
     public async Task ExecuteAsync(HealthFixContext context, IReadOnlyList<FileHealthIssue> issues, IHealthFixOutcomeSink outcomes, IJobProgress progress, CancellationToken ct)
     {
         var db = context.Db;
+        // A file under an unreachable library folder may well exist; its record is never removed while the folder is offline.
+        var roots = LibraryRootAvailability.FromConfiguration(context.Services.GetService<CoveConfiguration>() ?? new CoveConfiguration());
+        static string OfflineReason(LibraryRootAvailability.Root root)
+            => $"The library folder {root.Path} is missing, empty or cannot be read, so whether the file exists is unknown; nothing was removed.";
         var fileIds = new List<int>();
         var fileIssues = new List<FileHealthIssue>();
         var orphans = new Dictionary<string, List<(int EntityId, FileHealthIssue Issue)>>();
@@ -47,7 +51,7 @@ internal sealed class RemoveRecordFix : IHealthFix
                     outcomes.Skipped(issue.Id, "The archive is gone; run the check again before removing anything.");
                     continue;
                 }
-                var entries = await MissingFilesHealthCheck.InspectArchiveAsync(db, archivePath, ct);
+                var entries = await MissingFilesHealthCheck.InspectArchiveAsync(db, archivePath, roots, ct);
                 if (entries.Count == 0)
                 {
                     outcomes.Succeeded(issue.Id, "The leftover records were already gone.");
@@ -85,6 +89,12 @@ internal sealed class RemoveRecordFix : IHealthFix
                         outcomes.Succeeded(issue.Id, "The record was already gone.");
                         break;
                     }
+                    if (roots.UnreachableRootFor(await LibraryFileInspector.PhysicalPathAsync(db, issue.FileId, ct)) is { } offlineRoot
+                        && code == MissingFilesHealthCheck.MissingFileCode)
+                    {
+                        outcomes.Skipped(issue.Id, OfflineReason(offlineRoot));
+                        break;
+                    }
                     // A row without an owning entity is removed whether or not its file exists, as Clean removes it: the file
                     // stays on disk, and the next scan imports it again as a proper record.
                     if (code == MissingFilesHealthCheck.MissingFileCode && await LibraryFileInspector.FileExistsAsync(db, issue.FileId, ct))
@@ -105,18 +115,25 @@ internal sealed class RemoveRecordFix : IHealthFix
                     }
                     var stillOrphan = false;
                     var exists = false;
-                    await LibraryFileInspector.InspectAsync(db, issue.EntityKind, [], batch =>
+                    LibraryRootAvailability.Root? orphanOfflineRoot = null;
+                    await LibraryFileInspector.InspectAsync(db, issue.EntityKind, [], roots, batch =>
                     {
                         foreach (var result in batch.Entities)
                         {
                             exists = true;
                             stillOrphan = result.Orphan;
+                            orphanOfflineRoot = result.OfflineFiles.Select(file => roots.RootFor(file.Path)).FirstOrDefault(root => root is not null);
                         }
                         return Task.CompletedTask;
                     }, NullProgress.Instance, ct, entityId: issue.EntityId);
                     if (!exists)
                     {
                         outcomes.Succeeded(issue.Id, "The record was already gone.");
+                        break;
+                    }
+                    if (orphanOfflineRoot is not null)
+                    {
+                        outcomes.Skipped(issue.Id, OfflineReason(orphanOfflineRoot));
                         break;
                     }
                     if (!stillOrphan)

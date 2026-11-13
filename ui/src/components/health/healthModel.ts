@@ -1,4 +1,4 @@
-import type { FileHealthIssue, FileHealthIssueStatus } from "../../api/types";
+import type { FileHealthIssue, FileHealthIssueStatus, FileHealthSettings } from "../../api/types";
 import { formatDateTime } from "../../utils/dateFormat";
 
 export const IGNORE_FIX = "ignore";
@@ -24,7 +24,13 @@ const CODE_LABELS: Record<string, string> = {
   "container-truncated": "Truncated container",
   "missing-assets": "Missing assets",
   "asset-generation-failed": "Generation failed",
+  "library-path-offline": "Library folder offline",
 };
+
+/** A check without settings is on; settings that are still loading count as on too. */
+export function isCheckEnabled(settings: FileHealthSettings | null | undefined, checkId: string): boolean {
+  return settings?.checks.find((check) => check.checkId === checkId)?.enabled ?? true;
+}
 
 export function describeCode(code: string): string {
   return CODE_LABELS[code] ?? code.replace(/-/g, " ");
@@ -37,6 +43,7 @@ export const ENTITY_KIND_LABELS: Record<string, string> = {
   text: "Text",
   gallery: "Gallery",
   file: "File row",
+  "library-path": "Library folder",
 };
 
 export function entityRoute(kind: string, id: number): { url: string; state: { page: string; id: number } } | null {

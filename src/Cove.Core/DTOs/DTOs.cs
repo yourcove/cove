@@ -1680,6 +1680,8 @@ public record CoveConfigDto
     public ScrapingConfigDto Scraping { get; init; } = new();
     /// <summary>Null when a client omits the section; the stored update settings are then kept.</summary>
     public UpdatesConfigDto? Updates { get; init; }
+    /// <summary>Null when a client omits the section; the stored File Health settings are then kept.</summary>
+    public FileHealthConfigDto? FileHealth { get; init; }
     public List<CustomFieldDefinitionDto> CustomFieldDefinitions { get; init; } = [];
     public Dictionary<string, Dictionary<string, object?>> PluginConfigurations { get; init; } = [];
     public List<string> DisabledPlugins { get; init; } = [];
@@ -1768,6 +1770,7 @@ public record CovePathDto
     public bool ExcludeImage { get; init; }
     public bool ExcludeAudio { get; init; }
     public bool ExcludeText { get; init; }
+    public bool MayBeOffline { get; init; }
 }
 
 public record DownloaderPathOverrideDto
@@ -1865,6 +1868,18 @@ public record SecurityConfigDto
     public List<string>? KnownProxies { get; init; } = [];
     public List<string>? TrustedHosts { get; init; } = [];
     public string? NewPassword { get; init; }
+}
+
+public record FileHealthConfigDto
+{
+    public Dictionary<string, FileHealthCheckConfigDto> Checks { get; init; } = [];
+}
+
+public record FileHealthCheckConfigDto
+{
+    public bool Enabled { get; init; } = true;
+    public bool ShowOnVideos { get; init; } = true;
+    public DateTime? EnabledAt { get; init; }
 }
 
 public record UpdatesConfigDto

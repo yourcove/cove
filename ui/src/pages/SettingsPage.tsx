@@ -2447,6 +2447,19 @@ export function SettingsPage() {
                               }))
                             }
                           />
+                          <CheckboxLabel
+                            label="May be offline"
+                            description="For an external or network drive that is often disconnected. File Health does not report the folder as a problem while it is missing, empty or cannot be read. Clean and File Health leave records alone while their library folder itself is missing, empty or unreadable, with or without this. A drive mounted in a subfolder of a library folder is only covered when it is added as a library folder of its own."
+                            checked={path.mayBeOffline ?? false}
+                            onChange={(checked) =>
+                              updateDraft((current) => ({
+                                ...current,
+                                covePaths: current.covePaths.map((item, itemIndex) =>
+                                  itemIndex === index ? { ...item, mayBeOffline: checked } : item,
+                                ),
+                              }))
+                            }
+                          />
                           <button
                             onClick={() =>
                               updateDraft((current) => ({

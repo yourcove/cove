@@ -229,10 +229,11 @@ internal sealed class ScanAssetGenerationService(
                     if (failedThisVideo)
                         Interlocked.Increment(ref failed);
 
-                    var requestedAssetKinds = new List<string>(3);
+                    var requestedAssetKinds = new List<string>(4);
                     if (needsCover) requestedAssetKinds.Add(MissingAssetsHealthCheck.Cover);
                     if (needsPreview) requestedAssetKinds.Add(MissingAssetsHealthCheck.Preview);
                     if (needsSprite) requestedAssetKinds.Add(MissingAssetsHealthCheck.Sprite);
+                    if (needsVrCard || needsVrPreview) requestedAssetKinds.Add(MissingAssetsHealthCheck.VrStereo);
                     if (requestedAssetKinds.Count > 0)
                     {
                         if (failedThisVideo) assetFailures.Add(new FileHealthIssueRecorder.AssetFailure(videoId, videoFile.Path, requestedAssetKinds, null));

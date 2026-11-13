@@ -19,10 +19,20 @@ public class CleanService(
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
             await using var plan = await CleanPlan.CreateAsync(ct);
+            // Records under a library folder that is missing, empty or unreadable (an unplugged drive, an unmounted share)
+            // are unknown, not missing.
+            // Without this guard one clean with a drive disconnected would delete everything that lives on it.
+            var roots = LibraryRootAvailability.FromConfiguration(scope.ServiceProvider.GetService<CoveConfiguration>() ?? new CoveConfiguration());
+            var offlineRoots = roots.UnreachableRoots()
+                .Where(root => scopedPaths.Count == 0 || GeneratePathFilter.Contains(root.Path, scopedPaths) || scopedPaths.Any(path => roots.RootFor(path) == root))
+                .Select(root => root.Path)
+                .ToList();
+            if (offlineRoots.Count > 0)
+                logger.LogWarning("Clean is skipping {Count} library folder(s) that are missing, empty or cannot be read: {Roots}", offlineRoots.Count, string.Join(", ", offlineRoots));
 
             foreach (var kind in LibraryFileInspector.Kinds)
             {
-                await LibraryFileInspector.InspectAsync(db, kind, scopedPaths, async batch =>
+                await LibraryFileInspector.InspectAsync(db, kind, scopedPaths, roots, async batch =>
                 {
                     await plan.AddAsync("files", batch.Entities.SelectMany(entity => entity.MissingFiles.Select(file => file.Id)), ct);
                     await plan.AddAsync(kind, batch.Entities.Where(entity => entity.Orphan).Select(entity => entity.Entity.Id), ct);
@@ -39,9 +49,25 @@ public class CleanService(
             var texts = await plan.CountAsync("text", ct);
             logger.LogInformation("Clean found {MissingFiles} missing files, {Videos} orphaned videos, {Images} orphaned images, {Galleries} orphaned galleries, {Audios} orphaned audios, {Texts} orphaned texts",
                 missing, videos, images, galleries, audios, texts);
+            var skippedNote = offlineRoots.Count == 0 ? null
+                : offlineRoots.Count == 1 ? $"Skipped {offlineRoots[0]} because it is missing, empty or cannot be read."
+                : $"Skipped {offlineRoots.Count} library folders that are missing, empty or cannot be read: {string.Join(", ", offlineRoots)}.";
             if (dryRun)
             {
                 logger.LogInformation("Dry run - no changes made");
+                if (skippedNote is not null) progress.SetSummary($"Dry run, no changes made. {skippedNote}");
+                return;
+            }
+
+            // Inspection can take a long time. A folder disconnected meanwhile made its records look missing after it
+            // was checked, so the folders are checked again before anything is deleted, and nothing is deleted if one
+            // of them was lost.
+            var recheck = LibraryRootAvailability.FromConfiguration(scope.ServiceProvider.GetService<CoveConfiguration>() ?? new CoveConfiguration());
+            var lostRoots = roots.Roots.Where(root => roots.IsReachable(root) && !recheck.IsReachable(root)).Select(root => root.Path).ToList();
+            if (lostRoots.Count > 0)
+            {
+                logger.LogWarning("Clean removed nothing: {Count} library folder(s) became missing, empty or unreadable while it was checking them: {Roots}", lostRoots.Count, string.Join(", ", lostRoots));
+                progress.SetSummary($"Nothing was removed: {string.Join(", ", lostRoots)} became missing, empty or unreadable while Clean was checking it. Reconnect it and run Clean again.");
                 return;
             }
 
@@ -74,7 +100,9 @@ public class CleanService(
             logger.LogInformation("Clean completed: removed {Removed} of {Orphans} orphaned items ({Failed} failed), {Files} missing files of surviving items, {DanglingFiles} dangling files; recomputed {Recomputed} entity counts",
                 removal.Removed, removal.Total, removal.Failed, pruned, dangling, recomputed);
             if (removal.Failed > 0)
-                progress.SetSummary($"Removed {removal.Removed} of {removal.Total} orphaned items; {removal.Failed} could not be removed (see log)");
+                progress.SetSummary($"Removed {removal.Removed} of {removal.Total} orphaned items; {removal.Failed} could not be removed (see log)" + (skippedNote is null ? "" : $". {skippedNote}"));
+            else if (skippedNote is not null)
+                progress.SetSummary($"Removed {removal.Removed} orphaned items and {pruned} missing files. {skippedNote}");
         }, exclusive: false);
     }
 

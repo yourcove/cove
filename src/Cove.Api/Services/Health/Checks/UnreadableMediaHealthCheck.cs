@@ -44,6 +44,8 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     {
         var mode = context.Option(ProbeModeOption) ?? OpenIssuesOnlyMode;
         var probed = new HashSet<int>();
+        // A file on an unreachable library folder cannot be probed. Its issues stay as recorded and it is not swept.
+        context.PreservedPaths.AddRange(context.Roots.UnreachableRoots().Select(root => root.Path));
 
         // Every open issue is re-probed in every mode, so a completed run closes exactly the ones that
         // recovered and never one it merely did not look at.
@@ -61,7 +63,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         {
             ct.ThrowIfCancellationRequested();
             progress.Report(0.4 * index++ / Math.Max(openCount, 1), $"Re-probing {openCount} unreadable files");
-            if (issue.Path is not null && !context.InScope(issue.Path)) continue;
+            if (issue.Path is not null && (!context.InScope(issue.Path) || context.Roots.UnreachableRootFor(issue.Path) is not null)) continue;
             var candidate = await LoadCandidateAsync(context.Db, issue.FileId, ct);
             if (candidate is null)
             {
@@ -89,7 +91,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         {
             ct.ThrowIfCancellationRequested();
             total++;
-            if (!probed.Add(candidate.FileId)) continue;
+            if (context.Roots.UnreachableRootFor(candidate.Path) is not null || !probed.Add(candidate.FileId)) continue;
             checkedCount++;
             if (checkedCount % 25 == 0)
                 progress.Report(0.7, $"Probed {checkedCount} media files ({total} inspected)");
@@ -172,6 +174,10 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     public async Task<HealthFinding?> ReprobeAsync(HealthCheckContext context, FileHealthIssue issue, CancellationToken ct)
     {
         var candidate = await LoadCandidateAsync(context.Db, issue.FileId, ct);
-        return candidate is null ? null : await ProbeAsync(candidate, ct);
+        if (candidate is null) return null;
+        // The file cannot be probed while its library folder is unreachable, so the issue stays as recorded.
+        if (context.Roots.UnreachableRootFor(candidate.Path) is not null)
+            return new HealthFinding(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes);
+        return await ProbeAsync(candidate, ct);
     }
 }

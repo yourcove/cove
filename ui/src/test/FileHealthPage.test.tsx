@@ -2,7 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FileHealthCatalog, FileHealthIssue, FileHealthIssuePage, FileHealthSummary } from "../api/types";
+import type {
+  FileHealthCatalog,
+  FileHealthIssue,
+  FileHealthIssuePage,
+  FileHealthSettings,
+  FileHealthSummary,
+} from "../api/types";
 import { fixIntersection, automaticFixes } from "../components/health/healthModel";
 import { FileHealthPage } from "../pages/FileHealthPage";
 
@@ -15,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   applyFix: vi.fn(),
   restoreIssue: vi.fn(),
   startRun: vi.fn(),
+  settings: vi.fn(),
+  saveSettings: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
@@ -27,6 +35,8 @@ vi.mock("../api/client", () => ({
     applyFix: mocks.applyFix,
     restoreIssue: mocks.restoreIssue,
     startRun: mocks.startRun,
+    settings: mocks.settings,
+    saveSettings: mocks.saveSettings,
     deleteRun: vi.fn(),
     ignoreIssue: vi.fn(),
     relinkIssue: vi.fn(),
@@ -115,6 +125,13 @@ const summary: FileHealthSummary = {
   activeRun: null,
 };
 
+const settings: FileHealthSettings = {
+  checks: [
+    { checkId: "missing-files", enabled: true, showOnVideos: true },
+    { checkId: "missing-assets", enabled: true, showOnVideos: true },
+  ],
+};
+
 function issue(overrides: Partial<FileHealthIssue>): FileHealthIssue {
   return {
     id: 1,
@@ -184,6 +201,20 @@ describe("FileHealthPage", () => {
     mocks.listRuns.mockResolvedValue([]);
     mocks.applyFix.mockResolvedValue({ queued: 1, applied: 0, skipped: [], jobId: "fix-job" });
     mocks.restoreIssue.mockResolvedValue(undefined);
+    mocks.settings.mockResolvedValue(settings);
+    mocks.saveSettings.mockImplementation(async () => settings);
+    mocks.startRun.mockResolvedValue({ runId: "run-1", jobId: "job-1" });
+    // A started run is followed on the page, which loads it; an undefined result would fail the query.
+    mocks.getRun.mockImplementation(async (id: string) => ({
+      id,
+      jobId: "job-1",
+      status: "running",
+      checkIds: ["missing-assets"],
+      includePaths: [],
+      options: {},
+      createdAt: "2026-11-13T00:00:00Z",
+      checks: [],
+    }));
   });
 
   afterEach(() => {
@@ -322,5 +353,66 @@ describe("FileHealthPage", () => {
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(mocks.applyFix).toHaveBeenCalledWith("re-probe", { issueIds: [1], input: undefined }));
     await waitFor(() => expect(mocks.listIssues.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("marks a turned-off check and says its issues are hidden", async () => {
+    mocks.settings.mockResolvedValue({
+      ...settings,
+      checks: [settings.checks[0], { checkId: "missing-assets", enabled: false, showOnVideos: true }],
+    });
+    renderPage();
+    const nav = await screen.findByRole("navigation", { name: "Checks" });
+    await waitFor(() =>
+      expect(within(nav).getByRole("button", { name: /Missing generated assets/ })).toHaveTextContent("Off"),
+    );
+    expect(screen.getByText(/are hidden because that check is turned off/)).toBeInTheDocument();
+  });
+
+  it("starts a run with only the checks that are on", async () => {
+    mocks.settings.mockResolvedValue({
+      ...settings,
+      checks: [{ checkId: "missing-files", enabled: false, showOnVideos: true }, settings.checks[1]],
+    });
+    renderPage();
+    await screen.findAllByTestId("health-issue");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Settings/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Run checks/ }));
+    const dialog = await screen.findByRole("dialog");
+    const missingFiles = within(dialog).getByRole("checkbox", { name: /Missing files/ });
+    expect(missingFiles).toBeDisabled();
+    expect(missingFiles).not.toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(mocks.startRun).toHaveBeenCalledWith({
+        checkIds: ["missing-assets"],
+        includePaths: [],
+        options: { probeMode: "openIssuesOnly" },
+      }),
+    );
+  });
+
+  it("saves the check switches from the settings dialog", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Settings/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Settings/ }));
+    const dialog = await screen.findByRole("dialog");
+    const [, assetsCard] = within(dialog).getAllByRole("listitem");
+    fireEvent.click(within(assetsCard).getByRole("checkbox", { name: /Show on videos/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.saveSettings).toHaveBeenCalledWith({
+        checks: [
+          { checkId: "missing-files", enabled: true, showOnVideos: true },
+          { checkId: "missing-assets", enabled: true, showOnVideos: false },
+        ],
+      }),
+    );
+  });
+
+  it("labels issues that are stale after their check was turned back on", async () => {
+    mocks.listIssues.mockResolvedValue(page([issue({ id: 1, stale: true })]));
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    expect(within(row).getByText("Stale")).toBeInTheDocument();
   });
 });

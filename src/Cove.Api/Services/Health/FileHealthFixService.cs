@@ -132,7 +132,8 @@ public sealed class FileHealthFixService(
         if (!request.All)
             return (request.IssueIds ?? []).Distinct().Take(MaximumIssuesPerRequest).ToArray();
         var filter = request.Filter ?? new FileHealthIssueFilter();
-        var query = FileHealthIssueQuery.Apply(db.FileHealthIssues.AsNoTracking(), filter with { Status = filter.Status ?? FileHealthIssueStatus.Open }, searchPaths);
+        var hidden = FileHealthSettings.DisabledCheckIds(services.GetService<CoveConfiguration>(), registry.CheckIds);
+        var query = FileHealthIssueQuery.Apply(db.FileHealthIssues.AsNoTracking(), filter with { Status = filter.Status ?? FileHealthIssueStatus.Open }, searchPaths, hidden);
         return await query.OrderBy(issue => issue.Id).Select(issue => issue.Id).Take(MaximumIssuesPerRequest).ToArrayAsync(ct);
     }
 
@@ -358,9 +359,15 @@ public sealed class FileHealthFixService(
 /// <summary>Shared filter translation for the issue list, summary and bulk fixes.</summary>
 internal static class FileHealthIssueQuery
 {
-    public static IQueryable<FileHealthIssue> Apply(IQueryable<FileHealthIssue> query, FileHealthIssueFilter filter, bool searchPaths = true)
+    /// <summary>Applies <paramref name="filter"/>. Issues of <paramref name="disabledCheckIds"/> are left out unless the filter asks for them.</summary>
+    public static IQueryable<FileHealthIssue> Apply(IQueryable<FileHealthIssue> query, FileHealthIssueFilter filter, bool searchPaths = true, IReadOnlyCollection<string>? disabledCheckIds = null)
     {
         if (!string.IsNullOrWhiteSpace(filter.CheckId)) query = query.Where(issue => issue.CheckId == filter.CheckId);
+        else if (!filter.IncludeDisabledChecks && disabledCheckIds is { Count: > 0 })
+        {
+            var disabled = disabledCheckIds.ToArray();
+            query = query.Where(issue => !disabled.Contains(issue.CheckId));
+        }
         if (filter.Status is { } status) query = query.Where(issue => issue.Status == status);
         if (!string.IsNullOrWhiteSpace(filter.Code)) query = query.Where(issue => issue.Code == filter.Code);
         if (!string.IsNullOrWhiteSpace(filter.EntityKind)) query = query.Where(issue => issue.EntityKind == filter.EntityKind);
