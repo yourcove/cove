@@ -3,6 +3,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { bookmarks } from "../api/client";
 import type { AffinityHostType, BookmarkState } from "../api/types";
 import { useOptionalAuth } from "../auth/optionalAuth";
+import { canReadEntity } from "../auth/visibility";
 import { createBatchedLoader } from "../utils/batchRequests";
 
 /**
@@ -90,6 +91,16 @@ export function useCanBookmark() {
   if (!auth) return true;
   const user = auth.user;
   return user != null && user.kind !== "shareLink" && /^\d+$/.test(user.id);
+}
+
+/**
+ * Whether the user may save items of a host type for later: they can bookmark at all and can read that type,
+ * the rule the server applies.
+ */
+export function useCanBookmarkHostType() {
+  const auth = useOptionalAuth();
+  const canBookmark = useCanBookmark();
+  return (hostType: AffinityHostType) => canBookmark && (!auth || canReadEntity(hostType, auth.hasPermission));
 }
 
 // Host types whose cards carry a Save for Later button; prefetching any other type would be wasted.

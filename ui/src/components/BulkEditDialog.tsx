@@ -10,9 +10,7 @@ import { EntityReferenceMultiSelector, type EntityReferenceType } from "./Entity
 import { CountrySelect } from "./Country";
 import { ConfiguredFieldInput, normalizeConfiguredFieldValue } from "./CustomFields";
 import { useCustomFieldDefinitions } from "../hooks/useCustomFieldDefinitions";
-import { useOptionalAuth } from "../auth/optionalAuth";
-import { canReadEntity } from "../auth/visibility";
-import { useCanBookmark } from "../state/bookmarkStates";
+import { useCanBookmarkHostType } from "../state/bookmarkStates";
 
 // ===== Generic Bulk Edit Dialog =====
 
@@ -74,11 +72,9 @@ export function BulkEditDialog({
   const [customFieldMode, setCustomFieldMode] = useState<BulkUpdateMode>("ADD");
   const [invalidJsonKeys, setInvalidJsonKeys] = useState<Set<string>>(new Set());
   const titleId = useId();
-  const canBookmark = useCanBookmark();
-  const auth = useOptionalAuth();
+  const canBookmarkHostType = useCanBookmarkHostType();
   const fields = offeredFields.filter(
-    (field) =>
-      !field.bookmarkHostType || (canBookmark && (!auth || canReadEntity(field.bookmarkHostType, auth.hasPermission))),
+    (field) => !field.bookmarkHostType || canBookmarkHostType(field.bookmarkHostType),
   );
   const customFieldDefinitionsQuery = useCustomFieldDefinitions(customFieldEntityType, Boolean(customFieldEntityType));
   const customFieldDefinitions = customFieldEntityType ? (customFieldDefinitionsQuery.data ?? []) : [];
