@@ -42,6 +42,8 @@ public static class BulkBookmarks
     /// Saves every host for later, or removes every one, in one statement. Hosts already in the
     /// requested state are left as they are. The engagement row's IsBookmarked flag, which the
     /// recommenders read, is kept in step the same way the single-item toggle keeps it.
+    /// Each new bookmark is a microsecond older than the one before it, so the Save for Later group, which lists
+    /// newest first, keeps a stable order within the batch instead of a tie.
     /// </summary>
     public static async Task SetAsync(CoveContext db, int userId, AffinityHostType hostType, IEnumerable<int> hostIds, bool saved, CancellationToken ct)
     {
@@ -56,7 +58,8 @@ public static class BulkBookmarks
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 WITH saved AS (
                     INSERT INTO user_bookmarks ("UserId", "HostType", "HostId", "CreatedAt")
-                    SELECT {userId}, {type}, host_id, {now} FROM unnest({ids}) AS host_id
+                    SELECT {userId}, {type}, host_id, {now} - (position - 1) * INTERVAL '1 microsecond'
+                    FROM unnest({ids}) WITH ORDINALITY AS selection(host_id, position)
                     ON CONFLICT ("UserId", "HostType", "HostId") DO NOTHING
                 )
                 INSERT INTO user_entity_affinities ("UserId", "HostType", "HostId", "IsFavorite", "IsBookmarked", "CreatedAt", "UpdatedAt")
