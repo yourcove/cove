@@ -23,7 +23,12 @@ public class BulkSaveForLaterTests
     private const int UserId = 7;
     private const int OtherUserId = 8;
 
-    public static TheoryData<AffinityHostType> HostTypes => new() { AffinityHostType.Video, AffinityHostType.Audio, AffinityHostType.Performer };
+    // Every host type with a bulk edit endpoint.
+    public static TheoryData<AffinityHostType> HostTypes => new()
+    {
+        AffinityHostType.Video, AffinityHostType.Image, AffinityHostType.Gallery, AffinityHostType.Audio, AffinityHostType.Text,
+        AffinityHostType.Performer, AffinityHostType.Studio, AffinityHostType.Tag, AffinityHostType.Group,
+    };
 
     [Theory]
     [MemberData(nameof(HostTypes))]
@@ -74,6 +79,47 @@ public class BulkSaveForLaterTests
         Assert.IsType<OkObjectResult>(await BulkSaveForLaterAsync(scope, hostType, ids, false));
         Assert.Empty(await BookmarksAsync(scope.Context, UserId, hostType));
         Assert.Equal([ids[0]], (await BookmarksAsync(scope.Context, OtherUserId, hostType)).Keys);
+    }
+
+    [Fact]
+    public async Task Saving_FlagsAnExistingEngagementRowWithoutTouchingItsFavorite()
+    {
+        await using var scope = await CreateScopeAsync();
+        var ids = await CreateHostsAsync(scope.Context, AffinityHostType.Video, 1);
+        var favoritedAt = DateTime.UtcNow.AddDays(-1);
+        scope.Context.UserEntityAffinities.Add(new UserEntityAffinity { UserId = UserId, HostType = AffinityHostType.Video, HostId = ids[0], IsFavorite = true, FavoritedAt = favoritedAt, ViewCount = 4 });
+        await scope.Context.SaveChangesAsync(Ct);
+
+        Assert.IsType<OkObjectResult>(await BulkSaveForLaterAsync(scope, AffinityHostType.Video, ids, true));
+
+        var affinity = await scope.Context.UserEntityAffinities.AsNoTracking().IgnoreQueryFilters().SingleAsync(Ct);
+        Assert.True(affinity.IsBookmarked);
+        Assert.True(affinity.IsFavorite);
+        Assert.Equal(4, affinity.ViewCount);
+    }
+
+    [Fact]
+    public async Task RemovingItemsThatWereNeverSaved_CreatesNoEngagementRows()
+    {
+        await using var scope = await CreateScopeAsync();
+        var ids = await CreateHostsAsync(scope.Context, AffinityHostType.Video, 2);
+
+        Assert.IsType<OkObjectResult>(await BulkSaveForLaterAsync(scope, AffinityHostType.Video, ids, false));
+
+        Assert.Empty(await scope.Context.UserBookmarks.IgnoreQueryFilters().ToListAsync(Ct));
+        Assert.Empty(await scope.Context.UserEntityAffinities.IgnoreQueryFilters().ToListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task ItemsSavedTogether_GetDistinctSaveTimesSoTheGroupOrderIsStable()
+    {
+        await using var scope = await CreateScopeAsync();
+        var ids = await CreateHostsAsync(scope.Context, AffinityHostType.Video, 4);
+
+        Assert.IsType<OkObjectResult>(await BulkSaveForLaterAsync(scope, AffinityHostType.Video, ids, true));
+
+        var saved = await BookmarksAsync(scope.Context, UserId, AffinityHostType.Video);
+        Assert.Equal(ids.Count, saved.Values.Distinct().Count());
     }
 
     public static TheoryData<AffinityHostType, string> RefusedCallers => new()
@@ -131,6 +177,18 @@ public class BulkSaveForLaterTests
             AffinityHostType.Video => VideosController(scope).BulkUpdate(new BulkVideoUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
             AffinityHostType.Audio => AudiosController(scope).BulkUpdate(new BulkAudioUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
             AffinityHostType.Performer => PerformersController(scope).BulkUpdate(new BulkPerformerUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
+            AffinityHostType.Image => new ImagesController(null!, scope.Context, new NoOpUserEngagementService(), null!, null!, null!, principalAccessor: scope.PrincipalAccessor)
+                .BulkUpdate(new BulkImageUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
+            AffinityHostType.Gallery => new GalleriesController(null!, scope.Context, new NoOpUserEngagementService(), null!, principalAccessor: scope.PrincipalAccessor)
+                .BulkUpdate(new BulkGalleryUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
+            AffinityHostType.Text => new TextsController(scope.Context, null!, null!, null!, null!, null!, principalAccessor: scope.PrincipalAccessor)
+                .BulkUpdate(new BulkTextDocumentUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
+            AffinityHostType.Studio => new StudiosController(null!, null!, scope.Context, new NoOpUserEngagementService(), principalAccessor: scope.PrincipalAccessor)
+                .BulkUpdate(new BulkStudioUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
+            AffinityHostType.Tag => new TagsController(null!, scope.Context, null!, new NoOpUserEngagementService(), principalAccessor: scope.PrincipalAccessor)
+                .BulkUpdate(new BulkTagUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
+            AffinityHostType.Group => new GroupsController(null!, scope.Context, new NoOpUserEngagementService(), principalAccessor: scope.PrincipalAccessor)
+                .BulkUpdate(new BulkGroupUpdateDto { Ids = ids, SaveForLater = saved }, Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(hostType)),
         };
     }
@@ -145,28 +203,26 @@ public class BulkSaveForLaterTests
     private static PerformersController PerformersController(Scope scope) => new(
         null!, null!, null!, scope.Context, new NoOpUserEngagementService(), null!, principalAccessor: scope.PrincipalAccessor);
 
-    private static async Task<List<int>> CreateHostsAsync(CoveContext context, AffinityHostType hostType, int count)
+    private static Task<List<int>> CreateHostsAsync(CoveContext context, AffinityHostType hostType, int count) => hostType switch
     {
-        switch (hostType)
-        {
-            case AffinityHostType.Video:
-                var videos = Enumerable.Range(1, count).Select(index => new Video { Title = $"video {index}" }).ToList();
-                context.Videos.AddRange(videos);
-                await context.SaveChangesAsync(Ct);
-                return videos.Select(item => item.Id).ToList();
-            case AffinityHostType.Audio:
-                var audios = Enumerable.Range(1, count).Select(index => new Audio { Title = $"audio {index}" }).ToList();
-                context.Audios.AddRange(audios);
-                await context.SaveChangesAsync(Ct);
-                return audios.Select(item => item.Id).ToList();
-            case AffinityHostType.Performer:
-                var performers = Enumerable.Range(1, count).Select(index => new Performer { Name = $"performer {index}" }).ToList();
-                context.Performers.AddRange(performers);
-                await context.SaveChangesAsync(Ct);
-                return performers.Select(item => item.Id).ToList();
-            default:
-                throw new ArgumentOutOfRangeException(nameof(hostType));
-        }
+        AffinityHostType.Video => AddAsync(context, count, index => new Video { Title = $"video {index}" }),
+        AffinityHostType.Image => AddAsync(context, count, index => new Image { Title = $"image {index}" }),
+        AffinityHostType.Gallery => AddAsync(context, count, index => new Gallery { Title = $"gallery {index}" }),
+        AffinityHostType.Audio => AddAsync(context, count, index => new Audio { Title = $"audio {index}" }),
+        AffinityHostType.Text => AddAsync(context, count, index => new TextDocument { Title = $"text {index}" }),
+        AffinityHostType.Performer => AddAsync(context, count, index => new Performer { Name = $"performer {index}" }),
+        AffinityHostType.Studio => AddAsync(context, count, index => new Studio { Name = $"studio {index}" }),
+        AffinityHostType.Tag => AddAsync(context, count, index => new Tag { Name = $"tag {index}" }),
+        AffinityHostType.Group => AddAsync(context, count, index => new Group { Name = $"group {index}" }),
+        _ => throw new ArgumentOutOfRangeException(nameof(hostType)),
+    };
+
+    private static async Task<List<int>> AddAsync<T>(CoveContext context, int count, Func<int, T> create) where T : BaseEntity
+    {
+        var items = Enumerable.Range(1, count).Select(create).ToList();
+        context.AddRange(items);
+        await context.SaveChangesAsync(Ct);
+        return items.Select(item => item.Id).ToList();
     }
 
     private static Task<Dictionary<int, DateTime>> BookmarksAsync(CoveContext context, int userId, AffinityHostType hostType)
