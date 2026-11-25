@@ -16,6 +16,7 @@ import type { AuthContextValue } from "../auth/AuthContext";
 import { AuthContext } from "../auth/optionalAuth";
 import {
   fetchBookmarkState,
+  invalidateAfterBulkSaveForLater,
   invalidateBookmarkStates,
   usePrefetchBookmarkStateRefs,
   usePrefetchBookmarkStates,
@@ -451,5 +452,36 @@ describe("fetchBookmarkState", () => {
     expect(batchSpy).toHaveBeenCalledTimes(2);
     expect(batchSpy.mock.calls[0][0].hostIds).toHaveLength(500);
     expect(batchSpy.mock.calls[1][0].hostIds).toEqual([501]);
+  });
+});
+
+describe("invalidateAfterBulkSaveForLater", () => {
+  function seededClient() {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["bookmark-state", "video", 1], { hostType: "video", hostId: 1, saved: false });
+    queryClient.setQueryData(["bookmark-state", "image", 1], { hostType: "image", hostId: 1, saved: false });
+    queryClient.setQueryData(["group-items", 3], []);
+    return queryClient;
+  }
+  const invalidated = (queryClient: QueryClient, queryKey: unknown[]) =>
+    queryClient.getQueryState(queryKey)?.isInvalidated;
+
+  it.each([true, false])("refreshes the type's card states and the group views after saveForLater: %s", (saved) => {
+    const queryClient = seededClient();
+
+    invalidateAfterBulkSaveForLater(queryClient, "video", { saveForLater: saved });
+
+    expect(invalidated(queryClient, ["bookmark-state", "video", 1])).toBe(true);
+    expect(invalidated(queryClient, ["group-items", 3])).toBe(true);
+    expect(invalidated(queryClient, ["bookmark-state", "image", 1])).toBe(false);
+  });
+
+  it("leaves everything alone when the edit did not touch Save for Later", () => {
+    const queryClient = seededClient();
+
+    invalidateAfterBulkSaveForLater(queryClient, "video", { favorite: true });
+
+    expect(invalidated(queryClient, ["bookmark-state", "video", 1])).toBe(false);
+    expect(invalidated(queryClient, ["group-items", 3])).toBe(false);
   });
 });

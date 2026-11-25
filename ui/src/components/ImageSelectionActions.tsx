@@ -9,6 +9,7 @@ import { BulkEditDialog, IMAGE_BULK_FIELDS } from "./BulkEditDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { GenerateDialog } from "./GenerateDialog";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
+import { invalidateAfterBulkSaveForLater } from "../state/bookmarkStates";
 
 const actionClass = "flex items-center gap-1 px-2 py-0.5 rounded text-xs";
 
@@ -65,12 +66,13 @@ export function ImageSelectionActions({
 
   const bulkEditMut = useMutation({
     mutationFn: (values: Record<string, unknown>) => images.bulkUpdate({ ids: [...selectedIds], ...values } as any),
-    onSuccess: () => {
+    onSuccess: (_result, values) => {
       setShowBulkEdit(false);
       onSelectNone();
       invalidate();
       // Ratings and favorites set here are the user's engagement, which cards and the lightbox read separately.
       queryClient.invalidateQueries({ queryKey: ["engagement", "image"] });
+      invalidateAfterBulkSaveForLater(queryClient, "image", values);
     },
   });
 

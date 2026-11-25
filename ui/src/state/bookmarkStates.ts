@@ -24,6 +24,35 @@ export function invalidateBookmarkStates(queryClient: QueryClient, hostType?: Af
   return queryClient.invalidateQueries({ queryKey: bookmarkStatesQueryKey(hostType) });
 }
 
+/** Save for Later is a dynamic group, so a change to it refreshes every view that pages a group's items. */
+export function invalidateSaveForLaterGroupViews(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: ["groups"] });
+  queryClient.invalidateQueries({ queryKey: ["group-items"] });
+  queryClient.invalidateQueries({ queryKey: ["group-mixed-items"] });
+  queryClient.invalidateQueries({ queryKey: ["group-items-page-all"] });
+  queryClient.invalidateQueries({ queryKey: ["group-items-popover"] });
+  // Feed widgets also cache their host entities under group-feed; those don't change here.
+  queryClient.invalidateQueries({
+    queryKey: ["group-feed"],
+    predicate: (query) => query.queryKey[2] === "group" || query.queryKey[2] === "items",
+  });
+  queryClient.invalidateQueries({ queryKey: ["front-page-group-items"] });
+}
+
+/**
+ * After a bulk edit that saved or removed a selection for later, refreshes the cards' states for the host type
+ * and the Save for Later group's views. Does nothing when the edit did not touch Save for Later.
+ */
+export function invalidateAfterBulkSaveForLater(
+  queryClient: QueryClient,
+  hostType: AffinityHostType,
+  values: Record<string, unknown>,
+) {
+  if (values.saveForLater === undefined) return;
+  void invalidateBookmarkStates(queryClient, hostType);
+  invalidateSaveForLaterGroupViews(queryClient);
+}
+
 // Large infinite pages are split so one request body stays a reasonable size.
 const MAX_IDS_PER_REQUEST = 500;
 

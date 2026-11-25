@@ -10,7 +10,7 @@ import { RatingBanner } from "../components/Rating";
 import { CreateModalActions, EditModal, Field, TextInput, TextArea } from "../components/EditModal";
 import { toggleOptionsFromEvent, useMultiSelect, type BoundMultiSelectToggleHandler } from "../hooks/useMultiSelect";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
-import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
+import { usePrefetchBookmarkStates, invalidateAfterBulkSaveForLater } from "../state/bookmarkStates";
 import { FolderOpen, Images as ImagesIcon, Box, Film } from "lucide-react";
 import {
   GalleryTile,
@@ -151,12 +151,13 @@ export function GalleriesPage({ onNavigate }: Props) {
 
   const bulkEditMut = useMutation({
     mutationFn: (values: Record<string, unknown>) => galleries.bulkUpdate({ ids: [...selectedIds], ...values } as any),
-    onSuccess: () => {
+    onSuccess: (_result, values) => {
       setShowBulkEdit(false);
       selectNone();
       queryClient.invalidateQueries({ queryKey: ["galleries"] });
       // Ratings and favorites set here are the user's engagement, which cards read separately.
       queryClient.invalidateQueries({ queryKey: ["engagement", "gallery"] });
+      invalidateAfterBulkSaveForLater(queryClient, "gallery", values);
     },
   });
 
