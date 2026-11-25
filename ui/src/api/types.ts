@@ -4304,6 +4304,8 @@ export interface BulkVideoUpdate {
   galleryMode?: BulkUpdateMode;
   groupIds?: VideoGroupInput[];
   groupMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkPerformerUpdate {
@@ -4318,6 +4320,8 @@ export interface BulkPerformerUpdate {
   tagMode?: BulkUpdateMode;
   customFields?: Record<string, unknown>;
   customFieldMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkTagUpdate {
@@ -4335,6 +4339,8 @@ export interface BulkTagUpdate {
   parentMode?: BulkUpdateMode;
   childIds?: number[];
   childMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkStudioUpdate {
@@ -4346,6 +4352,8 @@ export interface BulkStudioUpdate {
   organized?: boolean;
   tagIds?: number[];
   tagMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkGalleryUpdate {
@@ -4363,6 +4371,8 @@ export interface BulkGalleryUpdate {
   tagMode?: BulkUpdateMode;
   performerIds?: number[];
   performerMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkImageUpdate {
@@ -4382,6 +4392,8 @@ export interface BulkImageUpdate {
   performerMode?: BulkUpdateMode;
   galleryIds?: number[];
   galleryMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkAudioUpdate {
@@ -4396,6 +4408,8 @@ export interface BulkAudioUpdate {
   tagMode?: BulkUpdateMode;
   performerIds?: number[];
   performerMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkTextUpdate {
@@ -4410,6 +4424,8 @@ export interface BulkTextUpdate {
   tagMode?: BulkUpdateMode;
   performerIds?: number[];
   performerMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkGroupUpdate {
@@ -4423,6 +4439,8 @@ export interface BulkGroupUpdate {
   tagIds?: number[];
   tagMode?: BulkUpdateMode;
   showInVideoLists?: boolean;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 // ===== Plugin Types =====
