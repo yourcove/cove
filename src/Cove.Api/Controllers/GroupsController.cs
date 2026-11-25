@@ -215,6 +215,11 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
     [RequiresEntityAccess(EntityKinds.Tag, Permissions.TagsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "TagIds", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkGroupUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Group, out bookmarkUserId))
+            return Forbid();
+
         var groups = await db.Groups
             .Include(g => g.GroupTags)
             .Where(g => dto.Ids.Contains(g.Id))
@@ -243,6 +248,8 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
             foreach (var group in groups)
                 await engagementService.SetRatingAsync(AffinityHostType.Group, group.Id, dto.Rating, cancellationToken: ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Group, groups.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(groups.Select(group => group.Id).ToList()));
     }
 

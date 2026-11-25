@@ -3028,6 +3028,8 @@ public record BulkVideoUpdateDto
     public BulkUpdateMode GalleryMode { get; init; } = BulkUpdateMode.Add;
     public List<VideoGroupInputDto>? GroupIds { get; init; }
     public BulkUpdateMode GroupMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkPerformerUpdateDto
@@ -3044,6 +3046,8 @@ public record BulkPerformerUpdateDto
     /// <inheritdoc cref="BulkVideoUpdateDto.CustomFields"/>
     public Dictionary<string, object?>? CustomFields { get; init; }
     public BulkUpdateMode CustomFieldMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkImageUpdateDto
@@ -3065,6 +3069,8 @@ public record BulkImageUpdateDto
     public BulkUpdateMode PerformerMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? GalleryIds { get; init; }
     public BulkUpdateMode GalleryMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkGalleryUpdateDto
@@ -3084,6 +3090,8 @@ public record BulkGalleryUpdateDto
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? PerformerIds { get; init; }
     public BulkUpdateMode PerformerMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkAudioUpdateDto
@@ -3103,6 +3111,8 @@ public record BulkAudioUpdateDto
     /// <inheritdoc cref="BulkVideoUpdateDto.CustomFields"/>
     public Dictionary<string, object?>? CustomFields { get; init; }
     public BulkUpdateMode CustomFieldMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkTextDocumentUpdateDto
@@ -3119,6 +3129,8 @@ public record BulkTextDocumentUpdateDto
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? PerformerIds { get; init; }
     public BulkUpdateMode PerformerMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkStudioUpdateDto
@@ -3131,6 +3143,8 @@ public record BulkStudioUpdateDto
     public bool? Organized { get; init; }
     public List<int>? TagIds { get; init; }
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkTagUpdateDto
@@ -3149,6 +3163,8 @@ public record BulkTagUpdateDto
     public BulkUpdateMode ParentMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? ChildIds { get; init; }
     public BulkUpdateMode ChildMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkGroupUpdateDto
@@ -3164,6 +3180,8 @@ public record BulkGroupUpdateDto
     public List<int>? TagIds { get; init; }
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
     public bool? ShowInVideoLists { get; init; }
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 // ===== MERGE DTOs =====

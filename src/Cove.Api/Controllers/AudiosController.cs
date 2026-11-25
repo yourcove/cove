@@ -383,6 +383,11 @@ public class AudiosController(CoveContext db, CustomFieldService customFields, I
     [RequiresEntityAccess(EntityKinds.Audio, Permissions.AudiosWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkAudioUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Audio, out bookmarkUserId))
+            return Forbid();
+
         var items = await db.Audios
             .Include(item => item.AudioTags)
             .Include(item => item.AudioPerformers)
@@ -468,6 +473,8 @@ public class AudiosController(CoveContext db, CustomFieldService customFields, I
         }
 
         await db.SaveChangesAsync(ct);
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Audio, items.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(items.Select(audio => audio.Id).ToList()));
     }
 
