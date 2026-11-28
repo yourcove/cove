@@ -125,6 +125,58 @@ public sealed class StaticGroupItemsAndTaggedSegmentsApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("PUT", "/api/groups/{groupId:int}/contents/reorder")]
+    public async Task GivenSubGroupsPlacedAmongItems_WhenMemberReadsManifest_ThenEachPlaysWhereItSits()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var openingVideo = await AsUser().CreateVideoAsync($"Manifest opening video {Guid.NewGuid():N}", ct);
+        var closingVideo = await AsUser().CreateVideoAsync($"Manifest closing video {Guid.NewGuid():N}", ct);
+        var firstVideo = await AsUser().CreateVideoAsync($"Manifest first sub video {Guid.NewGuid():N}", ct);
+        var nestedVideo = await AsUser().CreateVideoAsync($"Manifest nested video {Guid.NewGuid():N}", ct);
+        var firstLastVideo = await AsUser().CreateVideoAsync($"Manifest first sub last video {Guid.NewGuid():N}", ct);
+        var secondVideo = await AsUser().CreateVideoAsync($"Manifest second sub video {Guid.NewGuid():N}", ct);
+        var group = await AsUser().CreateGroupAsync($"Manifest parent {Guid.NewGuid():N}", ct);
+        var first = await AsUser().CreateGroupAsync($"Manifest first sub {Guid.NewGuid():N}", ct);
+        var nested = await AsUser().CreateGroupAsync($"Manifest nested sub {Guid.NewGuid():N}", ct);
+        var second = await AsUser().CreateGroupAsync($"Manifest second sub {Guid.NewGuid():N}", ct);
+        var openingItem = await AsUser().AddVideoToGroupAsync(openingVideo, group, ct);
+        var closingItem = await AsUser().AddVideoToGroupAsync(closingVideo, group, ct);
+        var firstItem = await AsUser().AddVideoToGroupAsync(firstVideo, first, ct);
+        var firstLastItem = await AsUser().AddVideoToGroupAsync(firstLastVideo, first, ct);
+        await AsUser().AddVideoToGroupAsync(nestedVideo, nested, ct);
+        await AsUser().AddVideoToGroupAsync(secondVideo, second, ct);
+        await AsUser().AddSubGroupAsync(group.Id, new AddSubGroupDto(first.Id), ct);
+        await AsUser().AddSubGroupAsync(group.Id, new AddSubGroupDto(second.Id), ct);
+        await AsUser().AddSubGroupAsync(first.Id, new AddSubGroupDto(nested.Id), ct);
+        // The nested group is reachable twice; it plays once, where it is first reached.
+        await AsUser().AddSubGroupAsync(second.Id, new AddSubGroupDto(nested.Id), ct);
+
+        // Act: the first sub-group between the parent's two items, the nested one between the first's.
+        await AsUser().ReorderGroupContentsAsync(group.Id, new GroupContentsReorderDto([
+            new GroupContentRefDto("item", openingItem.Id),
+            new GroupContentRefDto("group", first.Id),
+            new GroupContentRefDto("item", closingItem.Id),
+            new GroupContentRefDto("group", second.Id),
+        ]), ct);
+        await AsUser().ReorderGroupContentsAsync(first.Id, new GroupContentsReorderDto([
+            new GroupContentRefDto("item", firstItem.Id),
+            new GroupContentRefDto("group", nested.Id),
+            new GroupContentRefDto("item", firstLastItem.Id),
+        ]), ct);
+        var subGroups = await AsUser().GetSubGroupsAsync(group.Id, ct);
+        var manifest = await AsUser(ApiTestUsers.Eva).GetGroupPlaybackManifestAsync(group.Id, ct);
+
+        // Assert
+        subGroups.Select(subGroup => (subGroup.Id, subGroup.OrderIndexInParent)).Should().Equal((first.Id, 1), (second.Id, 3));
+        manifest.Items.Select(item => item.VideoId)
+            .Should().Equal(openingVideo.Id, firstVideo.Id, nestedVideo.Id, firstLastVideo.Id, closingVideo.Id, secondVideo.Id);
+        manifest.Items.Select(item => item.SourceGroupId).Should().Equal(null, first.Id, nested.Id, first.Id, null, second.Id);
+        manifest.Items.Select(item => item.SourceGroupName).Should().Equal(null, first.Name, nested.Name, first.Name, null, second.Name);
+        manifest.Items.Select(item => item.SourceTopGroupId).Should().Equal(null, first.Id, first.Id, first.Id, null, second.Id);
+    }
+
+    [Fact]
     [CoversEndpoint("GET", "/api/segments/{id:int}")]
     [CoversEndpoint("GET", "/api/segments/source-keys/distinct")]
     [CoversEndpoint("GET", "/api/segments/kinds/distinct")]

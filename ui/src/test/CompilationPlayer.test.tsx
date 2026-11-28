@@ -23,7 +23,9 @@ vi.mock("../api/client", () => ({
     streamUrl: vi.fn((id: number) => `/audio-${id}.mp3`),
   },
   images: {
+    get: vi.fn(async (id: number) => ({ id, organized: false })),
     imageUrl: vi.fn((id: number) => `/image-${id}.jpg`),
+    thumbnailUrl: vi.fn((id: number) => `/image-${id}-thumb.jpg`),
   },
   videos: mockVideos,
   texts: {
@@ -31,6 +33,18 @@ vi.mock("../api/client", () => ({
     fileUrl: vi.fn((id: number) => `/text-${id}`),
   },
 }));
+
+vi.mock("../auth/AuthContext", () => ({
+  useAuth: () => ({ user: { kind: "user" }, hasPermission: () => true }),
+}));
+
+vi.mock("../components/AspectRatingsPanel", () => ({ AspectRatingsPanel: () => null }));
+
+vi.mock("../hooks/useEntityEngagement", () => ({
+  useEntityEngagement: () => ({ rating: undefined, favorite: false, setRating: vi.fn(), setFavorite: vi.fn() }),
+}));
+
+vi.mock("../components/Rating", () => ({ InteractiveRating: () => <div data-testid="playing-rating" /> }));
 
 vi.mock("../components/VideoPlayer", () => ({
   VideoPlayer: (props: {
@@ -428,9 +442,8 @@ describe("CompilationPlayer", () => {
     fireEvent.click(videoLink);
     expect(onNavigate).toHaveBeenCalledWith({ page: "video", id: 14, seekTo: 65 });
 
-    // The Current tab opens the playing segment's video too, not only the segment.
+    // The playing row opens the segment's video too, not only the segment.
     onNavigate.mockClear();
-    fireEvent.click(screen.getAllByRole("tab", { name: "Current" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Open video" }));
     expect(onNavigate).toHaveBeenCalledWith({ page: "video", id: 14, seekTo: 65 });
   });
@@ -484,7 +497,6 @@ describe("CompilationPlayer", () => {
       expect.stringMatching(/^\/video\/14\/span\/span-1/),
     );
 
-    fireEvent.click(screen.getAllByRole("tab", { name: "Current" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Open item" }));
     expect(onNavigate).toHaveBeenLastCalledWith(spanRoute);
     fireEvent.click(screen.getByRole("button", { name: "Back to Segments" }));
@@ -499,10 +511,11 @@ describe("CompilationPlayer", () => {
 
     const loop = screen.getByRole("button", { name: "Loop compilation" });
     expect(loop).toHaveAttribute("aria-pressed", "false");
-    expect(loop).toHaveTextContent("Loop");
+    // The toolbar buttons are icons; the name is also the tooltip.
+    expect(loop).toHaveAttribute("title", "Loop compilation");
     fireEvent.click(loop);
     expect(loop).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Previous item" })).toHaveTextContent("Previous");
+    expect(screen.getByRole("button", { name: "Previous item" })).toHaveAttribute("title", "Previous item");
   });
 
   it("waits at the end of the loaded items for more instead of stopping or looping back", async () => {

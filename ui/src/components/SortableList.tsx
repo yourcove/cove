@@ -141,13 +141,16 @@ export function SortableList<T>({
               return;
             }
 
-            if (event.key === "ArrowUp" && (event.altKey || keyboardDragging)) {
+            // Left and right move an item too, so the keys follow the eye in a grid of cards.
+            const towardsStart = event.key === "ArrowUp" || event.key === "ArrowLeft";
+            const towardsEnd = event.key === "ArrowDown" || event.key === "ArrowRight";
+            if (towardsStart && (event.altKey || keyboardDragging)) {
               event.preventDefault();
               reorderByIndex(index, index - 1);
               return;
             }
 
-            if (event.key === "ArrowDown" && (event.altKey || keyboardDragging)) {
+            if (towardsEnd && (event.altKey || keyboardDragging)) {
               event.preventDefault();
               reorderByIndex(index, index + 1);
             }

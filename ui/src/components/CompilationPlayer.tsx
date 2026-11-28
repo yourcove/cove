@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
+  Check,
   ExternalLink,
   FileText,
+  Heart,
   Image as ImageIcon,
   Info,
   ListMusic,
+  Maximize,
+  Minimize,
+  ZoomIn,
   Merge,
   Music,
   Repeat,
   Settings2,
   SkipBack,
   SkipForward,
+  Trash2,
   Video,
 } from "lucide-react";
 import { audios, images, videos, texts } from "../api/client";
@@ -26,8 +32,15 @@ import { TextViewer } from "./TextViewer";
 import { VideoPlayer } from "./VideoPlayer";
 import { createRouteLinkProps } from "./cardNavigation";
 import { useAppConfig } from "../state/AppConfigContext";
+import { useAuth } from "../auth/AuthContext";
+import { canWriteEntity } from "../auth/visibility";
+import { AspectRatingsPanel } from "./AspectRatingsPanel";
+import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { InteractiveRating } from "./Rating";
 import type { BackNavigationAlternative } from "../hooks/useBackNavigation";
 import { LoadedImage } from "./LoadedImage";
+import { Lightbox, type LightboxImage } from "./Lightbox";
+import { useRegisterKeyboardActions, type KeyboardActionRegistration } from "../keyboard/KeyboardShortcutProvider";
 
 /** A playable item; `detailRoute` replaces the segment link for items that are not stored segments, such as spans. */
 export type CompilationPlayerItem = GroupPlaybackManifestItem & { detailRoute?: Route };
@@ -51,6 +64,11 @@ interface Props {
   getPlaybackTracking?: (item: CompilationPlayerItem) => PlaybackTrackingTarget;
   /** Shown above the playback controls, e.g. when more items failed to load. */
   notice?: ReactNode;
+  /**
+   * Takes the item out of the group being played. Given only when the viewer may edit the group;
+   * the list passed as `items` is expected to drop the item once this resolves.
+   */
+  onRemoveItem?: (item: CompilationPlayerItem) => Promise<unknown>;
   onNavigate: (r: any) => void;
   embedded?: boolean;
   backLabel?: string;
@@ -58,13 +76,29 @@ interface Props {
   backAlternative?: BackNavigationAlternative;
 }
 
-type CompilationTab = "playlist" | "current" | "filters";
+type CompilationTab = "playlist" | "options";
 type MediaKind = "video" | "audio" | "image" | "text" | "unknown";
 type TypeFilterKey = "videos" | "segments" | "images" | "texts" | "audios";
 
 const DEFAULT_IMAGE_DISPLAY_DURATION_SEC = 6;
 const DEFAULT_TEXT_DISPLAY_DURATION_SEC = 12;
 const NEAR_END_ITEM_COUNT = 5;
+// A horizontal swipe on the media changes item: far enough, quick enough, and clearly not a scroll.
+const SWIPE_MIN_DISTANCE_PX = 70;
+const SWIPE_MAX_DURATION_MS = 700;
+const SWIPE_AXIS_RATIO = 2;
+/** The strip at the bottom of the media where a video's seek bar lives; drags that start there are seeks. */
+const SWIPE_CONTROLS_STRIP_PX = 88;
+const THUMBNAIL_MAX_PX = 320;
+/** Tags shown in the playing row before the rest are counted. */
+const PLAYING_TAG_LIMIT = 12;
+const TYPE_FILTERS: { key: TypeFilterKey; label: string }[] = [
+  { key: "videos", label: "Videos" },
+  { key: "segments", label: "Segments" },
+  { key: "images", label: "Images" },
+  { key: "texts", label: "Texts" },
+  { key: "audios", label: "Audios" },
+];
 
 export function CompilationPlayer({
   groupId,
@@ -77,6 +111,7 @@ export function CompilationPlayer({
   onNearEnd,
   getPlaybackTracking,
   notice,
+  onRemoveItem,
   onNavigate,
   embedded = false,
   backLabel,
@@ -287,6 +322,101 @@ export function CompilationPlayer({
     }
   }, [currentItemIndex, hasMore, loopCompilation, moveToItem, onNearEnd, visibleItems.length]);
 
+  const canGoPrevious = !!item && (currentItemIndex > 0 || (loopCompilation && visibleItems.length > 1));
+  const canGoNext = !!item && (currentItemIndex < visibleItems.length - 1 || loopCompilation || hasMore);
+  const goPrevious = useCallback(() => {
+    if (!canGoPrevious) return;
+    // Looping wraps backwards too, from the first item to the last.
+    moveToItem(currentItemIndex > 0 ? currentItemIndex - 1 : visibleItems.length - 1, true);
+  }, [canGoPrevious, currentItemIndex, moveToItem, visibleItems.length]);
+  const goNext = useCallback(() => {
+    if (!canGoNext) return;
+    if (currentItemIndex + 1 < visibleItems.length) moveToItem(currentItemIndex + 1, true);
+    else advanceToNextItem();
+  }, [advanceToNextItem, canGoNext, currentItemIndex, moveToItem, visibleItems.length]);
+
+  // An item that plays from a sub-group belongs to that group, not the one being played.
+  const canRemoveCurrentItem = !!onRemoveItem && !!item && item.sourceGroupId == null;
+  const removeItemMutation = useMutation({
+    mutationFn: (target: CompilationPlayerItem) => onRemoveItem!(target),
+    onSuccess: () => {
+      // The item after the removed one takes its place; it carries on playing if this one was.
+      pendingAdvanceRef.current = false;
+      if (!playbackActiveRef.current) return;
+      setTransitionPosterState({ scopeKey, suppressed: true });
+      setAutostart(true);
+      setAutostartToken((value) => value + 1);
+    },
+  });
+  const removeCurrentItem = () => {
+    if (!canRemoveCurrentItem || removeItemMutation.isPending) return;
+    removeItemMutation.mutate(item);
+  };
+
+  // Rebuilt every render: useRegisterKeyboardActions forwards each key press to the latest actions and only
+  // re-registers when the ids or enabled states change.
+  const keyboardActions: KeyboardActionRegistration[] = [
+    { id: "detail.previous", action: goPrevious, surface: "detail", enabled: canGoPrevious },
+    { id: "detail.next", action: goNext, surface: "detail", enabled: canGoNext },
+    { id: "compilation.loop", action: () => setLoopCompilation((value) => !value), surface: "detail" },
+    { id: "compilation.removeItem", action: removeCurrentItem, surface: "detail", enabled: canRemoveCurrentItem },
+  ];
+  useRegisterKeyboardActions(keyboardActions);
+
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    swipeStartRef.current = null;
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    const target = event.target as Element | null;
+    // Controls keep their own gestures: buttons, sliders, and the seek bar along the bottom of a video.
+    if (target?.closest('button, a, input, select, textarea, [role="slider"], .touch-none')) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (touch.clientY > bounds.bottom - SWIPE_CONTROLS_STRIP_PX) return;
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: event.timeStamp };
+  };
+  const handleTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch || event.touches.length > 0) return;
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (
+      event.timeStamp - start.time > SWIPE_MAX_DURATION_MS ||
+      Math.abs(deltaX) < SWIPE_MIN_DISTANCE_PX ||
+      Math.abs(deltaX) < Math.abs(deltaY) * SWIPE_AXIS_RATIO
+    ) {
+      return;
+    }
+    // Swiping left pulls the next item in, as in any gallery.
+    if (deltaX < 0) goNext();
+    else goPrevious();
+  };
+
+  // The full image viewer (zoom, pan, full screen) over the player, opened from an image item.
+  const [viewerOpen, setViewerOpen] = useState(false);
+  // Full screen belongs to the stage, not to one item's player, so it carries over from a video to
+  // an image or a text and back until it is turned off.
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageFullscreen, setStageFullscreen] = useState(false);
+  useEffect(() => {
+    const sync = () => setStageFullscreen(stageRef.current != null && document.fullscreenElement === stageRef.current);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleStageFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    void stageRef.current?.requestFullscreen?.();
+  }, []);
+  const activePlaylistRowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (activeTab === "playlist") activePlaylistRowRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [activeTab, currentItemIndex]);
+
   useEffect(() => {
     if (!pendingAdvanceRef.current || currentItemIndex + 1 >= visibleItems.length) return;
     pendingAdvanceRef.current = false;
@@ -294,13 +424,13 @@ export function CompilationPlayer({
   }, [currentItemIndex, moveToItem, visibleItems.length]);
 
   useEffect(() => {
-    if (!autostart || !item || itemLoading || (!itemIsImage && !itemIsText) || displayDurationSec <= 0) {
+    if (!autostart || !item || itemLoading || viewerOpen || (!itemIsImage && !itemIsText) || displayDurationSec <= 0) {
       return;
     }
 
     const timeoutId = window.setTimeout(() => advanceToNextItem(), displayDurationSec * 1000);
     return () => window.clearTimeout(timeoutId);
-  }, [advanceToNextItem, autostart, displayDurationSec, item, itemIsImage, itemIsText, itemLoading]);
+  }, [advanceToNextItem, autostart, displayDurationSec, item, itemIsImage, itemIsText, itemLoading, viewerOpen]);
 
   const toggleType = useCallback((key: TypeFilterKey) => {
     setEnabledTypes((current) => ({ ...current, [key]: !current[key] }));
@@ -339,12 +469,12 @@ export function CompilationPlayer({
   const tabs = useMemo(
     () => [
       { key: "playlist", label: "Playlist", icon: <ListMusic className="h-4 w-4" />, count: visibleItems.length },
-      { key: "current", label: "Current", icon: <Info className="h-4 w-4" /> },
       {
-        key: "filters",
-        label: "Filters",
+        key: "options",
+        label: "Options",
         icon: <Settings2 className="h-4 w-4" />,
-        count: items.length - visibleItems.length,
+        // How many items the type switches are hiding; nothing when all are shown.
+        count: items.length - visibleItems.length || undefined,
       },
     ],
     [items.length, visibleItems.length],
@@ -389,9 +519,73 @@ export function CompilationPlayer({
             },
           }
         : undefined;
+  // Images and texts have no player of their own, so previous and next sit under them, where a
+  // video's are. An image also gets the viewer, which is where zoom and full screen live.
+  const stageControls = (forImage: boolean) => (
+    <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card/80 px-2 py-1">
+      <div className="flex items-center gap-1">
+        <ToolbarButton
+          label="Previous item"
+          onClick={goPrevious}
+          disabled={!canGoPrevious}
+          icon={<SkipBack className="h-4 w-4" />}
+        />
+        <ToolbarButton
+          label="Next item"
+          onClick={goNext}
+          disabled={!canGoNext}
+          icon={<SkipForward className="h-4 w-4" />}
+        />
+        <span className="pl-1 text-xs text-muted">
+          {currentItemIndex + 1} / {visibleItems.length}
+        </span>
+      </div>
+      <div className="flex items-center gap-1">
+        {forImage ? (
+          <ToolbarButton label="Zoom" onClick={() => setViewerOpen(true)} icon={<ZoomIn className="h-4 w-4" />} />
+        ) : null}
+        <ToolbarButton
+          label={stageFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          onClick={toggleStageFullscreen}
+          icon={stageFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+        />
+      </div>
+    </div>
+  );
+
+  const viewerImages: LightboxImage[] =
+    viewerOpen && item
+      ? [
+          {
+            id: currentImageId ?? item.hostId,
+            src: item.src || images.imageUrl(currentImageId ?? item.hostId),
+            title: currentTitle,
+          },
+        ]
+      : [];
+
   const playerMedia = (
-    <div className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden bg-black">
+    <div
+      ref={stageRef}
+      data-testid="compilation-stage"
+      className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden bg-black"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => {
+        swipeStartRef.current = null;
+      }}
+    >
       {renderPreloads(nextVideoId, nextAudioId, nextImageId)}
+      {viewerOpen && viewerImages.length > 0 ? (
+        <Lightbox
+          images={viewerImages}
+          initialIndex={0}
+          open
+          onClose={() => setViewerOpen(false)}
+          wrap={false}
+          totalCount={1}
+        />
+      ) : null}
       {!item ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-secondary">
           No compilation items match the active filters.
@@ -412,6 +606,7 @@ export function CompilationPlayer({
             resumeTime={videoItemStart}
             videoId={currentVideoId}
             extensionSurface="compilation"
+            fullscreenTargetRef={stageRef}
             interactionResetKey={`${scopeKey}:item:${item.groupItemId}`}
             detections={[]}
             captions={currentFile.captions}
@@ -433,6 +628,8 @@ export function CompilationPlayer({
             autostartToken={autostartToken}
             playbackTracking={currentPlaybackTracking}
             onEnded={advanceToNextItem}
+            onPrev={canGoPrevious ? goPrevious : undefined}
+            onNext={canGoNext ? goNext : undefined}
             clip={{ start: videoItemStart, end: videoItemEnd, loop: false }}
           />
         </div>
@@ -478,28 +675,40 @@ export function CompilationPlayer({
           />
         </div>
       ) : itemIsImage && currentImageId != null ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-4">
-          <LoadedImage
-            src={item.src || images.imageUrl(currentImageId)}
-            alt={currentTitle}
-            className="max-h-full max-w-full object-contain"
-          />
+        <div className="flex min-h-0 flex-1 flex-col bg-black">
+          <button
+            type="button"
+            onClick={() => setViewerOpen(true)}
+            title="Open in the image viewer"
+            aria-label="Open in the image viewer"
+            className="flex min-h-0 flex-1 cursor-zoom-in items-center justify-center p-4"
+          >
+            <LoadedImage
+              src={item.src || images.imageUrl(currentImageId)}
+              alt={currentTitle}
+              className="max-h-full max-w-full object-contain"
+            />
+          </button>
+          {stageControls(true)}
         </div>
       ) : itemIsText && currentTextId != null ? (
-        <div className="flex min-h-0 flex-1 bg-background p-3 sm:p-4">
-          {currentTextError || currentTextContent?.format?.trim().toLowerCase() === "pdf" ? (
-            <iframe
-              title={currentTitle}
-              src={item.src || texts.fileUrl(currentTextId)}
-              className="h-full min-h-[28rem] w-full rounded-lg border border-border bg-surface"
-            />
-          ) : (
-            <TextViewer
-              content={currentTextContent?.content}
-              renderMode={currentTextContent?.renderMode}
-              className="min-h-0 flex-1 rounded-lg"
-            />
-          )}
+        <div className="flex min-h-0 flex-1 flex-col bg-background">
+          <div className="flex min-h-0 flex-1 p-3 sm:p-4">
+            {currentTextError || currentTextContent?.format?.trim().toLowerCase() === "pdf" ? (
+              <iframe
+                title={currentTitle}
+                src={item.src || texts.fileUrl(currentTextId)}
+                className="h-full min-h-[28rem] w-full rounded-lg border border-border bg-surface"
+              />
+            ) : (
+              <TextViewer
+                content={currentTextContent?.content}
+                renderMode={currentTextContent?.renderMode}
+                className="min-h-0 flex-1 rounded-lg"
+              />
+            )}
+          </div>
+          {stageControls(false)}
         </div>
       ) : (
         <div className="flex flex-1 items-center justify-center text-sm text-secondary">
@@ -509,218 +718,270 @@ export function CompilationPlayer({
     </div>
   );
 
-  const playbackControls = (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <IconButton
-        label="Previous item"
-        shortLabel="Previous"
-        title="Previous item"
-        onClick={() => moveToItem(currentItemIndex - 1, true)}
-        disabled={!item || (currentItemIndex === 0 && !loopCompilation)}
-        icon={<SkipBack className="h-4 w-4" />}
-      />
-      <IconButton
-        label="Next item"
-        shortLabel="Next"
-        title="Next item"
-        onClick={() =>
-          currentItemIndex + 1 < visibleItems.length ? moveToItem(currentItemIndex + 1, true) : advanceToNextItem()
-        }
-        disabled={!item || (currentItemIndex >= visibleItems.length - 1 && !loopCompilation && !hasMore)}
-        icon={<SkipForward className="h-4 w-4" />}
-      />
-      <IconButton
-        label="Loop compilation"
-        shortLabel="Loop"
-        title="Loop compilation"
-        onClick={() => setLoopCompilation((value) => !value)}
-        active={loopCompilation}
-        pressed={loopCompilation}
-        icon={<Repeat className="h-4 w-4" />}
-      />
+  // Counted from the items shown; a list still loading more has no total yet.
+  const totalLengthSec = hasMore
+    ? 0
+    : visibleItems.reduce((sum, manifestItem) => sum + (getItemLengthSec(manifestItem) ?? 0), 0);
+
+  // Previous and next are here for every kind of item; a video also has them in its own control bar.
+  const listHeader = (
+    <div className="flex items-center justify-between gap-2">
+      <div className="min-w-0 truncate text-xs text-muted">
+        {totalLengthSec > 0 ? `${formatRuntime(totalLengthSec)} in total` : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <ToolbarButton
+          label="Previous item"
+          onClick={goPrevious}
+          disabled={!canGoPrevious}
+          icon={<SkipBack className="h-4 w-4" />}
+        />
+        <ToolbarButton
+          label="Next item"
+          onClick={goNext}
+          disabled={!canGoNext}
+          icon={<SkipForward className="h-4 w-4" />}
+        />
+        <ToolbarButton
+          label="Loop compilation"
+          onClick={() => setLoopCompilation((value) => !value)}
+          pressed={loopCompilation}
+          icon={<Repeat className="h-4 w-4" />}
+        />
+      </div>
     </div>
   );
 
-  const sidebarContent = (
-    <div className="space-y-4">
-      {notice}
-      {playbackControls}
-      {activeTab === "playlist" ? (
-        <div className="space-y-2">
-          {visibleItems.map((manifestItem, index) => {
-            const active = index === currentItemIndex;
-            const segmentLinks = getSegmentItemLinks(manifestItem);
-            const subtitle = getItemSubtitle(manifestItem);
-            return (
-              <div
-                key={manifestItem.groupItemId}
-                className={`flex w-full min-w-0 items-center rounded-lg border transition-colors ${active ? "border-accent bg-accent/10 text-accent" : "border-border bg-card/60 text-secondary hover:border-accent hover:text-foreground"}`}
+  // The playing row opens to show what is playing: who and what it is, and where to open it.
+  const playingSource = itemIsVideo ? currentVideo : itemIsAudio ? currentAudio : undefined;
+  const playingTags = playingSource?.tags ?? [];
+  const playingPerformers = playingSource?.performers ?? [];
+  const reviewTarget: { kind: ReviewKind; id: number } | undefined =
+    itemIsVideo && currentVideoId != null
+      ? { kind: "video", id: currentVideoId }
+      : itemIsAudio && currentAudioId != null
+        ? { kind: "audio", id: currentAudioId }
+        : itemIsImage && currentImageId != null
+          ? { kind: "image", id: currentImageId }
+          : undefined;
+  const playingDetails = (
+    <div className="space-y-2 border-t border-accent/30 px-2 pb-2 pt-2 text-sm text-secondary">
+      {reviewTarget ? <PlayingItemReview key={`${reviewTarget.kind}:${reviewTarget.id}`} {...reviewTarget} /> : null}
+      {playingSource?.studioName || playingPerformers.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {playingSource?.studioName ? (
+            playingSource.studioId != null ? (
+              <DetailLink
+                route={{ page: "studio", id: playingSource.studioId }}
+                onNavigate={onNavigate}
+                className="font-medium text-foreground"
               >
-                <button
-                  type="button"
-                  onClick={() => moveToItem(index, playbackActiveRef.current)}
-                  aria-current={active ? "true" : undefined}
-                  className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-2 pr-1 text-left"
-                >
-                  {/* The icon alone marks the item's type; screen readers hear it after the title instead. */}
-                  <span
-                    aria-hidden="true"
-                    title={getItemTypeLabel(manifestItem)}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center"
+                {playingSource.studioName}
+              </DetailLink>
+            ) : (
+              <span className="font-medium text-foreground">{playingSource.studioName}</span>
+            )
+          ) : null}
+          {playingPerformers.map((performer) => (
+            <DetailLink key={performer.id} route={{ page: "performer", id: performer.id }} onNavigate={onNavigate}>
+              {performer.name}
+            </DetailLink>
+          ))}
+        </div>
+      ) : null}
+      {playingTags.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {playingTags.slice(0, PLAYING_TAG_LIMIT).map((tag) => (
+            <DetailLink
+              key={tag.id}
+              route={{ page: "tag", id: tag.id }}
+              onNavigate={onNavigate}
+              className="rounded-full border border-border bg-background/60 px-2 py-0.5 text-xs"
+            >
+              {tag.name}
+            </DetailLink>
+          ))}
+          {playingTags.length > PLAYING_TAG_LIMIT ? (
+            <span className="px-1 py-0.5 text-xs text-muted">+{playingTags.length - PLAYING_TAG_LIMIT} more</span>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex flex-wrap gap-2 pt-1">
+        <RowAction onClick={openCurrentItem} icon={<ExternalLink className="h-3.5 w-3.5" />}>
+          Open item
+        </RowAction>
+        {currentSegmentVideoRoute ? (
+          <RowAction onClick={() => onNavigate(currentSegmentVideoRoute)} icon={<Video className="h-3.5 w-3.5" />}>
+            Open video
+          </RowAction>
+        ) : null}
+        {returnRoute ? <RowAction onClick={() => onNavigate(returnRoute.route)}>{returnRoute.label}</RowAction> : null}
+        {canRemoveCurrentItem ? (
+          <RowAction
+            onClick={removeCurrentItem}
+            disabled={removeItemMutation.isPending}
+            icon={<Trash2 className="h-3.5 w-3.5" />}
+          >
+            Remove from group
+          </RowAction>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  const typeCounts = TYPE_FILTERS.map((filter) => ({ ...filter, count: countItems(items, filter.key) })).filter(
+    (filter) => filter.count > 0,
+  );
+  const hasImages = typeCounts.some((filter) => filter.key === "images");
+  const hasTexts = typeCounts.some((filter) => filter.key === "texts");
+
+  const sidebarContent = (
+    <div className="space-y-3">
+      {notice}
+      {activeTab === "playlist" ? (
+        <>
+          {listHeader}
+          <div className="space-y-1.5">
+            {visibleItems.map((manifestItem, index) => {
+              const active = index === currentItemIndex;
+              const segmentLinks = getSegmentItemLinks(manifestItem);
+              const subtitle = getItemSubtitle(manifestItem);
+              const length = getItemLengthSec(manifestItem);
+              // A heading wherever the list moves into a sub-group, or back out to the group itself.
+              const sourceGroupId = manifestItem.sourceGroupId ?? null;
+              const startsSection =
+                sourceGroupId !== (visibleItems[index - 1]?.sourceGroupId ?? null) &&
+                (index > 0 || sourceGroupId != null);
+              return (
+                <Fragment key={manifestItem.groupItemId}>
+                  {startsSection ? (
+                    <h3 className="truncate px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                      {sourceGroupId != null ? manifestItem.sourceGroupName || "Sub-group" : groupName || "Group"}
+                    </h3>
+                  ) : null}
+                  <div
+                    ref={active ? activePlaylistRowRef : undefined}
+                    className={`w-full min-w-0 rounded-lg border transition-colors ${active ? "border-accent bg-accent/10" : "border-border bg-card/60 hover:border-accent"}`}
                   >
-                    {getItemIcon(manifestItem)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {index + 1}. {getItemTitle(manifestItem)}
-                    </span>
-                    <span className="sr-only">{getItemTypeLabel(manifestItem)}</span>
-                    {subtitle ? <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span> : null}
-                  </span>
-                </button>
-                {segmentLinks ? (
-                  <span className="flex shrink-0 items-center pr-1">
-                    <a
-                      {...createRouteLinkProps<HTMLAnchorElement>(segmentLinks.segment, () =>
-                        onNavigate(segmentLinks.segment),
-                      )}
-                      aria-label={`Open segment ${getItemTitle(manifestItem)}`}
-                      title="Open segment"
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-background/70 hover:text-accent"
+                    <div
+                      className={`flex min-w-0 items-center ${active ? "text-accent" : "text-secondary hover:text-foreground"}`}
                     >
-                      <Bookmark className="h-4 w-4" aria-hidden="true" />
-                    </a>
-                    {segmentLinks.video ? (
-                      <a
-                        {...createRouteLinkProps<HTMLAnchorElement>(segmentLinks.video, () =>
-                          onNavigate(segmentLinks.video),
-                        )}
-                        aria-label={`Open video ${manifestItem.videoTitle || `#${segmentLinks.video.id}`} at ${formatTime(manifestItem.startSec)}`}
-                        title="Open video at segment start"
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-background/70 hover:text-accent"
+                      <button
+                        type="button"
+                        onClick={() => moveToItem(index, playbackActiveRef.current)}
+                        aria-current={active ? "true" : undefined}
+                        className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pl-1.5 pr-1 text-left"
                       >
-                        <Video className="h-4 w-4" aria-hidden="true" />
-                      </a>
-                    ) : null}
-                  </span>
+                        {/* The picture and its type badge are decoration; screen readers hear the type after the title. */}
+                        <span
+                          aria-hidden="true"
+                          title={getItemTypeLabel(manifestItem)}
+                          className="relative aspect-video h-10 shrink-0 overflow-hidden rounded bg-black/40"
+                        >
+                          <ItemThumbnail item={manifestItem} />
+                          <span className="absolute bottom-0.5 left-0.5 flex h-4 w-4 items-center justify-center rounded bg-black/70 text-white [&>svg]:h-3 [&>svg]:w-3">
+                            {getItemIcon(manifestItem)}
+                          </span>
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">
+                            {index + 1}. {getItemTitle(manifestItem)}
+                          </span>
+                          <span className="sr-only">{getItemTypeLabel(manifestItem)}</span>
+                          {subtitle ? (
+                            <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span>
+                          ) : null}
+                        </span>
+                      </button>
+                      {/* Outside the button, so the row's accessible name stays its title. */}
+                      {length != null ? (
+                        <span className="shrink-0 px-1.5 text-xs tabular-nums text-muted">{formatClock(length)}</span>
+                      ) : null}
+                      {segmentLinks ? (
+                        <span className="flex shrink-0 items-center pr-1">
+                          <a
+                            {...createRouteLinkProps<HTMLAnchorElement>(segmentLinks.segment, () =>
+                              onNavigate(segmentLinks.segment),
+                            )}
+                            aria-label={`Open segment ${getItemTitle(manifestItem)}`}
+                            title="Open segment"
+                            className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-background/70 hover:text-accent"
+                          >
+                            <Bookmark className="h-4 w-4" aria-hidden="true" />
+                          </a>
+                          {segmentLinks.video ? (
+                            <a
+                              {...createRouteLinkProps<HTMLAnchorElement>(segmentLinks.video, () =>
+                                onNavigate(segmentLinks.video),
+                              )}
+                              aria-label={`Open video ${manifestItem.videoTitle || `#${segmentLinks.video.id}`} at ${formatTime(manifestItem.startSec)}`}
+                              title="Open video at segment start"
+                              className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-background/70 hover:text-accent"
+                            >
+                              <Video className="h-4 w-4" aria-hidden="true" />
+                            </a>
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </div>
+                    {active ? playingDetails : null}
+                  </div>
+                </Fragment>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
+      {activeTab === "options" ? (
+        <div className="space-y-4">
+          <section>
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Play</div>
+            <div className="flex flex-wrap gap-2">
+              {typeCounts.map((filter) => (
+                <button
+                  key={filter.key}
+                  type="button"
+                  aria-pressed={enabledTypes[filter.key]}
+                  onClick={() => toggleType(filter.key)}
+                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm transition-colors ${enabledTypes[filter.key] ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:border-accent hover:text-foreground"}`}
+                >
+                  {filter.label}
+                  <span className="text-xs tabular-nums opacity-70">{filter.count}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          {hasImages || hasTexts ? (
+            <section>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Seconds on screen</div>
+              <div className="flex flex-wrap gap-2">
+                {hasImages ? (
+                  <NumberSetting
+                    label="Images"
+                    value={imageDisplayDurationSec}
+                    onChange={setImageDisplayDurationSec}
+                    min={0}
+                    max={300}
+                  />
+                ) : null}
+                {hasTexts ? (
+                  <NumberSetting
+                    label="Texts"
+                    value={textDisplayDurationSec}
+                    onChange={setTextDisplayDurationSec}
+                    min={0}
+                    max={600}
+                  />
                 ) : null}
               </div>
-            );
-          })}
-        </div>
-      ) : null}
-      {activeTab === "current" ? (
-        <div className="space-y-4">
-          <section className="rounded-lg border border-border bg-card/70 p-4">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-background text-accent">
-                {item ? getItemIcon(item) : <Info className="h-4 w-4" />}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-foreground">{currentTitle}</div>
-                <div className="text-xs text-muted">{item ? getItemTypeLabel(item) : "Filtered"}</div>
-              </div>
-            </div>
-            <dl className="mt-4 grid gap-3 text-sm">
-              <MetadataRow label="Position" value={item ? `${currentItemIndex + 1}/${visibleItems.length}` : "-"} />
-              <MetadataRow
-                label="Start"
-                value={item && !itemIsImage && !itemIsText ? formatTime(item.startSec) : "-"}
-              />
-              <MetadataRow label="Duration" value={clipDuration > 0 ? formatTime(clipDuration) : "-"} />
-              <MetadataRow label="Format" value={item?.format || "-"} />
-            </dl>
-          </section>
-          <div className="grid gap-2">
-            <button
-              type="button"
-              onClick={openCurrentItem}
-              disabled={!item}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <ExternalLink className="h-4 w-4" />
-              Open item
-            </button>
-            {currentSegmentVideoRoute ? (
-              <button
-                type="button"
-                onClick={() => onNavigate(currentSegmentVideoRoute)}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent"
-              >
-                <Video className="h-4 w-4" />
-                Open video
-              </button>
-            ) : null}
-            {returnRoute ? (
-              <button
-                type="button"
-                onClick={() => onNavigate(returnRoute.route)}
-                className="rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent"
-              >
-                {returnRoute.label}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-      {activeTab === "filters" ? (
-        <div className="space-y-4">
-          <section className="rounded-lg border border-border bg-card/70 p-4">
-            <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">Item Types</div>
-            <div className="space-y-2">
-              <TypeToggle
-                label="Videos"
-                checked={enabledTypes.videos}
-                onChange={() => toggleType("videos")}
-                count={countItems(items, "videos")}
-              />
-              <TypeToggle
-                label="Segments"
-                checked={enabledTypes.segments}
-                onChange={() => toggleType("segments")}
-                count={countItems(items, "segments")}
-              />
-              <TypeToggle
-                label="Images"
-                checked={enabledTypes.images}
-                onChange={() => toggleType("images")}
-                count={countItems(items, "images")}
-              />
-              <TypeToggle
-                label="Texts"
-                checked={enabledTypes.texts}
-                onChange={() => toggleType("texts")}
-                count={countItems(items, "texts")}
-              />
-              <TypeToggle
-                label="Audios"
-                checked={enabledTypes.audios}
-                onChange={() => toggleType("audios")}
-                count={countItems(items, "audios")}
-              />
-            </div>
-          </section>
-          <section className="rounded-lg border border-border bg-card/70 p-4">
-            <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">Display Duration</div>
-            <NumberSetting
-              label="Images"
-              value={imageDisplayDurationSec}
-              onChange={setImageDisplayDurationSec}
-              min={0}
-              max={300}
-            />
-            <NumberSetting
-              label="Texts"
-              value={textDisplayDurationSec}
-              onChange={setTextDisplayDurationSec}
-              min={0}
-              max={600}
-            />
-          </section>
+            </section>
+          ) : null}
         </div>
       ) : null}
     </div>
   );
+
+  const media = playerMedia;
 
   if (!embedded) {
     return (
@@ -742,7 +1003,7 @@ export function CompilationPlayer({
         backLabel={backLabel}
         onGoBack={onGoBack}
         backAlternative={backAlternative}
-        media={playerMedia}
+        media={media}
         mediaAspectRatio="auto"
         mediaFullBleed
         mediaSticky={false}
@@ -774,31 +1035,24 @@ export function CompilationPlayer({
         </div>
       </div>
 
-      {playerMedia}
+      {media}
 
       <div className="space-y-4 p-5">{sidebarContent}</div>
     </article>
   );
 }
 
-function IconButton({
+function ToolbarButton({
   label,
-  shortLabel,
-  title,
   icon,
   onClick,
   disabled,
-  active,
   pressed,
 }: {
   label: string;
-  /** The visible text; the sidebar is too narrow for the full label, which stays the accessible name. */
-  shortLabel: string;
-  title: string;
   icon: ReactNode;
   onClick: () => void;
   disabled?: boolean;
-  active?: boolean;
   /** Set for toggles, so assistive technology hears whether it is on. */
   pressed?: boolean;
 }) {
@@ -807,48 +1061,149 @@ function IconButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      title={title}
+      title={label}
       aria-label={label}
       aria-pressed={pressed}
-      className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? "border-accent bg-accent/10 text-accent" : "border-border text-foreground hover:border-accent"}`}
+      className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${pressed ? "border-accent bg-accent/10 text-accent" : "border-transparent text-secondary hover:bg-card hover:text-foreground"}`}
     >
-      {/* The icon keeps its size when the label is long, instead of being squeezed to a sliver. */}
       <span className="flex shrink-0" aria-hidden="true">
         {icon}
       </span>
-      <span className="hidden whitespace-nowrap sm:inline">{shortLabel}</span>
     </button>
   );
 }
 
-function MetadataRow({ label, value }: { label: string; value: ReactNode }) {
+/** The item's picture where it has one; its type icon otherwise. */
+function ItemThumbnail({ item }: { item: GroupPlaybackManifestItem }) {
+  const src = getItemThumbnailUrl(item);
+  const icon = (
+    <span className="flex h-full w-full items-center justify-center text-white/50">{getItemIcon(item)}</span>
+  );
+  if (!src) return icon;
+  return <LoadedImage src={src} alt="" loading="lazy" fallback={icon} className="h-full w-full object-cover" />;
+}
+
+type ReviewKind = "video" | "audio" | "image";
+
+function getReviewEntity(kind: ReviewKind, id: number): Promise<{ organized: boolean }> {
+  if (kind === "video") return videos.get(id);
+  if (kind === "audio") return audios.get(id);
+  return images.get(id);
+}
+
+function setReviewEntityOrganized(kind: ReviewKind, id: number, organized: boolean): Promise<unknown> {
+  if (kind === "video") return videos.update(id, { organized });
+  if (kind === "audio") return audios.update(id, { organized });
+  return images.update(id, { organized });
+}
+
+/**
+ * Stars, favourite, organized and the rating breakdown for the playing item, saved as they are on the
+ * item's own page. A segment is reviewed as the video it is cut from.
+ */
+function PlayingItemReview({ kind, id }: { kind: ReviewKind; id: number }) {
+  const { user, hasPermission } = useAuth();
+  const queryClient = useQueryClient();
+  const canEngage = user?.kind === "user" || user?.kind === "system";
+  const canWrite = canWriteEntity(kind, hasPermission);
+  const { rating, favorite, setRating, setFavorite } = useEntityEngagement(kind, id);
+  const { data: entity } = useQuery({ queryKey: [kind, id], queryFn: () => getReviewEntity(kind, id) });
+  const organized = entity?.organized ?? false;
+  const organizedMutation = useMutation({
+    mutationFn: (next: boolean) => setReviewEntityOrganized(kind, id, next),
+    onSuccess: (_result, next) => {
+      queryClient.setQueryData<{ organized: boolean }>([kind, id], (previous) =>
+        previous ? { ...previous, organized: next } : previous,
+      );
+      queryClient.invalidateQueries({ queryKey: [kind, id] });
+      queryClient.invalidateQueries({ queryKey: [`${kind}s`] });
+    },
+  });
+  const canToggleOrganized = canWrite && entity != null;
+  const toggleOrganized = () => {
+    if (!canToggleOrganized || organizedMutation.isPending) return;
+    organizedMutation.mutate(!organized);
+  };
+  useRegisterKeyboardActions([
+    { id: "compilation.organized", action: toggleOrganized, surface: "detail", enabled: canToggleOrganized },
+  ]);
+
   return (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="text-xs uppercase tracking-wide text-muted">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-secondary">{value}</dd>
+    <div className="space-y-2">
+      <div className="flex items-center gap-3">
+        <InteractiveRating value={rating} onChange={setRating} readOnly={!canEngage} compact />
+        <button
+          type="button"
+          onClick={() => setFavorite(!favorite)}
+          disabled={!canEngage}
+          aria-pressed={favorite}
+          aria-label="Favorite"
+          title="Favorite"
+          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${favorite ? "text-accent" : "text-muted hover:text-foreground"}`}
+        >
+          <Heart className="h-4 w-4" fill={favorite ? "currentColor" : "none"} aria-hidden="true" />
+        </button>
+        {canWrite || organized ? (
+          <button
+            type="button"
+            onClick={toggleOrganized}
+            disabled={!canToggleOrganized || organizedMutation.isPending}
+            aria-pressed={organized}
+            aria-label="Organized"
+            title={organized ? "Organized" : "Mark organized"}
+            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${organized ? "bg-green-600 text-white" : "text-muted hover:text-foreground"}`}
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      <AspectRatingsPanel hostType={kind} hostId={id} canRate={canEngage} />
     </div>
   );
 }
 
-function TypeToggle({
-  label,
-  checked,
-  onChange,
-  count,
+function DetailLink({
+  route,
+  onNavigate,
+  className = "",
+  children,
 }: {
-  label: string;
-  checked: boolean;
-  onChange: () => void;
-  count: number;
+  route: Route;
+  onNavigate: (r: any) => void;
+  className?: string;
+  children: ReactNode;
 }) {
   return (
-    <label className="flex items-center justify-between gap-3 rounded-md border border-border bg-background/60 px-3 py-2 text-sm text-foreground">
-      <span className="inline-flex items-center gap-2">
-        <input type="checkbox" checked={checked} onChange={onChange} className="h-4 w-4 accent-[var(--accent)]" />
-        {label}
-      </span>
-      <span className="text-xs text-muted">{count}</span>
-    </label>
+    <a
+      {...createRouteLinkProps<HTMLAnchorElement>(route, () => onNavigate(route))}
+      className={`transition-colors hover:text-accent ${className}`}
+    >
+      {children}
+    </a>
+  );
+}
+
+function RowAction({
+  onClick,
+  icon,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  icon?: ReactNode;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 py-1 text-xs text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {icon ? <span aria-hidden="true">{icon}</span> : null}
+      {children}
+    </button>
   );
 }
 
@@ -866,8 +1221,8 @@ function NumberSetting({
   max: number;
 }) {
   return (
-    <label className="mt-3 flex items-center justify-between gap-3 text-sm first:mt-0">
-      <span className="text-secondary">{label}</span>
+    <label className="inline-flex items-center gap-2 rounded-lg border border-border bg-card/60 py-1 pl-3 pr-1 text-sm text-secondary">
+      {label}
       <input
         type="number"
         min={min}
@@ -875,7 +1230,7 @@ function NumberSetting({
         step={1}
         value={value}
         onChange={(event) => onChange(clampNumber(Number(event.target.value), min, max))}
-        className="h-9 w-24 rounded-md border border-border bg-background px-2 text-right text-foreground outline-none focus:border-accent"
+        className="themed-number-input h-7 w-14 rounded-md border border-border bg-background px-2 text-center text-foreground outline-none focus:border-accent"
       />
     </label>
   );
@@ -958,6 +1313,38 @@ function getDisplayDurationSec(item: GroupPlaybackManifestItem, imageDurationSec
   }
 
   return item.durationSec ?? 0;
+}
+
+function getItemThumbnailUrl(item: GroupPlaybackManifestItem) {
+  if (item.posterPath) return item.posterPath;
+  switch (getMediaKind(item)) {
+    case "video":
+      return videos.screenshotUrl(getVideoId(item)!);
+    case "image":
+      return images.thumbnailUrl(getImageId(item)!, THUMBNAIL_MAX_PX);
+    default:
+      return null;
+  }
+}
+
+/** A total length in words, to the minute: "1h 12m", "48m", or "under a minute". */
+function formatRuntime(totalSec: number) {
+  const minutes = Math.round(totalSec / 60);
+  if (minutes < 1) return "Under a minute";
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+/** How long a timed item plays for; images and texts have no length of their own. */
+function getItemLengthSec(item: GroupPlaybackManifestItem) {
+  const mediaKind = getMediaKind(item);
+  if (mediaKind !== "video" && mediaKind !== "audio") return null;
+  return item.durationSec != null && item.durationSec > 0 ? item.durationSec : null;
+}
+
+/** Whole seconds as m:ss or h:mm:ss, for list rows where hundredths would be noise. */
+function formatClock(value: number) {
+  return formatTime(Math.round(value));
 }
 
 function isSegmentItem(item?: GroupPlaybackManifestItem) {

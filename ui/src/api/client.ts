@@ -1785,6 +1785,9 @@ export const groups = {
     request<void>(`/groups/${id}/subgroups/${subGroupId}`, { method: "DELETE" }),
   reorderSubGroups: (id: number, subGroupIds: number[]) =>
     request<void>(`/groups/${id}/subgroups/reorder`, { method: "PUT", body: JSON.stringify({ subGroupIds }) }),
+  /** Reorders items and sub-groups together; the listed entries take the places they hold between them. */
+  reorderContents: (id: number, entries: Array<{ kind: "item" | "group"; id: number }>) =>
+    request<void>(`/groups/${id}/contents/reorder`, { method: "PUT", body: JSON.stringify({ entries }) }),
   items: {
     list: (groupId: number) => request<GroupItem[]>(`/groups/${groupId}/items`),
     page: (groupId: number, filter?: FindFilter) =>
