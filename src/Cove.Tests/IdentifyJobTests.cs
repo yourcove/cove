@@ -164,8 +164,8 @@ public sealed class IdentifyJobTests
     [Fact]
     public void BuildResearchSummary_ListsEachSourceErrorOnceAndCapsTheRest()
     {
-        var summary = MetadataController.BuildResearchSummary(
-            new MetadataController.ResearchCounts { Total = 6, Threshold = 0.95, Applied = 2, BelowThreshold = 1, NoCandidates = 2, Failed = 1 },
+        var summary = IdentifyJobService.BuildResearchSummary(
+            new IdentifyJobService.ResearchCounts { Total = 6, Threshold = 0.95, Applied = 2, BelowThreshold = 1, NoCandidates = 2, Failed = 1 },
             new Dictionary<string, List<string>>
             {
                 ["Box A"] = ["one", "two", "three", "four", "five"],
@@ -226,16 +226,16 @@ public sealed class IdentifyJobTests
         }
 
         var jobs = new CapturingJobService();
-        var controller = new MetadataController(null!, jobs, null!, null!,
-            provider.GetRequiredService<IServiceScopeFactory>(), null!, config, new EventBus(),
-            NullLogger<MetadataController>.Instance);
+        var research = new IdentifyJobService(
+            jobs, provider.GetRequiredService<IServiceScopeFactory>(), config, new EventBus(),
+            NullLogger<IdentifyJobService>.Instance);
         var options = new IdentifyOptionsDto
         {
             VideoIds = [videoId],
             Sources = sources,
             SetCoverImage = false,
         };
-        controller.StartIdentify(configure?.Invoke(options) ?? options);
+        research.Queue(configure?.Invoke(options) ?? options);
 
         var progress = new RecordingProgress();
         await jobs.Work!(progress, TestContext.Current.CancellationToken);

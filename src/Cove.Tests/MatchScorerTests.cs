@@ -1,4 +1,5 @@
 using Cove.Api.Controllers;
+using Cove.Api.Services;
 using Cove.Api.Services.Matching;
 using Cove.Core.DTOs;
 using Cove.Core.Interfaces;
@@ -356,7 +357,7 @@ public sealed class MatchScorerTests
     [InlineData("""{"URLs":["https://site.example/v/1"],"Title":"A title"}""", true)]
     [InlineData("""{"Performers":[{"Name":"Someone"}]}""", true)]
     public void AScrapeHoldingOnlyItsOwnUrl_DescribesNothing(string resultJson, bool describes)
-        => Assert.Equal(describes, MetadataController.ScrapeDescribesVideo(resultJson));
+        => Assert.Equal(describes, IdentifyJobService.ScrapeDescribesVideo(resultJson));
 
     [Fact]
     public void SecondServer_FillGaps_TakesListsOnlyWhereTheFirstHadNone()
