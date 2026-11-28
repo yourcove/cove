@@ -244,7 +244,7 @@ export function GroupsPage({ onNavigate }: Props) {
               onReorder={(nextItems) => reorderMut.mutate(nextItems)}
               disabled={!canWriteGroup || selecting || reorderMut.isPending}
               className="grid gap-3"
-              style={{ gridTemplateColumns: "repeat(auto-fill, minmax(var(--card-min-width, 160px), 1fr))" }}
+              style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(var(--card-min-width, 160px), 100%), 1fr))" }}
               renderItem={(g, { dragHandleProps, isDragging, isOver }) => (
                 <GroupTile
                   group={g}
