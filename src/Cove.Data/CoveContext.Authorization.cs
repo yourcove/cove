@@ -306,6 +306,21 @@ public partial class CoveContext
                     ? CanReadVideos
                     : CanReadEntitySql(AuthorizationFiltersBypassed, CanReadVideos, CanReadVideosByRule, CurrentRoleNames, CurrentShareLinkId, EntityKinds.Video, link.VideoId));
 
+        // What Research found for a video, and what a person ruled out for it, are read with the video.
+        modelBuilder.Entity<VideoMatchResult>().HasQueryFilter(result =>
+            AuthorizationFiltersBypassed
+                ? true
+                : !RequiresVideoReadScopeEvaluation
+                    ? CanReadVideos
+                    : CanReadEntitySql(AuthorizationFiltersBypassed, CanReadVideos, CanReadVideosByRule, CurrentRoleNames, CurrentShareLinkId, EntityKinds.Video, result.VideoId));
+
+        modelBuilder.Entity<VideoMatchRejection>().HasQueryFilter(rejection =>
+            AuthorizationFiltersBypassed
+                ? true
+                : !RequiresVideoReadScopeEvaluation
+                    ? CanReadVideos
+                    : CanReadEntitySql(AuthorizationFiltersBypassed, CanReadVideos, CanReadVideosByRule, CurrentRoleNames, CurrentShareLinkId, EntityKinds.Video, rejection.VideoId));
+
         // Play dates are each user's own, like the play counts beside them.
         modelBuilder.Entity<VideoPlayHistory>().HasQueryFilter(entry =>
             AuthorizationFiltersBypassed

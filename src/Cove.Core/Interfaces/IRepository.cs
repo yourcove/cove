@@ -411,6 +411,8 @@ public class VideoFilter
     public BoolCriterion? IsMissingCriterion { get; set; }
     public StringCriterion? DuplicatedCriterion { get; set; }
     public StringCriterion? OrientationCriterion { get; set; }
+    /// <summary>The outcome the last Research run stored for the video, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public StringCriterion? CodeCriterion { get; set; }
     public StringCriterion? DetailsCriterion { get; set; }

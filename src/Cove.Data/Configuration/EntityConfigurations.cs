@@ -1182,6 +1182,37 @@ public class ScrapeAttemptConfiguration : IEntityTypeConfiguration<ScrapeAttempt
     }
 }
 
+public class VideoMatchResultConfiguration : IEntityTypeConfiguration<VideoMatchResult>
+{
+    public void Configure(EntityTypeBuilder<VideoMatchResult> builder)
+    {
+        builder.ToTable("video_match_results");
+        builder.HasKey(result => result.Id);
+        builder.Property(result => result.RunId).IsRequired().HasMaxLength(100);
+        builder.Property(result => result.Outcome).IsRequired().HasMaxLength(50);
+        builder.Property(result => result.CandidatesJson).IsRequired();
+        builder.Property(result => result.AppliedSource).HasMaxLength(1000);
+        builder.Property(result => result.AppliedRemoteId).HasMaxLength(500);
+        builder.HasOne(result => result.Video).WithMany().HasForeignKey(result => result.VideoId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(result => result.VideoId).IsUnique();
+        builder.HasIndex(result => result.RunId);
+        builder.HasIndex(result => new { result.Outcome, result.BestConfidence });
+    }
+}
+
+public class VideoMatchRejectionConfiguration : IEntityTypeConfiguration<VideoMatchRejection>
+{
+    public void Configure(EntityTypeBuilder<VideoMatchRejection> builder)
+    {
+        builder.ToTable("video_match_rejections");
+        builder.HasKey(rejection => rejection.Id);
+        builder.Property(rejection => rejection.Endpoint).IsRequired().HasMaxLength(1000);
+        builder.Property(rejection => rejection.RemoteId).IsRequired().HasMaxLength(500);
+        builder.HasOne(rejection => rejection.Video).WithMany().HasForeignKey(rejection => rejection.VideoId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(rejection => new { rejection.VideoId, rejection.Endpoint, rejection.RemoteId }).IsUnique();
+    }
+}
+
 // User/Role/Permission configurations live in AuthConfigurations.cs (Cove.Data.Configuration).
 
 public class FolderConfiguration : IEntityTypeConfiguration<Folder>

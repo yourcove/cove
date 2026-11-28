@@ -1,3 +1,4 @@
+using Cove.Api.Services.Matching;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -161,6 +162,7 @@ fragment FingerprintFields on Fingerprint {
     algorithm
     hash
     duration
+    submissions
 }
 """;
 
@@ -1174,12 +1176,230 @@ query Me {
         List<string> Aliases
     );
 
-    public async Task<IReadOnlyList<MetadataServerVideoMatchDto>> SearchVideosAsync(
+    /// <summary>The candidates Research considers for a video, and the servers that could not be asked.</summary>
+    public sealed record ResearchCandidates(
+        IReadOnlyList<MetadataServerVideoMatchDto> Candidates,
+        IReadOnlyList<MatchSourceErrorDto> SourceErrors);
+
+    /// <summary>The configured servers' endpoints, in their configured order.</summary>
+    public IReadOnlyList<string> ConfiguredEndpoints => _config.Scraping.MetadataServers
+        .Select(server => server.Endpoint)
+        .Where(endpoint => !string.IsNullOrWhiteSpace(endpoint))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    /// <summary>0 to 1: the confidence at which a run applies a candidate unless told otherwise.</summary>
+    public double DefaultResearchThreshold => Math.Clamp(_config.Scraping.IdentifyDefaults.AutoApplyMinConfidence, 0, 100) / 100d;
+
+    /// <summary>
+    /// Gathers a video's candidates the one way the Research job and the Tagger both use. On each
+    /// server: the record the video is already linked to and its fingerprint matches; when neither
+    /// finds anything, a text search for the video's title and then its file name. With
+    /// <paramref name="term"/>, a text search for those words alone. A server that fails is reported,
+    /// and the others are still asked.
+    /// </summary>
+    public async Task<ResearchCandidates> GatherResearchCandidatesAsync(
+        Video video,
+        IReadOnlyList<string>? endpoints,
+        string? term,
+        CancellationToken ct)
+    {
+        var candidates = new List<MetadataServerVideoMatchDto>();
+        var errors = new List<MatchSourceErrorDto>();
+        var manual = !string.IsNullOrWhiteSpace(term);
+        var textTerms = manual ? null : ResearchPlanner.BuildSearchTerms(video);
+        // Every server is asked at once, so the wait is the slowest server's rather than the sum. Each
+        // still gets one request at a time for this video. What they return is turned into candidates
+        // one server after another, in order of preference, because that part reads the database.
+        var strategy = manual ? VideoMetadataSearchStrategy.Text : VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText;
+        var searchTerms = textTerms ?? BuildVideoSearchTerms(term);
+        var asked = (endpoints is { Count: > 0 } ? endpoints : ConfiguredEndpoints)
+            .Select(endpoint => (Endpoint: endpoint, Fetch: FetchAsync(endpoint)))
+            .ToList();
+        foreach (var (endpoint, fetch) in asked)
+        {
+            try
+            {
+                candidates.AddRange(await SearchVideosCoreAsync(video, manual ? term : null, endpoint, strategy, textTerms, ct, Failed, fetch));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Failed(ex);
+            }
+
+            void Failed(Exception ex)
+            {
+                _logger.LogWarning(ex, "Research query to {Endpoint} failed for video {VideoId}", endpoint, video.Id);
+                var name = _config.Scraping.MetadataServers.FirstOrDefault(server => EndpointsMatch(server.Endpoint, endpoint))?.Name;
+                errors.Add(new MatchSourceErrorDto { Source = string.IsNullOrWhiteSpace(name) ? endpoint : name, Message = ex.Message });
+            }
+        }
+
+        async Task<RemoteVideoHits> FetchAsync(string endpoint)
+        {
+            // Yielding first keeps a failure in resolving the server inside the task, reported with that server.
+            await Task.Yield();
+            return await FetchRemoteVideosAsync(video, ResolveBox(endpoint), strategy, searchTerms, textTerms != null, keepEarlierTextResults: true, ct);
+        }
+
+        return new ResearchCandidates(candidates, errors);
+    }
+
+    /// <summary>Adds the same scene's records on other servers after the first record was applied and saved.</summary>
+    public Task<(List<string> Warnings, (string Source, string Message)? Failure)> ApplySameSceneRecordsAsync(
+        Data.CoveContext db,
+        Video video,
+        MetadataServerVideoMatchDto primary,
+        IEnumerable<MatchServerRecordDto> others,
+        MetadataServerVideoImportRequestDto importConfig,
+        CancellationToken ct)
+        => ResearchPlanner.ApplySecondariesAsync(
+            db, this, video, primary, others, importConfig,
+            IdentifyMultipleServerModes.Normalize(_config.Scraping.IdentifyDefaults.MultipleServers), _logger, ct);
+
+    public Task<IReadOnlyList<MetadataServerVideoMatchDto>> SearchVideosAsync(
         Video video,
         string? term,
         string? endpoint,
         VideoMetadataSearchStrategy? strategy,
         CancellationToken ct)
+        => SearchVideosCoreAsync(video, term, endpoint, strategy, null, ct);
+
+    /// <summary>What one server returned for a video, before any of it is compared with the library.</summary>
+    private sealed record RemoteVideoHits(List<MetadataServerRemoteVideo> Videos, Exception? LaterSearchFailure);
+
+    /// <summary>
+    /// Asks one server for a video's scenes: the linked record, the fingerprint matches, and when
+    /// neither finds anything the text searches. It only talks to the server and never touches the
+    /// database, so several servers can be asked at the same time.
+    /// </summary>
+    private async Task<RemoteVideoHits> FetchRemoteVideosAsync(
+        Video video,
+        MetadataServerInstance box,
+        VideoMetadataSearchStrategy effectiveStrategy,
+        IReadOnlyList<string> searchTerms,
+        bool automaticTerms,
+        bool keepEarlierTextResults,
+        CancellationToken ct)
+    {
+        var videos = new List<MetadataServerRemoteVideo>();
+        var videoDuration = GetVideoDurationSeconds(video);
+        var collectLinkedAndFingerprint = effectiveStrategy == VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText;
+        var useRemoteId = effectiveStrategy is VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
+            or VideoMetadataSearchStrategy.RemoteIdFingerprint
+            or VideoMetadataSearchStrategy.RemoteId;
+        var useFingerprint = effectiveStrategy is VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
+            or VideoMetadataSearchStrategy.RemoteIdFingerprint
+            or VideoMetadataSearchStrategy.Fingerprint;
+        var useText = effectiveStrategy is VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
+            or VideoMetadataSearchStrategy.Text;
+        var existingMatchAdded = false;
+
+        if (useRemoteId)
+        {
+            var existingRemoteId = video.RemoteIds.FirstOrDefault(remoteId => EndpointsMatch(remoteId.Endpoint, box.Endpoint));
+            if (existingRemoteId != null)
+            {
+                var existing = await GetRemoteVideoAsync(box, existingRemoteId.RemoteId, ct);
+                if (existing != null)
+                {
+                    videos.Add(existing);
+                    if (!collectLinkedAndFingerprint)
+                        return new RemoteVideoHits(videos, null);
+                    existingMatchAdded = true;
+                }
+            }
+        }
+
+        if (useFingerprint)
+        {
+            var fingerprintQueries = BuildFingerprintQueries(video);
+            if (fingerprintQueries.Count > 0)
+            {
+                var fingerprintCount = fingerprintQueries.Sum(batch => batch.Count);
+                _logger.LogTrace("Querying metadata-server {Endpoint} with {BatchCount} fingerprint batches ({FingerprintCount} fingerprints) for video {VideoId}",
+                    box.Endpoint, fingerprintQueries.Count, fingerprintCount, video.Id);
+
+                var fingerprintResponse = await SendQueryAsync<MetadataServerFindVideosByFingerprintsResponse>(
+                    box,
+                    FindVideosByFingerprintsQuery,
+                    new { fingerprints = fingerprintQueries },
+                    ct);
+
+                var remoteMatches = fingerprintResponse.FindVideosByVideoFingerprints
+                    .SelectMany(batch => batch)
+                    .GroupBy(remote => remote.Id, StringComparer.OrdinalIgnoreCase)
+                    .Select(group => group.First())
+                    .ToList();
+                _logger.LogTrace("Metadata server returned {Count} unique fingerprint matches for video {VideoId}", remoteMatches.Count, video.Id);
+
+                videos.AddRange(remoteMatches);
+                if (remoteMatches.Count > 0)
+                    return new RemoteVideoHits(videos, null);
+
+                if (useText && !existingMatchAdded)
+                {
+                    _logger.LogTrace(
+                        "Fingerprint lookup returned no matches for video {VideoId}; falling back to {SearchTermCount} text search terms",
+                        video.Id,
+                        searchTerms.Count);
+                }
+                else
+                {
+                    _logger.LogTrace("Fingerprint lookup returned no matches for video {VideoId}", video.Id);
+                }
+            }
+        }
+
+        if ((collectLinkedAndFingerprint && existingMatchAdded) || !useText)
+            return new RemoteVideoHits(videos, null);
+
+        var foundByText = false;
+        foreach (var searchTerm in searchTerms)
+        {
+            MetadataServerSearchVideoResponse searchResponse;
+            try
+            {
+                searchResponse = await SendQueryAsync<MetadataServerSearchVideoResponse>(box, SearchVideoQuery, new { term = searchTerm }, ct);
+            }
+            catch (Exception ex) when (foundByText && keepEarlierTextResults && !ct.IsCancellationRequested)
+            {
+                // The earlier words already returned scenes from this server. They are kept, and
+                // the failure is reported beside them rather than taking them away.
+                return new RemoteVideoHits(videos, ex);
+            }
+
+            foundByText |= searchResponse.SearchVideo.Count > 0;
+            _logger.LogTrace(
+                "Metadata server text search returned {Count} matches for video {VideoId}",
+                searchResponse.SearchVideo.Count,
+                video.Id);
+            videos.AddRange(searchResponse.SearchVideo);
+            var durationFound = searchResponse.SearchVideo.Any(remote =>
+                videoDuration is int local && remote.Duration is int remoteDuration && Math.Abs(local - remoteDuration) <= 2);
+
+            // The automatic search tries its next words until a result has the file's duration,
+            // the one thing that tells the right scene from the others a search returns.
+            // Stopping at the first words that return anything left the scene unfound whenever
+            // they returned only other scenes. Words a person typed are searched as before.
+            var keepSearching = automaticTerms && videoDuration != null && !durationFound;
+            if (searchResponse.SearchVideo.Count > 0 && !keepSearching)
+                break;
+        }
+
+        return new RemoteVideoHits(videos, null);
+    }
+
+    // textTerms replaces the words a text search uses; null derives them from the term or the title.
+    private async Task<IReadOnlyList<MetadataServerVideoMatchDto>> SearchVideosCoreAsync(
+        Video video,
+        string? term,
+        string? endpoint,
+        VideoMetadataSearchStrategy? strategy,
+        IReadOnlyList<string>? textTerms,
+        CancellationToken ct,
+        Action<Exception>? onLaterSearchFailed = null,
+        Task<RemoteVideoHits>? prefetched = null)
     {
         var effectiveStrategy = strategy ?? (string.IsNullOrWhiteSpace(term)
             ? VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
@@ -1191,103 +1411,19 @@ query Me {
         var videoTitle = term ?? video.Title;
         var videoDuration = GetVideoDurationSeconds(video);
         var localFingerprints = video.Files.SelectMany(f => f.Fingerprints).ToList();
-        var searchTerms = BuildVideoSearchTerms(string.IsNullOrWhiteSpace(term) ? video.Title : term);
+        var searchTerms = textTerms ?? BuildVideoSearchTerms(string.IsNullOrWhiteSpace(term) ? video.Title : term);
 
         foreach (var box in boxes)
         {
             try
             {
-                var collectLinkedAndFingerprint = effectiveStrategy == VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText;
-                var useRemoteId = effectiveStrategy is VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
-                    or VideoMetadataSearchStrategy.RemoteIdFingerprint
-                    or VideoMetadataSearchStrategy.RemoteId;
-                var useFingerprint = effectiveStrategy is VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
-                    or VideoMetadataSearchStrategy.RemoteIdFingerprint
-                    or VideoMetadataSearchStrategy.Fingerprint;
-                var useText = effectiveStrategy is VideoMetadataSearchStrategy.RemoteIdAndFingerprintThenText
-                    or VideoMetadataSearchStrategy.Text;
-                var existingMatchAdded = false;
-
-                if (useRemoteId)
-                {
-                    var existingRemoteId = video.RemoteIds.FirstOrDefault(remoteId => EndpointsMatch(remoteId.Endpoint, box.Endpoint));
-                    if (existingRemoteId != null)
-                    {
-                        var existing = await GetVideoMatchAsync(box.Endpoint, existingRemoteId.RemoteId, localFingerprints, ct);
-                        if (existing != null)
-                        {
-                            results.Add(existing);
-                            if (!collectLinkedAndFingerprint)
-                                continue;
-                            existingMatchAdded = true;
-                        }
-                    }
-                }
-
-                if (useFingerprint)
-                {
-                    var fingerprintQueries = BuildFingerprintQueries(video);
-                    if (fingerprintQueries.Count > 0)
-                    {
-                        var fingerprintCount = fingerprintQueries.Sum(batch => batch.Count);
-                        _logger.LogTrace("Querying metadata-server {Endpoint} with {BatchCount} fingerprint batches ({FingerprintCount} fingerprints) for video {VideoId}",
-                            box.Endpoint, fingerprintQueries.Count, fingerprintCount, video.Id);
-
-                        var fingerprintResponse = await SendQueryAsync<MetadataServerFindVideosByFingerprintsResponse>(
-                            box,
-                            FindVideosByFingerprintsQuery,
-                            new { fingerprints = fingerprintQueries },
-                            ct);
-
-                        var remoteMatches = fingerprintResponse.FindVideosByVideoFingerprints
-                            .SelectMany(batch => batch)
-                            .GroupBy(remote => remote.Id, StringComparer.OrdinalIgnoreCase)
-                            .Select(group => group.First())
-                            .ToList();
-                        _logger.LogTrace("Metadata server returned {Count} unique fingerprint matches for video {VideoId}", remoteMatches.Count, video.Id);
-
-                        foreach (var remote in remoteMatches)
-                        {
-                            results.Add(await ToVideoMatchDtoAsync(box, remote, localFingerprints, ct));
-                        }
-                        if (remoteMatches.Count > 0)
-                            continue;
-
-                        if (useText && !existingMatchAdded)
-                        {
-                            _logger.LogTrace(
-                                "Fingerprint lookup returned no matches for video {VideoId}; falling back to {SearchTermCount} text search terms",
-                                video.Id,
-                                searchTerms.Count);
-                        }
-                        else
-                        {
-                            _logger.LogTrace("Fingerprint lookup returned no matches for video {VideoId}", video.Id);
-                        }
-                    }
-                }
-
-                if (collectLinkedAndFingerprint && existingMatchAdded)
-                    continue;
-
-                if (!useText || searchTerms.Count == 0)
-                    continue;
-
-                foreach (var searchTerm in searchTerms)
-                {
-                    var searchResponse = await SendQueryAsync<MetadataServerSearchVideoResponse>(box, SearchVideoQuery, new { term = searchTerm }, ct);
-                    _logger.LogTrace(
-                        "Metadata server text search returned {Count} matches for video {VideoId}",
-                        searchResponse.SearchVideo.Count,
-                        video.Id);
-                    foreach (var remote in searchResponse.SearchVideo)
-                    {
-                        results.Add(await ToVideoMatchDtoAsync(box, remote, localFingerprints, ct));
-                    }
-
-                    if (searchResponse.SearchVideo.Count > 0)
-                        break;
-                }
+                var hits = prefetched != null && boxes.Count == 1
+                    ? await prefetched
+                    : await FetchRemoteVideosAsync(video, box, effectiveStrategy, searchTerms, textTerms != null, onLaterSearchFailed != null, ct);
+                foreach (var remote in hits.Videos)
+                    results.Add(await ToVideoMatchDtoAsync(box, remote, localFingerprints, ct));
+                if (hits.LaterSearchFailure != null)
+                    onLaterSearchFailed?.Invoke(hits.LaterSearchFailure);
             }
             catch (Exception ex) when (!strictEndpoint)
             {
@@ -3142,7 +3278,49 @@ query Me {
     private static bool RejectsProductionDate(InvalidOperationException ex)
         => ex.Message.Contains(ProductionDateField, StringComparison.Ordinal);
 
+    /// <summary>The wait between tries of a failed request; replaced in tests so they do not sleep.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> RetryDelay { get; set; } = Task.Delay;
+
+    // Reads are sent again when the server was busy or failed on its own account. Submissions are not:
+    // a draft or a fingerprint the server did receive would be sent twice.
     private async Task<T> SendQueryCoreAsync<T>(MetadataServerInstance box, string query, object? variables, CancellationToken ct, MetadataServerUpload? image = null)
+    {
+        var isRead = image == null && !query.TrimStart().StartsWith("mutation", StringComparison.Ordinal);
+        for (var attempt = 0; ; attempt++)
+        {
+            await MetadataServerRequestPolicy.PaceAsync(box.Endpoint, box.MaxRequestsPerMinute, ct);
+            string reason;
+            int retries;
+            TimeSpan? retryAfter = null;
+            try
+            {
+                return await SendQueryOnceAsync<T>(box, query, variables, ct, image);
+            }
+            catch (MetadataServerRequestException ex) when (isRead && ex.Transient && attempt < ex.Retries
+                && (ex.RetryAfter ?? TimeSpan.Zero) <= MetadataServerRequestPolicy.LongestRetryAfter)
+            {
+                (reason, retries, retryAfter) = (ex.Message, ex.Retries, ex.RetryAfter);
+            }
+            catch (HttpRequestException ex) when (isRead && attempt < MetadataServerRequestPolicy.RetriesForUnavailable)
+            {
+                (reason, retries) = (ex.Message, MetadataServerRequestPolicy.RetriesForUnavailable);
+            }
+            catch (TaskCanceledException) when (isRead && !ct.IsCancellationRequested && attempt < MetadataServerRequestPolicy.RetriesForUnavailable)
+            {
+                (reason, retries) = ("the server did not answer in time", MetadataServerRequestPolicy.RetriesForUnavailable);
+            }
+
+            var wait = retryAfter is TimeSpan asked && asked > MetadataServerRequestPolicy.RetryDelays[attempt]
+                ? asked
+                : MetadataServerRequestPolicy.RetryDelays[attempt];
+            _logger.LogInformation(
+                "Metadata server {Endpoint} failed a request ({Reason}); trying again in {Wait}s (retry {Attempt} of {Retries})",
+                box.Endpoint, reason.Length > 200 ? reason[..200] : reason, wait.TotalSeconds, attempt + 1, retries);
+            await RetryDelay(wait, ct);
+        }
+    }
+
+    private async Task<T> SendQueryOnceAsync<T>(MetadataServerInstance box, string query, object? variables, CancellationToken ct, MetadataServerUpload? image)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, box.Endpoint);
         if (!string.IsNullOrWhiteSpace(box.ApiKey))
@@ -3177,13 +3355,23 @@ query Me {
                 $"Invalid endpoint: {box.Endpoint} returned an HTML page (HTTP {(int)response.StatusCode} {response.ReasonPhrase}) instead of a GraphQL response");
 
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(payload) ? response.ReasonPhrase ?? "Request failed" : payload);
+        {
+            throw new MetadataServerRequestException(
+                string.IsNullOrWhiteSpace(payload) ? response.ReasonPhrase ?? "Request failed" : payload,
+                MetadataServerRequestPolicy.IsTransient(response.StatusCode),
+                MetadataServerRequestPolicy.RetriesForUnavailable,
+                MetadataServerRequestPolicy.RetryAfter(response));
+        }
 
         var graphQl = JsonSerializer.Deserialize<MetadataServerGraphQlResponse<T>>(payload, _jsonOptions)
             ?? throw new InvalidOperationException("Empty response from server");
 
         if (graphQl.Errors.Count > 0)
-            throw new InvalidOperationException(string.Join("; ", graphQl.Errors.Select(error => error.Message)));
+        {
+            var message = string.Join("; ", graphQl.Errors.Select(error => error.Message));
+            var permanent = message.Contains(ProductionDateField, StringComparison.Ordinal) || MetadataServerRequestPolicy.IsPermanentError(message);
+            throw new MetadataServerRequestException(message, !permanent, MetadataServerRequestPolicy.RetriesForServerError);
+        }
 
         if (graphQl.Data == null)
             throw new InvalidOperationException("No response from server");
@@ -3311,7 +3499,7 @@ query Me {
             Urls: video.Urls.Select(url => url.Url).Where(url => !string.IsNullOrWhiteSpace(url)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             FingerprintAlgorithms: matchedAlgorithms,
             MatchCount: matchCount,
-            Fingerprints: video.Fingerprints.Select(fp => new MetadataServerFingerprintDto(fp.Algorithm, fp.Hash, fp.Duration)).ToList(),
+            Fingerprints: video.Fingerprints.Select(fp => new MetadataServerFingerprintDto(fp.Algorithm, fp.Hash, fp.Duration) { Submissions = fp.Submissions }).ToList(),
             StudioCandidate: studioCandidate,
             PerformerCandidates: performerCandidates,
             TagCandidates: tagCandidates
@@ -3386,6 +3574,7 @@ query Me {
             {
                 Gender = remotePerformer.Gender,
                 LocalName = exists ? local.Name : null,
+                Aliases = (remotePerformer.Aliases ?? []).Where(alias => !string.IsNullOrWhiteSpace(alias)).Select(alias => alias.Trim()).ToList(),
             });
         }
         return result;
@@ -3805,7 +3994,7 @@ query Me {
 
     private sealed record MetadataServerRemoteTag(string Id, string Name, string? Description, List<string> Aliases);
 
-    private sealed record MetadataServerRemoteFingerprint(string Algorithm, string Hash, int? Duration);
+    private sealed record MetadataServerRemoteFingerprint(string Algorithm, string Hash, int? Duration, int? Submissions = null);
 
     private sealed record MetadataServerRemoteMeasurements(
         [property: JsonPropertyName("band_size")] int? BandSize,

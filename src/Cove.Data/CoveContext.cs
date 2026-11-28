@@ -122,6 +122,8 @@ public partial class CoveContext : DbContext
     public DbSet<SavedFilter> SavedFilters => Set<SavedFilter>();
     public DbSet<GalleryChapter> GalleryChapters => Set<GalleryChapter>();
     public DbSet<ScrapeAttempt> ScrapeAttempts => Set<ScrapeAttempt>();
+    public DbSet<VideoMatchResult> VideoMatchResults => Set<VideoMatchResult>();
+    public DbSet<VideoMatchRejection> VideoMatchRejections => Set<VideoMatchRejection>();
 
     // Users / Auth / Permissions / Audit
     public DbSet<User> Users => Set<User>();

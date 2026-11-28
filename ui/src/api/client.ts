@@ -151,6 +151,8 @@ import type {
   MetadataServerPerformerMatch,
   MetadataServerVideoImportRequest,
   MetadataServerVideoMatch,
+  VideoMatchResult,
+  VideoResearchPreview,
   MetadataServerTagBatchTagRequest,
   MetadataServerTagImportRequest,
   MetadataServerTagMatch,
@@ -687,6 +689,30 @@ export const videos = {
       `/videos/${id}/metadata-server/search${buildQuery(undefined, { term, endpoint, strategy })}`,
       { signal },
     ),
+  /**
+   * What Research finds for the video right now, the way a run would: nothing is applied or stored.
+   * With a term, a text search for those words. The endpoints are in order of preference.
+   */
+  research: (id: number, opts?: { term?: string; endpoints?: string[] }, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (opts?.term) params.set("term", opts.term);
+    for (const endpoint of opts?.endpoints ?? []) params.append("endpoint", endpoint);
+    const query = params.toString();
+    // Several servers are asked in turn and one of them can take 5 s a request, so the usual 15 s is not enough.
+    return request<VideoResearchPreview>(`/videos/${id}/research${query ? `?${query}` : ""}`, {
+      signal,
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    });
+  },
+  /** What the last Research run found for the video; undefined when it has never been researched. */
+  getMatchResult: (id: number) => request<VideoMatchResult | undefined>(`/videos/${id}/match-result`),
+  /** Records that a candidate is not this video, so no run applies it. */
+  rejectMatch: (id: number, endpoint: string, remoteId: string) =>
+    request<void>(`/videos/${id}/match-rejections`, { method: "POST", body: JSON.stringify({ endpoint, remoteId }) }),
+  restoreRejectedMatch: (id: number, endpoint: string, remoteId: string) =>
+    request<void>(`/videos/${id}/match-rejections${buildQuery(undefined, { endpoint, remoteId })}`, {
+      method: "DELETE",
+    }),
   findMetadataServerByIds: (data: MetadataServerFindByIdsRequest) =>
     request<MetadataServerVideoMatch[]>("/videos/metadata-server/find-by-ids", {
       method: "POST",
@@ -2373,11 +2399,16 @@ export const metadata = {
     createPerformers?: boolean;
     createStudios?: boolean;
     markOrganized?: boolean;
-    skipMultipleMatches?: boolean;
     skipSingleNamePerformers?: boolean;
     fieldStrategies?: Record<string, "ignore" | "merge" | "overwrite">;
     performerGenders?: string[];
-  }) => request<{ jobId: string }>("/metadata/identify", { method: "POST", body: JSON.stringify(opts ?? {}) }),
+    /** Percent; the configured default applies when omitted. */
+    minConfidence?: number;
+  }) =>
+    request<{ jobId: string; runId: string }>("/metadata/identify", {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
   import: (opts?: { filePath: string; duplicateHandling?: boolean }) =>
     request<{ jobId: string }>("/metadata/import", { method: "POST", body: JSON.stringify(opts ?? {}) }),
 };

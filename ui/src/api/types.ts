@@ -2558,9 +2558,10 @@ export interface IdentifyDefaultsConfig {
   createTags: boolean;
   createPerformers: boolean;
   createStudios: boolean;
-  autoApplyMinFingerprintMatches?: number;
-  autoApplyMaxDurationDifferenceSeconds?: number;
-  autoApplyMaxPhashDistance?: number;
+  /** Percent. A candidate at or above it is applied without a person looking. */
+  autoApplyMinConfidence: number;
+  /** What happens when several servers hold the same scene. */
+  multipleServers: "first" | "fill-gaps" | "merge";
 }
 
 export interface MetadataBatchDefaultsConfig {
@@ -3121,12 +3122,82 @@ export interface MetadataServerVideoMatch {
   studioCandidate?: MetadataServerEntityCandidate;
   performerCandidates: MetadataServerEntityCandidate[];
   tagCandidates: MetadataServerEntityCandidate[];
+  /** 0 to 1: how sure Cove is that this is the video. Absent when the candidate was not scored. */
+  confidence?: number;
+  /** The evidence behind the confidence, strongest first. */
+  signals?: MatchSignal[];
+  /** The user has said this is not the video. */
+  rejected?: boolean;
+  /** The same scene's records on other servers. */
+  alsoOn?: MatchServerRecord[];
+  /** Records the video is linked to that the evidence says are another scene; applying this one takes their place. */
+  replacesLinks?: MatchServerRecord[];
+}
+
+/** One server's record of a scene. */
+export interface MatchServerRecord {
+  endpoint: string;
+  serverName: string;
+  remoteId: string;
+  confidence?: number;
+}
+
+/** What Research finds for one video right now; nothing is applied or stored. */
+export interface VideoResearchPreview {
+  /** 0 to 1: the confidence at which a run applies a candidate. */
+  threshold: number;
+  /** Each scene once, best first. */
+  candidates: MetadataServerVideoMatch[];
+  /** Servers that could not be asked. */
+  sourceErrors: { source: string; message: string }[];
+}
+
+export interface MatchSignal {
+  key: string;
+  label: string;
+  detail?: string;
+  /** Positive supports the match, negative counts against it. */
+  weight: number;
 }
 
 export interface MetadataServerFingerprint {
   algorithm: string;
   hash: string;
   duration?: number;
+  submissions?: number;
+}
+
+export type VideoMatchOutcome =
+  | "Applied"
+  | "WouldApply"
+  | "BelowThreshold"
+  | "LinkQuestioned"
+  | "NoCandidates"
+  | "Failed";
+
+export interface VideoMatchResultCandidate {
+  endpoint: string;
+  serverName: string;
+  remoteId: string;
+  title?: string;
+  studioName?: string;
+  date?: string;
+  confidence: number;
+  signals: MatchSignal[];
+}
+
+/** What the last Research run found for one video. */
+export interface VideoMatchResult {
+  videoId: number;
+  runId: string;
+  evaluatedAt: string;
+  outcome: string;
+  bestConfidence?: number;
+  threshold: number;
+  appliedSource?: string;
+  appliedRemoteId?: string;
+  error?: string;
+  candidates: VideoMatchResultCandidate[];
 }
 
 /**
@@ -3152,6 +3223,10 @@ export interface VideoCoverComparison {
 export interface MetadataServerVideoImportRequest {
   endpoint: string;
   videoId: string;
+  /** The same scene's records on other servers, linked and used as the "several servers" setting says. */
+  sameSceneOn?: MatchServerRecord[];
+  /** Links to another scene that this record takes the place of; removed once it is applied. */
+  replacesLinks?: MatchServerRecord[];
   setCoverImage?: boolean;
   // When true, replace even an explicitly set cover; otherwise only an auto-generated frame is replaced.
   overwriteExplicitCover?: boolean;
@@ -3337,6 +3412,7 @@ export interface VideoFilterCriteria {
   duplicatedPhashCriterion?: BoolCriterion;
   duplicatedTitleCriterion?: BoolCriterion;
   duplicatedRemoteIdCriterion?: BoolCriterion;
+  researchOutcomeCriterion?: StringCriterion;
   urlCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
   productionDateCriterion?: DateCriterion;

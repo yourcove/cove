@@ -1895,6 +1895,11 @@ public record IdentifyDefaultsConfigDto
     public bool CreateTags { get; init; } = true;
     public bool CreatePerformers { get; init; } = true;
     public bool CreateStudios { get; init; } = true;
+    /// <summary>The confidence, in percent, a candidate must reach to be applied without a person looking.</summary>
+    public int AutoApplyMinConfidence { get; init; } = 95;
+    /// <summary>"first", "fill-gaps" or "merge": what happens when several servers hold the same scene.</summary>
+    public string MultipleServers { get; init; } = "fill-gaps";
+    // No longer read; see IdentifyDefaultsConfig.
     public int? AutoApplyMinFingerprintMatches { get; init; } = 4;
     public int? AutoApplyMaxDurationDifferenceSeconds { get; init; } = 5;
     public int? AutoApplyMaxPhashDistance { get; init; }
@@ -2048,6 +2053,10 @@ public record MetadataServerEntityCandidateDto(
     // Init property for the same reason. The library entity's own name when ExistsLocally, which differs
     // from Name when the match was by remote id or by alias, so the tagger can show what the video gets.
     public string? LocalName { get; init; }
+
+    // Init property for the same reason. The other names the metadata server knows a performer by, so a
+    // performer the library holds under one of them can be recognised as the same person.
+    public IReadOnlyList<string> Aliases { get; init; } = [];
 }
 
 public record MetadataServerVideoEntityOverrideDto
@@ -2083,9 +2092,106 @@ public record MetadataServerVideoMatchDto(
 {
     // Not positional, see src/Cove.Sdk/README.md.
     public string? ProductionDate { get; init; }
+
+    /// <summary>
+    /// How sure Cove is that this candidate is the video's scene, 0 to 1. Null where no video was
+    /// scored against it (a lookup by id alone).
+    /// </summary>
+    public double? Confidence { get; init; }
+
+    /// <summary>What the confidence is made of, one entry per piece of evidence.</summary>
+    public List<MatchSignalDto>? Signals { get; init; }
+
+    /// <summary>A person marked this candidate as not a match for the video.</summary>
+    public bool Rejected { get; init; }
+
+    /// <summary>The same scene's records on other metadata servers, among the video's candidates.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
+
+    /// <summary>
+    /// Records the video is linked to that the evidence says are another scene than this one. Applying
+    /// this candidate is meant to take their place.
+    /// </summary>
+    public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
 }
 
-public record MetadataServerFingerprintDto(string Algorithm, string Hash, int? Duration);
+/// <summary>One server's record of a scene.</summary>
+public record MatchServerRecordDto
+{
+    public string Endpoint { get; init; } = string.Empty;
+    public string ServerName { get; init; } = string.Empty;
+    public string RemoteId { get; init; } = string.Empty;
+    public double? Confidence { get; init; }
+}
+
+/// <summary>A source that could not be asked, and why.</summary>
+public record MatchSourceErrorDto
+{
+    public string Source { get; init; } = string.Empty;
+    public string Message { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// What Research finds for one video right now: each scene among the candidates once, best first,
+/// with the confidence a run would act on. Nothing is applied or stored.
+/// </summary>
+public record VideoResearchPreviewDto
+{
+    /// <summary>0 to 1: the confidence at which a run applies a candidate.</summary>
+    public double Threshold { get; init; }
+    public List<MetadataServerVideoMatchDto> Candidates { get; init; } = [];
+    public List<MatchSourceErrorDto> SourceErrors { get; init; } = [];
+}
+
+public record MetadataServerFingerprintDto(string Algorithm, string Hash, int? Duration)
+{
+    // Not positional, see src/Cove.Sdk/README.md. How many people submitted this hash for the scene.
+    public int? Submissions { get; init; }
+}
+
+/// <summary>One piece of evidence for or against a candidate, as shown beside it.</summary>
+public record MatchSignalDto
+{
+    public string Key { get; init; } = string.Empty;
+    public string Label { get; init; } = string.Empty;
+    public string? Detail { get; init; }
+    /// <summary>Positive speaks for the candidate, negative against, zero is a note.</summary>
+    public double Weight { get; init; }
+}
+
+/// <summary>What the last research run found for a video.</summary>
+public record VideoMatchResultDto
+{
+    public int VideoId { get; init; }
+    public string RunId { get; init; } = string.Empty;
+    public DateTime EvaluatedAt { get; init; }
+    public string Outcome { get; init; } = string.Empty;
+    public double? BestConfidence { get; init; }
+    /// <summary>The confidence a candidate had to reach in that run, 0 to 1.</summary>
+    public double Threshold { get; init; }
+    public List<VideoMatchResultCandidateDto> Candidates { get; init; } = [];
+    public string? AppliedSource { get; init; }
+    public string? AppliedRemoteId { get; init; }
+    public string? Error { get; init; }
+}
+
+public record VideoMatchResultCandidateDto
+{
+    public string Endpoint { get; init; } = string.Empty;
+    public string SourceName { get; init; } = string.Empty;
+    public string Id { get; init; } = string.Empty;
+    public string? Title { get; init; }
+    public string? StudioName { get; init; }
+    public string? Date { get; init; }
+    public double Confidence { get; init; }
+    public List<MatchSignalDto> Signals { get; init; } = [];
+}
+
+public record VideoMatchRejectionDto
+{
+    public string Endpoint { get; init; } = string.Empty;
+    public string RemoteId { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// A tagger cover decision that pixels, not URLs, can answer: does the incoming cover show the same
@@ -2158,6 +2264,12 @@ public record MetadataServerVideoImportRequestDto
     public List<int>? RemovedTagIds { get; init; }
     public List<int>? AddedPerformerIds { get; init; }
     public List<int>? RemovedPerformerIds { get; init; }
+    // The same scene's records on other servers. Each is linked to the video after this record is
+    // applied, and its fields are used as the "several servers" setting says.
+    public List<MatchServerRecordDto>? SameSceneOn { get; init; }
+    // Links to another scene that this record takes the place of. Each is removed from the video
+    // once this record is applied; a video is one scene.
+    public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
 }
 
 public record MetadataServerEndpointDto(string Endpoint);
@@ -2873,8 +2985,16 @@ public record IdentifyOptionsDto
     public bool? CreatePerformers { get; init; }
     public bool? CreateStudios { get; init; }
     public bool MarkOrganized { get; init; }
-    // On unless turned off: applying the top-ranked of several passing candidates is a guess.
+    // No longer read: several plausible candidates now lower each other's confidence instead. Kept
+    // because shipped extensions and saved requests set it.
     public bool SkipMultipleMatches { get; init; } = true;
+    /// <summary>
+    /// The confidence, in percent, a candidate must reach to be applied in this run. Null uses the
+    /// configured default.
+    /// </summary>
+    public int? MinConfidence { get; init; }
+    /// <summary>Score and record what would be applied, without changing any video.</summary>
+    public bool DryRun { get; init; }
     public bool SkipSingleNamePerformers { get; init; } = true;
     public Dictionary<string, string>? FieldStrategies { get; init; }
     // The performer genders to keep, as the metadata server spells them (matched after stripping

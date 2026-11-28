@@ -4,7 +4,7 @@ public sealed record EndpointCoverageException(ApiEndpointId Endpoint, string Re
 
 public static class EndpointCoverageProgress
 {
-    public const int ExpectedMappedEndpoints = 560;
+    public const int ExpectedMappedEndpoints = 564;
 
     public const int ExpectedTemporarilyUnmappedEndpoints = 6;
 

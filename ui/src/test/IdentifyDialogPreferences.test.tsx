@@ -46,9 +46,9 @@ const source = (id: string, enabled = true): IdentifySource => ({ id, name: id, 
 describe("identify preferences", () => {
   afterEach(() => localStorage.removeItem(IDENTIFY_PREFERENCES_STORAGE_KEY));
 
-  it("skips videos with multiple matches when nothing has been saved", () => {
+  it("leaves the confidence to the configured default when nothing has been saved", () => {
     expect(loadIdentifyPreferences()).toEqual(DEFAULT_IDENTIFY_PREFERENCES);
-    expect(DEFAULT_IDENTIFY_PREFERENCES.skipMultipleMatches).toBe(true);
+    expect(DEFAULT_IDENTIFY_PREFERENCES.minConfidence).toBeUndefined();
   });
 
   it("keeps saved values and drops malformed ones", () => {
@@ -56,7 +56,7 @@ describe("identify preferences", () => {
       IDENTIFY_PREFERENCES_STORAGE_KEY,
       JSON.stringify({
         sources: [{ id: "scraper:a", enabled: true }, { id: 3 }, "junk"],
-        skipMultipleMatches: false,
+        minConfidence: 80,
         markOrganized: "yes",
         createTags: false,
         fieldStrategies: { title: "overwrite", code: "replace" },
@@ -66,7 +66,7 @@ describe("identify preferences", () => {
     expect(loadIdentifyPreferences()).toEqual({
       ...DEFAULT_IDENTIFY_PREFERENCES,
       sources: [{ id: "scraper:a", enabled: true }],
-      skipMultipleMatches: false,
+      minConfidence: 80,
       createTags: false,
       fieldStrategies: { title: "overwrite" },
       performerGenders: ["Female"],
@@ -112,27 +112,27 @@ describe("IdentifyDialog remembered choices", () => {
     vi.clearAllMocks();
   });
 
-  it("opens with no sources selected and skip-multiple-matches on", async () => {
+  it("opens with no sources selected and the configured confidence", async () => {
     renderDialog();
     expect(await screen.findByRole("checkbox", { name: /Site A/ })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Box/ })).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Identify" })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Options" }));
-    expect(screen.getByRole("checkbox", { name: "Skip videos with multiple matches" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Research" })).toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "Minimum confidence to apply (percent)" })).toHaveValue(95);
   });
 
   it("sends and remembers the last-used sources and options", async () => {
     const first = renderDialog();
     fireEvent.click(await screen.findByRole("checkbox", { name: /Site A/ }));
     fireEvent.click(screen.getByRole("button", { name: "Options" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Skip videos with multiple matches" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Mark identified videos as organized" }));
-    fireEvent.click(screen.getByRole("button", { name: "Identify" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Minimum confidence to apply (percent)" }), {
+      target: { value: "80" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Mark researched videos as organized" }));
+    fireEvent.click(screen.getByRole("button", { name: "Research" }));
 
     await waitFor(() => expect(first.onClose).toHaveBeenCalled());
     expect(api.identify).toHaveBeenCalledWith(
-      expect.objectContaining({ sources: ["Site A"], skipMultipleMatches: false, markOrganized: true }),
+      expect.objectContaining({ sources: ["Site A"], minConfidence: 80, markOrganized: true }),
     );
     first.unmount();
 
@@ -143,8 +143,8 @@ describe("IdentifyDialog remembered choices", () => {
     expect(screen.getByRole("checkbox", { name: /Site A/ })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Box/ })).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Options" }));
-    expect(screen.getByRole("checkbox", { name: "Skip videos with multiple matches" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Mark identified videos as organized" })).toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "Minimum confidence to apply (percent)" })).toHaveValue(80);
+    expect(screen.getByRole("checkbox", { name: "Mark researched videos as organized" })).toBeChecked();
   });
 
   it("remembers the source selection without a run", async () => {

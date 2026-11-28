@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  type RefObject,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { videos, scrapeAttempts, studios, system, tags } from "../api/client";
 import type {
@@ -19,6 +29,15 @@ import { useAppConfig, useOptionalAppConfig } from "../state/AppConfigContext";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
 import { createRelationLookupBatcher } from "../utils/relationLookupBatcher";
 import { formatDuration, getResolutionLabel } from "./shared";
+import {
+  loadIdentifyPreferences,
+  mergeSourceOrder,
+  metadataServerSourceEndpoint,
+  metadataServerSources,
+  saveIdentifyPreferences,
+  type IdentifySource,
+} from "./identifyPreferences";
+import { SourceOrderList } from "./SourceOrderList";
 import { createNestedRouteLinkProps } from "./cardNavigation";
 import {
   buildFragmentDraft,
@@ -54,7 +73,6 @@ import {
   TaggerToolbar,
   cleanTaggerQueryString,
   type TaggerQueryMode,
-  type TaggerRunAllOption,
   DismissibleMenu,
   LookupAnnouncementRegion,
   LookupFailureLine,
@@ -67,13 +85,16 @@ import {
   Loader2,
   Check,
   X,
+  EyeOff,
   AlertCircle,
   Fingerprint,
   Upload,
   CloudUpload,
   MoreHorizontal,
   ChevronDown,
+  ChevronUp,
   ExternalLink,
+  Undo2,
 } from "lucide-react";
 import { useMetadataServerDraftSubmit } from "../hooks/useMetadataServerDraftSubmit";
 import { toggleOptionsFromEvent, withOrderedToggle, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
@@ -110,7 +131,6 @@ interface TaggerConfig {
   onlyExistingPerformers: boolean;
   onlyExistingStudio: boolean;
   markOrganized: boolean;
-  bulkMatchStrategy: VideoMetadataSearchStrategy;
   queryMode: TaggerQueryMode;
   defaultScraperInputKind: InputKind | "auto";
   denylist: string[];
@@ -166,29 +186,34 @@ function upgradeSavedPerformerGenders(saved: Partial<TaggerConfig>) {
   return isGenderOptionChecked(genders, "Unknown") ? genders : [...genders, "Unknown"];
 }
 
-type VideoMetadataSearchStrategy =
-  | "remote-id-and-fingerprint-text"
-  | "remote-id-fingerprint"
-  | "remote-id"
-  | "fingerprint";
+/** The source that asks every configured metadata server and folds the same scene into one result. */
+const ALL_METADATA_SERVERS = "*";
 
-const VIDEO_METADATA_SEARCH_STRATEGIES: TaggerRunAllOption[] = [
-  {
-    value: "remote-id-and-fingerprint-text",
-    label: "Linked ID + Fingerprint → Text",
-    description: "Compare linked and fingerprint candidates, then use text only if neither matches.",
-  },
-  {
-    value: "remote-id-fingerprint",
-    label: "Linked ID → Fingerprint",
-    description: "Avoid potentially inaccurate text matches.",
-  },
-  { value: "remote-id", label: "Linked ID only", description: "Refresh videos already linked to this source." },
-  { value: "fingerprint", label: "Fingerprint only", description: "Ignore saved links and identify by file content." },
-];
+/**
+ * The servers Research asks, in the order it prefers them: the ones switched on in the server list the
+ * Tagger and the Research dialog share. The first server that holds a scene is the one its fields come from.
+ */
+function preferredServerEndpoints(metadataServers: MetadataServer[]): string[] {
+  return metadataServerSources(metadataServers, loadIdentifyPreferences().sources)
+    .filter((source) => source.enabled)
+    .map(metadataServerSourceEndpoint);
+}
 
-function isVideoMetadataSearchStrategy(value?: string): value is VideoMetadataSearchStrategy {
-  return VIDEO_METADATA_SEARCH_STRATEGIES.some((option) => option.value === value);
+/**
+ * What result rows need to show and act on a match's confidence. A context, because the rows sit
+ * several components below the list that owns the results.
+ */
+interface MatchConfidenceContextValue {
+  /** 0 to 1: the confidence at which Apply all applies a row. */
+  minConfidence: number;
+  /** Records, or takes back, that a candidate is not this video. Rejects when the server refuses. */
+  setRejected: (videoId: number, result: MetadataServerVideoMatch, rejected: boolean) => Promise<void>;
+}
+const MatchConfidenceContext = createContext<MatchConfidenceContextValue | null>(null);
+
+/** A candidate the user marked as not a match counts as zero, whatever the evidence said. */
+function effectiveConfidence(result: MetadataServerVideoMatch): number | undefined {
+  return result.rejected ? 0 : result.confidence;
 }
 
 type SearchStateUpdate =
@@ -200,6 +225,8 @@ interface VideoSearchState {
   results?: UnifiedVideoMatch[];
   error?: string;
   warning?: string;
+  /** Servers the search could not ask, so an incomplete result is not read as a complete one. */
+  searchWarning?: string;
   selectedIndex?: number;
   /** When the row last started a search: a library lookup answered before then is asked again. */
   searchedAt?: number;
@@ -1068,17 +1095,28 @@ export function VideoTagger({
   resetKey = "",
 }: VideoTaggerProps) {
   const { config } = useAppConfig();
-  const metadataServers = config?.scraping?.metadataServers ?? [];
+  const metadataServers = useMemo(() => config?.scraping?.metadataServers ?? [], [config?.scraping?.metadataServers]);
   const videoPreviewObjectFit: EntityMediaFit = config?.ui?.videoObjectFit === "contain" ? "contain" : "cover";
   const { data: scraperList = [] } = useQuery({ queryKey: ["scrapers"], queryFn: system.listScrapers });
   const videoScrapers = scraperList.filter((scraper) => scraper.entityType.toLowerCase() === "video");
   const taggerSources: TaggerSource[] = [
-    ...metadataServers.map((server) => ({
-      kind: "metadata-server" as const,
-      value: sourceValue("metadata-server", server.endpoint),
-      label: server.name || server.endpoint,
-      endpoint: server.endpoint,
-    })),
+    // Several servers are one source: the search a Research run makes, over the servers switched on in
+    // the list beside the source. One server needs no list.
+    ...(metadataServers.length > 1
+      ? [
+          {
+            kind: "metadata-server" as const,
+            value: sourceValue("metadata-server", ALL_METADATA_SERVERS),
+            label: "Metadata servers",
+            endpoint: "",
+          },
+        ]
+      : metadataServers.map((server) => ({
+          kind: "metadata-server" as const,
+          value: sourceValue("metadata-server", server.endpoint),
+          label: server.name || server.endpoint,
+          endpoint: server.endpoint,
+        }))),
     ...videoScrapers.map((scraper) => ({
       kind: "scraper" as const,
       value: sourceValue("scraper", scraper.id),
@@ -1090,7 +1128,12 @@ export function VideoTagger({
   const TAGGER_CONFIG_KEY = "cove-tagger-config";
 
   const DEFAULT_TAGGER_CONFIG: TaggerConfig = {
-    selectedEndpoint: metadataServers[0] ? sourceValue("metadata-server", metadataServers[0].endpoint) : "",
+    selectedEndpoint:
+      metadataServers.length > 1
+        ? sourceValue("metadata-server", ALL_METADATA_SERVERS)
+        : metadataServers[0]
+          ? sourceValue("metadata-server", metadataServers[0].endpoint)
+          : "",
     setCoverImage: true,
     setTags: true,
     setPerformers: true,
@@ -1099,7 +1142,6 @@ export function VideoTagger({
     onlyExistingPerformers: true,
     onlyExistingStudio: true,
     markOrganized: false,
-    bulkMatchStrategy: "remote-id-and-fingerprint-text",
     queryMode: "auto",
     defaultScraperInputKind: "auto",
     denylist: [...DEFAULT_TAGGER_DENYLIST],
@@ -1116,9 +1158,6 @@ export function VideoTagger({
           ...DEFAULT_TAGGER_CONFIG,
           ...parsed,
           selectedEndpoint: parsed.selectedEndpoint ?? DEFAULT_TAGGER_CONFIG.selectedEndpoint,
-          bulkMatchStrategy: isVideoMetadataSearchStrategy(parsed.bulkMatchStrategy)
-            ? parsed.bulkMatchStrategy
-            : DEFAULT_TAGGER_CONFIG.bulkMatchStrategy,
           denylist: parsed.denylist ?? DEFAULT_TAGGER_CONFIG.denylist,
           // Upgraded in memory; the stamp reaches storage on the next settings change. A visit that
           // changes nothing replays the upgrade next time, which is harmless because it is idempotent —
@@ -1157,9 +1196,6 @@ export function VideoTagger({
     setShowUnmatchedResetKey(resetKey);
     setShowUnmatched(true);
   }
-  const [bulkStrategyDraft, setBulkStrategyDraft] = useState<VideoMetadataSearchStrategy>(
-    taggerConfig.bulkMatchStrategy,
-  );
   const [searchStates, setSearchStates] = useState<Record<number, VideoSearchState>>({});
   // The rows share their library lookups, so a page of results asks the server once rather than once a row.
   const [resolveRelations] = useState(() =>
@@ -1168,6 +1204,15 @@ export function VideoTagger({
   const [queryOverrides, setQueryOverrides] = useState<Record<number, string>>({});
   const [scraperInputKinds, setScraperInputKinds] = useState<Record<number, InputKind>>({});
   const selectedSource = resolveSource(taggerConfig.selectedEndpoint, taggerSources);
+  // The servers to ask and their order. Remembered with the Research dialog's sources, so a run asks
+  // the servers the Tagger showed, in the same order.
+  const [serverChoicesVersion, setServerChoicesVersion] = useState(0);
+  const serverChoices = useMemo<IdentifySource[]>(
+    () => metadataServerSources(metadataServers, loadIdentifyPreferences().sources),
+    // The version changes when the list is saved, which is when the remembered order changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [metadataServers, serverChoicesVersion],
+  );
 
   const updateSearchState = useCallback((videoId: number, update: SearchStateUpdate) => {
     setSearchStates((prev) => ({
@@ -1279,8 +1324,31 @@ export function VideoTagger({
     [getSearchQuery, updateSearchState],
   );
 
+  // One search for metadata servers, the one a Research run makes: without a term, the video's linked
+  // record and fingerprints, then its title and file name; with a term, a text search for those words.
+  const researchVideo = useCallback(
+    async (video: Video, source: TaggerSource | undefined, term: string | undefined, signal?: AbortSignal) => {
+      const endpoints =
+        source?.kind === "metadata-server" && source.endpoint
+          ? [source.endpoint]
+          : serverChoices.filter((choice) => choice.enabled).map(metadataServerSourceEndpoint);
+      if (endpoints.length === 0) throw new TaggerPreconditionError("Switch on at least one metadata server.");
+      const preview = await videos.research(video.id, { term, endpoints }, signal);
+      return {
+        results: preview.candidates.map((match) => ({ ...match, sourceKind: "metadata-server" as const })),
+        searchWarning:
+          preview.sourceErrors.length > 0
+            ? `Not every server could be asked. ${preview.sourceErrors
+                .map((error) => `${error.source}: ${error.message}`)
+                .join(" ")}`
+            : undefined,
+      };
+    },
+    [serverChoices],
+  );
+
   const searchVideo = useCallback(
-    async (video: Video, bulkStrategy?: VideoMetadataSearchStrategy, signal?: AbortSignal) => {
+    async (video: Video, _fromBatch?: boolean, signal?: AbortSignal) => {
       const source = selectedSource;
       const query = getSourceQuery(video, source);
       updateSearchState(video.id, {
@@ -1288,6 +1356,7 @@ export function VideoTagger({
         searchedAt: Date.now(),
         error: undefined,
         warning: undefined,
+        searchWarning: undefined,
         results: undefined,
         saved: false,
         tagEdits: undefined,
@@ -1295,6 +1364,7 @@ export function VideoTagger({
       });
       try {
         let results: UnifiedVideoMatch[] = [];
+        let searchWarning: string | undefined;
         if (source?.kind === "scraper") {
           const inputKind = getScraperInputKind(video, source);
           if (!supportsScrapeKind(source.scraper, inputKind))
@@ -1324,19 +1394,16 @@ export function VideoTagger({
             toScraperVideoMatch(attempt, result, index, source.scraper),
           );
         } else {
-          const endpoint = source?.endpoint || undefined;
-          if (!bulkStrategy && !query.trim()) throw new Error("Enter a title or name to search.");
-          // The row's query box searches by text alone whatever the bulk strategy, and says so in the request
-          // rather than leaving the server to infer it from a term arriving without a strategy.
-          const strategy = bulkStrategy ?? "text";
-          results = (await videos.searchMetadataServer(video.id, query || undefined, endpoint, strategy, signal)).map(
-            (match) => ({ ...match, sourceKind: "metadata-server" as const }),
-          );
+          // One search, from the row or from Search all: the one a Research run makes, unless the
+          // user typed words of their own into the row's query box, which are then searched for.
+          const typed = queryOverrides[video.id]?.trim();
+          ({ results, searchWarning } = await researchVideo(video, source, typed || undefined, signal));
         }
 
         updateSearchState(video.id, {
           loading: false,
           results,
+          searchWarning,
           selectedIndex: results.length > 0 ? 0 : undefined,
         });
       } catch (err) {
@@ -1352,41 +1419,7 @@ export function VideoTagger({
         });
       }
     },
-    [getScraperInputKind, getSourceQuery, selectedSource, updateSearchState],
-  );
-
-  // Fingerprint-only search
-  const searchVideoFingerprints = useCallback(
-    async (video: Video) => {
-      updateSearchState(video.id, {
-        loading: true,
-        searchedAt: Date.now(),
-        error: undefined,
-        warning: undefined,
-        results: undefined,
-        saved: false,
-        tagEdits: undefined,
-        performerEdits: undefined,
-      });
-      try {
-        if (selectedSource?.kind !== "metadata-server")
-          throw new TaggerPreconditionError("Fingerprint search is only available for metadata-server sources.");
-        const results = (
-          await videos.searchMetadataServer(video.id, undefined, selectedSource.endpoint || undefined, "fingerprint")
-        ).map((match) => ({ ...match, sourceKind: "metadata-server" as const }));
-        updateSearchState(video.id, {
-          loading: false,
-          results,
-          selectedIndex: results.length > 0 ? 0 : undefined,
-        });
-      } catch (err) {
-        updateSearchState(video.id, {
-          loading: false,
-          error: taggerFailureReason(err),
-        });
-      }
-    },
-    [selectedSource, updateSearchState],
+    [getScraperInputKind, getSourceQuery, queryOverrides, researchVideo, selectedSource, updateSearchState],
   );
 
   // Refresh/rescrape directly from an existing remote id (no name search needed).
@@ -1423,25 +1456,19 @@ export function VideoTagger({
   // Batch scrape all (concurrent)
   const [batchSearching, setBatchSearching] = useState(false);
   const searchBatchRef = useRef<AbortController | null>(null);
-  const searchAll = useCallback(
-    async (strategyOverride?: string) => {
-      const toSearch = videoList.filter((s) => !searchStates[s.id]?.saved);
-      const bulkStrategy =
-        selectedSource?.kind === "metadata-server"
-          ? isVideoMetadataSearchStrategy(strategyOverride)
-            ? strategyOverride
-            : taggerConfig.bulkMatchStrategy
-          : undefined;
-      await runWithConcurrency(
-        searchBatchRef,
-        toSearch,
-        (video, signal) => searchVideo(video, bulkStrategy, signal),
-        CONCURRENCY_LIMIT,
-        { onStart: () => setBatchSearching(true), onFinish: () => setBatchSearching(false) },
-      );
-    },
-    [selectedSource, taggerConfig.bulkMatchStrategy, videoList, searchStates, searchVideo],
-  );
+  const searchAll = useCallback(async () => {
+    const toSearch = videoList.filter((s) => !searchStates[s.id]?.saved);
+    await runWithConcurrency(
+      searchBatchRef,
+      toSearch,
+      (video, signal) => searchVideo(video, true, signal),
+      CONCURRENCY_LIMIT,
+      {
+        onStart: () => setBatchSearching(true),
+        onFinish: () => setBatchSearching(false),
+      },
+    );
+  }, [videoList, searchStates, searchVideo]);
 
   // Stops rows being started; the toolbar stays busy until the searches already sent come back.
   const cancelBatchSearch = useCallback(() => {
@@ -1466,14 +1493,43 @@ export function VideoTagger({
   }, []);
   const [applyingAll, setApplyingAll] = useState(false);
   const applyBatchRef = useRef<AbortController | null>(null);
-  // A video counts as matched once a search returned results it has not been saved from yet.
+  // Percent. Starts at the confidence Research applies at, so Apply all is no bolder than the job.
+  const [applyMinConfidence, setApplyMinConfidence] = useState(
+    () => config?.scraping?.identifyDefaults?.autoApplyMinConfidence ?? 95,
+  );
+  // Scraper results carry no confidence; the confidence control only appears once a result has one.
+  const anyScoredResult = Object.values(searchStates).some((videoState) =>
+    videoState?.results?.some((result) => result.confidence != null),
+  );
+  // A video counts as matched once a search returned results it has not been saved from yet. A scored
+  // match must also reach the confidence asked for; an unscored one is applied as before.
   const applyAllTargets = videoList
     .filter((video) => {
       if (dismissedIds.has(video.id)) return false;
       const videoState = searchStates[video.id];
-      return !videoState?.saved && !!videoState?.results && videoState.results.length > 0;
+      if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return false;
+      const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
+      const confidence = effectiveConfidence(selected);
+      return confidence == null || confidence >= applyMinConfidence / 100;
     })
     .map((video) => video.id);
+
+  const setMatchRejected = useCallback(
+    async (videoId: number, result: MetadataServerVideoMatch, rejected: boolean) => {
+      if (rejected) await videos.rejectMatch(videoId, result.endpoint, result.id);
+      else await videos.restoreRejectedMatch(videoId, result.endpoint, result.id);
+      updateSearchState(videoId, (state) => ({
+        results: state?.results?.map((candidate) =>
+          candidate.endpoint === result.endpoint && candidate.id === result.id ? { ...candidate, rejected } : candidate,
+        ),
+      }));
+    },
+    [updateSearchState],
+  );
+  const matchConfidence = useMemo(
+    () => ({ minConfidence: applyMinConfidence / 100, setRejected: setMatchRejected }),
+    [applyMinConfidence, setMatchRejected],
+  );
   // Which rows the last Apply all covered, and how far it got. Only the run is recorded: what became
   // of each row is read back from that row's own state when the notice renders, so a row put right
   // afterwards drops out of the notice by itself and the two can never disagree about why it failed.
@@ -1600,349 +1656,355 @@ export function VideoTagger({
   const dismissedVisibleCount = matchingList.length - visibleVideos.length;
 
   return (
-    <div className="space-y-0">
-      <TaggerToolbar
-        sources={taggerSources.map((source) => ({ value: source.value, label: source.label }))}
-        selectedSource={selectedSource?.value ?? taggerConfig.selectedEndpoint}
-        onSourceChange={(value) => {
-          setTaggerConfig((c) => ({ ...c, selectedEndpoint: value }));
-          setSearchStates({});
-          setQueryOverrides({});
-          setScraperInputKinds({});
-          // The results the last batch acted on are gone, so its summary describes nothing that is
-          // still on screen; keeping it would resurrect failures from the previous source.
-          setApplyAllRun(null);
-        }}
-        showToggle={
-          mode === "bulk"
-            ? {
-                value: showUnmatched,
-                onChange: setShowUnmatched,
-                enabledLabel: "Hide Unmatched",
-                disabledLabel: "Show Unmatched",
-              }
-            : undefined
-        }
-        batchSearching={batchSearching}
-        onCancelBatch={cancelBatchSearch}
-        onRunAll={searchAll}
-        runAllOptions={selectedSource?.kind === "metadata-server" ? VIDEO_METADATA_SEARCH_STRATEGIES : undefined}
-        showRunAll={mode === "bulk"}
-        countLabel={`${visibleVideos.length} video${visibleVideos.length !== 1 ? "s" : ""}`}
-        dismissed={mode === "bulk" ? { count: dismissedVisibleCount, onRestore: restoreDismissed } : undefined}
-        applyAll={
-          mode === "bulk"
-            ? {
-                onApply: () => void applyAll(),
-                onCancel: cancelApplyAll,
-                busy: applyingAll,
-                count: applyAllTargets.length,
-              }
-            : undefined
-        }
-        settingsOpen={showConfig}
-        onToggleSettings={() => setShowConfig((current) => !current)}
-      />
+    <MatchConfidenceContext.Provider value={matchConfidence}>
+      <div className="space-y-0">
+        <TaggerToolbar
+          sources={taggerSources.map((source) => ({ value: source.value, label: source.label }))}
+          selectedSource={selectedSource?.value ?? taggerConfig.selectedEndpoint}
+          sourceExtras={
+            selectedSource?.kind === "metadata-server" && !selectedSource.endpoint ? (
+              <DismissibleMenu className="relative">
+                <summary
+                  role="button"
+                  title="Choose which metadata servers are asked and which is preferred when several hold the same scene"
+                  className="flex cursor-pointer list-none items-center gap-1 rounded border border-border bg-input px-2 py-1 text-xs text-foreground hover:border-accent/40 [&::-webkit-details-marker]:hidden"
+                >
+                  {serverChoices.filter((choice) => choice.enabled).length} of {serverChoices.length} servers
+                  <ChevronDown className="h-3 w-3 text-muted" />
+                </summary>
+                <div className="styled-dropdown-panel absolute left-0 z-30 mt-1 w-72 rounded border border-border bg-card p-3 shadow-xl">
+                  <p className="mb-2 text-xs text-muted">
+                    Servers to ask, in order of preference. When several hold the same scene, its fields come from the
+                    first. Research runs use the same list.
+                  </p>
+                  <SourceOrderList
+                    compact
+                    sources={serverChoices}
+                    onChange={(next) => {
+                      const saved = loadIdentifyPreferences();
+                      saveIdentifyPreferences({ ...saved, sources: mergeSourceOrder(saved.sources, next) });
+                      setServerChoicesVersion((version) => version + 1);
+                      // Results from the previous servers and order describe a search that is no longer the one made.
+                      setSearchStates({});
+                      setApplyAllRun(null);
+                    }}
+                  />
+                  {!serverChoices.some((choice) => choice.enabled) && (
+                    <p className="mt-2 text-xs text-muted">Switch on at least one server to search.</p>
+                  )}
+                </div>
+              </DismissibleMenu>
+            ) : undefined
+          }
+          onSourceChange={(value) => {
+            setTaggerConfig((c) => ({ ...c, selectedEndpoint: value }));
+            setSearchStates({});
+            setQueryOverrides({});
+            setScraperInputKinds({});
+            // The results the last batch acted on are gone, so its summary describes nothing that is
+            // still on screen; keeping it would resurrect failures from the previous source.
+            setApplyAllRun(null);
+          }}
+          showToggle={
+            mode === "bulk"
+              ? {
+                  value: showUnmatched,
+                  onChange: setShowUnmatched,
+                  enabledLabel: "Hide Unmatched",
+                  disabledLabel: "Show Unmatched",
+                }
+              : undefined
+          }
+          batchSearching={batchSearching}
+          onCancelBatch={cancelBatchSearch}
+          onRunAll={() => void searchAll()}
+          showRunAll={mode === "bulk"}
+          countLabel={`${visibleVideos.length} video${visibleVideos.length !== 1 ? "s" : ""}`}
+          dismissed={mode === "bulk" ? { count: dismissedVisibleCount, onRestore: restoreDismissed } : undefined}
+          applyAll={
+            mode === "bulk"
+              ? {
+                  onApply: () => void applyAll(),
+                  onCancel: cancelApplyAll,
+                  busy: applyingAll,
+                  count: applyAllTargets.length,
+                  minConfidence: anyScoredResult
+                    ? { value: applyMinConfidence, onChange: setApplyMinConfidence }
+                    : undefined,
+                }
+              : undefined
+          }
+          settingsOpen={showConfig}
+          onToggleSettings={() => setShowConfig((current) => !current)}
+        />
 
-      {showConfig && (
-        <TaggerSettingsPanel
-          denylist={taggerConfig.denylist}
-          onDenylistChange={(items) => setTaggerConfig((c) => ({ ...c, denylist: items }))}
-        >
-          {selectedSource?.kind === "metadata-server" && mode === "bulk" && (
+        {showConfig && (
+          <TaggerSettingsPanel
+            denylist={taggerConfig.denylist}
+            onDenylistChange={(items) => setTaggerConfig((c) => ({ ...c, denylist: items }))}
+          >
+            {/* Performer genders */}
             <div>
-              <label className="block text-xs text-muted mb-1" htmlFor="default-bulk-match-strategy">
-                Default bulk match strategy
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  id="default-bulk-match-strategy"
-                  value={bulkStrategyDraft}
-                  onChange={(event) => setBulkStrategyDraft(event.target.value as VideoMetadataSearchStrategy)}
-                  className="bg-input border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-accent"
-                >
-                  {VIDEO_METADATA_SEARCH_STRATEGIES.map((strategy) => (
-                    <option key={strategy.value} value={strategy.value}>
-                      {strategy.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setTaggerConfig((current) => ({ ...current, bulkMatchStrategy: bulkStrategyDraft }))}
-                  disabled={bulkStrategyDraft === taggerConfig.bulkMatchStrategy}
-                  className="rounded border border-border bg-input px-2 py-1 text-xs text-secondary hover:text-foreground disabled:opacity-50"
-                >
-                  Save default
-                </button>
+              <p className="text-xs text-muted mb-1.5">Performer genders</p>
+              <div className="space-y-1">
+                {PERFORMER_GENDER_OPTIONS.map((g) => (
+                  <label key={g} className="flex items-center gap-2 text-xs text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={isGenderOptionChecked(taggerConfig.performerGenders, g)}
+                      onChange={(e) =>
+                        setTaggerConfig((c) => ({
+                          ...c,
+                          performerGenders: toggleGenderOption(c.performerGenders, g, e.target.checked),
+                        }))
+                      }
+                      className="rounded border-border"
+                    />
+                    {g}
+                  </label>
+                ))}
               </div>
               <p className="text-[10px] text-muted mt-1">
-                {VIDEO_METADATA_SEARCH_STRATEGIES.find((strategy) => strategy.value === bulkStrategyDraft)?.description}{" "}
-                Use the menu beside Search all for a one-time override.
+                Performers with these genders will be shown when tagging videos. Only a metadata server states a
+                performer's gender, so scraper results are unaffected.
               </p>
             </div>
-          )}
 
-          {/* Performer genders */}
-          <div>
-            <p className="text-xs text-muted mb-1.5">Performer genders</p>
-            <div className="space-y-1">
-              {PERFORMER_GENDER_OPTIONS.map((g) => (
-                <label key={g} className="flex items-center gap-2 text-xs text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={isGenderOptionChecked(taggerConfig.performerGenders, g)}
-                    onChange={(e) =>
-                      setTaggerConfig((c) => ({
-                        ...c,
-                        performerGenders: toggleGenderOption(c.performerGenders, g, e.target.checked),
-                      }))
-                    }
-                    className="rounded border-border"
-                  />
-                  {g}
-                </label>
-              ))}
-            </div>
-            <p className="text-[10px] text-muted mt-1">
-              Performers with these genders will be shown when tagging videos. Only a metadata server states a
-              performer's gender, so scraper results are unaffected.
-            </p>
-          </div>
-
-          {/* Set video cover image */}
-          <div>
-            <label className="flex items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={taggerConfig.setCoverImage}
-                onChange={(e) => setTaggerConfig((c) => ({ ...c, setCoverImage: e.target.checked }))}
-                className="rounded border-border"
-              />
-              Set video cover image
-            </label>
-            <p className="text-[10px] text-muted mt-0.5 ml-5">Replace the video cover if one is found.</p>
-          </div>
-
-          {/* Set performers */}
-          <div>
-            <label className="flex items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={taggerConfig.setPerformers}
-                onChange={(e) => setTaggerConfig((c) => ({ ...c, setPerformers: e.target.checked }))}
-                className="rounded border-border"
-              />
-              Set performers
-            </label>
-            {taggerConfig.setPerformers && (
-              <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
-                <input
-                  type="checkbox"
-                  checked={!taggerConfig.onlyExistingPerformers}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingPerformers: !e.target.checked }))}
-                  className="rounded border-border"
-                />
-                Create missing performers
-              </label>
-            )}
-            <p className="text-[10px] text-muted mt-0.5 ml-5">
-              Attach performers to video. Without "Create missing", a new performer is added only when you choose it.
-            </p>
-          </div>
-
-          {/* Set studio */}
-          <div>
-            <label className="flex items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={taggerConfig.setStudio}
-                onChange={(e) => setTaggerConfig((c) => ({ ...c, setStudio: e.target.checked }))}
-                className="rounded border-border"
-              />
-              Set studio
-            </label>
-            {taggerConfig.setStudio && (
-              <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
-                <input
-                  type="checkbox"
-                  checked={!taggerConfig.onlyExistingStudio}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingStudio: !e.target.checked }))}
-                  className="rounded border-border"
-                />
-                Create missing studios
-              </label>
-            )}
-            <p className="text-[10px] text-muted mt-0.5 ml-5">
-              Set the video studio. Without "Create missing", a new studio is created only when you choose it.
-            </p>
-          </div>
-
-          {/* Set tags + operation */}
-          <div>
-            <div className="flex items-center gap-3">
+            {/* Set video cover image */}
+            <div>
               <label className="flex items-center gap-2 text-xs text-foreground">
                 <input
                   type="checkbox"
-                  checked={taggerConfig.setTags}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setTags: e.target.checked }))}
+                  checked={taggerConfig.setCoverImage}
+                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setCoverImage: e.target.checked }))}
                   className="rounded border-border"
                 />
-                Set tags
+                Set video cover image
               </label>
+              <p className="text-[10px] text-muted mt-0.5 ml-5">Replace the video cover if one is found.</p>
             </div>
-            {taggerConfig.setTags && (
-              <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
+
+            {/* Set performers */}
+            <div>
+              <label className="flex items-center gap-2 text-xs text-foreground">
                 <input
                   type="checkbox"
-                  checked={!taggerConfig.onlyExistingTags}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingTags: !e.target.checked }))}
+                  checked={taggerConfig.setPerformers}
+                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setPerformers: e.target.checked }))}
                   className="rounded border-border"
                 />
-                Create missing tags
+                Set performers
               </label>
-            )}
-            <p className="text-[10px] text-muted mt-0.5 ml-5">
-              Attach tags to video. Without "Create missing", a new tag is added only when you choose it.
-            </p>
-          </div>
-
-          {/* Query mode */}
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted">Query Mode:</span>
-              <select
-                value={taggerConfig.queryMode}
-                onChange={(e) =>
-                  setTaggerConfig((c) => ({ ...c, queryMode: e.target.value as TaggerConfig["queryMode"] }))
-                }
-                className="bg-input border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-accent"
-              >
-                <option value="auto">Auto</option>
-                <option value="filename">Filename</option>
-                <option value="dir">Directory</option>
-                <option value="path">Full Path</option>
-                <option value="metadata">Metadata</option>
-              </select>
+              {taggerConfig.setPerformers && (
+                <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
+                  <input
+                    type="checkbox"
+                    checked={!taggerConfig.onlyExistingPerformers}
+                    onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingPerformers: !e.target.checked }))}
+                    className="rounded border-border"
+                  />
+                  Create missing performers
+                </label>
+              )}
+              <p className="text-[10px] text-muted mt-0.5 ml-5">
+                Attach performers to video. Without "Create missing", a new performer is added only when you choose it.
+              </p>
             </div>
-            <p className="text-[10px] text-muted mt-0.5">Uses metadata if present, or filename</p>
-          </div>
 
-          {/* Default scraper input (only relevant when the source is a scraper) */}
-          {selectedSource?.kind === "scraper" && (
+            {/* Set studio */}
+            <div>
+              <label className="flex items-center gap-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={taggerConfig.setStudio}
+                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setStudio: e.target.checked }))}
+                  className="rounded border-border"
+                />
+                Set studio
+              </label>
+              {taggerConfig.setStudio && (
+                <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
+                  <input
+                    type="checkbox"
+                    checked={!taggerConfig.onlyExistingStudio}
+                    onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingStudio: !e.target.checked }))}
+                    className="rounded border-border"
+                  />
+                  Create missing studios
+                </label>
+              )}
+              <p className="text-[10px] text-muted mt-0.5 ml-5">
+                Set the video studio. Without "Create missing", a new studio is created only when you choose it.
+              </p>
+            </div>
+
+            {/* Set tags + operation */}
+            <div>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-2 text-xs text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={taggerConfig.setTags}
+                    onChange={(e) => setTaggerConfig((c) => ({ ...c, setTags: e.target.checked }))}
+                    className="rounded border-border"
+                  />
+                  Set tags
+                </label>
+              </div>
+              {taggerConfig.setTags && (
+                <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
+                  <input
+                    type="checkbox"
+                    checked={!taggerConfig.onlyExistingTags}
+                    onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingTags: !e.target.checked }))}
+                    className="rounded border-border"
+                  />
+                  Create missing tags
+                </label>
+              )}
+              <p className="text-[10px] text-muted mt-0.5 ml-5">
+                Attach tags to video. Without "Create missing", a new tag is added only when you choose it.
+              </p>
+            </div>
+
+            {/* Query mode */}
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted">Scraper Input:</span>
+                <span className="text-xs text-muted">Query Mode:</span>
                 <select
-                  value={taggerConfig.defaultScraperInputKind}
-                  onChange={(e) => {
-                    setTaggerConfig((c) => ({
-                      ...c,
-                      defaultScraperInputKind: e.target.value as TaggerConfig["defaultScraperInputKind"],
-                    }));
-                    setScraperInputKinds({});
-                    setQueryOverrides({});
-                  }}
+                  value={taggerConfig.queryMode}
+                  onChange={(e) =>
+                    setTaggerConfig((c) => ({ ...c, queryMode: e.target.value as TaggerConfig["queryMode"] }))
+                  }
                   className="bg-input border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-accent"
                 >
                   <option value="auto">Auto</option>
-                  <option value="url">URL</option>
-                  <option value="name">Title</option>
-                  <option value="fragment">Fragment</option>
+                  <option value="filename">Filename</option>
+                  <option value="dir">Directory</option>
+                  <option value="path">Full Path</option>
+                  <option value="metadata">Metadata</option>
                 </select>
               </div>
-              <p className="text-[10px] text-muted mt-0.5">
-                Default scrape input for scraper sources. Auto uses the URL when present, otherwise the title. Falls
-                back to a supported mode if the scraper lacks the chosen one, and can be overridden per video.
+              <p className="text-[10px] text-muted mt-0.5">Uses metadata if present, or filename</p>
+            </div>
+
+            {/* Default scraper input (only relevant when the source is a scraper) */}
+            {selectedSource?.kind === "scraper" && (
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted">Scraper Input:</span>
+                  <select
+                    value={taggerConfig.defaultScraperInputKind}
+                    onChange={(e) => {
+                      setTaggerConfig((c) => ({
+                        ...c,
+                        defaultScraperInputKind: e.target.value as TaggerConfig["defaultScraperInputKind"],
+                      }));
+                      setScraperInputKinds({});
+                      setQueryOverrides({});
+                    }}
+                    className="bg-input border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-accent"
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="url">URL</option>
+                    <option value="name">Title</option>
+                    <option value="fragment">Fragment</option>
+                  </select>
+                </div>
+                <p className="text-[10px] text-muted mt-0.5">
+                  Default scrape input for scraper sources. Auto uses the URL when present, otherwise the title. Falls
+                  back to a supported mode if the scraper lacks the chosen one, and can be overridden per video.
+                </p>
+              </div>
+            )}
+
+            {/* Mark organized */}
+            <div>
+              <label className="flex items-center gap-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={taggerConfig.markOrganized}
+                  onChange={(e) => setTaggerConfig((c) => ({ ...c, markOrganized: e.target.checked }))}
+                  className="rounded border-border"
+                />
+                Mark as Organized on save
+              </label>
+              <p className="text-[10px] text-muted mt-0.5 ml-5">
+                Immediately mark the video as Organized after the Save button is clicked.
               </p>
             </div>
-          )}
+          </TaggerSettingsPanel>
+        )}
 
-          {/* Mark organized */}
-          <div>
-            <label className="flex items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={taggerConfig.markOrganized}
-                onChange={(e) => setTaggerConfig((c) => ({ ...c, markOrganized: e.target.checked }))}
-                className="rounded border-border"
-              />
-              Mark as Organized on save
-            </label>
-            <p className="text-[10px] text-muted mt-0.5 ml-5">
-              Immediately mark the video as Organized after the Save button is clicked.
-            </p>
-          </div>
-        </TaggerSettingsPanel>
-      )}
-
-      {/* Outcome of the last Apply all. A failure is an alert, because it is added to the page rather
+        {/* Outcome of the last Apply all. A failure is an alert, because it is added to the page rather
           than updated in place and a polite region is not reliably announced for that. A run the user
           cancelled themselves is only a status: they know they cancelled it, and interrupting a screen
           reader assertively to say so would be noise. */}
-      {applyAllOutcome && (
-        <div
-          role={applyAllOutcome.failureCount > 0 ? "alert" : "status"}
-          className={`flex items-start gap-2 border-b border-border px-4 py-2 text-xs ${
-            applyAllOutcome.failureCount > 0 ? "bg-red-500/5 text-red-400" : "bg-surface text-muted"
-          }`}
-        >
-          <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-          <p className="min-w-0 flex-1">
-            {describeApplyAllOutcome(applyAllOutcome)}
-            {applyAllOutcome.failureCount > 0 && " The videos that failed keep their changes and can be applied again."}
-          </p>
-          <button
-            type="button"
-            onClick={dismissApplyAllRun}
-            aria-label="Dismiss apply summary"
-            className="shrink-0 rounded p-0.5 opacity-70 hover:bg-foreground/10 hover:opacity-100"
+        {applyAllOutcome && (
+          <div
+            role={applyAllOutcome.failureCount > 0 ? "alert" : "status"}
+            className={`flex items-start gap-2 border-b border-border px-4 py-2 text-xs ${
+              applyAllOutcome.failureCount > 0 ? "bg-red-500/5 text-red-400" : "bg-surface text-muted"
+            }`}
           >
-            <X className="h-3 w-3" />
-          </button>
+            <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+            <p className="min-w-0 flex-1">
+              {describeApplyAllOutcome(applyAllOutcome)}
+              {applyAllOutcome.failureCount > 0 &&
+                " The videos that failed keep their changes and can be applied again."}
+            </p>
+            <button
+              type="button"
+              onClick={dismissApplyAllRun}
+              aria-label="Dismiss apply summary"
+              className="shrink-0 rounded p-0.5 opacity-70 hover:bg-foreground/10 hover:opacity-100"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
+        <LookupAnnouncementRegion queryKey="tagger-resolve-relations" itemsLabel="videos" />
+
+        {/* Video list */}
+        <div
+          ref={videoListRef}
+          tabIndex={-1}
+          role="region"
+          aria-label="Videos"
+          className="divide-y divide-border focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+        >
+          {visibleVideos.map((video) => (
+            <TaggerVideoRow
+              key={video.id}
+              video={video}
+              state={searchStates[video.id]}
+              query={getSourceQuery(video, selectedSource)}
+              onQueryChange={(q) => setQueryOverrides((prev) => ({ ...prev, [video.id]: q }))}
+              scraperInputKind={getScraperInputKind(video, selectedSource)}
+              onScraperInputKindChange={(inputKind) => handleScraperInputKindChange(video, selectedSource, inputKind)}
+              onSearch={() => searchVideo(video)}
+              queryEdited={Boolean(queryOverrides[video.id]?.trim())}
+              onRefreshFromRemote={(endpoint, remoteId) => refreshVideoFromRemote(video, endpoint, remoteId)}
+              onUpdateState={(update) => updateSearchState(video.id, update)}
+              source={selectedSource}
+              metadataServers={metadataServers}
+              taggerConfig={taggerConfig}
+              videoPreviewObjectFit={videoPreviewObjectFit}
+              onNavigate={onNavigate}
+              selected={selectedIds?.has(video.id) ?? false}
+              selecting={selecting}
+              onSelect={onSelect ? withOrderedToggle(onSelect, visibleVideoIds) : undefined}
+              detailMode={mode === "detail"}
+              onRegisterApply={registerApply}
+              applyLocked={applyAllLocked.has(video.id)}
+              onDismiss={mode === "bulk" ? () => dismissVideo(video.id) : undefined}
+              resolveRelations={resolveRelations}
+            />
+          ))}
         </div>
-      )}
-
-      <LookupAnnouncementRegion queryKey="tagger-resolve-relations" itemsLabel="videos" />
-
-      {/* Video list */}
-      <div
-        ref={videoListRef}
-        tabIndex={-1}
-        role="region"
-        aria-label="Videos"
-        className="divide-y divide-border focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
-      >
-        {visibleVideos.map((video) => (
-          <TaggerVideoRow
-            key={video.id}
-            video={video}
-            state={searchStates[video.id]}
-            query={getSourceQuery(video, selectedSource)}
-            onQueryChange={(q) => setQueryOverrides((prev) => ({ ...prev, [video.id]: q }))}
-            scraperInputKind={getScraperInputKind(video, selectedSource)}
-            onScraperInputKindChange={(inputKind) => handleScraperInputKindChange(video, selectedSource, inputKind)}
-            onSearch={() => searchVideo(video)}
-            onSearchFingerprints={() => searchVideoFingerprints(video)}
-            onRefreshFromRemote={(endpoint, remoteId) => refreshVideoFromRemote(video, endpoint, remoteId)}
-            onUpdateState={(update) => updateSearchState(video.id, update)}
-            source={selectedSource}
-            metadataServers={metadataServers}
-            taggerConfig={taggerConfig}
-            videoPreviewObjectFit={videoPreviewObjectFit}
-            onNavigate={onNavigate}
-            selected={selectedIds?.has(video.id) ?? false}
-            selecting={selecting}
-            onSelect={onSelect ? withOrderedToggle(onSelect, visibleVideoIds) : undefined}
-            detailMode={mode === "detail"}
-            onRegisterApply={registerApply}
-            applyLocked={applyAllLocked.has(video.id)}
-            onDismiss={mode === "bulk" ? () => dismissVideo(video.id) : undefined}
-            resolveRelations={resolveRelations}
-          />
-        ))}
       </div>
-    </div>
+    </MatchConfidenceContext.Provider>
   );
 }
 
@@ -1956,7 +2018,8 @@ interface TaggerVideoRowProps {
   scraperInputKind: InputKind;
   onScraperInputKindChange: (inputKind: InputKind) => void;
   onSearch: () => void;
-  onSearchFingerprints: () => void;
+  /** The query box holds words the user typed, so the search looks for them. */
+  queryEdited: boolean;
   onRefreshFromRemote: (endpoint: string, remoteId: string) => void | Promise<void>;
   /** A function of the latest state is for updates made after an await, when the row may have moved on. */
   onUpdateState: (update: SearchStateUpdate) => void;
@@ -1991,7 +2054,7 @@ function TaggerVideoRow({
   scraperInputKind,
   onScraperInputKindChange,
   onSearch,
-  onSearchFingerprints,
+  queryEdited,
   onRefreshFromRemote,
   onUpdateState,
   source,
@@ -2179,7 +2242,11 @@ function TaggerVideoRow({
         ? "Fragment JSON..."
         : "Title or name..."
     : "Search query...";
-  const textSearchLabel = isScraperSource ? "Search" : "Search for this text";
+  const textSearchLabel = isScraperSource
+    ? "Search"
+    : queryEdited
+      ? "Search for this text"
+      : "Search: by the linked record and fingerprints, then by title and file name. Type in the box to search for your own words.";
 
   // Builds this row's apply from what its review shows and sends it.
   const sendApply = (): Promise<Video | ScrapeAttempt> => {
@@ -2267,6 +2334,8 @@ function TaggerVideoRow({
     const importReq: MetadataServerVideoImportRequest = {
       endpoint: selectedResult.endpoint,
       videoId: selectedResult?.id ?? "",
+      sameSceneOn: selectedResult.alsoOn,
+      replacesLinks: selectedResult.replacesLinks,
       setCoverImage: getVideoImageReplace(video, selectedResult, state, taggerConfig),
       // When the user explicitly chose Replace, overwrite even an explicitly set cover.
       overwriteExplicitCover: getVideoImageReplace(video, selectedResult, state, taggerConfig),
@@ -2355,7 +2424,17 @@ function TaggerVideoRow({
     return () => onRegisterApply(video.id, null);
   }, [applyImport, lookupSettled, onRegisterApply, video.id, canApply]);
 
-  const submitEndpoint = source?.kind === "metadata-server" ? source.endpoint : undefined;
+  // With every server as the source, a submission goes to the server the row's chosen match is on, or
+  // to the most preferred server when the row has none. The menu names it, so it is never a guess.
+  const submitsToNamedServer = source?.kind === "metadata-server" && !source.endpoint;
+  const submitEndpoint =
+    source?.kind !== "metadata-server"
+      ? undefined
+      : source.endpoint ||
+        (selectedResult?.sourceKind === "metadata-server" ? selectedResult.endpoint : undefined) ||
+        preferredServerEndpoints(metadataServers)[0];
+  const submitTarget =
+    submitsToNamedServer && submitEndpoint ? ` to ${metadataServerLabel(submitEndpoint, metadataServers)}` : "";
   const normalizedSubmitEndpoint = normalizeEndpoint(submitEndpoint);
   const hasRemoteIdForEndpoint =
     Boolean(normalizedSubmitEndpoint) &&
@@ -2502,7 +2581,7 @@ function TaggerVideoRow({
                 type="button"
                 onClick={onSearch}
                 disabled={state?.loading}
-                aria-label={textSearchLabel}
+                aria-label={isScraperSource || queryEdited ? textSearchLabel : "Search"}
                 title={textSearchLabel}
                 // Stretch to the one-line input's height; beside the multi-line fragment box, stay compact at the top.
                 className={`flex shrink-0 items-center rounded bg-accent px-2 py-1 text-white hover:bg-accent-hover disabled:opacity-60 ${
@@ -2511,37 +2590,8 @@ function TaggerVideoRow({
               >
                 {state?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
               </button>
-              {source?.kind === "metadata-server" && (
-                // The row's second search mode, so it sits beside the first rather than in the menu. It never
-                // reads the query box, which is what keeps the two visibly independent.
-                <button
-                  type="button"
-                  onClick={onSearchFingerprints}
-                  disabled={state?.loading}
-                  aria-label="Identify by file content"
-                  title="Identify by file content (fingerprints). Ignores the search text."
-                  className="flex shrink-0 items-center rounded border border-border bg-surface px-1.5 text-muted hover:border-accent/40 hover:text-accent disabled:opacity-60"
-                >
-                  <Fingerprint className="h-3.5 w-3.5" />
-                </button>
-              )}
-              {onDismiss && (
-                // Sits beside Search so a row can be cleared whether or not it found a match.
-                <button
-                  type="button"
-                  onClick={onDismiss}
-                  aria-label="Dismiss video"
-                  title="Dismiss video from this search session. It will be included in future search sessions."
-                  className={`flex shrink-0 items-center rounded border border-border bg-surface px-1.5 text-muted hover:border-red-500/40 hover:text-red-400 ${
-                    isFragmentInput ? "h-fit py-1" : ""
-                  }`}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-              {source?.kind === "metadata-server" && (
-                // The rare actions, the two submissions, live behind one menu so the row shows its query and its
-                // two search modes and nothing more.
+              {(source?.kind === "metadata-server" || onDismiss) && (
+                // The rare actions live behind one menu so the row shows its query and its search and nothing more.
                 <DismissibleMenu className="relative shrink-0">
                   <summary
                     role="button"
@@ -2555,47 +2605,66 @@ function TaggerVideoRow({
                   >
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </summary>
-                  <div className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded border border-border bg-card shadow-xl">
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.currentTarget.closest("details")?.removeAttribute("open");
-                        submitFingerprintsMut.mutate();
-                      }}
-                      disabled={submitFingerprintsMut.isPending || !canSubmitFingerprints}
-                      title={
-                        canSubmitFingerprints
-                          ? "Submit your fingerprints for this video to the metadata server"
-                          : "Link this video to a metadata-server entry before submitting fingerprints"
-                      }
-                      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-surface disabled:opacity-60 ${
-                        shouldHighlightFingerprintSubmit ? "text-accent" : "text-foreground"
-                      }`}
-                    >
-                      {submitFingerprintsMut.isPending ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Upload className="h-3.5 w-3.5 text-muted" />
-                      )}
-                      Submit fingerprints
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.currentTarget.closest("details")?.removeAttribute("open");
-                        submitDraftMut.submitDraft(submitEndpoint);
-                      }}
-                      disabled={submitDraftMut.isPending}
-                      title="Submit this video as a draft entry to the metadata server"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-foreground hover:bg-surface disabled:opacity-60"
-                    >
-                      {submitDraftMut.isPending ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <CloudUpload className="h-3.5 w-3.5 text-muted" />
-                      )}
-                      Submit as draft
-                    </button>
+                  <div className="styled-dropdown-panel absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded border border-border bg-card shadow-xl">
+                    {onDismiss && (
+                      // Sets the whole video aside for now. Rejecting one candidate is "Not a match", on the candidate.
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.currentTarget.closest("details")?.removeAttribute("open");
+                          onDismiss();
+                        }}
+                        title="Take this video off the list for this visit. It is back the next time the Tagger is opened."
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-foreground hover:bg-surface"
+                      >
+                        <EyeOff className="h-3.5 w-3.5 text-muted" />
+                        Hide this video for now
+                      </button>
+                    )}
+                    {source?.kind === "metadata-server" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.currentTarget.closest("details")?.removeAttribute("open");
+                            submitFingerprintsMut.mutate();
+                          }}
+                          disabled={submitFingerprintsMut.isPending || !canSubmitFingerprints}
+                          title={
+                            canSubmitFingerprints
+                              ? "Submit your fingerprints for this video to the metadata server"
+                              : "Link this video to a metadata-server entry before submitting fingerprints"
+                          }
+                          className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-surface disabled:opacity-60 ${
+                            shouldHighlightFingerprintSubmit ? "text-accent" : "text-foreground"
+                          }`}
+                        >
+                          {submitFingerprintsMut.isPending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="h-3.5 w-3.5 text-muted" />
+                          )}
+                          Submit fingerprints{submitTarget}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.currentTarget.closest("details")?.removeAttribute("open");
+                            submitDraftMut.submitDraft(submitEndpoint);
+                          }}
+                          disabled={submitDraftMut.isPending}
+                          title="Submit this video as a draft entry to the metadata server"
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-foreground hover:bg-surface disabled:opacity-60"
+                        >
+                          {submitDraftMut.isPending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CloudUpload className="h-3.5 w-3.5 text-muted" />
+                          )}
+                          Submit as draft{submitTarget}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </DismissibleMenu>
               )}
@@ -2818,6 +2887,12 @@ function TaggerVideoRow({
             />
           )}
 
+          {state?.searchWarning && (
+            <div role="status" className="flex w-full items-start gap-1 text-xs text-amber-300">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{state.searchWarning}</span>
+            </div>
+          )}
           {/* Saved indicator */}
           {state?.saved && (
             <div className="flex w-full items-center gap-1 text-xs text-green-400">
@@ -2979,6 +3054,110 @@ function TaggerResults({
   );
 }
 
+/**
+ * How sure Cove is that a candidate is the video, the evidence behind that, and the way to say it is
+ * not the video at all.
+ */
+function MatchConfidence({ videoId, result }: { videoId: number; result: MetadataServerVideoMatch }) {
+  const context = useContext(MatchConfidenceContext);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const confidence = effectiveConfidence(result) ?? 0;
+  const percent = Math.floor(confidence * 100);
+  const reachesThreshold = context != null && confidence >= context.minConfidence;
+  const signals = result.signals ?? [];
+
+  const toggleRejected = async () => {
+    if (!context) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await context.setRejected(videoId, result, !result.rejected);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The change could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    // The row selects on click; these controls act on the candidate without choosing it.
+    <div className="mt-1 text-[11px]" onClick={(event) => event.stopPropagation()}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+          title={open ? "Hide the evidence" : "Show the evidence behind this confidence"}
+          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
+            result.rejected
+              ? "border-border text-muted"
+              : reachesThreshold
+                ? "border-green-500/40 text-green-400"
+                : "border-border text-secondary"
+          }`}
+        >
+          {result.rejected ? "Marked not a match" : `${percent}% sure`}
+          {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+        </button>
+        {context ? (
+          <button
+            type="button"
+            onClick={() => void toggleRejected()}
+            disabled={busy}
+            title={
+              result.rejected
+                ? "Let this candidate be matched to the video again"
+                : "This is a different video. Research will never apply it to this one."
+            }
+            className={`inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 font-medium text-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
+              result.rejected
+                ? "hover:border-accent/40 hover:text-foreground"
+                : "hover:border-red-500/40 hover:text-red-400"
+            }`}
+          >
+            {result.rejected ? <Undo2 className="h-3 w-3" /> : <X className="h-3 w-3" />}
+            {result.rejected ? "Undo" : "Not a match"}
+          </button>
+        ) : null}
+        {error ? (
+          <span role="alert" className="text-red-400">
+            {error}
+          </span>
+        ) : null}
+      </div>
+      {open ? (
+        signals.length > 0 ? (
+          <ul className="mt-1 space-y-0.5" aria-label="Evidence">
+            {signals.map((signal, index) => (
+              <li key={`${signal.key}-${index}`} className="flex items-baseline gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={`w-2 shrink-0 text-center ${
+                    signal.weight > 0 ? "text-green-400" : signal.weight < 0 ? "text-red-400" : "text-muted"
+                  }`}
+                >
+                  {signal.weight > 0 ? "+" : signal.weight < 0 ? "−" : "·"}
+                </span>
+                <span className="text-secondary">
+                  <span className="sr-only">
+                    {signal.weight > 0 ? "Supports: " : signal.weight < 0 ? "Against: " : ""}
+                  </span>
+                  {signal.label}
+                  {signal.detail ? <span className="text-muted"> — {signal.detail}</span> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-muted">No evidence was recorded for this candidate.</p>
+        )
+      ) : null}
+    </div>
+  );
+}
+
 function TaggerResultRow({
   video,
   result,
@@ -3070,7 +3249,6 @@ function TaggerResultRow({
   });
   const durationDiff =
     localDuration != null && result.duration != null ? Math.abs(localDuration - result.duration) : undefined;
-  const durationMatch = durationDiff != null && durationDiff < 5;
   const currentTagNames = getVideoTagNames(video);
   const performerChoices = getPerformerChoices(result);
   const performerChoiceKeys = performerChoices.map((choice) => choice.key);
@@ -3193,13 +3371,9 @@ function TaggerResultRow({
     result.duration != null ? (
       <span key="duration">
         {formatDuration(result.duration)}
+        {/* A fact, not a verdict: what the duration says about the match is part of the confidence. */}
         {durationDiff != null && (
-          <span
-            className={durationMatch ? " text-green-400" : durationDiff < 30 ? " text-yellow-400" : " text-red-400"}
-          >
-            {" "}
-            {durationDiff < 1 ? "exact" : `${Math.round(durationDiff)}s off`}
-          </span>
+          <span className="text-muted"> {durationDiff < 1 ? "exact" : `${Math.round(durationDiff)}s off`}</span>
         )}
       </span>
     ) : null,
@@ -3213,6 +3387,9 @@ function TaggerResultRow({
         {fingerprintNote}
       </span>
     ) : null,
+    result.alsoOn && result.alsoOn.length > 0
+      ? `Also on ${[...new Set(result.alsoOn.map((other) => other.serverName))].join(", ")}`
+      : null,
     !isSelected && performerChoices.length > 0 ? performerChoices.map((choice) => choice.label).join(", ") : null,
   ].filter(Boolean);
 
@@ -3297,6 +3474,7 @@ function TaggerResultRow({
               </span>
             ))}
           </div>
+          {result.confidence != null ? <MatchConfidence videoId={video.id} result={result} /> : null}
         </div>
       </div>
 

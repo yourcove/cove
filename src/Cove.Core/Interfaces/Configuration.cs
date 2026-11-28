@@ -345,15 +345,34 @@ public class IdentifyDefaultsConfig
     public bool CreateTags { get; set; } = true;
     public bool CreatePerformers { get; set; } = true;
     public bool CreateStudios { get; set; } = true;
-    // Minimum number of matching fingerprint submissions (oshash, md5, or phash incl. close
-    // phash) required to auto-apply a match. Primary confidence signal; works for servers
-    // without phashes. Blank disables this requirement.
+    // The confidence, in percent, a candidate must reach before a research run applies it without a
+    // person looking. One number replaces the three guards below.
+    public int AutoApplyMinConfidence { get; set; } = 95;
+    // What a research run does when the same scene is found on several metadata servers, which are
+    // tried in the order they are configured or selected: IdentifyMultipleServerModes.
+    public string MultipleServers { get; set; } = IdentifyMultipleServerModes.FillGaps;
+    // No longer read. Kept so saved configuration still loads and shipped extensions still bind;
+    // confidence (AutoApplyMinConfidence) decides instead.
     public int? AutoApplyMinFingerprintMatches { get; set; } = 4;
-    // Secondary guard: only rejects when both local and remote durations are known and
-    // disagree by more than this. A missing duration never blocks a fingerprint match.
     public int? AutoApplyMaxDurationDifferenceSeconds { get; set; } = 5;
-    // Optional phash tightness guard: only applies when a phash distance is computable.
     public int? AutoApplyMaxPhashDistance { get; set; }
+}
+
+public static class IdentifyMultipleServerModes
+{
+    /// <summary>Everything from the first server that has the scene; the others are only linked.</summary>
+    public const string First = "first";
+    /// <summary>The first server's record, with fields it leaves empty filled from the next.</summary>
+    public const string FillGaps = "fill-gaps";
+    /// <summary>As fill-gaps, and tags, performers and URLs from every server are combined.</summary>
+    public const string Merge = "merge";
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        First => First,
+        Merge => Merge,
+        _ => FillGaps,
+    };
 }
 
 public class ScrapeApplyDefaultsConfig

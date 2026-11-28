@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, focusManager, onlineManager } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoTagger } from "../components/VideoTagger";
@@ -28,6 +28,10 @@ const mocks = vi.hoisted(() => ({
   resolveRelations: vi.fn(),
   applyScrapeAttempt: vi.fn(),
   addStudioAlias: vi.fn(),
+  rejectMatch: vi.fn(),
+  // Answers the research preview directly when a test needs its full shape; otherwise unset.
+  researchPreview: vi.fn(),
+  restoreRejectedMatch: vi.fn(),
   videoObjectFit: "cover" as "cover" | "contain",
 }));
 
@@ -47,6 +51,17 @@ vi.mock("../api/client", () => ({
     findMetadataServerByIds: mocks.findMetadataServerByIds,
     importFromMetadataServer: mocks.importFromMetadataServer,
     searchMetadataServer: mocks.searchMetadataServer,
+    // The tagger searches through the research preview. It is answered by the same mock, called with
+    // the term, the first endpoint, and "text" for typed words or "research" for the automatic search.
+    research: (id: number, opts?: { term?: string; endpoints?: string[] }, signal?: AbortSignal) =>
+      Promise.resolve(
+        mocks.researchPreview(id, opts) ??
+          mocks.searchMetadataServer(id, opts?.term, opts?.endpoints?.[0], opts?.term ? "text" : "research", signal),
+      )
+        .then((answer) => (answer && "candidates" in answer ? answer.candidates : answer))
+        .then((candidates) => ({ threshold: 0.95, candidates: candidates ?? [], sourceErrors: [] })),
+    rejectMatch: mocks.rejectMatch,
+    restoreRejectedMatch: mocks.restoreRejectedMatch,
     submitMetadataServerDraft: mocks.submitMetadataServerDraft,
   },
 }));
@@ -195,7 +210,7 @@ describe("VideoTagger", () => {
     expect(thumbnailLink.querySelector(".cursor-ew-resize")).toBeInTheDocument();
   });
 
-  it("clears results when the metadata provider changes", async () => {
+  it("clears results when the servers to ask change", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const video = {
       id: 123,
@@ -223,10 +238,10 @@ describe("VideoTagger", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done adjusting" }));
     expect(screen.queryByText(/Empty fields are filled from/)).not.toBeInTheDocument();
 
-    await userEvent.selectOptions(
-      screen.getAllByRole("combobox").filter((element) => element.tagName === "SELECT")[0],
-      "metadata-server:https://second.example/graphql",
-    );
+    // Changing which servers are asked makes the results on screen a search that is no longer the one made.
+    await userEvent.click(screen.getByText(/2 of 2 servers/));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Second provider/ }));
+    expect(screen.getByText(/1 of 2 servers/)).toBeInTheDocument();
 
     await waitFor(() => expect(screen.queryAllByText("First provider result")).toHaveLength(0));
     expect(screen.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
@@ -250,10 +265,6 @@ describe("VideoTagger", () => {
       </QueryClientProvider>,
     );
 
-    await userEvent.selectOptions(
-      screen.getAllByRole("combobox").filter((element) => element.tagName === "SELECT")[0],
-      "metadata-server:https://second.example/graphql",
-    );
     await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
     await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));
 
@@ -608,7 +619,7 @@ describe("VideoTagger", () => {
     expect(screen.getByText("Saved successfully")).toBeInTheDocument();
   });
 
-  it("can override Search all with fingerprint-only matching", async () => {
+  it("makes the automatic search for every row on Search all", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const videos = [
       { id: 123, title: "First local video", files: [], performers: [], tags: [], urls: [], remoteIds: [] },
@@ -621,22 +632,23 @@ describe("VideoTagger", () => {
       </QueryClientProvider>,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Choose search strategy" }));
-    await userEvent.click(screen.getByRole("button", { name: /Fingerprint only/ }));
+    // No strategy to choose: one search, the one a Research run makes, with no words sent.
+    expect(screen.queryByRole("button", { name: "Choose search strategy" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
 
     await waitFor(() => expect(mocks.searchMetadataServer).toHaveBeenCalledTimes(2));
     expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
       123,
-      "First local video",
+      undefined,
       "https://first.example/graphql",
-      "fingerprint",
+      "research",
       expect.any(AbortSignal),
     );
     expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
       456,
-      "Second local video",
+      undefined,
       "https://first.example/graphql",
-      "fingerprint",
+      "research",
       expect.any(AbortSignal),
     );
   });
@@ -1095,7 +1107,7 @@ describe("VideoTagger", () => {
             resolve({ tags: [{ input: "Shared Tag", matchedName: "Library Tag" }], performers: [], studios: [] });
         }),
     );
-    await userEvent.click(screen.getAllByRole("button", { name: "Search for this text" })[1]);
+    await userEvent.click(screen.getAllByRole("button", { name: "Search" })[1]);
     await waitFor(() => expect(mocks.resolveRelations).toHaveBeenCalledTimes(2));
     // The re-searched row waits for the new answer; the other keeps the one it shows.
     expect(screen.getByRole("button", { name: "Checking library…" })).toBeDisabled();
@@ -1149,6 +1161,117 @@ describe("VideoTagger", () => {
     expect(reasons.some((element) => !summary.contains(element))).toBe(true);
     // The batch carried on: the video that did not fail reports success.
     expect(await screen.findByText("Saved successfully")).toBeTruthy();
+  });
+
+  it("asks every server in the preferred order and applies the same scene's other records", async () => {
+    localStorage.setItem(
+      "cove.identify.preferences",
+      JSON.stringify({
+        sources: [
+          { id: "metadata-server:https://second.example/graphql", enabled: true },
+          { id: "metadata-server:https://first.example/graphql", enabled: true },
+        ],
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const videos = [
+      { id: 321, title: "Local video", files: [], performers: [], tags: [], urls: [], remoteIds: [] },
+    ] as any;
+    const alsoOn = [
+      {
+        endpoint: "https://first.example/graphql",
+        serverName: "First provider",
+        remoteId: "first-1",
+        confidence: 0.97,
+      },
+    ];
+    mocks.researchPreview.mockReturnValue({
+      candidates: [
+        { ...matchFor(321), endpoint: "https://second.example/graphql", id: "second-1", confidence: 0.98, alsoOn },
+      ],
+    });
+    mocks.importFromMetadataServer.mockResolvedValue({});
+
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <VideoTagger videos={videos} />
+        </QueryClientProvider>,
+      );
+      // Several servers are one source, with the list of which to ask beside it.
+      expect(screen.getByRole("option", { name: "Metadata servers" })).toBeInTheDocument();
+      expect(screen.getByText(/2 of 2 servers/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Search all" }));
+
+      // One result for the scene, saying where else it is held.
+      expect(await screen.findByText(/Also on First provider/)).toBeInTheDocument();
+      expect(mocks.researchPreview).toHaveBeenCalledWith(321, {
+        term: undefined,
+        endpoints: ["https://second.example/graphql", "https://first.example/graphql"],
+      });
+
+      await userEvent.click(await screen.findByRole("button", { name: "Apply all (1)" }));
+      await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+      expect(mocks.importFromMetadataServer).toHaveBeenCalledWith(
+        321,
+        expect.objectContaining({
+          endpoint: "https://second.example/graphql",
+          videoId: "second-1",
+          sameSceneOn: alsoOn,
+        }),
+      );
+    } finally {
+      mocks.researchPreview.mockReset();
+    }
+  });
+
+  it("applies only matches at or above the confidence asked for, and shows the evidence", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const videos = [
+      { id: 311, title: "Sure local video", files: [], performers: [], tags: [], urls: [], remoteIds: [] },
+      { id: 312, title: "Unsure local video", files: [], performers: [], tags: [], urls: [], remoteIds: [] },
+    ] as any;
+    mocks.searchMetadataServer.mockImplementation((videoId: number) =>
+      Promise.resolve([
+        {
+          ...matchFor(videoId),
+          confidence: videoId === 311 ? 0.99 : 0.6,
+          signals: [
+            { key: "fingerprint", label: "Exact file hash", detail: "12 submissions", weight: 2.1 },
+            { key: "file-name-date", label: "Date in the file name differs", weight: -0.5 },
+          ],
+        },
+      ]),
+    );
+    mocks.importFromMetadataServer.mockResolvedValue({});
+    mocks.rejectMatch.mockReset().mockResolvedValue(undefined);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={videos} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
+
+    // Only the sure match is in the batch at the default of 95%.
+    expect(await screen.findByRole("button", { name: "Apply all (1)" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /99% sure/ })).toBeInTheDocument();
+    const threshold = screen.getByRole("spinbutton", { name: "Minimum confidence for Apply all (percent)" });
+    expect(threshold).toHaveValue(95);
+
+    // The evidence is one click away, for and against.
+    await userEvent.click(screen.getByRole("button", { name: /60% sure/ }));
+    expect(screen.getByText("Exact file hash")).toBeInTheDocument();
+    expect(screen.getByText(/12 submissions/)).toBeInTheDocument();
+    expect(screen.getByText("Date in the file name differs")).toBeInTheDocument();
+
+    // Lowering the confidence brings the unsure one in; saying it is not a match takes it out again.
+    fireEvent.change(threshold, { target: { value: "50" } });
+    expect(await screen.findByRole("button", { name: "Apply all (2)" })).toBeEnabled();
+    await userEvent.click(screen.getAllByRole("button", { name: "Not a match" })[1]);
+    expect(mocks.rejectMatch).toHaveBeenCalledWith(312, "https://first.example/graphql", "result-for-312");
+    expect(await screen.findByRole("button", { name: "Apply all (1)" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 
   it("narrows the batch summary to the failures still outstanding after a partial retry", async () => {
@@ -1337,7 +1460,7 @@ describe("VideoTagger", () => {
     expect(document.querySelectorAll("p.text-red-400")).toHaveLength(0);
     expect(screen.queryByText(/no (results|matches)/i)).not.toBeInTheDocument();
     // Every row can be searched again.
-    for (const button of screen.getAllByRole("button", { name: "Search for this text" })) expect(button).toBeEnabled();
+    for (const button of screen.getAllByRole("button", { name: "Search" })) expect(button).toBeEnabled();
   });
 
   it("caps the reasons a batch summary names when every row fails differently", async () => {
@@ -1464,7 +1587,7 @@ describe("VideoTagger", () => {
     await waitFor(() => expect(mocks.searchMetadataServer).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("button", { name: "Apply all (2)" })).toBeInTheDocument();
 
-    await userEvent.click(screen.getAllByRole("button", { name: "Dismiss video" })[0]);
+    await userEvent.click(screen.getAllByRole("button", { name: "Hide this video for now" })[0]);
 
     expect(screen.queryByText("First local video")).not.toBeInTheDocument();
     expect(screen.getByText("Second local video")).toBeInTheDocument();
@@ -1561,69 +1684,7 @@ describe("VideoTagger", () => {
     expect(screen.getByRole("button", { name: "Apply all" })).toBeDisabled();
   });
 
-  it("saves and uses a default bulk match strategy", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const video = {
-      id: 123,
-      title: "Local video",
-      files: [],
-      performers: [],
-      tags: [],
-      urls: [],
-      remoteIds: [],
-    } as any;
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <VideoTagger videos={[video]} />
-      </QueryClientProvider>,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
-    await userEvent.selectOptions(screen.getByLabelText("Default bulk match strategy"), "remote-id");
-    await userEvent.click(screen.getByRole("button", { name: "Save default" }));
-    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
-
-    await waitFor(() => expect(mocks.searchMetadataServer).toHaveBeenCalledOnce());
-    expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
-      123,
-      "Local video",
-      "https://first.example/graphql",
-      "remote-id",
-      expect.any(AbortSignal),
-    );
-    expect(JSON.parse(localStorage.getItem("cove-tagger-config") ?? "{}").bulkMatchStrategy).toBe("remote-id");
-  });
-
-  it("closes the toolbar menu on an outside click and on Escape", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const video = {
-      id: 123,
-      title: "Local video",
-      files: [],
-      performers: [],
-      tags: [],
-      urls: [],
-      remoteIds: [],
-    } as any;
-    render(
-      <QueryClientProvider client={queryClient}>
-        <VideoTagger videos={[video]} />
-      </QueryClientProvider>,
-    );
-    // The overflow menu is gone; the bulk search strategy picker is the toolbar's remaining menu.
-    const menu = screen.getByRole("button", { name: "Choose search strategy" }).closest("details")!;
-    await userEvent.click(screen.getByRole("button", { name: "Choose search strategy" }));
-    expect(menu.open).toBe(true);
-    await userEvent.click(document.body);
-    expect(menu.open).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Choose search strategy" }));
-    expect(menu.open).toBe(true);
-    await userEvent.keyboard("{Escape}");
-    expect(menu.open).toBe(false);
-  });
-
-  it("uses text only for the row search field", async () => {
+  it("searches for the words typed into the row's search field", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const video = {
       id: 123,
@@ -1641,19 +1702,19 @@ describe("VideoTagger", () => {
       </QueryClientProvider>,
     );
 
-    await userEvent.type(screen.getByRole("textbox"), "{enter}");
+    await userEvent.type(screen.getByRole("textbox"), " edited{enter}");
 
     await waitFor(() => expect(mocks.searchMetadataServer).toHaveBeenCalledOnce());
     expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
       123,
-      "Local video",
+      "Local video edited",
       "https://first.example/graphql",
       "text",
       undefined,
     );
   });
 
-  it("rehydrates the saved bulk strategy and keeps the fingerprint row action strict", async () => {
+  it("ignores a bulk strategy saved by an older version and makes one search from the row and from Search all", async () => {
     localStorage.setItem("cove-tagger-config", JSON.stringify({ bulkMatchStrategy: "remote-id-fingerprint" }));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const video = {
@@ -1676,32 +1737,33 @@ describe("VideoTagger", () => {
     await waitFor(() =>
       expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
         123,
-        "Local video",
+        undefined,
         "https://first.example/graphql",
-        "remote-id-fingerprint",
+        "research",
         expect.any(AbortSignal),
       ),
     );
 
-    // Both of the row's search modes sit beside the query box rather than in the overflow menu, and
-    // neither takes the saved bulk strategy: one searches by text alone, the other by content alone.
+    // The row's search is the same search until the user types words of their own.
     mocks.searchMetadataServer.mockClear();
-    await userEvent.click(screen.getByRole("button", { name: "Identify by file content" }));
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() =>
       expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
         123,
         undefined,
         "https://first.example/graphql",
-        "fingerprint",
+        "research",
+        undefined,
       ),
     );
 
     mocks.searchMetadataServer.mockClear();
+    await userEvent.type(screen.getByRole("textbox"), " edited");
     await userEvent.click(screen.getByRole("button", { name: "Search for this text" }));
     await waitFor(() =>
       expect(mocks.searchMetadataServer).toHaveBeenCalledWith(
         123,
-        "Local video",
+        "Local video edited",
         "https://first.example/graphql",
         "text",
         undefined,
@@ -1709,8 +1771,8 @@ describe("VideoTagger", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-    expect(screen.getByRole("button", { name: "Submit fingerprints" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit as draft" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit fingerprints to First provider" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit as draft to First provider" })).toBeInTheDocument();
     expect(screen.queryByText("Search by fingerprint only")).not.toBeInTheDocument();
   });
 
@@ -1737,7 +1799,7 @@ describe("VideoTagger", () => {
       );
 
       await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-      await userEvent.click(screen.getByRole("button", { name: "Submit as draft" }));
+      await userEvent.click(screen.getByRole("button", { name: "Submit as draft to First provider" }));
 
       expect(await screen.findByText("Draft rejected by server")).toBeInTheDocument();
       expect(tab.close).toHaveBeenCalledOnce();
@@ -1771,7 +1833,7 @@ describe("VideoTagger", () => {
       );
 
       await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-      await userEvent.click(screen.getByRole("button", { name: "Submit as draft" }));
+      await userEvent.click(screen.getByRole("button", { name: "Submit as draft to First provider" }));
 
       expect(openSpy).toHaveBeenCalledWith("", "_blank");
       expect(await screen.findByRole("link", { name: "Open draft" })).toHaveAttribute(
@@ -1837,7 +1899,7 @@ describe("VideoTagger", () => {
     await screen.findByRole("option", { name: "Site Scraper (Scraper)" });
     await userEvent.selectOptions(screen.getByRole("combobox"), "scraper:pack/site:video");
     // Only a metadata server can identify a file by its content.
-    expect(screen.queryByRole("button", { name: "Identify by file content" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Search automatically" })).not.toBeInTheDocument();
     await userEvent.type(screen.getByPlaceholderText("Video URL..."), "{Enter}");
 
     await waitFor(() => expect(mocks.createScrapeAttempt).toHaveBeenCalledOnce());
@@ -2752,7 +2814,7 @@ describe("VideoTagger", () => {
         await waitFor(() => expect(mocks.resolveRelations).toHaveBeenCalled());
 
         // Waiting for its library check inside Apply all: what was shown at the click is what is applied.
-        expect(screen.getByRole("button", { name: "Search for this text" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Search" })).toBeDisabled();
         const more = screen.queryByRole("button", { name: /other match/i });
         if (more) await userEvent.click(more);
         const second = screen.getByRole("button", { name: "Use Second result" });
@@ -2760,12 +2822,12 @@ describe("VideoTagger", () => {
         await userEvent.click(second);
         // Still not the selected one.
         expect(screen.getByRole("button", { name: "Use Second result" })).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Dismiss video" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Hide this video for now" })).toBeDisabled();
 
         lookup.answer(noMatches);
         await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
         expect(mocks.importFromMetadataServer.mock.calls[0][1].videoId).toBe(matchFor(123).id);
-        await waitFor(() => expect(screen.getByRole("button", { name: "Search for this text" })).toBeEnabled());
+        await waitFor(() => expect(screen.getByRole("button", { name: "Search" })).toBeEnabled());
       });
 
       it("counts a row that goes away while its failed lookup is asked once more as skipped", async () => {
