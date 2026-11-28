@@ -10,6 +10,7 @@ import {
   entityImages,
   fileOps,
   galleries,
+  groups as groupsApi,
 } from "../api/client";
 import {
   formatDuration,
@@ -1427,7 +1428,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
             open={showGenerate}
             onClose={() => setShowGenerate(false)}
             videoIds={[id]}
-            title={`Generate for "${video.title || "Untitled"}"`}
+            title={`Generate for "${video.title || video.files[0]?.basename || "Untitled"}"`}
           />
         ) : null}
         {showConvert ? (
@@ -1511,7 +1512,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       <ConfirmDialog
         open={confirmDelete}
         title="Delete Video"
-        message={`Are you sure you want to delete "${video.title || "Untitled"}"? This cannot be undone.`}
+        message={`Are you sure you want to delete "${video.title || video.files[0]?.basename || "Untitled"}"? This cannot be undone.`}
         onConfirm={(opts) => deleteMut.mutate(opts?.deleteFile)}
         onCancel={() => setConfirmDelete(false)}
         isPending={deleteMut.isPending}
@@ -2440,6 +2441,8 @@ function VideoEditPanel({
   const [selectedGroups, setSelectedGroups] = useState<{ groupId: number; videoIndex: number }[]>(
     video.groups.map((g) => ({ groupId: g.id, videoIndex: g.videoIndex })),
   );
+  const [groupsAwaitingPlacement, setGroupsAwaitingPlacement] = useState<number[]>([]);
+  const [groupPlacementError, setGroupPlacementError] = useState<string | null>(null);
   const [contextTagIdsByPerformer, setContextTagIdsByPerformer] = useState<Record<number, number[]>>(() =>
     buildVideoEditPerformerContextTagIds(video),
   );
@@ -2553,12 +2556,37 @@ function VideoEditPanel({
   const setPerformerContextTagIds = (performerId: number, tagIds: number[]) => {
     setContextTagIdsByPerformer((current) => ({ ...current, [performerId]: Array.from(new Set(tagIds)) }));
   };
+  // A video's place in a group is set on the group page. A group picked here gets the video at its end, so
+  // the end has to be known before saving; until then the group is held back from the save.
   const setSelectedGroupIds = (groupIds: number[]) => {
+    const added = groupIds.filter((groupId) => !selectedGroups.some((group) => group.groupId === groupId));
+    setGroupPlacementError(null);
     setSelectedGroups(
       groupIds.map(
         (groupId) => selectedGroups.find((group) => group.groupId === groupId) ?? { groupId, videoIndex: 0 },
       ),
     );
+    if (added.length === 0) return;
+    setGroupsAwaitingPlacement((current) => [...current, ...added]);
+    for (const groupId of added) {
+      groupsApi
+        .get(groupId)
+        .then((group) => {
+          if (group.itemCount == null) throw new Error("The group did not report how many items it has.");
+          const endIndex = group.itemCount;
+          setSelectedGroups((current) =>
+            current.map((entry) => (entry.groupId === groupId ? { ...entry, videoIndex: endIndex } : entry)),
+          );
+        })
+        .catch((error: unknown) => {
+          // Without the group's length the video cannot be placed at its end, so the group is not added.
+          setSelectedGroups((current) => current.filter((entry) => entry.groupId !== groupId));
+          setGroupPlacementError(
+            `Could not add the group: ${error instanceof Error ? error.message : "it could not be loaded."}`,
+          );
+        })
+        .finally(() => setGroupsAwaitingPlacement((current) => current.filter((pending) => pending !== groupId)));
+    }
   };
 
   const lockedTagIds = getLockedTagIds(video.tags);
@@ -2773,39 +2801,6 @@ function VideoEditPanel({
       {/* Groups */}
       <div className="space-y-1">
         <span className="text-xs text-secondary">Groups</span>
-        <div className="space-y-1 mb-1">
-          {selectedGroups.map((sg) => {
-            return (
-              <div key={sg.groupId} className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-orange-900 text-orange-300">
-                  <EntityReferenceValue entityType="group" value={sg.groupId} />
-                  <button
-                    onClick={() => setSelectedGroups(selectedGroups.filter((g) => g.groupId !== sg.groupId))}
-                    className="hover:text-white"
-                  >
-                    ×
-                  </button>
-                </span>
-                <label className="flex items-center gap-1 text-xs text-muted">
-                  Video #
-                  <input
-                    type="number"
-                    min={0}
-                    value={sg.videoIndex}
-                    onChange={(e) =>
-                      setSelectedGroups(
-                        selectedGroups.map((g) =>
-                          g.groupId === sg.groupId ? { ...g, videoIndex: Number(e.target.value) || 0 } : g,
-                        ),
-                      )
-                    }
-                    className="w-16 bg-surface border border-border rounded px-2 py-0.5 text-xs text-foreground focus:outline-none focus:border-accent"
-                  />
-                </label>
-              </div>
-            );
-          })}
-        </div>
         <EntityReferenceMultiSelector
           entityType="group"
           values={selectedGroups.map((group) => group.groupId)}
@@ -2813,6 +2808,14 @@ function VideoEditPanel({
           placeholder="Search groups..."
           inputClassName={inputCls}
         />
+        <p className="text-xs text-muted">
+          A group added here gets this video at its end. Change the order on the group's page.
+        </p>
+        {groupPlacementError ? (
+          <p role="alert" className="text-xs text-red-400">
+            {groupPlacementError}
+          </p>
+        ) : null}
       </div>
 
       <div className="space-y-1">
@@ -2845,7 +2848,7 @@ function VideoEditPanel({
         </button>
         <button
           onClick={handleSave}
-          disabled={mutation.isPending || !customFieldsValid}
+          disabled={mutation.isPending || !customFieldsValid || groupsAwaitingPlacement.length > 0}
           className={`px-4 py-2 text-sm ${saveButtonTone(hasChanges)} rounded disabled:opacity-50`}
         >
           {mutation.isPending ? "Saving…" : "Save"}

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using Cove.Api.Helpers;
 using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -150,14 +152,8 @@ public class GroupItemsController(
         if (validationError is not null)
             return BadRequest(validationError);
 
-        var siblings = await db.GroupItems.IgnoreQueryFilters()
-            .Where(item => item.GroupId == groupId)
-            .OrderBy(item => item.OrderIndex)
-            .ThenBy(item => item.Id)
-            .ToListAsync(ct);
-        var insertIndex = Math.Clamp(dto.OrderIndex, 0, siblings.Count);
-        foreach (var sibling in siblings.Where(item => item.OrderIndex >= insertIndex))
-            sibling.OrderIndex++;
+        // The position counts sub-groups too: they share the items' sequence.
+        var insertIndex = GroupContentOrder.MakeRoom(await GroupContentOrder.LoadAsync(db, groupId, ct), dto.OrderIndex);
 
         var item = new GroupItem
         {
@@ -249,12 +245,8 @@ public class GroupItemsController(
         if (validationError is not null)
             return BadRequest(validationError);
 
-        var siblings = await db.GroupItems.IgnoreQueryFilters()
-            .Where(entry => entry.GroupId == groupId && entry.Id != id)
-            .OrderBy(entry => entry.OrderIndex)
-            .ThenBy(entry => entry.Id)
-            .ToListAsync(ct);
-        ApplyOrder(siblings, item, dto.OrderIndex);
+        var others = (await GroupContentOrder.LoadAsync(db, groupId, ct)).Where(slot => slot.Item?.Id != id).ToList();
+        item.OrderIndex = GroupContentOrder.MakeRoom(others, dto.OrderIndex);
 
         item.Kind = dto.Kind;
         item.StartSec = dto.Kind == GroupItemKind.Video ? null : dto.StartSec;
@@ -366,12 +358,71 @@ public class GroupItemsController(
             orderedItems = dto.Ids.Select(id => items.First(item => item.Id == id)).ToList();
         }
 
-        for (var index = 0; index < orderedItems.Count; index++)
-            orderedItems[index].OrderIndex = index;
+        // Items move among the places items hold; a sub-group between them stays where it is.
+        var contents = await GroupContentOrder.LoadAsync(db, groupId, ct);
+        var slotsByItemId = contents.Where(slot => slot.Item is not null).ToDictionary(slot => slot.Item!.Id);
+        GroupContentOrder.Rearrange(contents, orderedItems.Select(item => slotsByItemId[item.Id]).ToList());
 
         await db.SaveChangesAsync(ct);
         if (items.Count > 0)
             PublishGroupUpdate(groupId);
+        return Ok();
+    }
+
+    /// <summary>
+    /// Reorders a group's items and sub-groups together, which is how a sub-group is placed among the
+    /// items.
+    /// </summary>
+    [HttpPut("contents/reorder")]
+    [RequiresPermission(Permissions.GroupsWrite)]
+    [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsWrite, RouteValueName = "groupId")]
+    public async Task<IActionResult> ReorderContents(int groupId, [FromBody] GroupContentsReorderDto dto, CancellationToken ct)
+    {
+        var group = await GetGroupForStaticItemWriteAsync(groupId, ct);
+        if (group is null)
+            return NotFound();
+        if (group.Kind == GroupKind.Dynamic)
+            return BadRequest("Dynamic groups resolve their items from a query. Snapshot the group before editing items.");
+        if (dto.Entries.Count == 0)
+            return BadRequest("Reorder payload must contain at least one item or sub-group.");
+
+        var contents = await GroupContentOrder.LoadAsync(db, groupId, ct);
+        var slotsByItemId = contents.Where(slot => slot.Item is not null).ToDictionary(slot => slot.Item!.Id);
+        var slotsBySubGroupId = contents.Where(slot => slot.SubGroup is not null).ToDictionary(slot => slot.SubGroup!.SubGroupId);
+        var listed = new List<GroupContentSlot>(dto.Entries.Count);
+        foreach (var entry in dto.Entries)
+        {
+            GroupContentSlot? slot;
+            switch (entry.Kind?.Trim().ToLowerInvariant())
+            {
+                case "item":
+                    slotsByItemId.TryGetValue(entry.Id, out slot);
+                    break;
+                case "group":
+                    slotsBySubGroupId.TryGetValue(entry.Id, out slot);
+                    break;
+                default:
+                    return BadRequest("Reorder entries must be of kind 'item' or 'group'.");
+            }
+
+            if (slot is null)
+                return BadRequest("Reorder payload contains an item or sub-group that is not in this group.");
+            if (listed.Contains(slot))
+                return BadRequest("Reorder payload must not contain duplicates.");
+            listed.Add(slot);
+        }
+
+        foreach (var slot in listed)
+        {
+            if (slot.Item is not null)
+                await EnsureHostReadableAsync(slot.Item.HostType, slot.Item.HostId, ct);
+            else
+                await EnsureHostReadableAsync(EntityKinds.Group, slot.SubGroup!.SubGroupId, ct);
+        }
+
+        GroupContentOrder.Rearrange(contents, listed);
+        await db.SaveChangesAsync(ct);
+        PublishGroupUpdate(groupId);
         return Ok();
     }
 
@@ -397,7 +448,7 @@ public class GroupItemsController(
             .OrderBy(item => item.OrderIndex)
             .ThenBy(item => item.Id)
             .ToListAsync(ct);
-        var nextOrderIndex = items.Count;
+        var nextOrderIndex = await GroupContentOrder.NextIndexAsync(db, groupId, ct);
         var createdItems = new List<GroupItem>();
 
         foreach (var spanInput in dto.Spans)
@@ -527,6 +578,98 @@ public class GroupItemsController(
         if (group is null)
             return NotFound();
 
+        // Each group plays its contents in order. A sub-group plays, in full, at the place it holds among
+        // the items of the group that contains it, and the same goes for the groups inside it.
+        var manifest = new List<GroupPlaybackManifestItemDto>();
+        var dynamicIdsUsed = 0;
+        // A group reached twice plays once, where it is first reached; this also stops a cycle.
+        var visited = new HashSet<int> { group.Id };
+        await AppendGroupAsync(group, topSubGroup: null, depth: 0);
+        return Ok(new GroupPlaybackManifestDto(manifest));
+
+        async Task AppendGroupAsync(Group current, Group? topSubGroup, int depth)
+        {
+            var own = await BuildGroupManifestAsync(current, dynamicIdsUsed, ct);
+            dynamicIdsUsed += own.DynamicIdsUsed;
+            var ownItems = topSubGroup is null
+                ? own.Items
+                : own.Items
+                    .Select(item => item with { SourceGroupId = current.Id, SourceGroupName = current.Name, SourceTopGroupId = topSubGroup.Id })
+                    .ToList();
+
+            // A dynamic group's contents come from its query; it has no placed sub-groups.
+            var subGroups = current.Kind == GroupKind.Dynamic || depth >= MaxPlaybackSubGroupDepth
+                ? []
+                : await ReadablePlaybackSubGroupsAsync(current.Id, ct);
+            if (subGroups.Count == 0)
+            {
+                manifest.AddRange(ownItems);
+                return;
+            }
+
+            var itemPlaces = await db.GroupItems.AsNoTracking()
+                .Where(item => item.GroupId == current.Id)
+                .ToDictionaryAsync(item => item.Id, item => item.OrderIndex, ct);
+            var pending = new Queue<(Group SubGroup, int OrderIndex)>(subGroups);
+            foreach (var item in ownItems)
+            {
+                // Sub-groups placed before this item play first; on a shared number the item does.
+                var place = itemPlaces[item.GroupItemId];
+                while (pending.Count > 0 && pending.Peek().OrderIndex < place)
+                    await AppendSubGroupAsync(pending.Dequeue().SubGroup);
+                manifest.Add(item);
+            }
+
+            while (pending.Count > 0)
+                await AppendSubGroupAsync(pending.Dequeue().SubGroup);
+
+            async Task AppendSubGroupAsync(Group subGroup)
+            {
+                if (visited.Add(subGroup.Id))
+                    await AppendGroupAsync(subGroup, topSubGroup ?? subGroup, depth + 1);
+            }
+        }
+    }
+
+    private const int MaxPlaybackSubGroupDepth = 8;
+
+    /// <summary>
+    /// A group's direct sub-groups in order, each with the place it holds among the group's contents.
+    /// One the caller may not read is left out, and with it everything below it.
+    /// </summary>
+    private async Task<List<(Group SubGroup, int OrderIndex)>> ReadablePlaybackSubGroupsAsync(int containingGroupId, CancellationToken ct)
+    {
+        var relations = await db.Set<GroupRelation>().AsNoTracking()
+            .Where(relation => relation.ContainingGroupId == containingGroupId && relation.SubGroup != null)
+            .OrderBy(relation => relation.OrderIndex)
+            .ThenBy(relation => relation.SubGroupId)
+            .Select(relation => new { SubGroup = relation.SubGroup!, relation.OrderIndex })
+            .ToListAsync(ct);
+        if (relations.Count == 0)
+            return [];
+
+        var decisions = await authorizationService.AuthorizeManyAsync(
+            principalAccessor.Current,
+            Permissions.GroupsRead,
+            relations.Select(relation => new EntityRef(EntityKinds.Group, relation.SubGroup.Id.ToString(CultureInfo.InvariantCulture))).ToArray(),
+            ct);
+        return relations
+            .Where((_, index) => decisions[index].Allowed)
+            .Select(relation => (relation.SubGroup, relation.OrderIndex))
+            .ToList();
+    }
+
+    /// <summary>
+    /// One group's own playable items. Items of a dynamic group have no stored id, so they are numbered
+    /// downwards from -1; <paramref name="dynamicIdOffset"/> keeps those numbers unique across the groups
+    /// of one manifest.
+    /// </summary>
+    private async Task<(List<GroupPlaybackManifestItemDto> Items, int DynamicIdsUsed)> BuildGroupManifestAsync(
+        Group group,
+        int dynamicIdOffset,
+        CancellationToken ct)
+    {
+        var groupId = group.Id;
         if (group.Kind == GroupKind.Dynamic && dynamicGroups is not null)
         {
             var resolved = await dynamicGroups.ResolveAsync(groupId, forceRefresh: false, ct);
@@ -558,6 +701,7 @@ public class GroupItemsController(
             var videos = await db.Videos.AsNoTracking()
                 .Where(video => videoIds.Contains(video.Id))
                 .ToDictionaryAsync(video => video.Id, ct);
+            await NameUntitledVideosAsync(videos.Values, ct);
             var audios = await db.Audios.AsNoTracking()
                 .Include(audio => audio.Files)
                 .Where(audio => audioIds.Contains(audio.Id))
@@ -572,12 +716,12 @@ public class GroupItemsController(
                 .ToDictionaryAsync(text => text.Id, ct);
 
             var dynamicManifest = playable
-                .Select((item, index) => BuildManifestItem(item, -(index + 1), videos, audios, images, texts, segments))
+                .Select((item, index) => BuildManifestItem(item, -(dynamicIdOffset + index + 1), videos, audios, images, texts, segments))
                 .Where(item => item is not null)
                 .Select(item => item!)
                 .ToList();
 
-            return Ok(new GroupPlaybackManifestDto(dynamicManifest));
+            return (dynamicManifest, playable.Count);
         }
 
         var items = (await db.GroupItems.AsNoTracking()
@@ -613,6 +757,7 @@ public class GroupItemsController(
         var staticVideos = await db.Videos.AsNoTracking()
             .Where(video => staticVideoIds.Contains(video.Id))
             .ToDictionaryAsync(video => video.Id, ct);
+        await NameUntitledVideosAsync(staticVideos.Values, ct);
         var staticAudios = await db.Audios.AsNoTracking()
             .Include(audio => audio.Files)
             .Where(audio => staticAudioIds.Contains(audio.Id))
@@ -626,13 +771,13 @@ public class GroupItemsController(
             .Where(text => staticTextIds.Contains(text.Id))
             .ToDictionaryAsync(text => text.Id, ct);
 
-        var manifest = items
+        var staticManifest = items
             .Select(item => BuildManifestItem(item, item.Id, staticVideos, staticAudios, staticImages, staticTexts, staticSegments))
             .Where(item => item is not null)
             .Select(item => item!)
             .ToList();
 
-        return Ok(new GroupPlaybackManifestDto(manifest));
+        return (staticManifest, 0);
     }
 
     private static bool IsPlayableManifestItem(GroupItem item)
@@ -1150,26 +1295,10 @@ public class GroupItemsController(
 
     private async Task ReindexItemsAsync(int groupId, int[] excludedItemIds, CancellationToken ct)
     {
-        var query = db.GroupItems.IgnoreQueryFilters().Where(item => item.GroupId == groupId);
-        if (excludedItemIds.Length > 0)
-            query = query.Where(item => !excludedItemIds.Contains(item.Id));
-
-        var items = await query
-            .OrderBy(item => item.OrderIndex)
-            .ThenBy(item => item.Id)
-            .ToListAsync(ct);
-
-        for (var index = 0; index < items.Count; index++)
-            items[index].OrderIndex = index;
-    }
-
-    private static void ApplyOrder(List<GroupItem> siblings, GroupItem item, int desiredIndex)
-    {
-        var ordered = siblings.OrderBy(entry => entry.OrderIndex).ThenBy(entry => entry.Id).ToList();
-        var insertIndex = Math.Clamp(desiredIndex, 0, ordered.Count);
-        ordered.Insert(insertIndex, item);
-        for (var index = 0; index < ordered.Count; index++)
-            ordered[index].OrderIndex = index;
+        var remaining = (await GroupContentOrder.LoadAsync(db, groupId, ct))
+            .Where(slot => slot.Item is null || !excludedItemIds.Contains(slot.Item.Id))
+            .ToList();
+        GroupContentOrder.Renumber(remaining);
     }
 
     private static string? ValidateItemRange(GroupItemKind kind, double? startSec, double? endSec)
@@ -1186,6 +1315,26 @@ public class GroupItemsController(
 
     private static string? NormalizeOptionalText(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
+    /// Gives each video with no title its file name to show instead, as <see cref="VideoTitle"/> does
+    /// for a video whose files are loaded. The videos are untracked copies, so nothing is saved.
+    /// </summary>
+    private async Task NameUntitledVideosAsync(IEnumerable<Video> videos, CancellationToken ct)
+    {
+        var untitled = videos.Where(video => string.IsNullOrWhiteSpace(video.Title)).ToDictionary(video => video.Id);
+        if (untitled.Count == 0)
+            return;
+
+        var ids = untitled.Keys.ToArray();
+        var names = await db.VideoFiles.AsNoTracking()
+            .Where(file => file.VideoId != null && ids.Contains(file.VideoId.Value))
+            .OrderBy(file => file.Id)
+            .Select(file => new { VideoId = file.VideoId!.Value, file.Basename })
+            .ToListAsync(ct);
+        foreach (var name in names.GroupBy(file => file.VideoId))
+            untitled[name.Key].Title = name.First().Basename;
+    }
 
     private static string? VideoTitle(Video? video)
         => !string.IsNullOrWhiteSpace(video?.Title)

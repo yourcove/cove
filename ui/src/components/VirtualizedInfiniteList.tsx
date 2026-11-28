@@ -309,7 +309,7 @@ function GridWindowScroll<TItem>(props: GridProps<TItem>) {
   // TanStack Virtual configures this by assignment on the instance.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange =
     props.adjustScrollOnItemSizeChange === false ? () => false : undefined;
-  const measureRow = useUniformRowHeight(virtualizer, rowHeightRef);
+  const measureRow = useRowHeightEstimate(virtualizer, rowHeightRef, `${columns}:${containerWidth}`);
 
   useInfiniteLoadTriggerRows({
     virtualItems: virtualizer.getVirtualItems(),
@@ -341,46 +341,54 @@ function GridWindowScroll<TItem>(props: GridProps<TItem>) {
   );
 }
 
-// ---------- Uniform grid rows ----------
+// ---------- Grid row height estimate ----------
 
 /**
- * The rows of a card grid all have one height, so the first row's measured height stands in for every
- * row not yet measured. With a fixed guess instead, each row that scrolled into view replaced the guess
- * with its real height, and the page's total height — the scrollbar — shifted with it. Rows are still
- * measured one by one, so an unusually tall row cannot overlap the next.
+ * Estimates the rows not yet measured at the height of a real row instead of a fixed guess, so the
+ * page's total height — the scrollbar — does not shift as each row scrolls into view.
+ *
+ * Rows are NOT all one height: a card with a two-line title, performer badges or a description is
+ * taller than one without. So the reference height is taken once per layout (column count and
+ * container width) and only ever stands in for unmeasured rows; a row's own measurement is never
+ * discarded while the layout holds. Re-taking the reference from whichever row happened to mount next,
+ * and clearing every measurement each time it differed, moved all the rows above the viewport at once
+ * (the list jumped) and, far enough down, swapped the rendered range back and forth until React
+ * stopped with "Maximum update depth exceeded".
  */
-function useUniformRowHeight(
+function useRowHeightEstimate(
   virtualizer: Virtualizer<Window, Element> | Virtualizer<HTMLElement, Element>,
   rowHeightRef: React.MutableRefObject<number | null>,
+  layoutKey: string,
 ) {
-  const observed = useRef<{ node: HTMLElement; observer: ResizeObserver } | null>(null);
-
-  const apply = useCallback(
-    (node: HTMLElement) => {
-      const height = Math.round(node.getBoundingClientRect().height);
-      if (height > 0 && rowHeightRef.current !== height) {
-        rowHeightRef.current = height;
-        // Re-measures the rows on screen and re-estimates the rest at the new height.
-        virtualizer.measure();
+  const measureRow = useCallback(
+    (node: HTMLElement | null) => {
+      if (node && rowHeightRef.current === null) {
+        const height = Math.round(node.getBoundingClientRect().height);
+        if (height > 0) {
+          rowHeightRef.current = height;
+          // Re-estimates every row at the reference. Runs once per layout, before any row of that
+          // layout has been measured, so there is no measurement to lose.
+          virtualizer.measure();
+        }
       }
+      virtualizer.measureElement(node);
     },
     [rowHeightRef, virtualizer],
   );
 
-  const measureRow = useCallback(
-    (node: HTMLElement | null) => {
-      virtualizer.measureElement(node);
-      if (!node || typeof ResizeObserver === "undefined" || observed.current?.node.isConnected) return;
-      observed.current?.observer.disconnect();
-      const observer = new ResizeObserver(() => apply(node));
-      observer.observe(node);
-      observed.current = { node, observer };
-      apply(node);
-    },
-    [apply, virtualizer],
-  );
-
-  useEffect(() => () => observed.current?.observer.disconnect(), []);
+  const appliedLayoutKey = useRef(layoutKey);
+  useLayoutEffect(() => {
+    if (appliedLayoutKey.current === layoutKey) return;
+    appliedLayoutKey.current = layoutKey;
+    // A new column count or width changes every row's height: the reference and all cached
+    // measurements describe the old layout. Start over from the rows on screen, top row first.
+    rowHeightRef.current = null;
+    virtualizer.measure();
+    const mounted = [...virtualizer.elementsCache.values()]
+      .filter((element): element is HTMLElement => element instanceof HTMLElement && element.isConnected)
+      .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b));
+    for (const element of mounted) measureRow(element);
+  }, [layoutKey, measureRow, rowHeightRef, virtualizer]);
 
   return measureRow;
 }
@@ -418,7 +426,7 @@ function GridContainerScroll<TItem>(props: GridProps<TItem> & { scrollElementRef
   });
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange =
     props.adjustScrollOnItemSizeChange === false ? () => false : undefined;
-  const measureRow = useUniformRowHeight(virtualizer, rowHeightRef);
+  const measureRow = useRowHeightEstimate(virtualizer, rowHeightRef, `${columns}:${containerWidth}`);
 
   useInfiniteLoadTriggerRows({
     virtualItems: virtualizer.getVirtualItems(),

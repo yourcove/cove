@@ -550,7 +550,14 @@ public record GroupDto(int Id, string Name, string? Aliases, string? Date,
     int TagItemCount = 0,
     int FaceCount = 0,
     int SegmentCount = 0,
-    List<FieldProvenanceDto>? FieldProvenance = null);
+    List<FieldProvenanceDto>? FieldProvenance = null)
+{
+    /// <summary>
+    /// Where this group sits in the group that contains it, in the sequence its items share. Set only
+    /// when the group is listed as a sub-group.
+    /// </summary>
+    public int? OrderIndexInParent { get; init; }
+}
 
 public record GroupSummaryDto(int Id, string Name, int VideoIndex);
 
@@ -602,6 +609,15 @@ public record GroupItemUpdateDto(
 
 public record GroupItemsReorderDto(List<int> Ids, int StartIndex = 0);
 
+/// <summary>One of a group's direct contents: <c>Kind</c> is "item" (a group item id) or "group" (a sub-group id).</summary>
+public record GroupContentRefDto(string Kind, int Id);
+
+/// <summary>
+/// The listed contents in their new order. They take the places they hold between them now; anything
+/// not listed stays where it is.
+/// </summary>
+public record GroupContentsReorderDto(List<GroupContentRefDto> Entries);
+
 public record GroupItemsRemoveHostsDto(GroupItemKind Kind, List<int> HostIds);
 
 public record GroupItemSpanInputDto(
@@ -633,7 +649,20 @@ public record GroupPlaybackManifestItemDto(
     string? PosterPath,
     string? Title,
     string? Format = null,
-    bool HasVideoTrack = false);
+    bool HasVideoTrack = false)
+{
+    /// <summary>The sub-group this item is played from. Null for the requested group's own items.</summary>
+    public int? SourceGroupId { get; init; }
+
+    /// <summary>Name of the sub-group this item is played from. Null for the requested group's own items.</summary>
+    public string? SourceGroupName { get; init; }
+
+    /// <summary>
+    /// The direct sub-group of the requested group this item is reached through: the same as
+    /// <see cref="SourceGroupId"/> unless the item is nested deeper. Null for the group's own items.
+    /// </summary>
+    public int? SourceTopGroupId { get; init; }
+}
 
 public record GroupPlaybackManifestDto(List<GroupPlaybackManifestItemDto> Items);
 

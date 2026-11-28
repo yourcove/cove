@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { usePersistedFlag } from "../hooks/usePersistedFlag";
@@ -193,6 +194,7 @@ export function VideoPlayer({
   onPrev,
   onNext,
   extensionSurface,
+  fullscreenTargetRef,
   interactionResetKey,
   suspended = false,
   keyboardShortcutsEnabled = true,
@@ -240,6 +242,11 @@ export function VideoPlayer({
   onPrev?: () => void;
   onNext?: () => void;
   extensionSurface?: MediaPlayerSurface;
+  /**
+   * The element that goes full screen instead of the player itself. A host that swaps this player for
+   * other content (a playlist moving on to an image) passes its own stage, so full screen survives.
+   */
+  fullscreenTargetRef?: RefObject<HTMLElement | null>;
   interactionResetKey?: unknown;
   suspended?: boolean;
   /** Keeps media lifecycle active while declining global player shortcut ownership. */
@@ -1364,7 +1371,8 @@ export function VideoPlayer({
 
   useEffect(() => {
     const handler = () => {
-      const ownsFullscreen = document.fullscreenElement === containerRef.current;
+      const target = fullscreenTargetRef?.current ?? containerRef.current;
+      const ownsFullscreen = target != null && document.fullscreenElement === target;
       if (ownsFullscreen) playerWasFullscreenRef.current = true;
       if (!ownsFullscreen && playerWasFullscreenRef.current) {
         playerWasFullscreenRef.current = false;
@@ -1374,9 +1382,14 @@ export function VideoPlayer({
       // Leaving fullscreen always restores the cursor (windowed mode never hides it).
       if (!ownsFullscreen) setShowCursor(true);
     };
+    // A player mounted into a stage that is already full screen starts out that way.
+    if (fullscreenTargetRef?.current != null && document.fullscreenElement === fullscreenTargetRef.current) {
+      playerWasFullscreenRef.current = true;
+      setFullscreen(true);
+    }
     document.addEventListener("fullscreenchange", handler);
     return () => document.removeEventListener("fullscreenchange", handler);
-  }, [resetInteractionModes]);
+  }, [fullscreenTargetRef, resetInteractionModes]);
 
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
@@ -1550,7 +1563,7 @@ export function VideoPlayer({
       return;
     }
 
-    const container = containerRef.current;
+    const container = fullscreenTargetRef?.current ?? containerRef.current;
     if (typeof container?.requestFullscreen === "function") {
       void container.requestFullscreen();
       return;
@@ -1562,7 +1575,7 @@ export function VideoPlayer({
         })
       | null;
     video?.webkitEnterFullscreen?.();
-  }, [currentTime, trackPlayerInteraction]);
+  }, [currentTime, fullscreenTargetRef, trackPlayerInteraction]);
 
   const playerKeyboardBindings = useMemo(() => {
     const runWithPlayer = (action: (video: HTMLVideoElement) => void) => {

@@ -9,6 +9,7 @@ import { canDeleteEntity, canWriteEntity } from "../auth/visibility";
 import { useAppConfig } from "../state/AppConfigContext";
 import { useVideoQueue } from "../state/VideoQueueContext";
 import { videoQueueItem } from "../hooks/useVideoQueueNavigation";
+import { AddToGroupAction } from "./AddToGroupAction";
 import { BulkEditDialog, VIDEO_BULK_FIELDS } from "./BulkEditDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
@@ -54,7 +55,7 @@ export interface VideoSelectionActionsProps {
 }
 
 /**
- * The bulk actions offered for a multi-selection of videos: download, edit, identify, merge, convert, generate, play, whatever
+ * The bulk actions offered for a multi-selection of videos: download, edit, identify, merge, convert, generate, play, add to group, whatever
  * extensions contribute, and delete — plus every dialog they open and the permission checks that gate them.
  *
  * This is the single definition of "what you can do with selected videos", so the native videos page and any
@@ -95,6 +96,19 @@ export function VideoSelectionActions({
 
   const selectedVideos = useMemo(() => items.filter((video) => selectedIds.has(video.id)), [items, selectedIds]);
   const selectedVideo = selectedIds.size === 1 ? selectedVideos[0] : undefined;
+  // Loaded videos keep their list order; ids selected beyond the loaded page follow them.
+  const groupableIds = useMemo(() => {
+    const loaded = selectedVideos.map((video) => video.id);
+    const loadedSet = new Set(loaded);
+    return [...loaded, ...[...selectedIds].filter((id) => !loadedSet.has(id))];
+  }, [selectedIds, selectedVideos]);
+  const videoLabel = useCallback(
+    (id: number) => {
+      const video = selectedVideos.find((candidate) => candidate.id === id);
+      return video ? video.title || video.files[0]?.basename : undefined;
+    },
+    [selectedVideos],
+  );
   const selectedDownloadTargets = useMemo(
     () => getUndownloadedSelectionItems(items, selectedIds),
     [items, selectedIds],
@@ -239,6 +253,13 @@ export function VideoSelectionActions({
         <Play className="w-3 h-3" />
         Play
       </button>
+      <AddToGroupAction
+        hostType="video"
+        ids={groupableIds}
+        labelFor={videoLabel}
+        onAdded={onSelectNone}
+        className={`${actionClass} text-accent hover:text-accent-hover hover:bg-accent/10`}
+      />
       <ExtensionSelectionActions entityType="video" selectedIds={selectedIds} />
       {canDelete && (
         <button

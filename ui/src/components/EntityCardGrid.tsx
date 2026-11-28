@@ -16,7 +16,9 @@ export function EntityCardGrid({
   return (
     <div
       className={["entity-card-grid", "grid", gapClassName, className].filter(Boolean).join(" ")}
-      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minCardWidth}, 1fr))` } as CSSProperties}
+      // min(…, 100%) lets a card narrower than its minimum fill a container that is narrower still (a
+      // phone at a large card size); a bare minimum would push the column past the screen edge.
+      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${minCardWidth}, 100%), 1fr))` } as CSSProperties}
     >
       {children}
     </div>
