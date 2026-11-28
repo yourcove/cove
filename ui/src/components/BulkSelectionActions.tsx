@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,6 +26,7 @@ import {
   entityImages,
 } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { AddToGroupAction, type GroupableHostType } from "./AddToGroupAction";
 import { canDeleteEntity, canWriteEntity } from "../auth/visibility";
 import type {
   Audio,
@@ -534,6 +535,29 @@ export function BulkSelectionActions({
             : null;
   const canGenerate = !!generateScope && hasPermission("jobs.run") && canWrite;
 
+  const groupHostType: GroupableHostType | null =
+    entityType === "videos"
+      ? "video"
+      : entityType === "images"
+        ? "image"
+        : isAudios
+          ? "audio"
+          : isTexts
+            ? "text"
+            : null;
+  const groupableIds = useMemo(() => [...selectedIds], [selectedIds]);
+  const groupItemLabel = useCallback(
+    (id: number) => {
+      const loaded = isAudios
+        ? audioItems?.find((item) => item.id === id)
+        : isTexts
+          ? textItems?.find((item) => item.id === id)
+          : videoItems?.find((item) => item.id === id);
+      return loaded?.title ?? undefined;
+    },
+    [audioItems, isAudios, isTexts, textItems, videoItems],
+  );
+
   useEffect(() => {
     if (batchDownloadStorageKey) {
       // oxlint-disable-next-line react/set-state-in-effect -- re-reads the stored download options from localStorage when the storage key changes; storage reads stay out of render
@@ -671,6 +695,15 @@ export function BulkSelectionActions({
           {removeFromParentAction.label}
         </button>
       )}
+      {groupHostType ? (
+        <AddToGroupAction
+          hostType={groupHostType}
+          ids={groupableIds}
+          labelFor={groupItemLabel}
+          onAdded={onDone}
+          className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
+        />
+      ) : null}
       <ExtensionSelectionActions entityType={entityType} selectedIds={selectedIds} />
       {canDelete && (
         <button

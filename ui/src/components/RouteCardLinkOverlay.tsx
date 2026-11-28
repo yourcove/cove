@@ -1,6 +1,6 @@
 import { createRouteLinkProps } from "./cardNavigation";
 import type { Route } from "../router/location";
-import type { MouseEventHandler } from "react";
+import { createContext, useContext, type MouseEventHandler, type ReactNode } from "react";
 import { toggleOptionsFromEvent, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
 
 export function RouteCardLinkOverlay({
@@ -40,6 +40,13 @@ export function RouteCardLinkOverlay({
   );
 }
 
+/**
+ * One more button for a card's top-left hover row, supplied by the list the card is shown in (a
+ * reorder handle, say). It is rendered inside the card, beside the selection toggle, so it moves,
+ * scales and is themed with the card's own buttons.
+ */
+export const CardCornerActionContext = createContext<ReactNode>(null);
+
 export function CardSelectionToggle({
   selected = false,
   selecting = false,
@@ -49,39 +56,43 @@ export function CardSelectionToggle({
   selecting?: boolean;
   onToggle?: (options?: MultiSelectToggleOptions) => void;
 }) {
+  const cornerAction = useContext(CardCornerActionContext);
   if (!onToggle) {
     return null;
   }
 
   return (
-    <button
-      type="button"
-      aria-label={selected ? "Deselect item" : "Select item"}
-      aria-pressed={selected}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle(toggleOptionsFromEvent(event));
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      className={`absolute left-0.5 top-0.5 z-10 flex h-8 w-8 items-center justify-center rounded-md transition-opacity ${selected || selecting ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-    >
-      <span
-        className={`flex h-4 w-4 items-center justify-center rounded border shadow-sm ${selected ? "border-accent bg-accent text-white" : "border-border bg-background/95 text-transparent"}`}
+    <>
+      <button
+        type="button"
+        aria-label={selected ? "Deselect item" : "Select item"}
+        aria-pressed={selected}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle(toggleOptionsFromEvent(event));
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        className={`absolute left-0.5 top-0.5 z-10 flex h-8 w-8 items-center justify-center rounded-md transition-opacity ${selected || selecting ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
       >
-        <svg
-          viewBox="0 0 16 16"
-          className="h-3 w-3"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
+        <span
+          className={`flex h-4 w-4 items-center justify-center rounded border shadow-sm ${selected ? "border-accent bg-accent text-white" : "border-border bg-background/95 text-transparent"}`}
         >
-          <path d="M3.5 8.25 6.5 11.25 12.5 4.75" />
-        </svg>
-      </span>
-    </button>
+          <svg
+            viewBox="0 0 16 16"
+            className="h-3 w-3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3.5 8.25 6.5 11.25 12.5 4.75" />
+          </svg>
+        </span>
+      </button>
+      {selecting ? null : cornerAction}
+    </>
   );
 }

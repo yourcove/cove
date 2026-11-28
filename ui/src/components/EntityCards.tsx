@@ -1498,7 +1498,7 @@ export function VideoTile({ video, onClick }: VideoTileProps) {
       </div>
       <div className="pt-2">
         <p className="card-title font-medium text-foreground line-clamp-2 group-hover:text-accent">
-          {video.title || "Untitled"}
+          {video.title || file?.basename || "Untitled"}
         </p>
         <p className="mt-0.5 truncate text-xs text-secondary">{video.date || video.studioName || ""}</p>
       </div>

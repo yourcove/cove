@@ -1,8 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { faces, galleries, groups, images, performers, videos, studios, tags } from "../api/client";
+import { audios, faces, galleries, groups, images, performers, texts, videos, studios, tags } from "../api/client";
 import type {
+  Audio,
   CustomFieldType,
   Face,
   Gallery,
@@ -13,6 +14,7 @@ import type {
   Studio,
   Tag,
   TagProvenance,
+  TextDocument,
 } from "../api/types";
 import { CHIP_HOVER_WRAPPER, TagChipHover } from "./TagProvenanceHover";
 import { PerformerMediaHover, type TagMediaReference } from "./EntityMedia";
@@ -27,7 +29,10 @@ import { getApiValidationFailureDetail } from "../utils/requestFailure";
 
 export type EntityReferenceType =
   | Extract<CustomFieldType, "tag" | "performer" | "studio" | "video" | "gallery" | "image" | "group">
-  | "face";
+  | "face"
+  // Not custom field types, so they stay out of REFERENCE_TYPES; pickers ask for them by name.
+  | "audio"
+  | "text";
 
 export interface EntityReferenceOption {
   id: number;
@@ -177,9 +182,14 @@ const ENTITY_LABELS: Record<EntityReferenceType, { singular: string; plural: str
   gallery: { singular: "gallery", plural: "galleries", sort: "title" },
   image: { singular: "image", plural: "images", sort: "title" },
   group: { singular: "group", plural: "groups", sort: "name" },
+  audio: { singular: "audio", plural: "audios", sort: "title" },
+  text: { singular: "text", plural: "texts", sort: "title" },
 };
 
-export function isEntityReferenceType(type: string | undefined): type is EntityReferenceType {
+/** The entity types a custom field can point at: every picker type except audio and text. */
+export type CustomFieldReferenceType = Exclude<EntityReferenceType, "audio" | "text">;
+
+export function isEntityReferenceType(type: string | undefined): type is CustomFieldReferenceType {
   return Boolean(type && REFERENCE_TYPES.has(type));
 }
 
@@ -867,6 +877,10 @@ function getCachedEntityReferenceOptions(
       return cached.map((item) => toImageOption(item as Image));
     case "group":
       return cached.map((item) => toGroupOption(item as Group));
+    case "audio":
+      return cached.map((item) => toAudioOption(item as Audio));
+    case "text":
+      return cached.map((item) => toTextOption(item as TextDocument));
   }
 }
 
@@ -901,6 +915,10 @@ async function searchEntityReferences(
       return (await images.find(filter)).items.map(toImageOption);
     case "group":
       return (await groups.find(filter)).items.map(toGroupOption);
+    case "audio":
+      return (await audios.find(filter)).items.map(toAudioOption);
+    case "text":
+      return (await texts.find(filter)).items.map(toTextOption);
   }
 }
 
@@ -922,6 +940,10 @@ async function getEntityReference(entityType: EntityReferenceType, id: number): 
       return toImageOption(await images.get(id));
     case "group":
       return toGroupOption(await groups.get(id));
+    case "audio":
+      return toAudioOption(await audios.get(id));
+    case "text":
+      return toTextOption(await texts.get(id));
   }
 }
 
@@ -952,6 +974,14 @@ function toGalleryOption(gallery: Gallery): EntityReferenceOption {
 function toImageOption(image: Image): EntityReferenceOption {
   const fileName = image.files?.[0]?.basename;
   return { id: image.id, label: image.title?.trim() || image.code?.trim() || fileName || "Untitled image" };
+}
+
+function toAudioOption(audio: Audio): EntityReferenceOption {
+  return { id: audio.id, label: audio.title?.trim() || audio.files?.[0]?.basename || "Untitled audio" };
+}
+
+function toTextOption(text: TextDocument): EntityReferenceOption {
+  return { id: text.id, label: text.title?.trim() || text.files?.[0]?.basename || "Untitled text" };
 }
 
 function toGroupOption(group: Group): EntityReferenceOption {

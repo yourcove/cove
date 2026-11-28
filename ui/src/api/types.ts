@@ -1082,6 +1082,8 @@ export interface Group {
   isCompilation?: boolean;
   subGroupCount: number;
   containingGroupCount: number;
+  /** Where the group sits among the contents of the group it was listed under; set on sub-group listings. */
+  orderIndexInParent?: number | null;
   customFields?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -1213,6 +1215,11 @@ export interface GroupPlaybackManifestItem {
   title?: string;
   format?: string | null;
   hasVideoTrack: boolean;
+  /** The sub-group this item is played from; absent for the group's own items. */
+  sourceGroupId?: number | null;
+  sourceGroupName?: string | null;
+  /** The direct sub-group of the played group this item is reached through, however deep it is nested. */
+  sourceTopGroupId?: number | null;
 }
 
 export interface GroupPlaybackManifest {

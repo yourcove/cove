@@ -99,6 +99,7 @@ import { useBackNavigation } from "../hooks/useBackNavigation";
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity, filterItemsByPermission } from "../auth/visibility";
 import { SortableList } from "../components/SortableList";
+import { CardCornerActionContext } from "../components/RouteCardLinkOverlay";
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
 import { useDetailListQuery } from "../hooks/useDetailListQuery";
 import { useDetailListSelection } from "../hooks/useDetailListSelection";
@@ -110,6 +111,7 @@ import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
 import { useRelatedEntityDisplayMode } from "../components/RelatedEntityListView";
 import { ContextualVideoListView } from "../components/ContextualMediaListViews";
 import { isProtectedBuiltInGroup } from "../components/DynamicGroupFilterEditor";
+import { GroupAddItemsDialog } from "../components/GroupAddItemsDialog";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { sortSeededRandom } from "../utils/seededRandomSort";
@@ -223,7 +225,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
   const [coverOpen, setCoverOpen] = useState(false);
   const [coverFace, setCoverFace] = useState<"front" | "back">("front");
   const [showOpsMenu, setShowOpsMenu] = useState(false);
-  const [addSubGroupRequestId, setAddSubGroupRequestId] = useState(0);
+  const [showAddItems, setShowAddItems] = useState(false);
   const opsMenuRef = useRef<HTMLDivElement | null>(null);
   const getCompilationItemOrderRef = useRef<() => Promise<string[]>>(async () => []);
   const [activeTab, setActiveTab] = useState<TabKey>("items");
@@ -271,10 +273,19 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
     queryFn: () => groups.items.playbackManifest(id),
     enabled: canReadVideos,
   });
-  const hasPlaybackItems = (playbackManifest?.items.length ?? 0) > 0;
-  const hasCompilationItems =
-    groupItems.some((item) => item.kind === "videoRange") ||
-    playbackManifest?.items.some((item) => item.startSec > 0 || item.endSec != null) === true;
+  const playbackItemCount = playbackManifest?.items.length ?? 0;
+  const hasPlaybackItems = playbackItemCount > 0;
+  // Timed items only: how long an image or a text stays up is a setting of the player, not of the group.
+  const playbackRuntimeSec = (playbackManifest?.items ?? []).reduce(
+    (total, item) => total + (item.durationSec ?? 0),
+    0,
+  );
+  const playbackSummary = [
+    `${playbackItemCount} item${playbackItemCount === 1 ? "" : "s"}`,
+    playbackRuntimeSec >= 60 ? formatRuntime(playbackRuntimeSec) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   useDocumentTitle(group?.name);
 
@@ -362,6 +373,8 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
     return <div className="py-16 text-center text-secondary">Group not found</div>;
   }
 
+  // Built-in groups (Save for Later, Watch History, Continue Watching) are filled by the app itself.
+  const canAddItems = canWriteGroup && group.kind !== "dynamic" && !isProtectedBuiltInGroup(group.querySourceKey);
   const itemsContent = (
     <GroupItemsPanel
       key={group.id}
@@ -378,8 +391,8 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
       canReadVideos={canReadVideos}
       canReadGroups={canReadGroups}
       canWriteGroup={canWriteGroup}
-      addSubGroupRequestId={addSubGroupRequestId}
       getCompilationItemOrderRef={getCompilationItemOrderRef}
+      onAddItems={canAddItems ? () => setShowAddItems(true) : undefined}
     />
   );
 
@@ -401,12 +414,14 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
         : renderExtensionTab(activeTab, id, onNavigate);
 
   const countMetrics = getGroupCountMetrics(group);
-  const canAddSubGroup = canWriteGroup && canReadGroups && group.kind !== "dynamic";
-  const showGroupOpsMenu = canAddSubGroup || canDeleteGroup;
+  const showGroupOpsMenu = canAddItems || canDeleteGroup;
 
   return (
     <div>
       <GroupEditModal group={group} open={editing} onClose={() => setEditing(false)} />
+      {showAddItems ? (
+        <GroupAddItemsDialog open group={group} canAddGroups={canReadGroups} onClose={() => setShowAddItems(false)} />
+      ) : null}
       <CoverImageDialog
         open={coverOpen}
         title={coverFace === "front" ? "Set Group Cover (Front)" : "Set Group Cover (Back)"}
@@ -561,10 +576,12 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
                     compilationItemOrder: await getCompilationItemOrderRef.current(),
                   })
                 }
-                className={`${HERO_ACTION_BUTTON_CLASS} text-secondary`}
-                title={hasCompilationItems ? "Standalone Compilation" : "Standalone Player"}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-accent/60 bg-card px-3 text-sm text-foreground transition-colors hover:border-accent hover:text-accent"
+                title={`Play the items of this group back to back (${playbackSummary})`}
               >
                 <Play className="h-4 w-4" />
+                Play
+                <span className="hidden text-xs text-muted lg:inline">{playbackSummary}</span>
               </button>
             ) : null}
             {canWriteGroup ? (
@@ -595,22 +612,21 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
                   onClose={() => setShowOpsMenu(false)}
                   className="min-w-44 p-1"
                 >
-                  {canAddSubGroup ? (
+                  {canAddItems ? (
                     <button
                       type="button"
                       onClick={() => {
                         setShowOpsMenu(false);
-                        setActiveTab("items");
-                        setAddSubGroupRequestId((value) => value + 1);
+                        setShowAddItems(true);
                       }}
                       className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-foreground transition hover:bg-surface"
                       role="menuitem"
                     >
                       <Plus className="h-4 w-4" />
-                      Add sub-group
+                      Add items
                     </button>
                   ) : null}
-                  {canAddSubGroup && canDeleteGroup ? <div className="my-1 border-t border-border" /> : null}
+                  {canAddItems && canDeleteGroup ? <div className="my-1 border-t border-border" /> : null}
                   {canDeleteGroup ? (
                     <button
                       type="button"
@@ -759,8 +775,8 @@ function GroupItemsPanel({
   canReadVideos,
   canReadGroups,
   canWriteGroup,
-  addSubGroupRequestId,
   getCompilationItemOrderRef,
+  onAddItems,
 }: {
   group: Group;
   filter: FindFilter;
@@ -773,8 +789,9 @@ function GroupItemsPanel({
   canReadVideos: boolean;
   canReadGroups: boolean;
   canWriteGroup?: boolean;
-  addSubGroupRequestId?: number;
   getCompilationItemOrderRef: React.MutableRefObject<() => Promise<string[]>>;
+  /** Opens the item picker; absent when the user cannot add items to this group. */
+  onAddItems?: () => void;
 }) {
   const queryClient = useQueryClient();
   const {
@@ -794,8 +811,6 @@ function GroupItemsPanel({
     allowInfinitePageSize: true,
   });
   const [zoomLevel, setZoomLevel] = useState(0);
-  const [showAddDialog, setShowAddDialog] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
   const [confirmSelectionAction, setConfirmSelectionAction] = useState<"remove" | "delete" | null>(null);
   const { hasPermission } = useAuth();
   const {
@@ -810,28 +825,8 @@ function GroupItemsPanel({
   });
   const subGroupsLoadError = getLoadError(subGroupsData, subGroupsError);
   const subGroups = useMemo(() => subGroupsData ?? [], [subGroupsData]);
-  const { data: searchResults } = useQuery({
-    queryKey: ["groups-search-for-subgroup", group.id, searchTerm],
-    queryFn: () => groups.find({ page: 1, perPage: 20, q: searchTerm }),
-    enabled: showAddDialog && searchTerm.trim().length > 0,
-  });
-
   const isDynamic = group.kind === "dynamic";
   const prerequisiteError = groupItemsLoadError ?? subGroupsLoadError;
-
-  // Open the add dialog for a pending request, including one that was made before this panel mounted.
-  const addRequest = { addSubGroupRequestId, canReadGroups, canWriteGroup, isDynamic };
-  const [handledAddRequest, setHandledAddRequest] = useState<typeof addRequest | null>(null);
-  if (
-    handledAddRequest === null ||
-    handledAddRequest.addSubGroupRequestId !== addSubGroupRequestId ||
-    handledAddRequest.canReadGroups !== canReadGroups ||
-    handledAddRequest.canWriteGroup !== canWriteGroup ||
-    handledAddRequest.isDynamic !== isDynamic
-  ) {
-    setHandledAddRequest(addRequest);
-    if (addSubGroupRequestId && !isDynamic && canWriteGroup && canReadGroups) setShowAddDialog(true);
-  }
 
   const staticMixedItems = useMemo(
     () => buildMixedGroupItems(groupItems ?? [], subGroups, isDynamic),
@@ -926,13 +921,14 @@ function GroupItemsPanel({
   const displayedMixedItems = useMemo(() => mixedData?.items ?? [], [mixedData?.items]);
   const getCompilationItemOrder = useCallback(async () => {
     const allItemsPage = await queryMixedItemsPage({ ...mixedFilter, page: 1, perPage: 0 });
-    return allItemsPage.items
-      .filter((item): item is Extract<MixedGroupItem, { source: "item" }> => item.source === "item")
-      .map((item) =>
-        isDynamic
+    // A sub-group stands for everything inside it, played where the sub-group is shown.
+    return allItemsPage.items.map((item) =>
+      item.source === "subgroup"
+        ? `subgroup:${item.group.id}`
+        : isDynamic
           ? `${(item.item.hostType || item.item.kind).toLowerCase()}:${getMixedItemHostIdValue(item)}`
           : `item:${item.item.id}`,
-      );
+    );
   }, [isDynamic, mixedFilter, queryMixedItemsPage]);
   useEffect(() => {
     getCompilationItemOrderRef.current = getCompilationItemOrder;
@@ -956,15 +952,6 @@ function GroupItemsPanel({
     Object.keys(itemObjectFilter).length === 0 &&
     (mixedFilter.sort ?? "order") === "order" &&
     (mixedFilter.page ?? 1) === 1;
-  const existingSubGroupIds = new Set(subGroups.map((subGroup) => subGroup.id));
-  // Built-in groups (Save for Later, Watch History, Continue Watching) can't participate in
-  // parent/child relations, so keep them out of the sub-group picker.
-  const availableGroupResults = (searchResults?.items ?? []).filter(
-    (candidate) =>
-      candidate.id !== group.id &&
-      !existingSubGroupIds.has(candidate.id) &&
-      !isProtectedBuiltInGroup(candidate.querySourceKey),
-  );
   const loadedSelectedItems = useMemo(
     () => displayedMixedItems.filter((item) => selectedIds.has(item.id)),
     [displayedMixedItems, selectedIds],
@@ -1059,16 +1046,15 @@ function GroupItemsPanel({
     onSettled: invalidateGroupItems,
   });
   const reorderMixedMutation = useMutation({
-    mutationFn: async (nextItems: MixedGroupItem[]) => {
-      const itemIds = nextItems.filter((item) => item.source === "item").map((item) => item.item.id);
-      const subGroupIds = nextItems.filter((item) => item.source === "subgroup").map((item) => item.group.id);
-      if (itemIds.length > 1) {
-        await groups.items.reorder(group.id, { ids: itemIds });
-      }
-      if (subGroupIds.length > 1) {
-        await groups.reorderSubGroups(group.id, subGroupIds);
-      }
-    },
+    mutationFn: (nextItems: MixedGroupItem[]) =>
+      groups.reorderContents(
+        group.id,
+        nextItems.map((item) =>
+          item.source === "item"
+            ? { kind: "item" as const, id: item.item.id }
+            : { kind: "group" as const, id: item.group.id },
+        ),
+      ),
     onMutate: async (nextItems) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: ["group-items", group.id] }),
@@ -1076,22 +1062,26 @@ function GroupItemsPanel({
       ]);
       const previousItems = queryClient.getQueryData<GroupItem[]>(["group-items", group.id]) ?? [];
       const previousSubGroups = queryClient.getQueryData<Group[]>(["group-subgroups", group.id]) ?? [];
-      const itemsById = new Map(previousItems.map((item) => [item.id, item]));
-      const groupsById = new Map(previousSubGroups.map((subGroup) => [subGroup.id, subGroup]));
-      const nextDirectItems = nextItems
-        .filter((item) => item.source === "item")
-        .map((item, index) => {
-          const existing = itemsById.get(item.item.id);
-          return existing ? { ...existing, orderIndex: index } : undefined;
-        })
-        .filter((item): item is GroupItem => item != null);
-      const nextSubGroups = nextItems
-        .filter((item) => item.source === "subgroup")
-        .map((item) => groupsById.get(item.group.id))
-        .filter((subGroup): subGroup is Group => subGroup != null);
+      // What was dragged trades places within the places these same entries held, as the server does.
+      const places = nextItems.map((item) => item.orderIndex).sort((left, right) => left - right);
+      const itemPlaces = new Map<number, number>();
+      const subGroupPlaces = new Map<number, number>();
+      nextItems.forEach((item, index) => {
+        if (item.source === "item") itemPlaces.set(item.item.id, places[index]);
+        else subGroupPlaces.set(item.group.id, places[index]);
+      });
 
-      queryClient.setQueryData(["group-items", group.id], nextDirectItems);
-      queryClient.setQueryData(["group-subgroups", group.id], nextSubGroups);
+      queryClient.setQueryData(
+        ["group-items", group.id],
+        previousItems.map((item) => ({ ...item, orderIndex: itemPlaces.get(item.id) ?? item.orderIndex })),
+      );
+      queryClient.setQueryData(
+        ["group-subgroups", group.id],
+        previousSubGroups.map((subGroup) => ({
+          ...subGroup,
+          orderIndexInParent: subGroupPlaces.get(subGroup.id) ?? subGroup.orderIndexInParent,
+        })),
+      );
       return { previousItems, previousSubGroups };
     },
     onError: (_error, _nextItems, context) => {
@@ -1101,15 +1091,6 @@ function GroupItemsPanel({
     },
     onSettled: invalidateGroupItems,
   });
-  const addSubGroupMutation = useMutation({
-    mutationFn: (subGroupId: number) => groups.addSubGroup(group.id, subGroupId),
-    onSuccess: () => {
-      setSearchTerm("");
-      setShowAddDialog(false);
-      invalidateGroupItems();
-    },
-  });
-
   const selectionDialogs = (
     <>
       <ConfirmDialog
@@ -1221,52 +1202,6 @@ function GroupItemsPanel({
     />
   );
 
-  const addSubGroupDialog =
-    showAddDialog && canWriteGroup && !isDynamic && canReadGroups ? (
-      <div className="mx-auto mb-4 max-w-7xl rounded-xl border border-border bg-card p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(event) => setSearchTerm(event.target.value)}
-            placeholder="Search groups to add..."
-            className="flex-1 rounded border border-border bg-input px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
-            autoFocus
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setShowAddDialog(false);
-              setSearchTerm("");
-            }}
-            className="rounded p-1.5 text-muted hover:bg-surface"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        {availableGroupResults.length > 0 ? (
-          <div className="max-h-48 space-y-1 overflow-y-auto">
-            {availableGroupResults.map((candidate) => (
-              <button
-                key={candidate.id}
-                type="button"
-                onClick={() => addSubGroupMutation.mutate(candidate.id)}
-                disabled={addSubGroupMutation.isPending}
-                className="flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm text-foreground hover:bg-surface disabled:opacity-50"
-              >
-                <span>{candidate.name}</span>
-                <Plus className="h-3.5 w-3.5 text-muted" />
-              </button>
-            ))}
-          </div>
-        ) : searchTerm.trim().length > 0 ? (
-          <p className="py-4 text-center text-sm text-muted">No groups found</p>
-        ) : (
-          <p className="py-4 text-center text-sm text-muted">Type to search for groups</p>
-        )}
-      </div>
-    ) : null;
-
   if (mixedItemsLoadError) {
     return (
       <ListLoadError
@@ -1283,7 +1218,6 @@ function GroupItemsPanel({
     return (
       <>
         {selectionDialogs}
-        {addSubGroupDialog}
         <GroupVideosPanel
           groupId={group.id}
           filter={filter}
@@ -1292,6 +1226,7 @@ function GroupItemsPanel({
           groupItems={groupItems}
           groupItemsLoading={groupItemsLoading}
           canWriteGroup={canWriteGroup}
+          onAddItems={onAddItems}
         />
       </>
     );
@@ -1302,10 +1237,10 @@ function GroupItemsPanel({
       <>
         {selectionDialogs}
         {toolbar}
-        {addSubGroupDialog}
         <EmptyPanel
           icon={<Layers className="h-12 w-12" />}
           message={isDynamic ? "No items currently resolve for this dynamic group" : "No items in this group"}
+          action={isDynamic ? undefined : <AddItemsPrompt onAddItems={onAddItems} />}
         />
       </>
     );
@@ -1316,7 +1251,6 @@ function GroupItemsPanel({
       <div>
         {selectionDialogs}
         {toolbar}
-        {addSubGroupDialog}
         {infinitePageSize ? (
           <VirtualizedInfiniteList
             items={displayedMixedItems}
@@ -1375,30 +1309,76 @@ function GroupItemsPanel({
     <div>
       {selectionDialogs}
       {toolbar}
-      {addSubGroupDialog}
-      <VirtualizedEntityGrid
-        items={displayedMixedItems}
-        getItemKey={mixedItemKey}
-        minCardWidth={`${minCardWidth}px`}
-        virtualMinColumnWidth={minCardWidth}
-        estimateRowHeight={210}
-        gap={16}
-        gapClassName="gap-4"
-        infinitePageSize={infinitePageSize}
-        hasNextPage={infiniteQuery.hasNextPage}
-        isFetchingNextPage={infiniteQuery.isFetchingNextPage}
-        loadMore={loadMore}
-        renderItem={(item) => (
-          <GroupItemGridCard
-            item={item}
-            hydrated={hydratedItems.get(item.id)}
-            onNavigate={onNavigate}
-            selected={selectedIds.has(item.id)}
-            onToggleSelect={() => toggle(item.id)}
-            selecting={selectedCount > 0}
-          />
-        )}
-      />
+      {canReorderMixedItems ? (
+        // The stored order on its first page: the same drag as the list view, on cards.
+        <SortableList
+          items={displayedMixedItems}
+          getKey={mixedItemKey}
+          onReorder={(nextItems) => reorderMixedMutation.mutate(nextItems)}
+          disabled={selectedCount > 0 || reorderMixedMutation.isPending || reorderItemMutation.isPending}
+          className="grid gap-4"
+          style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${minCardWidth}px, 100%), 1fr))` }}
+          renderItem={(item, { dragHandleProps, isDragging, isOver }) => (
+            <div
+              className={`relative h-full rounded-lg ${isDragging ? "opacity-50" : ""} ${isOver ? "outline outline-2 outline-accent" : ""}`}
+            >
+              {/* The handle is handed to the card, which shows it in its own row of hover buttons. */}
+              <CardCornerActionContext.Provider
+                value={
+                  <button
+                    type="button"
+                    {...dragHandleProps}
+                    // The list's handle is finger-sized; here the button matches its neighbours and
+                    // the extra reach comes from the ring around it.
+                    style={{ ...dragHandleProps.style, minWidth: undefined, minHeight: undefined }}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                    className="absolute left-[4.25rem] top-1 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded border border-border border-white/20 bg-black/60 bg-card/80 text-white opacity-0 shadow transition-opacity before:absolute before:-inset-2 before:content-[''] hover:bg-black/80 focus:opacity-100 active:cursor-grabbing group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                    title="Drag to reorder"
+                  >
+                    <GripVertical className="h-3.5 w-3.5" />
+                  </button>
+                }
+              >
+                <GroupItemGridCard
+                  item={item}
+                  hydrated={hydratedItems.get(item.id)}
+                  onNavigate={onNavigate}
+                  selected={selectedIds.has(item.id)}
+                  onToggleSelect={() => toggle(item.id)}
+                  selecting={selectedCount > 0}
+                />
+              </CardCornerActionContext.Provider>
+            </div>
+          )}
+        />
+      ) : (
+        <VirtualizedEntityGrid
+          items={displayedMixedItems}
+          getItemKey={mixedItemKey}
+          minCardWidth={`${minCardWidth}px`}
+          virtualMinColumnWidth={minCardWidth}
+          estimateRowHeight={210}
+          gap={16}
+          gapClassName="gap-4"
+          infinitePageSize={infinitePageSize}
+          hasNextPage={infiniteQuery.hasNextPage}
+          isFetchingNextPage={infiniteQuery.isFetchingNextPage}
+          loadMore={loadMore}
+          renderItem={(item) => (
+            <GroupItemGridCard
+              item={item}
+              hydrated={hydratedItems.get(item.id)}
+              onNavigate={onNavigate}
+              selected={selectedIds.has(item.id)}
+              onToggleSelect={() => toggle(item.id)}
+              selecting={selectedCount > 0}
+            />
+          )}
+        />
+      )}
       <DetailListPagination
         filter={mixedFilter}
         onFilterChange={setMixedFilter}
@@ -1417,13 +1397,25 @@ function toMixedSubGroupItem(group: Group, orderIndex: number): MixedGroupItem {
   return { source: "subgroup", id: `subgroup-${group.id}`, group, orderIndex, kind: "group" };
 }
 
+/**
+ * A static group's items and sub-groups in the one order they share. A sub-group listed without a
+ * place of its own goes after the items.
+ */
 function buildMixedGroupItems(groupItems: GroupItem[], subGroups: Group[], isDynamic: boolean) {
-  const directItems = [...groupItems].sort((left, right) => left.orderIndex - right.orderIndex || left.id - right.id);
-  const items: MixedGroupItem[] = directItems.map(toMixedGroupItem);
+  const items: MixedGroupItem[] = groupItems.map(toMixedGroupItem);
   if (!isDynamic) {
-    items.push(...subGroups.map((subGroup, index) => toMixedSubGroupItem(subGroup, directItems.length + index)));
+    items.push(
+      ...subGroups.map((subGroup, index) =>
+        toMixedSubGroupItem(subGroup, subGroup.orderIndexInParent ?? groupItems.length + index),
+      ),
+    );
   }
-  return items;
+  return items.sort(
+    (left, right) =>
+      left.orderIndex - right.orderIndex ||
+      Number(left.source === "subgroup") - Number(right.source === "subgroup") ||
+      (left.source === "item" && right.source === "item" ? left.item.id - right.item.id : 0),
+  );
 }
 
 function pageMixedGroupItems(
@@ -2762,6 +2754,7 @@ function GroupVideosPanel({
   groupItems,
   groupItemsLoading,
   canWriteGroup,
+  onAddItems,
 }: {
   groupId: number;
   filter: FindFilter;
@@ -2770,6 +2763,7 @@ function GroupVideosPanel({
   groupItems?: GroupItem[];
   groupItemsLoading?: boolean;
   canWriteGroup?: boolean;
+  onAddItems?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [zoomLevel, setZoomLevel] = useState(0);
@@ -3034,7 +3028,11 @@ function GroupVideosPanel({
     return (
       <>
         {toolbar}
-        <EmptyPanel icon={<Film className="h-12 w-12" />} message="No videos in this group" />
+        <EmptyPanel
+          icon={<Film className="h-12 w-12" />}
+          message="Nothing in this group yet"
+          action={<AddItemsPrompt onAddItems={onAddItems} />}
+        />
       </>
     );
 
@@ -3302,13 +3300,41 @@ function LoadingPanel({ icon, message }: { icon: React.ReactNode; message: strin
   );
 }
 
-function EmptyPanel({ icon, message }: { icon: React.ReactNode; message: string }) {
+function EmptyPanel({ icon, message, action }: { icon: React.ReactNode; message: string; action?: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-border bg-card/40 py-12 text-center text-muted">
+    <div className="rounded-xl border border-dashed border-border bg-card/40 px-4 py-12 text-center text-muted">
       <div className="mx-auto mb-3 flex justify-center opacity-60">{icon}</div>
       <p>{message}</p>
+      {action}
     </div>
   );
+}
+
+/** What an empty group tells its owner: how items get in, with the picker one click away. */
+function AddItemsPrompt({ onAddItems }: { onAddItems?: () => void }) {
+  if (!onAddItems) return null;
+  return (
+    <div className="mx-auto mt-4 max-w-md space-y-3">
+      <button
+        type="button"
+        onClick={onAddItems}
+        className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3 text-sm text-white transition-colors hover:bg-accent-hover"
+      >
+        <Plus className="h-4 w-4" />
+        Add items
+      </button>
+      <p className="text-sm text-muted">
+        You can also select videos, images, audios or texts on any list and choose Add to group, or add parts of a video
+        from its Segments tab. Once the group has something playable, Play runs it back to back.
+      </p>
+    </div>
+  );
+}
+
+function formatRuntime(totalSec: number) {
+  const minutes = Math.round(totalSec / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
 function formatDurationRange(startSec?: number, endSec?: number) {
