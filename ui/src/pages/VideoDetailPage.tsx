@@ -1029,7 +1029,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               }}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground hover:bg-surface"
             >
-              <Search className="h-3.5 w-3.5" /> Identify…
+              <Search className="h-3.5 w-3.5" /> Research…
             </button>
           ) : null}
           {canSubmitDraft ? (

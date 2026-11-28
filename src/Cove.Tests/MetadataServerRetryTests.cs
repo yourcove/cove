@@ -1,0 +1,125 @@
+using System.Net;
+using System.Text;
+using Cove.Api.Services;
+using Cove.Core.DTOs;
+using Cove.Core.Interfaces;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Cove.Tests;
+
+public class MetadataServerRetryTests
+{
+    private const string Ok = """{ "data": { "me": { "name": "tester" } } }""";
+    private const string TimedOut = """{ "errors": [{ "message": "maximum request handling time exceeded" }] }""";
+
+    [Fact]
+    public async Task AServerErrorThatPasses_IsAskedAgainAndSucceeds()
+    {
+        var run = await ValidateAsync(Json(TimedOut), Json(Ok));
+
+        Assert.True(run.Result.Valid);
+        Assert.Equal(2, run.Requests);
+        Assert.Equal([TimeSpan.FromSeconds(1)], run.Waits);
+    }
+
+    [Fact]
+    public async Task AServerErrorThatStays_IsAskedOnceMoreThenReported()
+    {
+        var run = await ValidateAsync(Json(TimedOut), Json(TimedOut), Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(2, run.Requests);
+    }
+
+    [Fact]
+    public async Task AnUnavailableServer_IsAskedTwiceMoreThenReported()
+    {
+        var run = await ValidateAsync(
+            Status(HttpStatusCode.ServiceUnavailable), Status(HttpStatusCode.BadGateway), Status(HttpStatusCode.ServiceUnavailable), Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(3, run.Requests);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3)], run.Waits);
+    }
+
+    [Fact]
+    public async Task ARateLimitedRequest_WaitsAsLongAsTheServerAsked()
+    {
+        var limited = Status(HttpStatusCode.TooManyRequests);
+        limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
+
+        var run = await ValidateAsync(limited, Json(Ok));
+
+        Assert.True(run.Result.Valid);
+        Assert.Equal([TimeSpan.FromSeconds(7)], run.Waits);
+    }
+
+    [Fact]
+    public async Task AServerThatAsksForALongWait_IsReportedInstead()
+    {
+        var limited = Status(HttpStatusCode.TooManyRequests);
+        limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(10));
+
+        var run = await ValidateAsync(limited, Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(1, run.Requests);
+        Assert.Empty(run.Waits);
+    }
+
+    [Theory]
+    [InlineData("""{ "errors": [{ "message": "Not authorized" }] }""")]
+    [InlineData("""{ "errors": [{ "message": "Cannot query field \"nope\" on type \"Query\"." }] }""")]
+    public async Task AnErrorTheRequestCaused_IsNotAskedAgain(string body)
+    {
+        var run = await ValidateAsync(Json(body), Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(1, run.Requests);
+    }
+
+    [Fact]
+    public async Task ARefusedRequest_IsNotAskedAgain()
+    {
+        var run = await ValidateAsync(Status(HttpStatusCode.Forbidden), Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(1, run.Requests);
+    }
+
+    private sealed record Run(MetadataServerValidationResultDto Result, int Requests, List<TimeSpan> Waits);
+
+    private static async Task<Run> ValidateAsync(params HttpResponseMessage[] responses)
+    {
+        var handler = new QueueHandler(responses);
+        var waits = new List<TimeSpan>();
+        var service = new MetadataServerService(
+            new HttpClient(handler), new CoveConfiguration(), null!, null!, null!, null!, NullLogger<MetadataServerService>.Instance)
+        {
+            RetryDelay = (wait, _) =>
+            {
+                waits.Add(wait);
+                return Task.CompletedTask;
+            },
+        };
+
+        var result = await service.ValidateAsync(
+            new MetadataServerDto { Endpoint = "https://retry.example/graphql", ApiKey = "key", Name = "Retry Box" },
+            TestContext.Current.CancellationToken);
+        return new Run(result, handler.Requests, waits);
+    }
+
+    private static HttpResponseMessage Json(string body)
+        => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private static HttpResponseMessage Status(HttpStatusCode status)
+        => new(status) { Content = new StringContent(string.Empty) };
+
+    private sealed class QueueHandler(HttpResponseMessage[] responses) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responses[Requests++]);
+    }
+}

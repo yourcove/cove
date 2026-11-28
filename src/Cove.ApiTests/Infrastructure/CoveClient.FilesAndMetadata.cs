@@ -279,6 +279,45 @@ public sealed partial class CoveClient
             },
             cancellationToken);
 
+    public Task<VideoResearchPreviewDto> GetVideoResearchPreviewAsync(
+        int videoId,
+        MetadataServiceSceneHandle metadataScene,
+        CancellationToken cancellationToken = default)
+        => SendAsync<VideoResearchPreviewDto>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/videos/{videoId}/research?endpoint={Uri.EscapeDataString(metadataScene.Endpoint.AbsoluteUri)}"),
+            payload: null,
+            cancellationToken);
+
+    public Task<VideoMatchResultDto> GetVideoMatchResultAsync(
+        int videoId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<VideoMatchResultDto>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/videos/{videoId}/match-result"),
+            payload: null,
+            cancellationToken);
+
+    public Task RejectVideoMatchAsync(
+        int videoId,
+        MetadataServiceSceneHandle metadataScene,
+        CancellationToken cancellationToken = default)
+        => SendForNoContentAsync(
+            HttpMethod.Post,
+            $"/api/videos/{videoId}/match-rejections",
+            new VideoMatchRejectionDto { Endpoint = metadataScene.Endpoint.AbsoluteUri, RemoteId = metadataScene.Id },
+            cancellationToken);
+
+    public Task RestoreRejectedVideoMatchAsync(
+        int videoId,
+        MetadataServiceSceneHandle metadataScene,
+        CancellationToken cancellationToken = default)
+        => SendForNoContentAsync(
+            HttpMethod.Delete,
+            $"/api/videos/{videoId}/match-rejections?endpoint={Uri.EscapeDataString(metadataScene.Endpoint.AbsoluteUri)}&remoteId={Uri.EscapeDataString(metadataScene.Id)}",
+            new { },
+            cancellationToken);
+
     public Task<IReadOnlyList<MetadataServerVideoMatchDto>> SearchVideoMetadataServiceAsync(
         VideoDto video,
         string term,

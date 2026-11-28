@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Cove.Api.Services;
+using Cove.Api.Services.Matching;
 using Cove.Core.Auth;
 using Cove.Core.Common;
 using Cove.Core.DTOs;
@@ -768,19 +769,27 @@ public class MetadataController(
         return int.TryParse(fileName.AsSpan(0, end), out var id) ? id : null;
     }
 
+    // Research: for each video, gather candidates from the selected metadata servers, score every one
+    // (MatchScorer), and apply the best when its confidence reaches the threshold. What was found and
+    // what was not applied is stored per video, so nothing the run saw is lost. The route, job type and
+    // permission keep the feature's earlier name, "identify": saved permissions, extensions and API
+    // clients refer to them.
     [HttpPost("identify")]
     [RequiresPermission(Permissions.LibraryIdentify)]
     [RequiresUnscopedEntityAccess("write", ActionArgumentName = "opts", PropertyName = "VideoIds")]
     [RequiresEntityAccess(EntityKinds.Video, Permissions.VideosWrite, ActionArgumentName = "opts", PropertyName = "VideoIds")]
     public ActionResult<object> StartIdentify([FromBody] IdentifyOptionsDto? opts)
     {
-        var jobId = jobService.Enqueue("identify", "Identifying videos", async (progress, ct) =>
+        // One id for every video of this run, so the run's stored results can be listed together.
+        var runId = Guid.NewGuid().ToString("N");
+        var jobId = jobService.Enqueue("identify", "Researching videos", async (progress, ct) =>
         {
             using var scope = scopeFactory.CreateScope();
             var dbCtx = scope.ServiceProvider.GetRequiredService<CoveContext>();
             var metadataServerSvc = scope.ServiceProvider.GetService<MetadataServerService>();
             var scraperSvc = scope.ServiceProvider.GetService<ScraperService>();
             var scrapeAttemptSvc = scope.ServiceProvider.GetService<ScrapeAttemptService>();
+            var evidence = new MatchEvidenceService(dbCtx);
 
             var videoIds = opts?.VideoIds?.Count > 0
                 ? await dbCtx.Videos
@@ -792,16 +801,27 @@ public class MetadataController(
                     .ToListAsync(ct);
 
             var identifyDefaults = config.Scraping.IdentifyDefaults;
-            var sourceEndpoints = ResolveIdentifyMetadataServerEndpoints(opts?.Sources, config.Scraping.MetadataServers);
-            var sourceOrder = sourceEndpoints?
+            var threshold = Math.Clamp(opts?.MinConfidence ?? identifyDefaults.AutoApplyMinConfidence, 0, 100) / 100d;
+            var dryRun = opts?.DryRun ?? false;
+            var multipleServers = IdentifyMultipleServerModes.Normalize(identifyDefaults.MultipleServers);
+
+            // Metadata servers in precedence order: as selected for this run, otherwise as configured.
+            var endpoints = ResolveIdentifyMetadataServerEndpoints(opts?.Sources, config.Scraping.MetadataServers)
+                ?? config.Scraping.MetadataServers
+                    .Select(server => server.Endpoint)
+                    .Where(endpoint => !string.IsNullOrWhiteSpace(endpoint))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            var sourceOrder = endpoints
                 .Select((endpoint, index) => new { endpoint, index })
                 .ToDictionary(item => item.endpoint, item => item.index, StringComparer.OrdinalIgnoreCase);
+            int PrecedenceOf(MetadataServerVideoMatchDto match)
+                => sourceOrder.TryGetValue(match.Endpoint, out var index) ? index : int.MaxValue;
 
-            // Which URL-capable video scrapers are enabled as identify sources (null = all eligible;
-            // empty = the caller selected only metadata servers, so the scraper stage is skipped).
+            // Which URL-capable video scrapers are enabled as sources (null = all eligible; empty = the
+            // caller selected only metadata servers, so the scraper stage is skipped).
             var enabledScraperIds = ResolveIdentifyScraperIds(opts?.Sources, scraperSvc);
 
-            // Build import config from identify options
             var importConfig = new MetadataServerVideoImportRequestDto
             {
                 SetCoverImage = opts?.SetCoverImage ?? true,
@@ -818,288 +838,266 @@ public class MetadataController(
             };
 
             var total = videoIds.Count;
-            var identifiedCount = 0;
-            var failedCount = 0;
-            var warningCount = 0;
+            var counts = new ResearchCounts { Total = total, Threshold = threshold, DryRun = dryRun };
             // Distinct error messages per source, so a run whose queries failed does not read like one
             // that simply found no matches.
             var sourceErrors = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             var sourceNames = config.Scraping.MetadataServers
                 .GroupBy(server => server.Endpoint, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First().Name, StringComparer.OrdinalIgnoreCase);
+            void NoteSourceError(string source, string message)
+            {
+                if (!sourceErrors.TryGetValue(source, out var messages))
+                    sourceErrors[source] = messages = [];
+                if (!messages.Contains(message, StringComparer.Ordinal))
+                    messages.Add(message);
+            }
+
+            Task<Video> LoadVideoAsync(int videoId) => dbCtx.Videos
+                .Include(entity => entity.Files).ThenInclude(file => file.Fingerprints)
+                .Include(entity => entity.VideoTags)
+                .Include(entity => entity.VideoPerformers)
+                .Include(entity => entity.RemoteIds)
+                .Include(entity => entity.Urls)
+                .AsSplitQuery()
+                .SingleAsync(entity => entity.Id == videoId, ct);
+
             progress.DeclareUnitCount(total);
             for (var i = 0; i < total; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                progress.Report((double)(i + 1) / total, $"Identifying video {i + 1}/{total}");
+                progress.Report((double)(i + 1) / total, $"Researching video {i + 1}/{total}");
                 using var unit = progress.StartUnit(videoIds[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
                 var videoFailures = new List<string>();
                 void RecordFailure(string source, string message)
                 {
                     videoFailures.Add($"{source}: {message}");
-                    if (!sourceErrors.TryGetValue(source, out var messages))
-                        sourceErrors[source] = messages = [];
-                    if (!messages.Contains(message, StringComparer.Ordinal))
-                        messages.Add(message);
+                    NoteSourceError(source, message);
                 }
 
                 dbCtx.ChangeTracker.Clear();
                 metadataServerSvc?.ResetTrackedIdentityState();
-                var video = await dbCtx.Videos
-                    .Include(entity => entity.Files).ThenInclude(file => file.Fingerprints)
-                    .Include(entity => entity.VideoTags)
-                    .Include(entity => entity.VideoPerformers)
-                    .Include(entity => entity.RemoteIds)
-                    .Include(entity => entity.Urls)
-                    .AsSplitQuery()
-                    .SingleAsync(entity => entity.Id == videoIds[i], ct);
-                var fingerprints = video.Files.SelectMany(f => f.Fingerprints).ToList();
-                var identified = false;
-                // Set when a metadata server returned candidates but none was applied: the video is left
-                // alone rather than handed to the scrapers.
-                var candidatesDeclined = false;
+                var video = await LoadVideoAsync(videoIds[i]);
+                var hasFingerprints = video.Files.Any(file => file.Fingerprints.Count > 0);
+                IReadOnlyList<ScoredMatch> scored = [];
+                var outcome = VideoMatchOutcomes.NoCandidates;
+                string? appliedSource = null;
+                string? appliedRemoteId = null;
                 string? mergeSource = null;
 
-                // Attempt MetadataServer identification (needs fingerprints to auto-match a candidate).
-                if (fingerprints.Count > 0 && metadataServerSvc != null && (sourceEndpoints == null || sourceEndpoints.Count > 0))
+                if (metadataServerSvc != null && endpoints.Count > 0)
                 {
+                    // One failing source does not keep the remaining ones from being asked.
+                    var gathered = await metadataServerSvc.GatherResearchCandidatesAsync(video, endpoints, null, ct);
+                    var candidates = gathered.Candidates;
+                    foreach (var error in gathered.SourceErrors)
+                        RecordFailure(error.Source, error.Message);
+
                     try
                     {
-                        IReadOnlyList<MetadataServerVideoMatchDto> matches;
-                        if (sourceEndpoints == null)
+                        scored = await evidence.ScoreAsync(video, candidates, ct);
+                        foreach (var candidate in scored)
                         {
-                            matches = await metadataServerSvc.SearchVideosAsync(video, null, null, null, ct);
-                        }
-                        else
-                        {
-                            var orderedMatches = new List<MetadataServerVideoMatchDto>();
-                            foreach (var endpoint in sourceEndpoints)
-                            {
-                                // One failing source must not keep the remaining ones from being tried.
-                                try
-                                {
-                                    orderedMatches.AddRange(await metadataServerSvc.SearchVideosAsync(video, null, endpoint, null, ct));
-                                }
-                                catch (Exception ex) when (!ct.IsCancellationRequested)
-                                {
-                                    logger.LogWarning(ex, "MetadataServer identify query to {Endpoint} failed for video {VideoId}", endpoint, video.Id);
-                                    RecordFailure(sourceNames.GetValueOrDefault(endpoint) ?? endpoint, ex.Message);
-                                }
-                            }
-                            matches = orderedMatches;
+                            logger.LogTrace(
+                                "Research video {VideoId}: candidate {CandidateId} '{CandidateTitle}' from {ServerName} scored {Confidence:P1} ({Signals})",
+                                video.Id,
+                                candidate.Match.Id,
+                                candidate.Match.Title,
+                                candidate.Match.MetadataServerName,
+                                candidate.Confidence,
+                                string.Join(", ", candidate.Signals.Select(signal => $"{signal.Key} {signal.Weight:+0.##;-0.##;0}")));
                         }
 
-                        logger.LogTrace(
-                            "Identify video {VideoId}: metadata servers returned {MatchCount} candidate match(es)",
-                            video.Id, matches.Count);
-
-                        if (matches.Count > 0)
+                        var best = ResearchPlanner.Group(scored, PrecedenceOf, threshold).FirstOrDefault(group => !group.Primary.Rejected);
+                        if (scored.Any(candidate => candidate.LinkQuestioned))
                         {
-                            // Evaluate every candidate once, capturing its scores and whether it cleared
-                            // the auto-apply thresholds (and which guard rejected it). This is purely for
-                            // diagnostics; the ranking/selection below is unchanged.
-                            var evaluatedCandidates = matches
-                                .Select(match =>
+                            // The video is linked to one scene and the evidence says another. A run
+                            // neither refreshes the video from a link it doubts nor swaps the link
+                            // on its own: what the old record put on the video would stay behind.
+                            outcome = VideoMatchOutcomes.LinkQuestioned;
+                        }
+                        else if (best != null && best.Primary.Confidence >= threshold)
+                        {
+                            // The same scene can clear the bar on several servers. Each such record is
+                            // used; precedence decides which one the fields come from.
+                            var primary = best.Primary.Match;
+                            var others = best.Others
+                                .Where(other => other.Confidence >= threshold)
+                                .Select(other => new MatchServerRecordDto
                                 {
-                                    var durationDifferenceSeconds = GetDurationDifferenceSeconds(video, match);
-                                    var phashDistance = GetBestPhashDistance(video, match);
-                                    var passed = MeetsIdentifyAutoApplyThresholds(match.MatchCount, durationDifferenceSeconds, phashDistance, identifyDefaults, out var failureReason);
-                                    return new
-                                    {
-                                        Match = match,
-                                        DurationDifferenceSeconds = durationDifferenceSeconds,
-                                        PhashDistance = phashDistance,
-                                        Passed = passed,
-                                        FailureReason = failureReason,
-                                    };
+                                    Endpoint = other.Match.Endpoint,
+                                    ServerName = other.Match.MetadataServerName,
+                                    RemoteId = other.Match.Id,
+                                    Confidence = other.Confidence,
                                 })
                                 .ToList();
+                            appliedSource = primary.Endpoint;
+                            appliedRemoteId = primary.Id;
 
-                            foreach (var candidate in evaluatedCandidates)
+                            if (dryRun)
                             {
-                                logger.LogTrace(
-                                    "Identify video {VideoId}: candidate {CandidateId} '{CandidateTitle}' from {Endpoint} ({ServerName}) - matchCount={MatchCount}, durationDiff={DurationDiff}, phashDistance={PhashDistance} => {Result}; failureReason={FailureReason}",
-                                    video.Id,
-                                    candidate.Match.Id,
-                                    candidate.Match.Title,
-                                    candidate.Match.Endpoint,
-                                    candidate.Match.MetadataServerName,
-                                    candidate.Match.MatchCount,
-                                    candidate.DurationDifferenceSeconds,
-                                    candidate.PhashDistance,
-                                    candidate.Passed ? "PASSED" : "FAILED",
-                                    candidate.FailureReason);
-                            }
-
-                            var rankedMatches = evaluatedCandidates
-                                .Where(candidate => candidate.Passed)
-                                .OrderBy(candidate => sourceOrder != null && sourceOrder.TryGetValue(candidate.Match.Endpoint, out var index) ? index : int.MaxValue)
-                                .ThenByDescending(candidate => candidate.Match.MatchCount)
-                                .ThenBy(candidate => candidate.PhashDistance ?? int.MaxValue)
-                                .ThenBy(candidate => candidate.DurationDifferenceSeconds ?? double.MaxValue)
-                                .ToList();
-
-                            if (rankedMatches.Count == 0)
-                            {
-                                logger.LogTrace(
-                                    "Identify video {VideoId}: {MatchCount} candidate(s) returned, 0 passed thresholds",
-                                    video.Id, matches.Count);
-                                candidatesDeclined = true;
-                            }
-                            // Skip a video with several passing candidates unless the caller opts out:
-                            // applying the top-ranked one is a guess that can attach the wrong scene.
-                            else if ((opts?.SkipMultipleMatches ?? true) && rankedMatches.Count > 1)
-                            {
-                                logger.LogTrace(
-                                    "Identify video {VideoId}: skipping because {PassedCount} candidates passed thresholds and SkipMultipleMatches is enabled",
-                                    video.Id, rankedMatches.Count);
-                                candidatesDeclined = true;
+                                outcome = VideoMatchOutcomes.WouldApply;
                             }
                             else
                             {
-                                var bestCandidate = rankedMatches[0];
-                                var best = bestCandidate.Match;
-                                logger.LogTrace(
-                                    "Identify video {VideoId}: selected candidate {CandidateId} '{CandidateTitle}' from {Endpoint} ({ServerName}) - matchCount={MatchCount}, durationDiff={DurationDiff}, phashDistance={PhashDistance} (best of {PassedCount} passing of {TotalCount} returned)",
-                                    video.Id,
-                                    best.Id,
-                                    best.Title,
-                                    best.Endpoint,
-                                    best.MetadataServerName,
-                                    best.MatchCount,
-                                    bestCandidate.DurationDifferenceSeconds,
-                                    bestCandidate.PhashDistance,
-                                    rankedMatches.Count,
-                                    matches.Count);
-
-                                mergeSource = best.MetadataServerName;
-                                var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, best.Endpoint, best.Id, importConfig, ct);
-                                if (imported.Imported)
+                                mergeSource = primary.MetadataServerName;
+                                var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, importConfig, ct);
+                                if (!imported.Imported)
                                 {
+                                    RecordFailure(primary.MetadataServerName, "The scene could not be fetched again to apply it.");
+                                    outcome = VideoMatchOutcomes.Failed;
+                                }
+                                else
+                                {
+                                    // Saved before the next server's record is merged in: a studio the
+                                    // first record created has no id until then, and the merge would
+                                    // take the video for one without a studio.
                                     await dbCtx.SaveChangesAsync(ct);
-                                    if (imported.Warnings.Count > 0)
+                                    var warnings = imported.Warnings.ToList();
+                                    var added = await ResearchPlanner.ApplySecondariesAsync(
+                                        dbCtx, metadataServerSvc, video, primary, others, importConfig, multipleServers, logger, ct);
+                                    warnings.AddRange(added.Warnings);
+                                    // The first server's record is applied and saved; only the
+                                    // addition from the failing one is lost.
+                                    if (added.Failure is { } failure)
+                                        NoteSourceError(failure.Source, failure.Message);
+
+                                    if (warnings.Count > 0)
                                     {
-                                        warningCount++;
-                                        logger.LogWarning(
-                                            "MetadataServer identify partially updated video {VideoId}: {Warnings}",
-                                            video.Id,
-                                            string.Join(" ", imported.Warnings));
+                                        counts.Warnings++;
+                                        logger.LogWarning("Research partially updated video {VideoId}: {Warnings}", video.Id, string.Join(" ", warnings));
                                     }
                                     eventBus.Publish(new EntityEvent(EventType.VideoUpdated, "Video", video.Id));
-                                    identified = true;
+                                    outcome = VideoMatchOutcomes.Applied;
                                 }
                             }
                         }
+                        else if (best != null)
+                        {
+                            // Candidates exist but none is sure enough: left for a person, with the
+                            // candidates stored, and not handed to the scrapers.
+                            outcome = VideoMatchOutcomes.BelowThreshold;
+                        }
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
-                        logger.LogWarning(ex, "MetadataServer identify failed for video {VideoId}", video.Id);
+                        logger.LogWarning(ex, "Research failed for video {VideoId}", video.Id);
                         RecordFailure(mergeSource ?? "Metadata servers", ex.Message);
+                        outcome = VideoMatchOutcomes.Failed;
                         dbCtx.ChangeTracker.Clear();
                         metadataServerSvc.ResetTrackedIdentityState();
-                        video = await dbCtx.Videos
-                            .Include(entity => entity.Files).ThenInclude(file => file.Fingerprints)
-                            .Include(entity => entity.VideoTags)
-                            .Include(entity => entity.VideoPerformers)
-                            .Include(entity => entity.RemoteIds)
-                            .Include(entity => entity.Urls)
-                            .AsSplitQuery()
-                            .SingleAsync(entity => entity.Id == video.Id, ct);
+                        video = await LoadVideoAsync(video.Id);
                     }
                 }
 
-                // Attempt scraper identification from the video's existing URL(s). The URL is the
-                // identity, so unlike metadata servers this needs no fingerprint match and also runs
-                // for fingerprint-less videos. Skipped if a metadata server already identified this one.
-                if (!identified && !candidatesDeclined && scraperSvc != null && scrapeAttemptSvc != null
+                // Scrapers work from a URL already on the video. A scrape always saves an attempt, so a
+                // dry run leaves them out.
+                if (outcome == VideoMatchOutcomes.NoCandidates && !dryRun && scraperSvc != null && scrapeAttemptSvc != null
                     && (enabledScraperIds == null || enabledScraperIds.Count > 0))
                 {
                     try
                     {
-                        identified = await TryScraperIdentifyVideoAsync(
-                            video,
-                            enabledScraperIds,
-                            opts,
-                            identifyDefaults,
-                            scraperSvc,
-                            scrapeAttemptSvc,
-                            ct);
+                        var scraperId = await TryScraperResearchVideoAsync(video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
+                        if (scraperId != null)
+                        {
+                            outcome = VideoMatchOutcomes.Applied;
+                            appliedSource = $"scraper:{scraperId}";
+                        }
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
-                        logger.LogWarning(ex, "Scraper identify failed for video {VideoId}", video.Id);
+                        logger.LogWarning(ex, "Scraper research failed for video {VideoId}", video.Id);
                         RecordFailure("Scrapers", ex.Message);
                         dbCtx.ChangeTracker.Clear();
                         metadataServerSvc?.ResetTrackedIdentityState();
                     }
                 }
 
-                if (identified)
+                // A video only counts as having no candidates when every query it needed actually ran.
+                if (outcome == VideoMatchOutcomes.NoCandidates && videoFailures.Count > 0)
+                    outcome = VideoMatchOutcomes.Failed;
+
+                dbCtx.ChangeTracker.Clear();
+                await evidence.SaveResultAsync(
+                    video.Id, runId, outcome, threshold, scored, appliedSource, appliedRemoteId,
+                    videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null, ct);
+
+                switch (outcome)
                 {
-                    await dbCtx.SaveChangesAsync(ct);
-                    identifiedCount++;
-                    unit.Complete(JobUnitOutcome.Succeeded);
-                }
-                else if (videoFailures.Count > 0)
-                {
-                    // A video only counts as unmatched when every query it needed actually ran.
-                    failedCount++;
-                    unit.Complete(JobUnitOutcome.Failed, $"Video {video.Id}: {string.Join("; ", videoFailures)}");
-                }
-                else
-                {
-                    unit.Complete(JobUnitOutcome.Skipped);
+                    case VideoMatchOutcomes.Applied:
+                        counts.Applied++;
+                        unit.Complete(JobUnitOutcome.Succeeded);
+                        break;
+                    case VideoMatchOutcomes.WouldApply:
+                        counts.WouldApply++;
+                        unit.Complete(JobUnitOutcome.Succeeded);
+                        break;
+                    case VideoMatchOutcomes.BelowThreshold:
+                        counts.BelowThreshold++;
+                        unit.Complete(JobUnitOutcome.Skipped);
+                        break;
+                    case VideoMatchOutcomes.LinkQuestioned:
+                        counts.LinkQuestioned++;
+                        unit.Complete(JobUnitOutcome.Skipped);
+                        break;
+                    case VideoMatchOutcomes.Failed:
+                        counts.Failed++;
+                        unit.Complete(JobUnitOutcome.Failed, $"Video {video.Id}: {string.Join("; ", videoFailures)}");
+                        break;
+                    default:
+                        counts.NoCandidates++;
+                        unit.Complete(JobUnitOutcome.Skipped);
+                        break;
                 }
             }
 
-            await dbCtx.SaveChangesAsync(ct);
-            var unmatchedCount = total - identifiedCount - failedCount;
-            progress.SetSummary(BuildIdentifySummary(identifiedCount, failedCount, unmatchedCount, total, warningCount, sourceErrors));
-            if (failedCount > 0 || sourceErrors.Count > 0)
-            {
-                logger.LogWarning(
-                    "Identify completed: {Identified} identified, {Failed} failed, {Unmatched} unmatched of {Total} videos; source errors: {SourceErrors}",
-                    identifiedCount,
-                    failedCount,
-                    unmatchedCount,
-                    total,
-                    string.Join("; ", sourceErrors.Select(pair => $"{pair.Key}: {string.Join(" | ", pair.Value)}")));
-            }
+            var summary = BuildResearchSummary(counts, sourceErrors);
+            progress.SetSummary(summary);
+            if (counts.Failed > 0 || sourceErrors.Count > 0)
+                logger.LogWarning("Research run {RunId} completed: {Summary}", runId, summary);
             else
-            {
-                logger.LogInformation(
-                    "Identify completed: {Identified} identified, {Unmatched} unmatched of {Total} videos",
-                    identifiedCount,
-                    unmatchedCount,
-                    total);
-            }
+                logger.LogInformation("Research run {RunId} completed: {Summary}", runId, summary);
         }, exclusive: false);
 
-        return Ok(new { jobId });
+        return Ok(new { jobId, runId });
     }
 
-    // The finished Identify job's summary. Failed videos are those a source error left unidentified;
-    // source errors are listed even when another source still identified the video.
-    internal static string BuildIdentifySummary(
-        int identified,
-        int failed,
-        int unmatched,
-        int total,
-        int warnings,
-        IReadOnlyDictionary<string, List<string>> sourceErrors)
+    internal sealed class ResearchCounts
+    {
+        public int Total { get; init; }
+        /// <summary>0 to 1.</summary>
+        public double Threshold { get; init; }
+        public bool DryRun { get; init; }
+        public int Applied { get; set; }
+        public int WouldApply { get; set; }
+        public int BelowThreshold { get; set; }
+        public int LinkQuestioned { get; set; }
+        public int NoCandidates { get; set; }
+        public int Failed { get; set; }
+        public int Warnings { get; set; }
+    }
+
+    // The finished Research job's summary. Every video lands in exactly one count. Failed videos are
+    // those a source error left without candidates; source errors are listed even when another source
+    // still answered for the video.
+    internal static string BuildResearchSummary(ResearchCounts counts, IReadOnlyDictionary<string, List<string>> sourceErrors)
     {
         const int maxMessagesPerSource = 3;
         const int maxMessageLength = 300;
 
-        var summary = new StringBuilder($"Identified {identified} of {total} videos");
-        if (failed > 0)
-            summary.Append($", {failed} failed");
-        summary.Append($", {unmatched} unmatched");
-        if (warnings > 0)
-            summary.Append($"; {warnings} saved with skipped conflicting tag names or aliases");
+        var summary = new StringBuilder($"Researched {counts.Total} {(counts.Total == 1 ? "video" : "videos")}: ");
+        summary.Append(counts.DryRun ? $"{counts.WouldApply} would be applied" : $"{counts.Applied} applied");
+        summary.Append($", {counts.BelowThreshold} below {Math.Round(counts.Threshold * 100):0}% confidence");
+        if (counts.LinkQuestioned > 0)
+            summary.Append($", {counts.LinkQuestioned} linked to a scene the evidence does not support (left as they are; filter videos by Research result to review them)");
+        summary.Append($", {counts.NoCandidates} with no candidates");
+        if (counts.Failed > 0)
+            summary.Append($", {counts.Failed} failed");
         summary.Append('.');
-        if (warnings > 0)
-            summary.Append(" See server logs for details.");
+        if (counts.DryRun)
+            summary.Append(" Dry run: no video was changed.");
+        if (counts.Warnings > 0)
+            summary.Append($" {counts.Warnings} saved with skipped conflicting tag names or aliases; see server logs for details.");
 
         if (sourceErrors.Count > 0)
         {
@@ -1168,9 +1166,10 @@ public class MetadataController(
         return enabled;
     }
 
-    // Tries each URL-matching, enabled scraper for the video's URLs in priority order, applying the
-    // first that returns data (honoring the identify options), and returns whether one was applied.
-    private async Task<bool> TryScraperIdentifyVideoAsync(
+    // Applies what a scraper returns for a URL already on the video, and returns the scraper's id, or
+    // null when nothing was applied. A scrape carries no duration and no fingerprint, so the URL is the
+    // only thing tying it to the file; the checks here are what keeps that from being a guess.
+    private async Task<string?> TryScraperResearchVideoAsync(
         Video video,
         HashSet<string>? enabledScraperIds,
         IdentifyOptionsDto? opts,
@@ -1179,7 +1178,13 @@ public class MetadataController(
         ScrapeAttemptService scrapeAttemptSvc,
         CancellationToken ct)
     {
+        // A URL on a video that is linked to a metadata server may have come from that server's record,
+        // so it does not say where this file came from.
+        if (video.RemoteIds.Count > 0)
+            return null;
+
         var urls = video.Urls
+            .OrderBy(item => item.Id)
             .Select(item => item.Url)
             .Where(url => !string.IsNullOrWhiteSpace(url))
             .ToList();
@@ -1190,6 +1195,9 @@ public class MetadataController(
             {
                 if (enabledScraperIds != null && !enabledScraperIds.Contains(candidate.Id))
                     continue;
+                // A scraper that takes any URL was not written for this site.
+                if (scraperSvc.IsCatchAllForUrl(url, candidate))
+                    continue;
 
                 var attempt = await scrapeAttemptSvc.CreateAttemptAsync(
                     new CreateScrapeAttemptDto(candidate.Id, EntityKinds.Video, video.Id, "url", url, null, null),
@@ -1197,24 +1205,63 @@ public class MetadataController(
 
                 if (attempt.Status != ScrapeAttemptStatuses.Success)
                     continue;
+                // A result holding nothing but the URL it was given describes nothing.
+                if (!ScrapeDescribesVideo(attempt.ResultJson))
+                {
+                    logger.LogTrace("Research video {VideoId}: scraper {ScraperId} returned no descriptive field for {Url}", video.Id, candidate.Id, url);
+                    continue;
+                }
 
-                var applied = await scrapeAttemptSvc.ApplyAttemptAsync(attempt.Id, BuildScraperIdentifyApplyDto(opts, identifyDefaults), ct);
+                var applied = await scrapeAttemptSvc.ApplyAttemptAsync(attempt.Id, BuildScraperIdentifyApplyDto(video, opts, identifyDefaults), ct);
                 if (applied == null)
                     continue;
 
-                logger.LogTrace(
-                    "Identify video {VideoId}: applied scraper {ScraperId} from URL {Url}",
-                    video.Id, candidate.Id, url);
-                return true;
+                logger.LogTrace("Research video {VideoId}: applied scraper {ScraperId} from URL {Url}", video.Id, candidate.Id, url);
+                return candidate.Id;
             }
+        }
+
+        return null;
+    }
+
+    private static readonly HashSet<string> DescriptiveScrapeFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Title", "Name", "Details", "Date", "Director", "Studio", "StudioName",
+        "Performers", "Performer", "PerformerNames", "Tags", "Tag", "TagNames", "Image", "ImageUrl",
+    };
+
+    internal static bool ScrapeDescribesVideo(string? resultJson)
+    {
+        if (string.IsNullOrWhiteSpace(resultJson))
+            return false;
+
+        using var document = JsonDocument.Parse(resultJson);
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            return false;
+
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            if (!DescriptiveScrapeFields.Contains(property.Name))
+                continue;
+
+            var hasValue = property.Value.ValueKind switch
+            {
+                JsonValueKind.String => !string.IsNullOrWhiteSpace(property.Value.GetString()),
+                JsonValueKind.Array => property.Value.GetArrayLength() > 0,
+                JsonValueKind.Object => property.Value.EnumerateObject().Any(),
+                _ => false,
+            };
+            if (hasValue)
+                return true;
         }
 
         return false;
     }
 
-    // Translates the identify options into a scraper apply plan: per-field overwrite/merge/ignore plus
-    // the create-missing / mark-organized toggles, mirroring the metadata-server import config.
-    private static ApplyVideoScrapeAttemptDto BuildScraperIdentifyApplyDto(IdentifyOptionsDto? opts, IdentifyDefaultsConfig identifyDefaults)
+    // Translates the research options into a scraper apply plan: per-field overwrite/merge/ignore plus
+    // the create-missing / mark-organized toggles, mirroring the metadata-server import config. As
+    // there, "merge" fills a single-value field the video leaves empty.
+    private static ApplyVideoScrapeAttemptDto BuildScraperIdentifyApplyDto(Video video, IdentifyOptionsDto? opts, IdentifyDefaultsConfig identifyDefaults)
     {
         var strategies = opts?.FieldStrategies;
         string Strategy(string key) => strategies != null && strategies.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
@@ -1228,10 +1275,19 @@ public class MetadataController(
             _ => "merge",
         };
 
-        var replaceFields = new List<string>();
-        foreach (var field in new[] { "title", "code", "details", "director", "date" })
+        var emptyFields = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
         {
-            if (Strategy(field) == "overwrite")
+            ["title"] = string.IsNullOrWhiteSpace(video.Title),
+            ["code"] = string.IsNullOrWhiteSpace(video.Code),
+            ["details"] = string.IsNullOrWhiteSpace(video.Details),
+            ["director"] = string.IsNullOrWhiteSpace(video.Director),
+            ["date"] = video.Date == null,
+        };
+        var replaceFields = new List<string>();
+        foreach (var (field, empty) in emptyFields)
+        {
+            var strategy = Strategy(field);
+            if (strategy == "overwrite" || (strategy == "merge" && empty))
                 replaceFields.Add(field);
         }
         if (opts?.SetCoverImage ?? true)
@@ -1239,7 +1295,8 @@ public class MetadataController(
 
         var collectionModes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["urls"] = ModeFor(Strategy("urls")),
+            // Never "replace": that would drop the URL the scrape started from.
+            ["urls"] = Strategy("urls") == "ignore" ? "skip" : "merge",
             ["tags"] = (opts?.SetTags ?? true) ? ModeFor(Strategy("tags")) : "skip",
             ["performers"] = (opts?.SetPerformers ?? true) ? ModeFor(Strategy("performers")) : "skip",
             ["studio"] = (opts?.SetStudio ?? true) ? ModeFor(Strategy("studio")) : "skip",
@@ -1252,90 +1309,6 @@ public class MetadataController(
             CreateMissingPerformers: opts?.CreatePerformers ?? identifyDefaults.CreatePerformers,
             CreateMissingStudio: opts?.CreateStudios ?? identifyDefaults.CreateStudios,
             MarkOrganized: opts?.MarkOrganized ?? false);
-    }
-
-    private static bool MeetsIdentifyAutoApplyThresholds(int matchCount, double? durationDifferenceSeconds, int? phashDistance, IdentifyDefaultsConfig identifyDefaults)
-        => MeetsIdentifyAutoApplyThresholds(matchCount, durationDifferenceSeconds, phashDistance, identifyDefaults, out _);
-
-    // Same threshold logic, but also reports which specific guard rejected the candidate so the
-    // identify loop can log it. The boolean result is identical to the parameterless overload.
-    private static bool MeetsIdentifyAutoApplyThresholds(int matchCount, double? durationDifferenceSeconds, int? phashDistance, IdentifyDefaultsConfig identifyDefaults, out string? failureReason)
-    {
-        failureReason = null;
-
-        // Primary signal: require enough matching fingerprint submissions. MatchCount already
-        // counts oshash, md5, and phash (incl. close phash) matches, so this works for metadata
-        // servers that don't publish phashes.
-        if (identifyDefaults.AutoApplyMinFingerprintMatches is int minFingerprintMatches)
-        {
-            if (matchCount < minFingerprintMatches)
-            {
-                failureReason = $"matchCount {matchCount} < AutoApplyMinFingerprintMatches {minFingerprintMatches}";
-                return false;
-            }
-        }
-
-        // Secondary guard: only reject when both durations are known and disagree by more than the
-        // tolerance. A missing duration must never block a match that cleared the fingerprint bar.
-        if (identifyDefaults.AutoApplyMaxDurationDifferenceSeconds is int maxDurationDifferenceSeconds)
-        {
-            if (durationDifferenceSeconds.HasValue && durationDifferenceSeconds.Value > maxDurationDifferenceSeconds)
-            {
-                failureReason = $"durationDiff {durationDifferenceSeconds.Value:0.##}s > AutoApplyMaxDurationDifferenceSeconds {maxDurationDifferenceSeconds}";
-                return false;
-            }
-        }
-
-        // Optional phash tightness guard: only applies when a phash distance is actually computable.
-        if (identifyDefaults.AutoApplyMaxPhashDistance is int maxPhashDistance)
-        {
-            if (phashDistance.HasValue && phashDistance.Value > maxPhashDistance)
-            {
-                failureReason = $"phashDistance {phashDistance.Value} > AutoApplyMaxPhashDistance {maxPhashDistance}";
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static double? GetDurationDifferenceSeconds(Video video, MetadataServerVideoMatchDto match)
-    {
-        var localDuration = video.Files.Select(file => (double?)file.Duration).Max();
-        return localDuration.HasValue && match.Duration.HasValue
-            ? Math.Abs(localDuration.Value - match.Duration.Value)
-            : null;
-    }
-
-    private static int? GetBestPhashDistance(Video video, MetadataServerVideoMatchDto match)
-    {
-        var localPhashes = video.Files
-            .SelectMany(file => file.Fingerprints)
-            .Where(fingerprint => string.Equals(fingerprint.Type, "phash", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(fingerprint.Value))
-            .Select(fingerprint => fingerprint.Value)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var remotePhashes = match.Fingerprints
-            .Where(fingerprint => string.Equals(fingerprint.Algorithm, "PHASH", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(fingerprint.Hash))
-            .Select(fingerprint => fingerprint.Hash)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (localPhashes.Count == 0 || remotePhashes.Count == 0)
-            return null;
-
-        int? bestDistance = null;
-        foreach (var localPhash in localPhashes)
-        {
-            foreach (var remotePhash in remotePhashes)
-            {
-                var distance = MetadataServerService.ComputePhashHammingDistance(localPhash, remotePhash);
-                bestDistance = bestDistance.HasValue ? Math.Min(bestDistance.Value, distance) : distance;
-            }
-        }
-
-        return bestDistance;
     }
 
     [HttpPost("sync-fingerprints")]

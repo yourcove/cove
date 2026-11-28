@@ -184,6 +184,7 @@ export function TaggerToolbar({
   sources,
   selectedSource,
   onSourceChange,
+  sourceExtras,
   showToggle,
   batchSearching,
   onCancelBatch,
@@ -200,6 +201,8 @@ export function TaggerToolbar({
   sources: TaggerSourceOption[];
   selectedSource: string;
   onSourceChange: (value: string) => void;
+  /** Shown beside the source: what the chosen source itself lets the user set. */
+  sourceExtras?: ReactNode;
   showToggle?: {
     value: boolean;
     onChange: (value: boolean) => void;
@@ -225,12 +228,16 @@ export function TaggerToolbar({
     busy: boolean;
     /** How many rows would be applied; the button is disabled at zero. */
     count: number;
+    /** Present when the matches carry a confidence: only rows at or above it (percent) are applied. */
+    minConfidence?: { value: number; onChange: (value: number) => void };
   };
   settingsOpen?: boolean;
   onToggleSettings?: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 bg-surface border-b border-border px-4 py-2">
+    // Raised above the rows that follow, so the menus it opens are not painted over by them: a themed
+    // surface makes the toolbar its own layer, which a menu's z-index cannot leave.
+    <div className="relative z-30 flex flex-wrap items-center gap-2 bg-surface border-b border-border px-4 py-2">
       <div className="flex items-center gap-2">
         <label className="text-xs text-muted whitespace-nowrap">Source:</label>
         <select
@@ -244,6 +251,7 @@ export function TaggerToolbar({
             </option>
           ))}
         </select>
+        {sourceExtras}
       </div>
 
       <span className="ml-auto text-xs text-muted">{countLabel}</span>
@@ -303,7 +311,7 @@ export function TaggerToolbar({
                 </summary>
                 {/* Anchored to the right edge: the button now sits near the end of the toolbar, so a
                     left-anchored panel would run off the viewport. */}
-                <div className="absolute right-0 z-30 mt-1 w-72 overflow-hidden rounded border border-border bg-card shadow-xl">
+                <div className="styled-dropdown-panel absolute right-0 z-30 mt-1 w-72 overflow-hidden rounded border border-border bg-card shadow-xl">
                   {runAllOptions.map((option) => (
                     <button
                       key={option.value}
@@ -335,20 +343,41 @@ export function TaggerToolbar({
             Cancel
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={applyAll.onApply}
-            disabled={applyAll.count === 0}
-            title={
-              applyAll.count === 0
-                ? "No matched videos to apply"
-                : `Apply the selected match on ${applyAll.count} video${applyAll.count === 1 ? "" : "s"}`
-            }
-            className="flex items-center gap-1.5 rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500 disabled:opacity-50 disabled:hover:bg-green-600"
-          >
-            <Check className="w-3.5 h-3.5" />
-            Apply all{applyAll.count > 0 ? ` (${applyAll.count})` : ""}
-          </button>
+          <>
+            {applyAll.minConfidence && (
+              <label className="flex items-center gap-1 text-xs text-secondary">
+                Apply matches at least
+                <input
+                  type="number"
+                  aria-label="Minimum confidence for Apply all (percent)"
+                  min={0}
+                  max={100}
+                  value={applyAll.minConfidence.value}
+                  onChange={(event) =>
+                    applyAll.minConfidence?.onChange(Math.min(100, Math.max(0, Number(event.target.value) || 0)))
+                  }
+                  className="themed-number-input w-14 rounded border border-border bg-card px-1.5 py-0.5 text-xs text-foreground focus:border-accent focus:outline-none"
+                />
+                % sure
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={applyAll.onApply}
+              disabled={applyAll.count === 0}
+              title={
+                applyAll.count === 0
+                  ? applyAll.minConfidence
+                    ? `No matched videos at or above ${applyAll.minConfidence.value}% to apply`
+                    : "No matched videos to apply"
+                  : `Apply the selected match on ${applyAll.count} video${applyAll.count === 1 ? "" : "s"}`
+              }
+              className="flex items-center gap-1.5 rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500 disabled:opacity-50 disabled:hover:bg-green-600"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Apply all{applyAll.count > 0 ? ` (${applyAll.count})` : ""}
+            </button>
+          </>
         ))}
 
       {onToggleSettings && (

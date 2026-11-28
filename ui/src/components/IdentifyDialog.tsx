@@ -4,6 +4,7 @@ import { metadata, system } from "../api/client";
 import type { MetadataServer, ScraperSummary } from "../api/types";
 import { useAppConfig } from "../state/AppConfigContext";
 import { Search, X, Loader2, ChevronDown, ChevronUp, Info } from "lucide-react";
+import { SourceOrderList } from "./SourceOrderList";
 import {
   PERFORMER_GENDER_OPTIONS,
   buildAllowedGenderKeys,
@@ -50,6 +51,7 @@ const DEFAULT_IDENTIFY_DEFAULTS = {
   createTags: true,
   createPerformers: true,
   createStudios: true,
+  autoApplyMinConfidence: 95,
 };
 
 function buildIdentifySources(metadataServers: MetadataServer[], scrapers: ScraperSummary[]): IdentifySource[] {
@@ -107,7 +109,7 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
   const [showOptions, setShowOptions] = useState(false);
   const [setCoverImage, setSetCoverImage] = useState(saved.setCoverImage);
   const [setOrganized, setSetOrganized] = useState(saved.markOrganized);
-  const [skipMultipleMatches, setSkipMultipleMatches] = useState(saved.skipMultipleMatches);
+  const [minConfidence, setMinConfidence] = useState<number | undefined>(saved.minConfidence);
   const [skipSingleNamePerformers, setSkipSingleNamePerformers] = useState(saved.skipSingleNamePerformers);
   const [createTags, setCreateTags] = useState(saved.createTags ?? identifyDefaults.createTags);
   const [createPerformers, setCreatePerformers] = useState(saved.createPerformers ?? identifyDefaults.createPerformers);
@@ -147,7 +149,7 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
       setSources(applySavedSources(buildIdentifySources(metadataServers, scrapers), last.sources));
       setSetCoverImage(last.setCoverImage);
       setSetOrganized(last.markOrganized);
-      setSkipMultipleMatches(last.skipMultipleMatches);
+      setMinConfidence(last.minConfidence);
       setSkipSingleNamePerformers(last.skipSingleNamePerformers);
       setCreateTags(last.createTags ?? defaultCreateTags);
       setCreatePerformers(last.createPerformers ?? defaultCreatePerformers);
@@ -163,8 +165,8 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
         sources: rememberedSources(sources, saved.sources),
         setCoverImage,
         markOrganized: setOrganized,
-        skipMultipleMatches,
         skipSingleNamePerformers,
+        minConfidence,
         createTags,
         createPerformers,
         createStudios,
@@ -177,8 +179,8 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
         videoIds,
         setCoverImage,
         markOrganized: setOrganized,
-        skipMultipleMatches,
         skipSingleNamePerformers,
+        minConfidence,
         createTags,
         createPerformers,
         createStudios,
@@ -203,18 +205,6 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
     saveIdentifyPreferences(remembered);
   };
 
-  const toggleSource = (id: string) => {
-    updateSources(sources.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)));
-  };
-
-  const moveSource = (index: number, direction: "up" | "down") => {
-    const newSources = [...sources];
-    const target = direction === "up" ? index - 1 : index + 1;
-    if (target < 0 || target >= newSources.length) return;
-    [newSources[index], newSources[target]] = [newSources[target], newSources[index]];
-    updateSources(newSources);
-  };
-
   const setFieldStrategy = (key: string, strategy: FieldStrategy) => {
     setFieldStrategies((current) => ({ ...current, [key]: strategy }));
   };
@@ -222,6 +212,9 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
   const togglePerformerGender = (gender: string) => {
     setPerformerGenders((current) => toggleGenderOption(current, gender, !isGenderOptionChecked(current, gender)));
   };
+
+  const defaultMinConfidence = identifyDefaults.autoApplyMinConfidence ?? 95;
+  const shownMinConfidence = minConfidence ?? defaultMinConfidence;
 
   if (!open) return null;
 
@@ -233,12 +226,12 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
           <div>
             <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
               <Search className="w-5 h-5 text-accent" />
-              Identify
+              Research
             </h2>
             <p className="text-xs text-secondary mt-0.5">
               {videoIds
-                ? `Identifying ${videoIds.length} video${videoIds.length !== 1 ? "s" : ""}`
-                : "Identifying all videos"}
+                ? `Finds and applies metadata for ${videoIds.length} video${videoIds.length !== 1 ? "s" : ""}`
+                : "Finds and applies metadata for all videos"}
             </p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-foreground">
@@ -250,54 +243,41 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
           {/* Sources */}
           <div>
-            <h3 className="text-sm font-medium text-foreground mb-2">Sources (first match wins)</h3>
-            <div className="space-y-1.5">
-              {sources.map((source, i) => (
-                <div
-                  key={source.id}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors ${
-                    source.enabled ? "bg-card border-border" : "bg-card/50 border-border/50 opacity-60"
-                  }`}
-                >
-                  <div className="flex flex-col gap-0.5 flex-shrink-0">
-                    <button
-                      onClick={() => moveSource(i, "up")}
-                      disabled={i === 0}
-                      className="text-muted hover:text-foreground disabled:opacity-30"
-                    >
-                      <ChevronUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      onClick={() => moveSource(i, "down")}
-                      disabled={i === sources.length - 1}
-                      className="text-muted hover:text-foreground disabled:opacity-30"
-                    >
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                  </div>
-                  <label className="flex items-center gap-2.5 flex-1 cursor-pointer min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={source.enabled}
-                      onChange={() => toggleSource(source.id)}
-                      className="h-4 w-4 rounded border-border bg-card text-accent focus:ring-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-foreground truncate">{source.name}</div>
-                      <div className="text-xs text-muted capitalize">{source.type.replace("-", " ")}</div>
-                    </div>
-                  </label>
-                </div>
-              ))}
-            </div>
+            <h3 className="text-sm font-medium text-foreground mb-2">Sources (in order of preference)</h3>
+            <SourceOrderList sources={sources} onChange={updateSources} />
             {sources.length > 0 && !sources.some((s) => s.enabled) && (
-              <p className="mt-2 text-xs text-muted">Select the sources to identify from.</p>
+              <p className="mt-2 text-xs text-muted">Select the sources to research from.</p>
             )}
             {sources.length === 0 && (
               <div className="text-sm text-muted text-center py-4">
                 No sources available. Configure MetadataServer endpoints in Settings &gt; Metadata Providers.
               </div>
             )}
+          </div>
+
+          {/* How sure a match must be */}
+          <div className="space-y-2">
+            <label className="flex items-center gap-3 text-sm text-foreground">
+              <span className="font-medium">Apply matches that are at least</span>
+              <input
+                type="number"
+                aria-label="Minimum confidence to apply (percent)"
+                min={0}
+                max={100}
+                value={shownMinConfidence}
+                onChange={(e) => {
+                  const next = e.target.value === "" ? undefined : Math.min(100, Math.max(0, Number(e.target.value)));
+                  setMinConfidence(next === defaultMinConfidence ? undefined : next);
+                }}
+                className="themed-number-input w-20 rounded-lg border border-border bg-card px-2 py-1 text-sm text-foreground focus:border-accent focus:outline-none"
+              />
+              <span className="text-secondary">% sure</span>
+            </label>
+            <p className="text-xs text-muted">
+              Less certain matches are not applied. To see what a run would apply before starting one, open the Tagger
+              on the same videos and use Search all: it finds the same candidates and shows the same confidence, with
+              the evidence for each.
+            </p>
           </div>
 
           {/* Options */}
@@ -327,16 +307,7 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
                     onChange={(e) => setSetOrganized(e.target.checked)}
                     className="h-4 w-4 rounded border-border bg-card text-accent focus:ring-0"
                   />
-                  Mark identified videos as organized
-                </label>
-                <label className="flex items-center gap-2 text-sm text-secondary">
-                  <input
-                    type="checkbox"
-                    checked={skipMultipleMatches}
-                    onChange={(e) => setSkipMultipleMatches(e.target.checked)}
-                    className="h-4 w-4 rounded border-border bg-card text-accent focus:ring-0"
-                  />
-                  Skip videos with multiple matches
+                  Mark researched videos as organized
                 </label>
                 <label className="flex items-center gap-2 text-sm text-secondary">
                   <input
@@ -427,13 +398,14 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
                   <Info className="w-4 h-4 text-accent mt-0.5 flex-shrink-0" />
                   <div className="text-xs text-secondary space-y-1">
                     <p>
-                      Identified data will be merged with existing data by default. Fields that already have values
-                      won't be overwritten.
+                      Found data will be merged with existing data by default. Fields that already have values won't be
+                      overwritten.
                     </p>
                     <p>
-                      Metadata servers match by fingerprint (duration and pHash thresholds are configured in Settings
-                      &gt; Metadata Providers &gt; Identify Defaults). Scraper sources apply only to videos that already
-                      have a URL the scraper recognizes.
+                      Metadata servers are searched by fingerprint, and each candidate gets a confidence from all the
+                      evidence: fingerprints, duration, file name, URLs, faces and neighbouring files. When several
+                      servers hold the same scene, the order above decides which is preferred. Scraper sources apply
+                      only to videos no server matched that already have a URL the scraper recognizes.
                     </p>
                   </div>
                 </div>
@@ -456,7 +428,7 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
             className="inline-flex items-center gap-2 px-5 py-2 bg-accent hover:bg-accent-hover text-white rounded-lg font-medium disabled:opacity-50 transition-colors"
           >
             {identifyMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            Identify
+            Research
           </button>
         </div>
       </div>

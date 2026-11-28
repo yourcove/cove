@@ -1,6 +1,7 @@
 using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.DTOs;
+using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 
 namespace Cove.ApiTests.Tests.Metadata;
@@ -21,7 +22,9 @@ public sealed class MetadataReconciliationApiTests(
                 .WithId($"remote-{token}")
                 .WithTitle($"Identified title {token}")
                 .WithTag($"Identified tag {token}")
-                .WithFingerprint("MD5", matchingMd5)
+                // The fingerprint's own duration agrees with the file's: that, not a count of matching
+                // fingerprints, is what makes the candidate sure enough to apply.
+                .WithFingerprint("MD5", matchingMd5, duration: 1)
                 .Build());
         var video = await member.CreateVideoAsync($"Unidentified title {token}", TestContext.Current.CancellationToken);
         var control = await member.CreateVideoAsync($"Excluded title {token}", TestContext.Current.CancellationToken);
@@ -56,6 +59,95 @@ public sealed class MetadataReconciliationApiTests(
         controlAfter.Title.Should().Be($"Excluded title {token}");
         controlAfter.Tags.Should().BeEmpty();
         controlAfter.RemoteIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    [CoversEndpoint("GET", "/api/videos/{id:int}/research")]
+    public async Task GivenVideoWithNoFingerprints_WhenResearchIsPreviewed_ThenTheTitleFindsACandidateTooUnsureToApply()
+    {
+        // Arrange: nothing but the title connects the video to the scene.
+        var ct = TestContext.Current.CancellationToken;
+        var member = AsUser(ApiTestUsers.Eva);
+        var token = Guid.NewGuid().ToString("N");
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder()
+                .WithId($"remote-{token}")
+                .WithTitle($"Previewed title {token}")
+                .Build());
+        var video = await member.CreateVideoAsync($"Previewed title {token}", ct);
+
+        // Act
+        var preview = await member.GetVideoResearchPreviewAsync(video.Id, metadataScene, ct);
+        var after = await member.GetVideoByIdAsync(video.Id, ct);
+
+        // Assert: found by its title, capped below the default because no fingerprint backs it, and
+        // nothing was applied.
+        preview.Threshold.Should().Be(0.95);
+        preview.SourceErrors.Should().BeEmpty();
+        var candidate = preview.Candidates.Should().ContainSingle().Which;
+        candidate.Id.Should().Be(metadataScene.Id);
+        candidate.Confidence.Should().BeLessThanOrEqualTo(0.90);
+        candidate.Signals.Should().NotBeEmpty();
+        after.RemoteIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    [CoversEndpoint("GET", "/api/videos/{id:int}/match-result")]
+    [CoversEndpoint("POST", "/api/videos/{id:int}/match-rejections")]
+    [CoversEndpoint("DELETE", "/api/videos/{id:int}/match-rejections")]
+    public async Task GivenCandidateMarkedNotAMatch_WhenVideoIsResearched_ThenItIsLeftAloneUntilTheRejectionIsTakenBack()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var member = AsUser(ApiTestUsers.Eva);
+        var token = Guid.NewGuid().ToString("N");
+        const string matchingMd5 = "99887766554433221100ffeeddccbbaa";
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder()
+                .WithId($"remote-{token}")
+                .WithTitle($"Researched title {token}")
+                .WithFingerprint("MD5", matchingMd5, duration: 1)
+                .Build());
+        var video = await member.CreateVideoAsync($"Unresearched title {token}", ct);
+        await AsDbUser().AttachVideoFileAsync(video.Id, duration: 1, size: 1, fingerprints: new Dictionary<string, string> { ["md5"] = matchingMd5 }, cancellationToken: ct);
+        var options = new IdentifyOptionsDto
+        {
+            VideoIds = [video.Id],
+            Sources = [metadataScene.Endpoint.AbsoluteUri],
+            SetCoverImage = false,
+        };
+
+        // Act: reject the candidate, research, take the rejection back, research again.
+        var before = await member.SearchVideoMetadataServiceAsync(video, metadataScene.Scene.Title, metadataScene, ct);
+        await member.RejectVideoMatchAsync(video.Id, metadataScene, ct);
+        var rejected = await member.SearchVideoMetadataServiceAsync(video, metadataScene.Scene.Title, metadataScene, ct);
+        await member.WaitForTerminalJobAsync(await member.StartMetadataIdentifyAsync(options, ct), ct);
+        var afterRejectedRun = await member.GetVideoByIdAsync(video.Id, ct);
+        var rejectedResult = await member.GetVideoMatchResultAsync(video.Id, ct);
+
+        await member.RestoreRejectedVideoMatchAsync(video.Id, metadataScene, ct);
+        await member.WaitForTerminalJobAsync(await member.StartMetadataIdentifyAsync(options, ct), ct);
+        var afterRestoredRun = await member.GetVideoByIdAsync(video.Id, ct);
+        var appliedResult = await member.GetVideoMatchResultAsync(video.Id, ct);
+
+        // Assert
+        var candidate = before.Should().ContainSingle().Which;
+        candidate.Rejected.Should().BeFalse();
+        candidate.Confidence.Should().BeGreaterThanOrEqualTo(0.95);
+        candidate.Signals.Should().Contain(signal => signal.Key == "fingerprint-duration");
+        var rejectedCandidate = rejected.Should().ContainSingle().Which;
+        rejectedCandidate.Rejected.Should().BeTrue();
+        rejectedCandidate.Confidence.Should().Be(0);
+
+        afterRejectedRun.Title.Should().Be($"Unresearched title {token}");
+        afterRejectedRun.RemoteIds.Should().BeEmpty();
+        rejectedResult.Outcome.Should().Be(VideoMatchOutcomes.NoCandidates);
+        rejectedResult.Candidates.Should().BeEmpty();
+
+        afterRestoredRun.Title.Should().Be($"Researched title {token}");
+        appliedResult.Outcome.Should().Be(VideoMatchOutcomes.Applied);
+        appliedResult.AppliedRemoteId.Should().Be(metadataScene.Id);
+        appliedResult.Candidates.Should().ContainSingle().Which.Confidence.Should().BeGreaterThanOrEqualTo(0.95);
     }
 
     [Fact]

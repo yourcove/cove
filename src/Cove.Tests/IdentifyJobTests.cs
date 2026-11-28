@@ -15,8 +15,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cove.Tests;
 
-// Runs the bulk Identify job end to end against two metadata servers, one of which answers with an
-// HTML page instead of GraphQL (issue #270).
+// Runs the bulk Research job (job type "identify") end to end against two metadata servers, one of
+// which answers with an HTML page instead of GraphQL (issue #270).
 public sealed class IdentifyJobTests
 {
     private const string BrokenEndpoint = "https://broken.example/graphql";
@@ -37,7 +37,7 @@ public sealed class IdentifyJobTests
 
         var unit = Assert.Single(run.Progress.Units);
         Assert.Equal(JobUnitOutcome.Succeeded, unit.Outcome);
-        Assert.StartsWith("Identified 1 of 1 videos, 0 unmatched.", run.Progress.Summary);
+        Assert.StartsWith("Researched 1 video: 1 applied, 0 below 95% confidence, 0 with no candidates.", run.Progress.Summary);
         Assert.Contains(
             $"Source errors: Broken Box: Invalid endpoint: {BrokenEndpoint} returned an HTML page (HTTP 404 Not Found) instead of a GraphQL response",
             run.Progress.Summary);
@@ -58,23 +58,129 @@ public sealed class IdentifyJobTests
         Assert.Equal(JobUnitOutcome.Failed, unit.Outcome);
         Assert.Contains("Broken Box: Invalid endpoint", unit.Message);
         Assert.Contains("HTTP 404", unit.Message);
-        Assert.StartsWith("Identified 0 of 1 videos, 1 failed, 0 unmatched.", run.Progress.Summary);
+        Assert.StartsWith("Researched 1 video: 0 applied, 0 below 95% confidence, 0 with no candidates, 1 failed.", run.Progress.Summary);
         Assert.Contains($"Broken Box: Invalid endpoint: {BrokenEndpoint}", run.Progress.Summary);
     }
 
     [Fact]
-    public void BuildIdentifySummary_ListsEachSourceErrorOnceAndCapsTheRest()
+    [RequiresPostgres]
+    public async Task EveryVideoGetsAStoredResult_WithItsCandidatesAndTheirEvidence()
     {
-        var summary = MetadataController.BuildIdentifySummary(2, 1, 3, 6, 0, new Dictionary<string, List<string>>
-        {
-            ["Box A"] = ["one", "two", "three", "four", "five"],
-            ["Box B"] = ["boom"],
-        });
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"]);
 
-        Assert.Equal("Identified 2 of 6 videos, 1 failed, 3 unmatched. Source errors: Box A: one | two | three (+2 more); Box B: boom", summary);
+        var result = await run.LoadResultAsync();
+        Assert.Equal(VideoMatchOutcomes.Applied, result.Outcome);
+        Assert.Equal(GoodEndpoint, result.AppliedSource);
+        Assert.Equal("remote-video-1", result.AppliedRemoteId);
+        Assert.Equal(0.95, result.Threshold);
+        Assert.True(result.BestConfidence >= 0.95);
+        Assert.Contains("\"fingerprint-duration\"", result.CandidatesJson);
     }
 
-    private static async Task<IdentifyRun> RunIdentifyAsync(CovePostgresDatabase database, List<string> sources)
+    [Fact]
+    [RequiresPostgres]
+    public async Task DryRun_RecordsWhatWouldBeAppliedAndChangesNothing()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"], options => options with { DryRun = true });
+
+        var video = await run.LoadVideoAsync();
+        Assert.Equal("Local Video", video.Title);
+        Assert.Empty(video.RemoteIds);
+        Assert.Equal(VideoMatchOutcomes.WouldApply, (await run.LoadResultAsync()).Outcome);
+        Assert.StartsWith("Researched 1 video: 1 would be applied, 0 below 95% confidence, 0 with no candidates. Dry run: no video was changed.", run.Progress.Summary);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ACandidateBelowTheRunsThreshold_IsStoredAndNotApplied()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"], options => options with { MinConfidence = 99 });
+
+        var video = await run.LoadVideoAsync();
+        Assert.Equal("Local Video", video.Title);
+        Assert.Empty(video.RemoteIds);
+        var result = await run.LoadResultAsync();
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, result.Outcome);
+        Assert.Contains("remote-video-1", result.CandidatesJson);
+        Assert.Equal(JobUnitOutcome.Skipped, Assert.Single(run.Progress.Units).Outcome);
+        Assert.StartsWith("Researched 1 video: 0 applied, 1 below 99% confidence, 0 with no candidates.", run.Progress.Summary);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ALinkedVideoTheEvidenceSaysIsAnotherScene_IsLeftAsItIsAndStoredForReview()
+    {
+        // The file is held by two scenes. The video is linked to the one its file name does not name.
+        static string Scene(string id, string title, string date) => $$"""
+            {
+              "id": "{{id}}", "title": "{{title}}", "code": null, "details": null, "director": null, "duration": 120,
+              "date": "{{date}}", "urls": [], "images": [], "studio": null, "tags": [], "performers": [],
+              "fingerprints": [ { "algorithm": "OSHASH", "hash": "0000000000001a2b", "duration": 120 } ]
+            }
+            """;
+        var linked = Scene("linked-scene", "An Older Release", "2012-05-17");
+        var other = Scene("other-scene", "Plenty of Action", "2018-07-19");
+
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"],
+            arrange: (video, file) =>
+            {
+                file.Basename = "2018-07-19 - Plenty Of Action.mp4";
+                file.Path = "/library/2018-07-19 - Plenty Of Action.mp4";
+                video.RemoteIds.Add(new VideoRemoteId { Endpoint = GoodEndpoint, RemoteId = "linked-scene" });
+            },
+            respond: body => body.Contains("FindVideosByVideoFingerprints", StringComparison.Ordinal)
+                ? $$"""{ "findVideosByVideoFingerprints": [[{{linked}}, {{other}}]] }"""
+                : $$"""{ "findVideo": {{linked}} }""");
+
+        var video = await run.LoadVideoAsync();
+        Assert.Equal("Local Video", video.Title);
+        Assert.Equal("linked-scene", Assert.Single(video.RemoteIds).RemoteId);
+
+        var result = await run.LoadResultAsync();
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, result.Outcome);
+        Assert.Null(result.AppliedRemoteId);
+        Assert.Contains("\"link-questioned\"", result.CandidatesJson);
+        Assert.StartsWith("{\"endpoint\"", result.CandidatesJson.TrimStart('['));
+        Assert.Equal(JobUnitOutcome.Skipped, Assert.Single(run.Progress.Units).Outcome);
+        Assert.Contains("1 linked to a scene the evidence does not support", run.Progress.Summary);
+
+        // The Videos page lists them by this filter.
+        using var scope = run.Provider.CreateScope();
+        var repository = new Cove.Data.Repositories.VideoRepository(scope.ServiceProvider.GetRequiredService<CoveContext>());
+        async Task<int> CountAsync(string outcome, CriterionModifier modifier = CriterionModifier.Equals)
+            => (await repository.FindAsync(
+                new VideoFilter { ResearchOutcomeCriterion = new StringCriterion { Value = outcome, Modifier = modifier } },
+                new FindFilter { Page = 1, PerPage = 20 }, TestContext.Current.CancellationToken)).TotalCount;
+        Assert.Equal(1, await CountAsync(VideoMatchOutcomes.LinkQuestioned));
+        Assert.Equal(0, await CountAsync(VideoMatchOutcomes.Applied));
+        Assert.Equal(0, await CountAsync(VideoMatchOutcomes.LinkQuestioned, CriterionModifier.NotEquals));
+        Assert.Equal(1, await CountAsync(VideoMatchOutcomes.Applied, CriterionModifier.NotEquals));
+    }
+
+    [Fact]
+    public void BuildResearchSummary_ListsEachSourceErrorOnceAndCapsTheRest()
+    {
+        var summary = MetadataController.BuildResearchSummary(
+            new MetadataController.ResearchCounts { Total = 6, Threshold = 0.95, Applied = 2, BelowThreshold = 1, NoCandidates = 2, Failed = 1 },
+            new Dictionary<string, List<string>>
+            {
+                ["Box A"] = ["one", "two", "three", "four", "five"],
+                ["Box B"] = ["boom"],
+            });
+
+        Assert.Equal("Researched 6 videos: 2 applied, 1 below 95% confidence, 2 with no candidates, 1 failed. Source errors: Box A: one | two | three (+2 more); Box B: boom", summary);
+    }
+
+    private static async Task<IdentifyRun> RunIdentifyAsync(
+        CovePostgresDatabase database,
+        List<string> sources,
+        Func<IdentifyOptionsDto, IdentifyOptionsDto>? configure = null,
+        Action<Video, VideoFile>? arrange = null,
+        Func<string, string>? respond = null)
     {
         var config = new CoveConfiguration
         {
@@ -85,15 +191,10 @@ public sealed class IdentifyJobTests
                     new MetadataServerInstance { Endpoint = BrokenEndpoint, ApiKey = "key", Name = "Broken Box" },
                     new MetadataServerInstance { Endpoint = GoodEndpoint, ApiKey = "key", Name = "Good Box" },
                 ],
-                IdentifyDefaults = new IdentifyDefaultsConfig
-                {
-                    AutoApplyMinFingerprintMatches = null,
-                    AutoApplyMaxDurationDifferenceSeconds = null,
-                },
             },
         };
 
-        var httpClient = new HttpClient(new TwoServerHandler());
+        var httpClient = new HttpClient(new TwoServerHandler(respond));
         var services = new ServiceCollection();
         services.AddDbContext<CoveContext>(options => database.Configure(options));
         services.AddScoped(provider =>
@@ -118,6 +219,7 @@ public sealed class IdentifyJobTests
             };
             file.Fingerprints.Add(new FileFingerprint { Type = "oshash", Value = "1a2b" });
             video.Files.Add(file);
+            arrange?.Invoke(video, file);
             db.Videos.Add(video);
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
             videoId = video.Id;
@@ -127,12 +229,13 @@ public sealed class IdentifyJobTests
         var controller = new MetadataController(null!, jobs, null!, null!,
             provider.GetRequiredService<IServiceScopeFactory>(), null!, config, new EventBus(),
             NullLogger<MetadataController>.Instance);
-        controller.StartIdentify(new IdentifyOptionsDto
+        var options = new IdentifyOptionsDto
         {
             VideoIds = [videoId],
             Sources = sources,
             SetCoverImage = false,
-        });
+        };
+        controller.StartIdentify(configure?.Invoke(options) ?? options);
 
         var progress = new RecordingProgress();
         await jobs.Work!(progress, TestContext.Current.CancellationToken);
@@ -150,9 +253,16 @@ public sealed class IdentifyJobTests
                 .Include(video => video.RemoteIds)
                 .SingleAsync(video => video.Id == VideoId, TestContext.Current.CancellationToken);
         }
+
+        public async Task<VideoMatchResult> LoadResultAsync()
+        {
+            using var scope = Provider.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<CoveContext>().VideoMatchResults
+                .SingleAsync(result => result.VideoId == VideoId, TestContext.Current.CancellationToken);
+        }
     }
 
-    private sealed class TwoServerHandler : HttpMessageHandler
+    private sealed class TwoServerHandler(Func<string, string>? respond = null) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -165,9 +275,9 @@ public sealed class IdentifyJobTests
             }
 
             var body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            var data = body.Contains("FindVideosByVideoFingerprints", StringComparison.Ordinal)
+            var data = respond?.Invoke(body) ?? (body.Contains("FindVideosByVideoFingerprints", StringComparison.Ordinal)
                 ? $$"""{ "findVideosByVideoFingerprints": [[{{RemoteVideoJson}}]] }"""
-                : $$"""{ "findVideo": {{RemoteVideoJson}} }""";
+                : $$"""{ "findVideo": {{RemoteVideoJson}} }""");
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent($$"""{ "data": {{data}} }""", Encoding.UTF8, "application/json"),

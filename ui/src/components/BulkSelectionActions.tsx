@@ -589,7 +589,7 @@ export function BulkSelectionActions({
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
         >
           <Search className="w-3 h-3" />
-          Identify
+          Research
         </button>
       )}
       {mergeable && canWrite && canDelete && selectedIds.size >= 2 && (

@@ -489,6 +489,15 @@ public class VideoRepository : IVideoRepository
                 };
             }
 
+            // What the last Research run found for the video.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(video => !_db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome))
+                    : query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome));
+            }
+
         return query;
     }
 

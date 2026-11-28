@@ -202,7 +202,7 @@ export function VideoSelectionActions({
           className={`${actionClass} text-accent hover:text-accent-hover hover:bg-accent/10`}
         >
           <Search className="w-3 h-3" />
-          Identify
+          Research
         </button>
       )}
       {canWrite && canDelete && selectedIds.size >= 2 && (

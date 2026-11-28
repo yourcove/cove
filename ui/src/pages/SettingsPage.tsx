@@ -277,7 +277,7 @@ const primaryTabs: BuiltInSettingsTabDefinition[] = [
   { key: "operations-extension-tasks", label: "Extension Tasks", icon: Plug },
   { key: "data-sources-scrapers", label: "Scrapers", icon: SearchCode },
   { key: "data-sources-metadata-servers", label: "Metadata Servers", icon: Server },
-  { key: "data-sources-identify-batch-defaults", label: "Identify & Batch Defaults", icon: FileText },
+  { key: "data-sources-identify-batch-defaults", label: "Research & Batch Defaults", icon: FileText },
   { key: "data-sources-downloader-paths", label: "Downloaders", icon: Download },
   { key: "data-sources-ai-data", label: "AI Data", icon: Database },
   { key: "extensions-installed", label: "Installed Extensions", icon: Plug, order: 10 },
@@ -505,7 +505,7 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
   "operations-extension-tasks": "Run tasks provided by enabled extensions.",
   "data-sources-scrapers": "Legacy YAML scraper directories, scraper preferences, and discovered scrapers.",
   "data-sources-metadata-servers": "MetadataServer endpoint configuration and validation.",
-  "data-sources-identify-batch-defaults": "Defaults for Identify and MetadataServer batch dialogs.",
+  "data-sources-identify-batch-defaults": "Defaults for Research and MetadataServer batch dialogs.",
   "data-sources-downloader-paths": "Downloader limits, site logins, and save-path overrides.",
   "data-sources-ai-data":
     "Inspect and safely purge AI-produced embeddings, detections, segments, tag sources, and face-owned data.",
@@ -969,9 +969,8 @@ function defaultIdentifyDefaults(): IdentifyDefaultsConfig {
     createTags: true,
     createPerformers: true,
     createStudios: true,
-    autoApplyMinFingerprintMatches: 4,
-    autoApplyMaxDurationDifferenceSeconds: 5,
-    autoApplyMaxPhashDistance: undefined,
+    autoApplyMinConfidence: 95,
+    multipleServers: "fill-gaps",
   };
 }
 
@@ -4404,16 +4403,17 @@ export function SettingsPage() {
                 </SectionCard>
 
                 <SectionCard
-                  title="Identify Defaults"
-                  description="Defaults used when opening Identify. Leave thresholds blank to disable that auto-apply requirement."
+                  title="Research Defaults"
+                  description="Research finds metadata for videos and applies it when Cove is sure enough of the match."
                 >
                   <div className="space-y-4">
                     <div className="grid gap-4 md:grid-cols-2">
                       <NumberField
-                        label="Min auto-apply fingerprint matches"
-                        description="Matching fingerprint submissions (oshash, md5, or close phash) required to auto-apply."
-                        value={draft.scraping.identifyDefaults.autoApplyMinFingerprintMatches}
+                        label="Apply matches that are at least this sure (%)"
+                        description="Each candidate gets one confidence from all the evidence. Candidates below this are left for you to decide in the Tagger."
+                        value={draft.scraping.identifyDefaults.autoApplyMinConfidence}
                         min={0}
+                        max={100}
                         onChange={(value) =>
                           updateDraft((current) => ({
                             ...current,
@@ -4421,16 +4421,21 @@ export function SettingsPage() {
                               ...current.scraping,
                               identifyDefaults: {
                                 ...current.scraping.identifyDefaults,
-                                autoApplyMinFingerprintMatches: value,
+                                autoApplyMinConfidence: Math.min(100, Math.max(0, value ?? 95)),
                               },
                             },
                           }))
                         }
                       />
-                      <NumberField
-                        label="Max auto-apply duration difference (seconds)"
-                        value={draft.scraping.identifyDefaults.autoApplyMaxDurationDifferenceSeconds}
-                        min={0}
+                      <SelectField
+                        label="When several servers have the same scene"
+                        description="The order of the sources in the Research dialog decides which server is preferred."
+                        value={draft.scraping.identifyDefaults.multipleServers}
+                        options={[
+                          { value: "first", label: "Use the preferred server only" },
+                          { value: "fill-gaps", label: "Preferred server, others fill empty fields" },
+                          { value: "merge", label: "Combine all of them" },
+                        ]}
                         onChange={(value) =>
                           updateDraft((current) => ({
                             ...current,
@@ -4438,24 +4443,7 @@ export function SettingsPage() {
                               ...current.scraping,
                               identifyDefaults: {
                                 ...current.scraping.identifyDefaults,
-                                autoApplyMaxDurationDifferenceSeconds: value,
-                              },
-                            },
-                          }))
-                        }
-                      />
-                      <NumberField
-                        label="Max auto-apply pHash distance"
-                        value={draft.scraping.identifyDefaults.autoApplyMaxPhashDistance}
-                        min={0}
-                        onChange={(value) =>
-                          updateDraft((current) => ({
-                            ...current,
-                            scraping: {
-                              ...current.scraping,
-                              identifyDefaults: {
-                                ...current.scraping.identifyDefaults,
-                                autoApplyMaxPhashDistance: value,
+                                multipleServers: value as "first" | "fill-gaps" | "merge",
                               },
                             },
                           }))
@@ -4464,7 +4452,7 @@ export function SettingsPage() {
                     </div>
                     <div className="border-t border-border pt-3 space-y-3">
                       <CheckboxLabel
-                        label="Allow Identify to create new performers"
+                        label="Allow Research to create new performers"
                         checked={draft.scraping.identifyDefaults.createPerformers}
                         onChange={(checked) =>
                           updateDraft((current) => ({
@@ -4480,7 +4468,7 @@ export function SettingsPage() {
                         }
                       />
                       <CheckboxLabel
-                        label="Allow Identify to create new studios"
+                        label="Allow Research to create new studios"
                         checked={draft.scraping.identifyDefaults.createStudios}
                         onChange={(checked) =>
                           updateDraft((current) => ({
@@ -4496,7 +4484,7 @@ export function SettingsPage() {
                         }
                       />
                       <CheckboxLabel
-                        label="Allow Identify to create new tags"
+                        label="Allow Research to create new tags"
                         checked={draft.scraping.identifyDefaults.createTags}
                         onChange={(checked) =>
                           updateDraft((current) => ({
@@ -4515,8 +4503,15 @@ export function SettingsPage() {
                     <div className="flex items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-secondary">
                       <Info className="h-4 w-4 text-accent mt-0.5 flex-shrink-0" />
                       <p>
-                        Duration and pHash thresholds are applied before Identify auto-saves a match. Set either field
-                        to <strong>0</strong> to require an exact match, or leave it blank to ignore that signal.
+                        Every server keeps its link to the video whichever option is chosen, so the video stays
+                        connected to each of them. Without a fingerprint match, a candidate goes above 89% only when its
+                        duration is within 2 seconds of the file's and its studio, cast, date or code is in the file
+                        name or folder, or its cast includes a performer on the video or a face recognised in it. A
+                        fingerprint match to a scene listed more than 10 seconds from the file's length needs the
+                        scene's title or code in the file name, because servers hold wrong submissions. A scene whose
+                        cast has none of the video's performers is always left for review. A video already linked to a
+                        scene keeps its link, unless the evidence says it is another scene: then nothing is applied, and
+                        the Research Result filter on the Videos page lists it as "Link in question".
                       </p>
                     </div>
                   </div>
