@@ -1,4 +1,3 @@
-using Cove.Api.Controllers;
 using Cove.Api.Services;
 using Cove.Api.Services.Matching;
 using Cove.Core.DTOs;

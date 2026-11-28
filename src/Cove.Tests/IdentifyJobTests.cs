@@ -1,7 +1,6 @@
 using JobInfo = Cove.Core.Interfaces.JobInfo;
 using System.Net;
 using System.Text;
-using Cove.Api.Controllers;
 using Cove.Api.Services;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
