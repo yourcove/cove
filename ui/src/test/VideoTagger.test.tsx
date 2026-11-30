@@ -1255,7 +1255,10 @@ describe("VideoTagger", () => {
 
     // Only the sure match is in the batch at the default of 95%.
     expect(await screen.findByRole("button", { name: "Apply all (1)" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /99% sure/ })).toBeInTheDocument();
+    // The confidence is coloured by how sure it is, and filled in where Apply all would take it.
+    expect(screen.getByRole("button", { name: /99% sure/ })).toHaveClass("text-green-400", "bg-green-400/10");
+    expect(screen.getByRole("button", { name: /60% sure/ })).toHaveClass("text-orange-400");
+    expect(screen.getByRole("button", { name: /60% sure/ })).not.toHaveClass("bg-orange-400/10");
     const threshold = screen.getByRole("spinbutton", { name: "Minimum confidence for Apply all (percent)" });
     expect(threshold).toHaveValue(95);
 
@@ -1272,6 +1275,49 @@ describe("VideoTagger", () => {
     expect(mocks.rejectMatch).toHaveBeenCalledWith(312, "https://first.example/graphql", "result-for-312");
     expect(await screen.findByRole("button", { name: "Apply all (1)" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("hides matches under 1% sure until they are asked for", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const videos = [
+      { id: 321, title: "Likely local video", files: [], performers: [], tags: [], urls: [], remoteIds: [] },
+      { id: 322, title: "Unknown local video", files: [], performers: [], tags: [], urls: [], remoteIds: [] },
+    ] as any;
+    mocks.searchMetadataServer.mockImplementation((videoId: number) =>
+      Promise.resolve([
+        ...(videoId === 321 ? [{ ...matchFor(videoId), title: "Likely scene", confidence: 0.4, signals: [] }] : []),
+        {
+          ...matchFor(videoId),
+          id: `stray-${videoId}`,
+          title: `Stray scene ${videoId}`,
+          confidence: 0.004,
+          signals: [],
+        },
+      ]),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={videos} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
+
+    // The likely match is the review; the strays are neither the review nor among the other matches.
+    expect(await screen.findByRole("button", { name: /40% sure/ })).toBeInTheDocument();
+    const reveal = await screen.findAllByRole("button", { name: "1 unlikely match hidden (under 1% sure). Show" });
+    expect(reveal).toHaveLength(2);
+    expect(screen.queryByText(/other match/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Stray scene/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^0% sure/ })).not.toBeInTheDocument();
+
+    // A video with nothing else still says what was left out, and shows it on request.
+    await userEvent.click(reveal[1]);
+    expect(screen.getAllByText("Stray scene 322").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /^0% sure/ })).toBeInTheDocument();
+    expect(screen.queryByText("Stray scene 321")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide the unlikely match" }));
+    expect(screen.queryByText("Stray scene 322")).not.toBeInTheDocument();
   });
 
   it("narrows the batch summary to the failures still outstanding after a partial retry", async () => {
