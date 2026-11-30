@@ -70,16 +70,16 @@ public sealed class IdentifyJobTests
 
         var error = await Assert.ThrowsAnyAsync<Exception>(() => RunIdentifyAsync(database, ["Good Box"], outage: outage));
 
-        Assert.True(IdentifyJobService.IsDatabaseOutage(error));
+        Assert.True(DatabaseOutageGuard.IsDatabaseOutage(error));
     }
 
     [Fact]
     public void AServerGoingDown_IsAnOutage_AndARefusedStatementIsNot()
     {
-        Assert.True(IdentifyJobService.IsDatabaseOutage(new DbUpdateException("save", new PostgresException("could not open file", "PANIC", "PANIC", "58P01"))));
-        Assert.True(IdentifyJobService.IsDatabaseOutage(new PostgresException("the database system is in recovery mode", "FATAL", "FATAL", "57P03")));
-        Assert.False(IdentifyJobService.IsDatabaseOutage(new DbUpdateException("save", new PostgresException("duplicate key", "ERROR", "ERROR", "23505"))));
-        Assert.False(IdentifyJobService.IsDatabaseOutage(new InvalidOperationException("not the database")));
+        Assert.True(DatabaseOutageGuard.IsDatabaseOutage(new DbUpdateException("save", new PostgresException("could not open file", "PANIC", "PANIC", "58P01"))));
+        Assert.True(DatabaseOutageGuard.IsDatabaseOutage(new PostgresException("the database system is in recovery mode", "FATAL", "FATAL", "57P03")));
+        Assert.False(DatabaseOutageGuard.IsDatabaseOutage(new DbUpdateException("save", new PostgresException("duplicate key", "ERROR", "ERROR", "23505"))));
+        Assert.False(DatabaseOutageGuard.IsDatabaseOutage(new InvalidOperationException("not the database")));
     }
 
     [Fact]
@@ -270,13 +270,16 @@ public sealed class IdentifyJobTests
             videoId = video.Id;
         }
 
-        var jobs = new CapturingJobService();
+        var jobs = new CapturingJobService
+        {
+            OutageGuard = new DatabaseOutageGuard(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<DatabaseOutageGuard>.Instance)
+            {
+                WaitInterval = TimeSpan.FromMilliseconds(10),
+            },
+        };
         var research = new IdentifyJobService(
             jobs, provider.GetRequiredService<IServiceScopeFactory>(), config, new EventBus(),
-            NullLogger<IdentifyJobService>.Instance)
-        {
-            DatabaseWaitInterval = TimeSpan.FromMilliseconds(10),
-        };
+            NullLogger<IdentifyJobService>.Instance);
         var options = new IdentifyOptionsDto
         {
             VideoIds = [videoId],
@@ -420,6 +423,7 @@ public sealed class IdentifyJobTests
     private sealed class CapturingJobService : IJobService
     {
         public Func<IJobProgress, CancellationToken, Task>? Work { get; private set; }
+        public IJobOutageGuard? OutageGuard { get; init; }
         public string Enqueue(string type, string description, Func<IJobProgress, CancellationToken, Task> work, bool exclusive = true)
         {
             Work = work;

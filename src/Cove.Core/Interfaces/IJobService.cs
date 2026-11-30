@@ -117,6 +117,50 @@ public record JobBatchResult(
         : $"{SucceededUnits} of {TotalUnits} units succeeded";
 }
 
+/// <summary>
+/// How <see cref="IJobService.RunItemsAsync"/> runs a job's items. New settings are added here as
+/// properties, so the method's signature never has to change.
+/// </summary>
+public sealed class JobItemsOptions<T>
+{
+    /// <summary>How many items are worked on at once.</summary>
+    public int MaxInFlight { get; init; } = 1;
+
+    /// <summary>The id an item's unit is tracked under; its position in the list when not given.</summary>
+    public Func<T, int, string>? UnitId { get; init; }
+
+    /// <summary>What an item is called in the job's item list.</summary>
+    public Func<T, string?>? Label { get; init; }
+
+    /// <summary>
+    /// What the job says it is doing, such as "Researching video"; the runner adds "3/120". Nothing
+    /// is reported when it is not given, for a job that words its own progress.
+    /// </summary>
+    public string? ProgressLabel { get; init; }
+
+    /// <summary>
+    /// How often one item is run when the host's storage dropped out under it, the first run
+    /// included. An item that fails for a reason of its own is never run again.
+    /// </summary>
+    public int AttemptsPerItem { get; init; } = 3;
+}
+
+/// <summary>
+/// The host's knowledge of its own storage going away under a job (the database restarting, say),
+/// which <see cref="IJobService.RunItemsAsync"/> waits out rather than counting against the items.
+/// </summary>
+public interface IJobOutageGuard
+{
+    /// <summary>What a job shows while it waits, such as "Waiting for the database".</summary>
+    string WaitingMessage { get; }
+
+    /// <summary>Whether the failure is the storage being unavailable, not the item being at fault.</summary>
+    bool IsOutage(Exception exception);
+
+    /// <summary>Returns once the storage answers again. Throws when it has waited as long as it will.</summary>
+    Task WaitUntilAvailableAsync(CancellationToken ct);
+}
+
 public interface IJobService
 {
     /// <summary>
@@ -168,6 +212,88 @@ public interface IJobService
     IReadOnlyList<JobInfo> GetJobHistory();
     IReadOnlyList<JobInfo> GetJobHistoryFor(JobOwner? owner, bool includeAll)
         => includeAll ? GetJobHistory() : [];
+
+    /// <summary>The host's outage guard; null where there is none, and then nothing is waited for.</summary>
+    IJobOutageGuard? OutageGuard => null;
+
+    /// <summary>
+    /// Runs a job that does the same work on many items: each item is tracked as a unit, progress is
+    /// reported, and one item failing does not end the run. When the host's storage drops out under
+    /// an item, the run waits for it to come back and runs that item again, so the work must be safe
+    /// to run twice: take what it needs afresh each time rather than keep state from the last call.
+    /// An outage that outlasts the attempts or the wait ends the run with that error.
+    /// </summary>
+    async Task<JobBatchResult> RunItemsAsync<T>(
+        IEnumerable<T> items,
+        Func<T, IJobUnit, CancellationToken, Task> work,
+        IJobProgress progress,
+        JobItemsOptions<T>? options = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(work);
+        ArgumentNullException.ThrowIfNull(progress);
+
+        options ??= new JobItemsOptions<T>();
+        var list = items as IReadOnlyList<T> ?? items.ToList();
+        var total = list.Count;
+        var guard = OutageGuard;
+        var attempts = Math.Max(1, options.AttemptsPerItem);
+        var started = 0;
+        // An outage that does not end is not any one item's failure. RunBatchAsync records whatever an
+        // item throws against that item and moves on, so stopping the run goes through cancellation.
+        Exception? stopped = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        progress.DeclareUnitCount(total);
+        try
+        {
+            return await RunBatchAsync(list, options.MaxInFlight, RunItemAsync, progress, options.UnitId, options.Label, stop.Token);
+        }
+        catch (OperationCanceledException) when (stopped != null && !ct.IsCancellationRequested)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(stopped);
+            throw;
+        }
+
+        async Task RunItemAsync(T item, IJobUnit unit, CancellationToken token)
+        {
+            var number = Interlocked.Increment(ref started);
+            void Report(string? prefix)
+            {
+                if (options.ProgressLabel != null)
+                    progress.Report((double)number / total, $"{prefix}{options.ProgressLabel} {number}/{total}");
+            }
+
+            for (var attempt = 1; ; attempt++)
+            {
+                Report(null);
+                try
+                {
+                    await work(item, unit, token);
+                    return;
+                }
+                catch (Exception ex) when (guard != null && !token.IsCancellationRequested && guard.IsOutage(ex))
+                {
+                    try
+                    {
+                        if (attempt >= attempts)
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ex);
+                        Report($"{guard.WaitingMessage}: ");
+                        await guard.WaitUntilAvailableAsync(token);
+                    }
+                    catch (Exception failure) when (failure is not OperationCanceledException)
+                    {
+                        Interlocked.CompareExchange(ref stopped, failure, null);
+                        if (unit.Outcome is null)
+                            unit.Complete(JobUnitOutcome.Failed, failure.Message);
+                        stop.Cancel();
+                        throw new OperationCanceledException(stop.Token);
+                    }
+                }
+            }
+        }
+    }
 
     async Task<JobBatchResult> RunBatchAsync<T>(
         IEnumerable<T> units,
