@@ -11,6 +11,7 @@ using Cove.Tests.Postgres;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace Cove.Tests;
 
@@ -40,6 +41,45 @@ public sealed class IdentifyJobTests
         Assert.Contains(
             $"Source errors: Broken Box: Invalid endpoint: {BrokenEndpoint} returned an HTML page (HTTP 404 Not Found) instead of a GraphQL response",
             run.Progress.Summary);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task TheDatabaseDroppingOutMidVideo_IsWaitedForAndTheVideoResearchedAgain()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var outage = new DatabaseOutage(failures: 2);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"], outage: outage);
+
+        Assert.Equal(0, outage.Remaining);
+        var video = await run.LoadVideoAsync();
+        Assert.Equal("Remote Video", video.Title);
+        Assert.Equal("remote-video-1", Assert.Single(video.RemoteIds).RemoteId);
+        Assert.Equal(VideoMatchOutcomes.Applied, (await run.LoadResultAsync()).Outcome);
+        var unit = Assert.Single(run.Progress.Units);
+        Assert.Equal(JobUnitOutcome.Succeeded, unit.Outcome);
+        Assert.StartsWith("Researched 1 video: 1 applied", run.Progress.Summary);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ADatabaseThatKeepsDroppingOut_StopsTheRunWithItsError()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var outage = new DatabaseOutage(failures: int.MaxValue);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunIdentifyAsync(database, ["Good Box"], outage: outage));
+
+        Assert.True(DatabaseOutageGuard.IsDatabaseOutage(error));
+    }
+
+    [Fact]
+    public void AServerGoingDown_IsAnOutage_AndARefusedStatementIsNot()
+    {
+        Assert.True(DatabaseOutageGuard.IsDatabaseOutage(new DbUpdateException("save", new PostgresException("could not open file", "PANIC", "PANIC", "58P01"))));
+        Assert.True(DatabaseOutageGuard.IsDatabaseOutage(new PostgresException("the database system is in recovery mode", "FATAL", "FATAL", "57P03")));
+        Assert.False(DatabaseOutageGuard.IsDatabaseOutage(new DbUpdateException("save", new PostgresException("duplicate key", "ERROR", "ERROR", "23505"))));
+        Assert.False(DatabaseOutageGuard.IsDatabaseOutage(new InvalidOperationException("not the database")));
     }
 
     [Fact]
@@ -179,7 +219,8 @@ public sealed class IdentifyJobTests
         List<string> sources,
         Func<IdentifyOptionsDto, IdentifyOptionsDto>? configure = null,
         Action<Video, VideoFile>? arrange = null,
-        Func<string, string>? respond = null)
+        Func<string, string>? respond = null,
+        DatabaseOutage? outage = null)
     {
         var config = new CoveConfiguration
         {
@@ -195,7 +236,12 @@ public sealed class IdentifyJobTests
 
         var httpClient = new HttpClient(new TwoServerHandler(respond));
         var services = new ServiceCollection();
-        services.AddDbContext<CoveContext>(options => database.Configure(options));
+        services.AddDbContext<CoveContext>(options =>
+        {
+            database.Configure(options);
+            if (outage != null)
+                options.AddInterceptors(outage);
+        });
         services.AddScoped(provider =>
         {
             var db = provider.GetRequiredService<CoveContext>();
@@ -224,7 +270,13 @@ public sealed class IdentifyJobTests
             videoId = video.Id;
         }
 
-        var jobs = new CapturingJobService();
+        var jobs = new CapturingJobService
+        {
+            OutageGuard = new DatabaseOutageGuard(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<DatabaseOutageGuard>.Instance)
+            {
+                WaitInterval = TimeSpan.FromMilliseconds(10),
+            },
+        };
         var research = new IdentifyJobService(
             jobs, provider.GetRequiredService<IServiceScopeFactory>(), config, new EventBus(),
             NullLogger<IdentifyJobService>.Instance);
@@ -237,8 +289,33 @@ public sealed class IdentifyJobTests
         research.Queue(configure?.Invoke(options) ?? options);
 
         var progress = new RecordingProgress();
+        outage?.Begin();
         await jobs.Work!(progress, TestContext.Current.CancellationToken);
         return new IdentifyRun(provider, videoId, progress);
+    }
+
+    // The connection dropping as a save commits, which is where a crashing server takes a run.
+    private sealed class DatabaseOutage(int failures) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private bool _begun;
+
+        public int Remaining { get; private set; } = failures;
+
+        public void Begin() => _begun = true;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (_begun && Remaining > 0)
+            {
+                Remaining--;
+                throw new NpgsqlException("Exception while reading from stream", new EndOfStreamException());
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 
     private sealed record IdentifyRun(ServiceProvider Provider, int VideoId, RecordingProgress Progress) : IAsyncDisposable
@@ -346,6 +423,7 @@ public sealed class IdentifyJobTests
     private sealed class CapturingJobService : IJobService
     {
         public Func<IJobProgress, CancellationToken, Task>? Work { get; private set; }
+        public IJobOutageGuard? OutageGuard { get; init; }
         public string Enqueue(string type, string description, Func<IJobProgress, CancellationToken, Task> work, bool exclusive = true)
         {
             Work = work;

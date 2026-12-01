@@ -351,6 +351,7 @@ try
     builder.Services.AddSingleton<JobHistoryStore>();
     builder.Services.AddSingleton<IJobHistoryStore>(sp => sp.GetRequiredService<JobHistoryStore>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<JobHistoryStore>());
+    builder.Services.AddSingleton<IJobOutageGuard, DatabaseOutageGuard>();
     builder.Services.AddSingleton<JobService>();
     builder.Services.AddSingleton<IJobService>(sp => sp.GetRequiredService<JobService>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<JobService>());

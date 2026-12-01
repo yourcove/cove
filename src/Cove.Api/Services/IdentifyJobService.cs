@@ -115,194 +115,204 @@ public sealed class IdentifyJobService(
                 .AsSplitQuery()
                 .SingleAsync(entity => entity.Id == videoId, ct);
 
-            progress.DeclareUnitCount(total);
-            for (var i = 0; i < total; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                progress.Report((double)(i + 1) / total, $"Researching video {i + 1}/{total}");
-                using var unit = progress.StartUnit(videoIds[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
-                var videoFailures = new List<string>();
-                void RecordFailure(string source, string message)
+            // One video at a time: they share this run's context and its pacing of the metadata servers.
+            // The runner tracks each as a unit, reports progress, and waits out a database restart
+            // before researching the video again, which is why every attempt starts from a clean context.
+            var batch = await jobService.RunItemsAsync(
+                videoIds,
+                async (videoId, unit, _) =>
                 {
-                    videoFailures.Add($"{source}: {message}");
-                    NoteSourceError(source, message);
-                }
-
-                dbCtx.ChangeTracker.Clear();
-                metadataServerSvc?.ResetTrackedIdentityState();
-                var video = await LoadVideoAsync(videoIds[i]);
-                var hasFingerprints = video.Files.Any(file => file.Fingerprints.Count > 0);
-                IReadOnlyList<ScoredMatch> scored = [];
-                var outcome = VideoMatchOutcomes.NoCandidates;
-                string? appliedSource = null;
-                string? appliedRemoteId = null;
-                string? mergeSource = null;
-
-                if (metadataServerSvc != null && endpoints.Count > 0)
-                {
-                    // One failing source does not keep the remaining ones from being asked.
-                    var gathered = await metadataServerSvc.GatherResearchCandidatesAsync(video, endpoints, null, ct);
-                    var candidates = gathered.Candidates;
-                    foreach (var error in gathered.SourceErrors)
-                        RecordFailure(error.Source, error.Message);
-
-                    try
+                    var videoFailures = new List<string>();
+                    void RecordFailure(string source, string message)
                     {
-                        scored = await evidence.ScoreAsync(video, candidates, ct);
-                        foreach (var candidate in scored)
-                        {
-                            logger.LogTrace(
-                                "Research video {VideoId}: candidate {CandidateId} '{CandidateTitle}' from {ServerName} scored {Confidence:P1} ({Signals})",
-                                video.Id,
-                                candidate.Match.Id,
-                                candidate.Match.Title,
-                                candidate.Match.MetadataServerName,
-                                candidate.Confidence,
-                                string.Join(", ", candidate.Signals.Select(signal => $"{signal.Key} {signal.Weight:+0.##;-0.##;0}")));
-                        }
+                        videoFailures.Add($"{source}: {message}");
+                        NoteSourceError(source, message);
+                    }
 
-                        var best = ResearchPlanner.Group(scored, PrecedenceOf, threshold).FirstOrDefault(group => !group.Primary.Rejected);
-                        if (scored.Any(candidate => candidate.LinkQuestioned))
-                        {
-                            // The video is linked to one scene and the evidence says another. A run
-                            // neither refreshes the video from a link it doubts nor swaps the link
-                            // on its own: what the old record put on the video would stay behind.
-                            outcome = VideoMatchOutcomes.LinkQuestioned;
-                        }
-                        else if (best != null && best.Primary.Confidence >= threshold)
-                        {
-                            // The same scene can clear the bar on several servers. Each such record is
-                            // used; precedence decides which one the fields come from.
-                            var primary = best.Primary.Match;
-                            var others = best.Others
-                                .Where(other => other.Confidence >= threshold)
-                                .Select(other => new MatchServerRecordDto
-                                {
-                                    Endpoint = other.Match.Endpoint,
-                                    ServerName = other.Match.MetadataServerName,
-                                    RemoteId = other.Match.Id,
-                                    Confidence = other.Confidence,
-                                })
-                                .ToList();
-                            appliedSource = primary.Endpoint;
-                            appliedRemoteId = primary.Id;
+                    dbCtx.ChangeTracker.Clear();
+                    metadataServerSvc?.ResetTrackedIdentityState();
+                    var video = await LoadVideoAsync(videoId);
+                    var hasFingerprints = video.Files.Any(file => file.Fingerprints.Count > 0);
+                    IReadOnlyList<ScoredMatch> scored = [];
+                    var outcome = VideoMatchOutcomes.NoCandidates;
+                    string? appliedSource = null;
+                    string? appliedRemoteId = null;
+                    string? mergeSource = null;
 
-                            if (dryRun)
+                    if (metadataServerSvc != null && endpoints.Count > 0)
+                    {
+                        // One failing source does not keep the remaining ones from being asked.
+                        var gathered = await metadataServerSvc.GatherResearchCandidatesAsync(video, endpoints, null, ct);
+                        var candidates = gathered.Candidates;
+                        foreach (var error in gathered.SourceErrors)
+                            RecordFailure(error.Source, error.Message);
+
+                        try
+                        {
+                            scored = await evidence.ScoreAsync(video, candidates, ct);
+                            foreach (var candidate in scored)
                             {
-                                outcome = VideoMatchOutcomes.WouldApply;
+                                logger.LogTrace(
+                                    "Research video {VideoId}: candidate {CandidateId} '{CandidateTitle}' from {ServerName} scored {Confidence:P1} ({Signals})",
+                                    video.Id,
+                                    candidate.Match.Id,
+                                    candidate.Match.Title,
+                                    candidate.Match.MetadataServerName,
+                                    candidate.Confidence,
+                                    string.Join(", ", candidate.Signals.Select(signal => $"{signal.Key} {signal.Weight:+0.##;-0.##;0}")));
                             }
-                            else
+
+                            var best = ResearchPlanner.Group(scored, PrecedenceOf, threshold).FirstOrDefault(group => !group.Primary.Rejected);
+                            if (scored.Any(candidate => candidate.LinkQuestioned))
                             {
-                                mergeSource = primary.MetadataServerName;
-                                var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, importConfig, ct);
-                                if (!imported.Imported)
+                                // The video is linked to one scene and the evidence says another. A run
+                                // neither refreshes the video from a link it doubts nor swaps the link
+                                // on its own: what the old record put on the video would stay behind.
+                                outcome = VideoMatchOutcomes.LinkQuestioned;
+                            }
+                            else if (best != null && best.Primary.Confidence >= threshold)
+                            {
+                                // The same scene can clear the bar on several servers. Each such record is
+                                // used; precedence decides which one the fields come from.
+                                var primary = best.Primary.Match;
+                                var others = best.Others
+                                    .Where(other => other.Confidence >= threshold)
+                                    .Select(other => new MatchServerRecordDto
+                                    {
+                                        Endpoint = other.Match.Endpoint,
+                                        ServerName = other.Match.MetadataServerName,
+                                        RemoteId = other.Match.Id,
+                                        Confidence = other.Confidence,
+                                    })
+                                    .ToList();
+                                appliedSource = primary.Endpoint;
+                                appliedRemoteId = primary.Id;
+
+                                if (dryRun)
                                 {
-                                    RecordFailure(primary.MetadataServerName, "The scene could not be fetched again to apply it.");
-                                    outcome = VideoMatchOutcomes.Failed;
+                                    outcome = VideoMatchOutcomes.WouldApply;
                                 }
                                 else
                                 {
-                                    // Saved before the next server's record is merged in: a studio the
-                                    // first record created has no id until then, and the merge would
-                                    // take the video for one without a studio.
-                                    await dbCtx.SaveChangesAsync(ct);
-                                    var warnings = imported.Warnings.ToList();
-                                    var added = await ResearchPlanner.ApplySecondariesAsync(
-                                        dbCtx, metadataServerSvc, video, primary, others, importConfig, multipleServers, logger, ct);
-                                    warnings.AddRange(added.Warnings);
-                                    // The first server's record is applied and saved; only the
-                                    // addition from the failing one is lost.
-                                    if (added.Failure is { } failure)
-                                        NoteSourceError(failure.Source, failure.Message);
-
-                                    if (warnings.Count > 0)
+                                    mergeSource = primary.MetadataServerName;
+                                    var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, importConfig, ct);
+                                    if (!imported.Imported)
                                     {
-                                        counts.Warnings++;
-                                        logger.LogWarning("Research partially updated video {VideoId}: {Warnings}", video.Id, string.Join(" ", warnings));
+                                        RecordFailure(primary.MetadataServerName, "The scene could not be fetched again to apply it.");
+                                        outcome = VideoMatchOutcomes.Failed;
                                     }
-                                    eventBus.Publish(new EntityEvent(EventType.VideoUpdated, "Video", video.Id));
-                                    outcome = VideoMatchOutcomes.Applied;
+                                    else
+                                    {
+                                        // Saved before the next server's record is merged in: a studio the
+                                        // first record created has no id until then, and the merge would
+                                        // take the video for one without a studio.
+                                        await dbCtx.SaveChangesAsync(ct);
+                                        var warnings = imported.Warnings.ToList();
+                                        var added = await ResearchPlanner.ApplySecondariesAsync(
+                                            dbCtx, metadataServerSvc, video, primary, others, importConfig, multipleServers, logger, ct);
+                                        warnings.AddRange(added.Warnings);
+                                        // The first server's record is applied and saved; only the
+                                        // addition from the failing one is lost.
+                                        if (added.Failure is { } failure)
+                                            NoteSourceError(failure.Source, failure.Message);
+
+                                        if (warnings.Count > 0)
+                                        {
+                                            counts.Warnings++;
+                                            logger.LogWarning("Research partially updated video {VideoId}: {Warnings}", video.Id, string.Join(" ", warnings));
+                                        }
+                                        eventBus.Publish(new EntityEvent(EventType.VideoUpdated, "Video", video.Id));
+                                        outcome = VideoMatchOutcomes.Applied;
+                                    }
                                 }
                             }
+                            else if (best != null)
+                            {
+                                // Candidates exist but none is sure enough: left for a person, with the
+                                // candidates stored, and not handed to the scrapers.
+                                outcome = VideoMatchOutcomes.BelowThreshold;
+                            }
                         }
-                        else if (best != null)
+                        catch (Exception ex) when (!ct.IsCancellationRequested && !DatabaseOutageGuard.IsDatabaseOutage(ex))
                         {
-                            // Candidates exist but none is sure enough: left for a person, with the
-                            // candidates stored, and not handed to the scrapers.
-                            outcome = VideoMatchOutcomes.BelowThreshold;
+                            logger.LogWarning(ex, "Research failed for video {VideoId}", video.Id);
+                            RecordFailure(mergeSource ?? "Metadata servers", ex.Message);
+                            outcome = VideoMatchOutcomes.Failed;
+                            dbCtx.ChangeTracker.Clear();
+                            metadataServerSvc.ResetTrackedIdentityState();
+                            video = await LoadVideoAsync(video.Id);
                         }
                     }
-                    catch (Exception ex) when (!ct.IsCancellationRequested)
+
+                    // Scrapers work from a URL already on the video. A scrape always saves an attempt, so a
+                    // dry run leaves them out.
+                    if (outcome == VideoMatchOutcomes.NoCandidates && !dryRun && scraperSvc != null && scrapeAttemptSvc != null
+                        && (enabledScraperIds == null || enabledScraperIds.Count > 0))
                     {
-                        logger.LogWarning(ex, "Research failed for video {VideoId}", video.Id);
-                        RecordFailure(mergeSource ?? "Metadata servers", ex.Message);
+                        try
+                        {
+                            var scraperId = await TryScraperResearchVideoAsync(video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
+                            if (scraperId != null)
+                            {
+                                outcome = VideoMatchOutcomes.Applied;
+                                appliedSource = $"scraper:{scraperId}";
+                            }
+                        }
+                        catch (Exception ex) when (!ct.IsCancellationRequested && !DatabaseOutageGuard.IsDatabaseOutage(ex))
+                        {
+                            logger.LogWarning(ex, "Scraper research failed for video {VideoId}", video.Id);
+                            RecordFailure("Scrapers", ex.Message);
+                            dbCtx.ChangeTracker.Clear();
+                            metadataServerSvc?.ResetTrackedIdentityState();
+                        }
+                    }
+
+                    // A video only counts as having no candidates when every query it needed actually ran.
+                    if (outcome == VideoMatchOutcomes.NoCandidates && videoFailures.Count > 0)
                         outcome = VideoMatchOutcomes.Failed;
-                        dbCtx.ChangeTracker.Clear();
-                        metadataServerSvc.ResetTrackedIdentityState();
-                        video = await LoadVideoAsync(video.Id);
-                    }
-                }
 
-                // Scrapers work from a URL already on the video. A scrape always saves an attempt, so a
-                // dry run leaves them out.
-                if (outcome == VideoMatchOutcomes.NoCandidates && !dryRun && scraperSvc != null && scrapeAttemptSvc != null
-                    && (enabledScraperIds == null || enabledScraperIds.Count > 0))
-                {
-                    try
+                    dbCtx.ChangeTracker.Clear();
+                    await evidence.SaveResultAsync(
+                        video.Id, runId, outcome, threshold, scored, appliedSource, appliedRemoteId,
+                        videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null, ct);
+
+                    switch (outcome)
                     {
-                        var scraperId = await TryScraperResearchVideoAsync(video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
-                        if (scraperId != null)
-                        {
-                            outcome = VideoMatchOutcomes.Applied;
-                            appliedSource = $"scraper:{scraperId}";
-                        }
+                        case VideoMatchOutcomes.Applied:
+                            counts.Applied++;
+                            unit.Complete(JobUnitOutcome.Succeeded);
+                            break;
+                        case VideoMatchOutcomes.WouldApply:
+                            counts.WouldApply++;
+                            unit.Complete(JobUnitOutcome.Succeeded);
+                            break;
+                        case VideoMatchOutcomes.BelowThreshold:
+                            counts.BelowThreshold++;
+                            unit.Complete(JobUnitOutcome.Skipped);
+                            break;
+                        case VideoMatchOutcomes.LinkQuestioned:
+                            counts.LinkQuestioned++;
+                            unit.Complete(JobUnitOutcome.Skipped);
+                            break;
+                        case VideoMatchOutcomes.Failed:
+                            counts.Failed++;
+                            unit.Complete(JobUnitOutcome.Failed, $"Video {video.Id}: {string.Join("; ", videoFailures)}");
+                            break;
+                        default:
+                            counts.NoCandidates++;
+                            unit.Complete(JobUnitOutcome.Skipped);
+                            break;
                     }
-                    catch (Exception ex) when (!ct.IsCancellationRequested)
-                    {
-                        logger.LogWarning(ex, "Scraper research failed for video {VideoId}", video.Id);
-                        RecordFailure("Scrapers", ex.Message);
-                        dbCtx.ChangeTracker.Clear();
-                        metadataServerSvc?.ResetTrackedIdentityState();
-                    }
-                }
-
-                // A video only counts as having no candidates when every query it needed actually ran.
-                if (outcome == VideoMatchOutcomes.NoCandidates && videoFailures.Count > 0)
-                    outcome = VideoMatchOutcomes.Failed;
-
-                dbCtx.ChangeTracker.Clear();
-                await evidence.SaveResultAsync(
-                    video.Id, runId, outcome, threshold, scored, appliedSource, appliedRemoteId,
-                    videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null, ct);
-
-                switch (outcome)
+                },
+                progress,
+                new JobItemsOptions<int>
                 {
-                    case VideoMatchOutcomes.Applied:
-                        counts.Applied++;
-                        unit.Complete(JobUnitOutcome.Succeeded);
-                        break;
-                    case VideoMatchOutcomes.WouldApply:
-                        counts.WouldApply++;
-                        unit.Complete(JobUnitOutcome.Succeeded);
-                        break;
-                    case VideoMatchOutcomes.BelowThreshold:
-                        counts.BelowThreshold++;
-                        unit.Complete(JobUnitOutcome.Skipped);
-                        break;
-                    case VideoMatchOutcomes.LinkQuestioned:
-                        counts.LinkQuestioned++;
-                        unit.Complete(JobUnitOutcome.Skipped);
-                        break;
-                    case VideoMatchOutcomes.Failed:
-                        counts.Failed++;
-                        unit.Complete(JobUnitOutcome.Failed, $"Video {video.Id}: {string.Join("; ", videoFailures)}");
-                        break;
-                    default:
-                        counts.NoCandidates++;
-                        unit.Complete(JobUnitOutcome.Skipped);
-                        break;
-                }
-            }
+                    UnitId = (videoId, _) => videoId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ProgressLabel = "Researching video",
+                },
+                ct);
+            // A video that failed outside the handling above (deleted mid-run, say) is a failure too.
+            counts.Failed = Math.Max(counts.Failed, batch.FailedUnits);
 
             var summary = BuildResearchSummary(counts, sourceErrors);
             progress.SetSummary(summary);
