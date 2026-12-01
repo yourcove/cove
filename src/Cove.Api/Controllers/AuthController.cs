@@ -1,4 +1,5 @@
-﻿using Cove.Api.Services;
+﻿using Cove.Api.Http;
+using Cove.Api.Services;
 using System.ComponentModel.DataAnnotations;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -16,7 +17,6 @@ namespace Cove.Api.Controllers;
 [Route("api/[controller]")]
 public class AuthController : ControllerBase
 {
-    private const string AccessCookieName = "cove_access_token";
     private readonly ITokenService _tokens;
     private readonly IUserService _users;
     private readonly IAuditService _audit;
@@ -518,7 +518,7 @@ public class AuthController : ControllerBase
     }
 
     private void WriteAccessCookie(string token, DateTime expiresUtc) =>
-        Response.Cookies.Append(AccessCookieName, token, AccessCookieOptions(expiresUtc, DateTime.UtcNow, Request.IsHttps));
+        Response.Cookies.Append(AuthCookieNames.Access(Request), token, AccessCookieOptions(expiresUtc, DateTime.UtcNow, Request.IsHttps));
 
     /// <summary>
     /// The access cookie carries the same token that API calls send in the Authorization header, and
@@ -542,7 +542,7 @@ public class AuthController : ControllerBase
 
     private void ClearAccessCookie()
     {
-        Response.Cookies.Delete(AccessCookieName, new CookieOptions
+        Response.Cookies.Delete(AuthCookieNames.Access(Request), new CookieOptions
         {
             HttpOnly = true,
             IsEssential = true,

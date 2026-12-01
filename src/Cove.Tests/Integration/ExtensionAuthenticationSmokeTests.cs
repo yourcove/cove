@@ -72,7 +72,7 @@ public sealed class ExtensionAuthenticationSmokeTests
                 "integration-subject-two",
                 authoritative: true), "integration-test");
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token=integration-test-token");
+        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token_80=integration-test-token");
 
         using var response = await client.GetAsync("/api/auth/me", TestContext.Current.CancellationToken);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -95,7 +95,7 @@ public sealed class ExtensionAuthenticationSmokeTests
                 "unlinked-subject",
                 authoritative: true), "integration-test");
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token=integration-test-token");
+        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token_80=integration-test-token");
 
         using var response = await client.GetAsync("/api/auth/me", TestContext.Current.CancellationToken);
 
@@ -209,13 +209,13 @@ public sealed class ExtensionAuthenticationSmokeTests
             callback.Request.Scheme = "http";
             callback.Connection.RemoteIpAddress = IPAddress.Loopback;
             binding = sessions.BeginBrowserSession(callback);
-            callback.Request.Headers.Cookie = $"cove_external_login_binding={binding}";
+            callback.Request.Headers.Cookie = $"cove_external_login_binding_80={binding}";
             completion = await sessions.CompleteAsync(callback, binding, Identity(), TestContext.Current.CancellationToken);
         }
         Assert.Equal(ExtensionLoginCompletionFailure.None, completion.Failure);
 
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", $"cove_external_login_binding={binding}");
+        client.DefaultRequestHeaders.Add("Cookie", $"cove_external_login_binding_80={binding}");
         using var first = await client.PostAsJsonAsync("/api/auth/external/redeem", new { code = completion.Code }, cancellationToken: TestContext.Current.CancellationToken);
         using var second = await client.PostAsJsonAsync("/api/auth/external/redeem", new { code = completion.Code }, cancellationToken: TestContext.Current.CancellationToken);
 

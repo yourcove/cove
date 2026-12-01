@@ -1,3 +1,4 @@
+using Cove.Api.Http;
 using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.Entities.Auth;
@@ -127,7 +128,7 @@ public sealed class ExtensionIdentityLinkServiceTests
     }
 
     private static void SetBindingCookie(DefaultHttpContext context, string binding) =>
-        context.Request.Headers.Cookie = $"{ExtensionLoginSessionService.BrowserBindingCookieName}={binding}";
+        context.Request.Headers.Cookie = $"{AuthCookieNames.BrowserBinding(context.Request)}={binding}";
 
     private sealed class Fixture(
         CovePostgresDatabase database,
