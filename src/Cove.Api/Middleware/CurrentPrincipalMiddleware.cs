@@ -1,3 +1,4 @@
+using Cove.Api.Http;
 using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.Interfaces;
@@ -12,7 +13,6 @@ namespace Cove.Api.Middleware;
 /// </summary>
 public sealed class CurrentPrincipalMiddleware
 {
-    private const string AccessCookieName = "cove_access_token";
     private readonly RequestDelegate _next;
 
     public CurrentPrincipalMiddleware(RequestDelegate next) => _next = next;
@@ -103,7 +103,7 @@ public sealed class CurrentPrincipalMiddleware
         }
 
         if (string.IsNullOrEmpty(authHeader)
-            && context.Request.Cookies.TryGetValue(AccessCookieName, out var cookieToken)
+            && context.Request.Cookies.TryGetValue(AuthCookieNames.Access(context.Request), out var cookieToken)
             && !string.IsNullOrEmpty(cookieToken))
         {
             authHeader = "Bearer " + cookieToken;
