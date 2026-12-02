@@ -1,8 +1,14 @@
+using Cove.Api.Controllers;
+using Cove.Core.Auth;
+using Cove.Core.DTOs;
+using Cove.Core.Interfaces;
 using Cove.Data;
 using Cove.Data.Repositories;
 using Cove.Tests.Postgres;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cove.Tests;
 
@@ -23,6 +29,29 @@ public sealed class SingleRowAggregateQueryTests
         var aggregate = await new GalleryRepository(db).AggregateAsync(null, null, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, aggregate.Count);
+    }
+
+    [Fact]
+    public async Task SystemStatsDoNotTakeAnUnorderedFirstRow()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = CreateContext(database);
+        var controller = new SystemController(
+            configService: null!,
+            ffmpegCapabilities: null!,
+            scraperService: null!,
+            metadataServerService: null!,
+            new CoveConfiguration(),
+            db,
+            new CurrentPrincipalAccessor(),
+            auditService: null!,
+            applicationLifetime: null!,
+            runtimeLogLevelManager: null!,
+            NullLogger<SystemController>.Instance);
+
+        var result = await controller.GetStats(TestContext.Current.CancellationToken);
+
+        Assert.IsType<StatsDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
     }
 
     private static CoveContext CreateContext(CovePostgresDatabase database)
