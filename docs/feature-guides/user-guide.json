@@ -41,6 +41,51 @@
       ]
     },
     {
+      "id": "walkthroughs",
+      "title": "Walkthroughs",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Each walkthrough follows one job from start to finish and says which tool to use at each step."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Identify your library",
+              "href": "/docs/user/walkthroughs/identify-your-library/",
+              "topicId": "identify-your-library"
+            },
+            {
+              "label": "Move from Stash",
+              "href": "/docs/user/walkthroughs/move-from-stash/",
+              "topicId": "move-from-stash"
+            },
+            {
+              "label": "Add new content",
+              "href": "/docs/user/walkthroughs/add-new-content/",
+              "topicId": "add-new-content"
+            },
+            {
+              "label": "Clean up a library",
+              "href": "/docs/user/walkthroughs/clean-up-a-library/",
+              "topicId": "clean-up-a-library"
+            },
+            {
+              "label": "Mark moments and build compilations",
+              "href": "/docs/user/walkthroughs/mark-moments-and-build-compilations/",
+              "topicId": "mark-moments-and-build-compilations"
+            },
+            {
+              "label": "Share with other people",
+              "href": "/docs/user/walkthroughs/share-with-other-people/",
+              "topicId": "share-with-other-people"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "guided-tutorials",
       "title": "Guided tutorials",
       "blocks": [

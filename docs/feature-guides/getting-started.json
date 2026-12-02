@@ -5,7 +5,10 @@
   "title": "Your first hour with Cove",
   "description": "Start with files on disk and finish with a small, useful collection you can find again.",
   "order": 10,
-  "pages": ["home", "settings"],
+  "pages": [
+    "home",
+    "settings"
+  ],
   "sections": [
     {
       "id": "choose-path",
@@ -13,7 +16,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "This path is for anyone using Cove; no development tools or extension knowledge are required. If Cove is not running yet, complete the installation and shared first-run setup before continuing. If you imported or restored an established library, begin with Explore your library."
+          "text": "This tour takes about an hour and needs nothing but a running Cove and a folder of media. If Cove is not installed yet, do that and the setup wizard first. If you imported or restored a library that already has content, skip to Explore your library."
         },
         {
           "type": "image",
@@ -24,11 +27,11 @@
     },
     {
       "id": "connect-library",
-      "title": "Connect one representative folder",
+      "title": "Add one folder",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings, then Library, then Paths & Storage. Add a folder that contains a small but representative sample of your media. Cove reads files in place; it does not move them."
+          "text": "Open Settings → Library → Paths & Storage and add a folder with a small sample of your media. Cove reads files where they are and does not move them."
         },
         {
           "type": "image",
@@ -37,21 +40,21 @@
         },
         {
           "type": "note",
-          "text": "Add one row per content root. Use the per-path exclusions only when a folder should omit videos, images, audio, or text."
+          "text": "One row per folder. A row's exclusions are for a folder that should skip videos, images, audio, or text."
         }
       ]
     },
     {
       "id": "scan-generate",
-      "title": "Scan, then generate browsing assets",
+      "title": "Scan, then generate",
       "blocks": [
         {
           "type": "steps",
           "items": [
-            "Open Settings, then Operations, then Scan & Generate.",
-            "Run Scan to discover files and create library records.",
-            "Run Generate to create the previews, thumbnails, and sprites used while browsing.",
-            "Let both jobs continue in the background while you inspect the first results."
+            "Open Settings → Operations → Scan & Generate.",
+            "Run Scan. It finds the files and creates a library record for each.",
+            "Run Generate to make the thumbnails, previews and sprites you see while browsing.",
+            "Both run in the background, so you can start looking around while they work."
           ]
         },
         {
@@ -63,24 +66,40 @@
     },
     {
       "id": "first-hour-path",
-      "title": "Complete the first-hour path",
+      "title": "The rest of the hour",
       "blocks": [
         {
           "type": "steps",
           "items": [
-            "Scan your first library and verify the records Cove creates.",
-            "Explore the home page, media navigation, cards, and detail pages.",
-            "Find an item again with global search and list-page filters.",
-            "Organize a small collection with useful metadata and a static group."
+            "Scan your first library covers the scan in more detail and how to check it worked.",
+            "Explore your library tours the home page, cards and detail pages.",
+            "Find anything covers global search and list-page filters.",
+            "Organize a collection adds metadata to an item and puts it in a group."
           ]
         },
         {
           "type": "links",
           "items": [
-            { "label": "Scan your first library", "href": "/docs/user/getting-started/first-scan/", "topicId": "scan-your-first-library" },
-            { "label": "Explore your library", "href": "/docs/tutorial/explore-your-library/", "topicId": "explore-your-library" },
-            { "label": "Find anything", "href": "/docs/tutorial/find-anything/", "topicId": "find-anything" },
-            { "label": "Organize a collection", "href": "/docs/tutorial/organize-a-collection/", "topicId": "organize-a-collection" }
+            {
+              "label": "Scan your first library",
+              "href": "/docs/user/getting-started/first-scan/",
+              "topicId": "scan-your-first-library"
+            },
+            {
+              "label": "Explore your library",
+              "href": "/docs/tutorial/explore-your-library/",
+              "topicId": "explore-your-library"
+            },
+            {
+              "label": "Find anything",
+              "href": "/docs/tutorial/find-anything/",
+              "topicId": "find-anything"
+            },
+            {
+              "label": "Organize a collection",
+              "href": "/docs/tutorial/organize-a-collection/",
+              "topicId": "organize-a-collection"
+            }
           ]
         }
       ]

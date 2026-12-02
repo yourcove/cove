@@ -1,0 +1,163 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "mark-moments-and-build-compilations",
+  "title": "Mark moments and build compilations",
+  "description": "Save the parts of a video you care about as segments, find them again, and play a set of them back to back from a group.",
+  "order": 17,
+  "sections": [
+    {
+      "id": "mark-a-segment",
+      "title": "Mark a segment",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Open a video and play to where the moment starts.",
+            "Press n, or open the Segments tab and select Add. Start is already set to where the player is.",
+            "Choose Tag or Performer in the dropdown and pick one. A segment is filed under exactly one tag or one performer.",
+            "Play on to where it ends and select the clock button beside End, which reads Use current time. End is optional.",
+            "Give it a title if you want one and select Save."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The segment shows up as a bar under the player's timeline and as a row in the Segments tab. Press s on a video to jump to that tab."
+        }
+      ]
+    },
+    {
+      "id": "segments-and-raw-segments",
+      "title": "Segments and raw segments",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "What you just saved is a raw segment. The Segments page lists segments, and one segment can be made of several raw segments. View settings on that page decides how raw segments combine. The toggle at the top switches between Segments and Raw segments when you want to see the pieces."
+        },
+        {
+          "type": "image",
+          "src": "assets/segments-and-compilations.png",
+          "alt": "Segments page listing segments from several videos",
+          "caption": "The Segments page lists moments from every video."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "How segments, sub-videos and compilations relate",
+              "href": "/docs/user/library/segments-and-compilations/",
+              "topicId": "segments-and-compilations"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "find-segments",
+      "title": "Find segments again",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open Segments in the top navigation, or press g then m. It filters like any other list page, with filters of its own such as Tags, Performers, Duration and Video Tags. The Play button plays whatever the current filter matches, in order."
+        }
+      ]
+    },
+    {
+      "id": "build-a-compilation",
+      "title": "Build a compilation",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A compilation is a group whose items are parts of videos. Nothing is cut or copied on disk."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "On the Segments page, filter to the moments you want and select them.",
+            "Select Add to group in the selection bar.",
+            "Pick an existing group, or type a name under Or create a new group.",
+            "Open the group and select Play."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "You can also do this from one video: tick rows in its Segments tab and select Add to group there."
+        },
+        {
+          "type": "paragraph",
+          "text": "Each one is added as a Video Range, which records the start and end as they were at that moment. Items go to the end of the group in the order you selected them."
+        },
+        {
+          "type": "paragraph",
+          "text": "For a compilation that keeps itself up to date, create a Dynamic group and point its filter at Segments. You cannot add to a dynamic group by hand. It contains whatever its filter matches."
+        }
+      ]
+    },
+    {
+      "id": "play-it",
+      "title": "Play it",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Play on a group runs its items back to back. The player has a Playlist tab and an Options tab."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Key",
+            "Does"
+          ],
+          "rows": [
+            [
+              "[ and ]",
+              "Previous and next item"
+            ],
+            [
+              "l",
+              "Loop the compilation"
+            ],
+            [
+              "x",
+              "Remove the playing item from the group"
+            ],
+            [
+              "z",
+              "Toggle Organized on the playing item"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Under Options you choose which kinds of item play, and how many seconds an image or text stays on screen."
+        }
+      ]
+    },
+    {
+      "id": "when-you-want-a-file",
+      "title": "When you want a real file",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A compilation is a playlist. Two tools make actual video out of a moment:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Make video, in the menu on a segment's own page, turns that segment into a sub-video.",
+            "Trim…, in a video's ⋮ menu, cuts footage out of the file itself, either Fast (no re-encode) or Exact (re-encode). The original file stays unless you tick Replace the original."
+          ]
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "When to use dynamic groups",
+              "href": "/docs/user/library/dynamic-groups/",
+              "topicId": "dynamic-groups"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

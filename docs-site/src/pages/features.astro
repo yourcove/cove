@@ -16,7 +16,7 @@ import { withBase } from '../lib/paths';
       <p class="eyebrow-small">Feature overview</p>
       <h1 class="page-heading">Everything Cove can do</h1>
       <p class="page-copy">
-        Out of the box, Cove is simple: install it, scan a folder, browse. This page covers a bit of what's underneath for when your library gets bigger, more detailed, or shared with other people.
+        You can install Cove, scan a folder, and browse without reading any of this. The rest of the page is what you find when you go looking.
       </p>
     </div>
   </section>
@@ -33,13 +33,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Your library</p>
           <h2>Keep all your media in one place</h2>
           <p>
-            Cove isn't limited to video. Videos, images, galleries, audio, and text all live in the same library, connected by people, studios, tags, groups, and faces.
+            Videos, images, galleries, audio, and text live in one library. They are tied together by the performers, studios, tags, and groups they share, so a performer's page shows their videos next to their galleries.
           </p>
-          <ul>
-            <li>One app instead of a separate tool per media type.</li>
-            <li>Organize by the details you remember, not just folders and filenames.</li>
-            <li>Browse, clean up, watch, and share from the same place.</li>
-          </ul>
           <a href={withBase('docs/user/library/media-types/')}>Read about media types</a>
         </div>
       </article>
@@ -49,13 +44,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Global search</p>
           <h2>Jump straight to the thing you remember</h2>
           <p>
-            When you remember a person, a tag, a title, or a studio but not where it lives, global search takes you straight there from the top bar.
+            Press the search box in the top bar from any page and type what you remember: a name, a tag, a title, a studio, part of a path. Results are grouped by type, and each one opens its own page.
           </p>
-          <ul>
-            <li>Search the whole library from anywhere in the app.</li>
-            <li>Match on names, tags, studios, groups, paths, and more.</li>
-            <li>Land on the right page instead of hunting through folders.</li>
-          </ul>
           <a href={withBase('docs/user/library/search-and-filters/')}>Read search and filter docs</a>
         </div>
         <MarketingShot
@@ -75,12 +65,10 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Search and filters</p>
           <h2>Narrow a big library down fast</h2>
           <p>
-            Every media page can be searched, sorted, and filtered by details like tags and people. If there's a filter or sort you run all the time, save it and come back with one click.
+            Every list page can be searched, sorted, and filtered. Filters combine, so "this performer, this tag, longer than ten minutes, not yet rated" is one query. Save it and it is one click next time.
           </p>
           <ul>
-            <li>Filter by tags, people, studios, and other details.</li>
-            <li>Save the searches you use often.</li>
-            <li>Show more items per page when you'd rather keep scrolling.</li>
+            <li>Raise the page size or switch to endless scrolling for long lists.</li>
           </ul>
           <a href={withBase('docs/user/library/search-and-filters/')}>Read search docs</a>
         </div>
@@ -91,12 +79,10 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Tagging and occurrence tagging</p>
           <h2>Tags that know who and when</h2>
           <p>
-            Some tags describe a whole video. Others only fit one performer or when that performer occurs in a video. Cove supports both, so a tag can stay attached to the right person and the right moment instead of vaguely describing the whole file.
+            Some tags describe a whole video. Others only fit one performer in it, or the stretch of time that performer is on screen. Cove lets you put the tag there, so a search for it finds the right person and the right moment.
           </p>
           <ul>
-            <li>Tag the whole item when that's all you need.</li>
-            <li>Tag a specific performer's appearance when it isn't.</li>
-            <li>Keep related tags together with tag groups.</li>
+            <li>Tag groups keep related tags together.</li>
           </ul>
           <a href={withBase('docs/user/library/organizing/')}>Read organizing docs</a>
         </div>
@@ -117,13 +103,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Segments and sub-videos</p>
           <h2>Mark the parts of a video that matter</h2>
           <p>
-            A segment is a time range inside a video that Cove remembers, with its own tags, people, and notes. No duplicate files, no editing software. The part you care about becomes something you can find, play, and reuse.
+            A segment is a time range inside a video that Cove remembers, with its own tags, people, and notes. Nothing is cut or copied on disk. You can search for segments, play one on its own, and reuse it in a compilation.
           </p>
-          <ul>
-            <li>Save a time range inside any video.</li>
-            <li>Give it tags, people, faces, or notes of its own.</li>
-            <li>Turn segments into sub-videos and compilations.</li>
-          </ul>
           <a href={withBase('docs/user/library/segments-and-compilations/')}>Read segment docs</a>
         </div>
       </article>
@@ -133,14 +114,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Groups and compilations</p>
           <h2>Collect related content without moving files</h2>
           <p>
-            Groups work for collections, playlists, projects, and compilations. They sit on top of your library, so you can organize things any number of ways without ever touching the folders on disk.
+            A group is a collection with its own page: a series, a playlist, a project. A video can be in any number of groups, and nothing moves on disk. Add segments instead of whole videos and the group plays as a compilation, with no editing software and no extra disk space.
           </p>
-          <ul>
-            <li>Every group gets its own page and details.</li>
-            <li>One video can belong to as many groups as you like.</li>
-            <li>Combine groups with segments when only part of a video belongs.</li>
-            <li>Use groups to view compilations without taking extra disk space or needing editing software.</li>
-          </ul>
           <a href={withBase('docs/user/library/segments-and-compilations/')}>Read compilation docs</a>
         </div>
         <MarketingShot
@@ -160,13 +135,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Feed browsing</p>
           <h2>Scroll your library like a feed</h2>
           <p>
-            Sometimes you're organizing, and sometimes you're just watching. Feed view moves through your filtered library the way you'd scroll a social app, with all your tags, people, and search still attached.
+            Feed view scrolls through whatever the current filter matches, one item after another, the way a social app does. Tags, people, and groups are still on each item, and the grid is one click away.
           </p>
-          <ul>
-            <li>Scroll through filtered media without clicking into each item.</li>
-            <li>Tags, people, and groups stay one tap away.</li>
-            <li>Switch back to a grid whenever you want.</li>
-          </ul>
           <a href={withBase('docs/user/library/search-and-filters/')}>Read browsing docs</a>
         </div>
       </article>
@@ -176,13 +146,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Vertical browsing</p>
           <h2>A tall, focused view for one item at a time</h2>
           <p>
-            Vertical view shows one item at a time in a full-height page, which suits some media much better than a grid. It's the same local library underneath, with the same search and details.
+            Vertical view fills the height of the window with one item at a time. It suits portrait video and tall images, which a grid crops.
           </p>
-          <ul>
-            <li>Move through items one at a time.</li>
-            <li>Better fit for tall and portrait content.</li>
-            <li>Library details stay close while you browse.</li>
-          </ul>
           <a href={withBase('docs/user/library/search-and-filters/')}>Read viewer docs</a>
         </div>
         <MarketingShot
@@ -202,13 +167,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Watch later, history, and continue watching</p>
           <h2>Pick up where you left off</h2>
           <p>
-            Cove remembers what you started, what you opened recently, and what you saved for later, the same way a streaming app would. Your half-watched videos and "save this for tonight" finds stop living in browser tabs.
+            The home dashboard shows what you left half-watched and what you opened recently. Save for Later is a built-in group for the things you would otherwise keep in a browser tab.
           </p>
-          <ul>
-            <li>Resume unfinished media from continue watching.</li>
-            <li>Save items for later without building a whole collection.</li>
-            <li>Get back to recent activity from the home dashboard.</li>
-          </ul>
           <a href={withBase('docs/user/library/dynamic-groups/')}>Read dynamic group docs</a>
         </div>
       </article>
@@ -218,12 +178,10 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Metadata and downloaders</p>
           <h2>Bring in content and fill in the details</h2>
           <p>
-            Downloaders bring media in, and scrapers and metadata servers identify it and add details. Nothing is applied blindly: you can review changes, and Cove records where each detail came from.
+            Downloaders bring media in. Metadata servers and scrapers work out what it is and fill in the title, performers, studio, and tags. Research applies a match on its own only when it is at least 95% sure; the rest wait for you in the Tagger with the evidence beside each candidate. Cove records where every value came from.
           </p>
           <ul>
-            <li>Identify content with scrapers and metadata servers.</li>
-            <li>Install downloaders from Cove's extension discovery page.</li>
-            <li>Review automated changes before accepting them.</li>
+            <li>Downloaders and scrapers install from the extension discovery page.</li>
           </ul>
           <a href={withBase('docs/user/metadata/providers-scrapers-downloaders/')}>Read metadata docs</a>
         </div>
@@ -244,13 +202,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Facial recognition</p>
           <h2>Put a name to every face</h2>
           <p>
-            Cove includes facial recognition that identifies the unknown performers in your content. It finds faces across your videos and images, groups each person's appearances together, and suggests which performer they are so you can confirm with a click — and the facial recognition extension is free to use.
+            The facial recognition extension finds faces across your videos and images, groups each person's appearances, and suggests which performer they are. You confirm with a click. It is free; it needs the AI server installed and switched on.
           </p>
-          <ul>
-            <li>Find and group every person who appears in your library.</li>
-            <li>Identify unknown performers from suggested matches.</li>
-            <li>Free to use — install the AI server and turn it on.</li>
-          </ul>
           <a href={withBase('download/')}>Get Cove and try it</a>
         </div>
       </article>
@@ -260,13 +213,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Users, roles, and permissions</p>
           <h2>One library, separate accounts</h2>
           <p>
-            Everyone on your network can have their own account instead of sharing one login. Roles, permissions, and content rules control what each person can see and do, and share links let someone view selected content with no account at all.
+            Give each person their own account instead of sharing one login. Roles and permissions decide what an account can do, and content rules hide parts of the library from it. A share link shows selected content to someone with no account at all.
           </p>
-          <ul>
-            <li>Give people only the access they need.</li>
-            <li>Hide parts of the library from some users.</li>
-            <li>Share selected content with a link.</li>
-          </ul>
           <a href={withBase('docs/user/security/users-roles-permissions/')}>Read security docs</a>
         </div>
         <MarketingShot
@@ -285,13 +233,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Themes and customization</p>
           <h2>35 built-in themes</h2>
           <p>
-            Cove can look quiet, neon, glassy, high-contrast, or cinematic without you writing any CSS. Pick from 35 built-in themes, and install or build more through extensions.
+            Pick from 35 built-in themes, among them emerald, rose, copper, cyberpunk, and synthwave. You can adjust the look further in the app, and extensions can add more themes.
           </p>
-          <ul>
-            <li>Themes like emerald, rose, copper, cyberpunk, and synthwave.</li>
-            <li>Further customize the look from inside the app.</li>
-            <li>Add more themes with extensions.</li>
-          </ul>
           <a href={withBase('screenshots/')}>View the screenshot tour</a>
         </div>
       </article>
@@ -301,13 +244,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Extensions</p>
           <h2>Add what Cove doesn't have yet</h2>
           <p>
-            The extension system goes well past one small plugin hook. Extensions can add new pages, background jobs, settings, APIs, themes, scrapers, and downloaders, and you can see what each one does before enabling it.
+            Extensions can add pages, background jobs, settings, APIs, themes, scrapers, and downloaders. Install them from the discovery page inside Cove, which shows what each one does before you enable it. If something is missing you can build your own.
           </p>
-          <ul>
-            <li>Install extensions from the discovery page inside Cove.</li>
-            <li>See what an extension can do before you enable it.</li>
-            <li>Build your own when something is missing.</li>
-          </ul>
           <a href={withBase('docs/developer/extensions/overview/')}>Read extension docs</a>
         </div>
         <MarketingShot
@@ -327,13 +265,8 @@ import { withBase } from '../lib/paths';
           <p class="section-kicker">Multiple libraries</p>
           <h2>Run more than one library</h2>
           <p>
-            The instance manager creates, starts, and switches between fully separate Cove libraries. Keep one for private use and one for sharing, or spin one up just for testing, without juggling the setup yourself.
+            The instance manager creates, starts, and stops separate Cove libraries from one place. Each has its own content, accounts, and settings, so you can keep one for yourself, one to share, and one to test with.
           </p>
-          <ul>
-            <li>Create and name independent libraries.</li>
-            <li>Start, stop, and open each one from a single manager.</li>
-            <li>Content, accounts, and settings stay fully separate.</li>
-          </ul>
           <a href={withBase('download/')}>See install options</a>
         </div>
       </article>

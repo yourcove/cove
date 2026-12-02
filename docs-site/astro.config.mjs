@@ -117,6 +117,17 @@ export default defineConfig({
           label: 'User Guide',
           items: [
             { link: '/docs/user/', label: 'User Guide' },
+            {
+              label: 'Walkthroughs',
+              items: [
+                { link: '/docs/user/walkthroughs/identify-your-library/', label: 'Identify your library' },
+                { link: '/docs/user/walkthroughs/move-from-stash/', label: 'Move from Stash' },
+                { link: '/docs/user/walkthroughs/add-new-content/', label: 'Add new content' },
+                { link: '/docs/user/walkthroughs/clean-up-a-library/', label: 'Clean up a library' },
+                { link: '/docs/user/walkthroughs/mark-moments-and-build-compilations/', label: 'Mark moments and build compilations' },
+                { link: '/docs/user/walkthroughs/share-with-other-people/', label: 'Share with other people' },
+              ],
+            },
             { link: '/docs/user/getting-started/first-scan/', label: 'Scan your first library' },
             {
               label: 'Media types',

@@ -1,0 +1,140 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "add-new-content",
+  "title": "Add new content",
+  "description": "Bring new files into the library by download or by scan, and what Cove does with each one when it lands.",
+  "order": 14,
+  "sections": [
+    {
+      "id": "two-ways-in",
+      "title": "Two ways in",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "New media gets into Cove in two ways. Either Cove downloads it from a web page, or you put the file in a library folder yourself and scan. Cove does not watch folders and has no upload, so a file you copy in appears only after a scan."
+        }
+      ]
+    },
+    {
+      "id": "install-a-downloader",
+      "title": "Install a downloader",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Downloading needs a downloader extension that knows the site. Open Settings → Extensions → Discover and install one."
+        },
+        {
+          "type": "image",
+          "src": "assets/extensions-discover.webp",
+          "alt": "Discover page listing installable extensions",
+          "caption": "Downloaders and scrapers are both installed from Discover."
+        },
+        {
+          "type": "paragraph",
+          "text": "Settings → Data Sources & Data → Downloaders has the settings they share:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Max concurrent downloads and Max download resolution.",
+            "Site Logins, for sites that need you signed in. Passwords are saved in the server's cove-config.json and are never sent back to the browser.",
+            "Downloader Paths, to send one downloader's or one site's files to a folder of your choice."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "download-one-thing",
+      "title": "Download one thing",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "On the Videos page, select + New.",
+            "Under Create From, choose URL and paste the page address.",
+            "Leave Download on Now. Later saves the address on the record without fetching anything.",
+            "Leave Scrape/store metadata ticked if you want the title and other details filled in from the page.",
+            "Select Save."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "If nothing you have installed handles that address, the dialog says No downloader found for this URL and offers to create the record without a file. Images, audio and texts have the same URL choice in their New dialogs."
+        },
+        {
+          "type": "paragraph",
+          "text": "A video that has a record but no file can be fetched later: open it and choose Download Media… from the ⋮ menu. That dialog also lets you pick the quality."
+        }
+      ]
+    },
+    {
+      "id": "download-many",
+      "title": "Download many",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For a list of addresses, put them in a plain text file, one URL per line, somewhere the server can read. Open Settings → Operations → Downloads, expand Download From File, enter the file's path and select Run."
+        },
+        {
+          "type": "paragraph",
+          "text": "For records that already exist without files, select them on the Videos page and choose Download in the selection bar. The Batch Download dialog can scrape metadata afterwards and generate covers, previews, sprites and hashes for what it fetched. All of those are off until you tick them."
+        }
+      ]
+    },
+    {
+      "id": "what-happens-when-it-lands",
+      "title": "What happens when it lands",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "The file is saved to a _downloads folder inside your first library path, unless a Downloader Paths override says otherwise.",
+            "Cove imports that one file straight away. It does not rescan the library.",
+            "The address you downloaded from is saved in the item's URLs.",
+            "If scraping was ticked, the scraper for that site runs and fills in what it finds. Where two scrapers claim a site, Preferred Scrapers under Settings → Data Sources & Data → Scrapers decides.",
+            "A single download makes no previews, sprites or perceptual hashes. Run Generate, or tick them in a batch."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Because the URL is saved, Research and the Tagger can scrape the item again later without you pasting it."
+        }
+      ]
+    },
+    {
+      "id": "files-you-add-yourself",
+      "title": "Files you add yourself",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Copy the files into a library folder, then open Settings → Operations → Scan & Generate and run Scan. It only looks at new and changed files. Under Selective scan you can limit it to the folder you just filled."
+        },
+        {
+          "type": "paragraph",
+          "text": "If you already know the path, + New with Create From set to File adds a single file without a scan."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Identify your library",
+              "href": "/docs/user/walkthroughs/identify-your-library/",
+              "topicId": "identify-your-library"
+            },
+            {
+              "label": "Scan your first library",
+              "href": "/docs/user/getting-started/first-scan/",
+              "topicId": "scan-your-first-library"
+            },
+            {
+              "label": "Discover and install extensions",
+              "href": "/docs/user/extensions/",
+              "topicId": "extensions"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

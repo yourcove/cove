@@ -9,13 +9,13 @@ next:
   label: Explore your library
 ---
 
-Cove has two supported import paths: a first-run Stash migration and a limited import of JSON metadata previously exported by Cove. There is no generic third-party importer in the current UI.
+Cove can import two things: a Stash library, during first-run setup, and tags, studios, performers and groups from a JSON file exported by another Cove. Nothing else can be imported from the UI.
 
-Neither workflow is a substitute for a backup. Preserve the source library until you have checked paths, counts, relationships, and representative items in Cove.
+Neither is a backup. Keep the source library until you have checked the result in Cove. [Move from Stash](../../walkthroughs/move-from-stash/) lists what comes across and what to run afterwards.
 
 ## Import from Stash during first-run setup
 
-The Stash importer only appears before setup is complete. Once an instance is configured, you cannot reopen this first-run setup wizard from Settings. If you already use that Cove instance, create a separate fresh instance for a trial migration instead of wiping it.
+The Stash importer is only in the setup wizard, and the wizard does not come back once an instance is set up. If you already use this Cove, create a separate fresh instance for the import.
 
 ### Prepare the files
 
@@ -37,7 +37,7 @@ The Stash importer only appears before setup is complete. Once an instance is co
 ### Preview and run the import
 
 1. Start a new Cove instance and select **Get Started**.
-2. At **How would you like to start?**, select **Import from Stash**.
+2. At **How would you like to start?**, select **Import from Stash**. If no owner account exists yet, create it now; imported ratings and favorites are stored against it.
 3. Enter the server-visible path to `stash-go.sqlite` and select **Preview**.
 4. Check the preview counts for videos, images, galleries, performers, tags, and studios.
 5. Expand **Optional import settings** when needed:
@@ -45,7 +45,7 @@ The Stash importer only appears before setup is complete. Once an instance is co
    - **Cove generated content path** chooses where those generated assets are written.
    - **Stash path mappings** translate paths stored in Stash to paths Cove can access, such as an old host path mapped to `/media` in Docker.
 6. Select **Import** and keep the wizard open while its progress card is running.
-7. When the import finishes, complete the owner and theme steps.
+7. When the import finishes, choose a theme and continue to **You're all set!**
 
 If **Preview** cannot find generated content, the metadata import can still proceed, but those derived files will not be copied. Fix missing media-path mappings before the import; a record whose path Cove cannot read will not become playable merely because its metadata was imported.
 
