@@ -209,7 +209,7 @@ public class SystemController(
                 TotalDerivedLikes = group.Sum(affinity => (long?)affinity.DerivedLikeCount) ?? 0L,
                 TotalFavorites = group.Sum(affinity => affinity.IsFavorite ? 1L : 0L),
             })
-            .FirstOrDefaultAsync(ct);
+            .SingleOrDefaultAsync(ct);
 
         var videoEngagement = GetEngagementStats(AffinityHostType.Video);
         var audioEngagement = GetEngagementStats(AffinityHostType.Audio);

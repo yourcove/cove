@@ -10,6 +10,7 @@ using Cove.Data.Services;
 using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Cove.Tests;
@@ -260,6 +261,20 @@ public class SegmentSpanIndexTests
 
         Assert.Equal(1, await fixture.Index.ReconcileBatchAsync(profileId, 10, ct));
         Assert.Equal(0, await fixture.Index.CountPendingAsync(profileId, 1000, ct));
+    }
+
+    [Fact]
+    public async Task Count_DoesNotTakeAnUnorderedFirstRow()
+    {
+        await using var fixture = await Fixture.CreateAsync(builder => builder
+            .ConfigureWarnings(warnings => warnings.Throw(CoreEventId.FirstWithoutOrderByAndFilterWarning)));
+        var video = await fixture.AddVideoAsync("Video");
+        fixture.Context.Segments.Add(Segment(video, 0, 20, kind: "scene"));
+        await fixture.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var count = await fixture.CountAsync();
+
+        Assert.Equal((1, 20d), (count.TotalCount, count.Duration));
     }
 
     [Fact]
@@ -882,7 +897,11 @@ public class SegmentSpanIndexTests
         private readonly bool _ownsDatabase;
         private readonly CurrentPrincipalAccessor _accessor;
 
-        private Fixture(CovePostgresDatabase database, CovePrincipal? principal, bool ownsDatabase)
+        private Fixture(
+            CovePostgresDatabase database,
+            CovePrincipal? principal,
+            bool ownsDatabase,
+            Action<DbContextOptionsBuilder<CoveContext>>? configure = null)
         {
             _database = database;
             _ownsDatabase = ownsDatabase;
@@ -890,7 +909,7 @@ public class SegmentSpanIndexTests
             if (principal is not null)
                 accessor.Set(principal);
             _accessor = accessor;
-            Context = new CoveContext(database.CreateOptions(), accessor);
+            Context = new CoveContext(database.CreateOptions(configure), accessor);
             Resolver = new SegmentSpanResolver(Context, accessor, new MemoryCache(new MemoryCacheOptions()));
             Index = new SegmentSpanIndexService(Context, Resolver, new SegmentSpanIndexSignal());
             Controller = new SegmentsController(
@@ -912,8 +931,12 @@ public class SegmentSpanIndexTests
         /// <summary>The same database as the given principal sees it.</summary>
         public Fixture ForPrincipal(CovePrincipal principal) => new(_database, principal, ownsDatabase: false);
 
-        public static async Task<Fixture> CreateAsync()
-            => new(await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken), principal: null, ownsDatabase: true);
+        public static async Task<Fixture> CreateAsync(Action<DbContextOptionsBuilder<CoveContext>>? configure = null)
+            => new(
+                await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken),
+                principal: null,
+                ownsDatabase: true,
+                configure);
 
         /// <summary>
         /// The same database as another reader sees it: with exactly these permissions, or with no

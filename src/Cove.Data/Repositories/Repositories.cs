@@ -1979,7 +1979,7 @@ public class GalleryRepository : IGalleryRepository
             .Select(group => new GalleryAggregate(
                 group.Count(),
                 group.SelectMany(gallery => gallery.Files).Sum(file => file.Size)))
-            .FirstOrDefaultAsync(ct)
+            .SingleOrDefaultAsync(ct)
             ?? new GalleryAggregate(0, 0);
     }
 

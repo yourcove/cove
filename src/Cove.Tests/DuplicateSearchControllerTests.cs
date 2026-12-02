@@ -9,6 +9,7 @@ using Cove.Data.Repositories;
 using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -547,6 +548,24 @@ public sealed class DuplicateSearchControllerTests
         Assert.Equal(0, summary.ReclaimableBytes);
     }
 
+    [Fact]
+    public async Task SummaryTotalsDoNotTakeAnUnorderedFirstRow()
+    {
+        var principalAccessor = CreatePrincipalAccessor();
+        var (database, db) = await CreateDatabaseAsync(
+            principalAccessor,
+            builder => builder.ConfigureWarnings(warnings => warnings.Throw(CoreEventId.FirstWithoutOrderByAndFilterWarning)));
+        await using var _ = database;
+        await using var __ = db;
+        var (search, _, _) = await DuplicateSearchJobTests.AddSearchAsync(db, [[(true, "a"), (false, "b")]], ownerKey: "user:1");
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var controller = CreateController(db, principalAccessor, memoryCache, new DuplicateSearchJobTests.CapturingJobService());
+
+        var result = await controller.GetDuplicateSearch(search.Id, CancellationToken.None);
+
+        Assert.IsType<DuplicateSearchSummary>(Assert.IsType<OkObjectResult>(result.Result).Value);
+    }
+
     private static VideoFile VideoFile(Folder folder, Video video, int width, int height) => new()
     {
         ParentFolderId = folder.Id,
@@ -563,11 +582,16 @@ public sealed class DuplicateSearchControllerTests
     /// The principal accessor is async-local, so callers must set the principal in the test method itself;
     /// a value set inside this helper would not flow back to the caller.
     /// </summary>
-    private static async Task<(CovePostgresDatabase Database, CoveContext Db)> CreateDatabaseAsync(CurrentPrincipalAccessor principalAccessor)
+    private static async Task<(CovePostgresDatabase Database, CoveContext Db)> CreateDatabaseAsync(
+        CurrentPrincipalAccessor principalAccessor,
+        Action<DbContextOptionsBuilder<CoveContext>>? configure = null)
     {
         var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
-        var options = database.CreateOptions(builder => builder
-            .ReplaceService<IExecutionStrategyFactory, TestRetryingExecutionStrategyFactory>());
+        var options = database.CreateOptions(builder =>
+        {
+            builder.ReplaceService<IExecutionStrategyFactory, TestRetryingExecutionStrategyFactory>();
+            configure?.Invoke(builder);
+        });
         return (database, new CoveContext(options, principalAccessor));
     }
 
