@@ -1213,6 +1213,50 @@ public class VideoMatchRejectionConfiguration : IEntityTypeConfiguration<VideoMa
     }
 }
 
+public class EntityMatchResultConfiguration : IEntityTypeConfiguration<EntityMatchResult>
+{
+    public void Configure(EntityTypeBuilder<EntityMatchResult> builder)
+    {
+        builder.ToTable("entity_match_results", table => table.HasCheckConstraint(
+            "CK_entity_match_results_one_entity",
+            "num_nonnulls(\"PerformerId\", \"StudioId\", \"TagId\") = 1"));
+        builder.HasKey(result => result.Id);
+        builder.Property(result => result.RunId).IsRequired().HasMaxLength(100);
+        builder.Property(result => result.Outcome).IsRequired().HasMaxLength(50);
+        builder.Property(result => result.CandidatesJson).IsRequired();
+        builder.Property(result => result.AppliedSource).HasMaxLength(1000);
+        builder.Property(result => result.AppliedRemoteId).HasMaxLength(500);
+        builder.HasOne(result => result.Performer).WithMany().HasForeignKey(result => result.PerformerId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(result => result.Studio).WithMany().HasForeignKey(result => result.StudioId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(result => result.Tag).WithMany().HasForeignKey(result => result.TagId).OnDelete(DeleteBehavior.Cascade);
+        // One row per entity. Each index holds only its own type's rows: the other ids are null there.
+        builder.HasIndex(result => result.PerformerId).IsUnique();
+        builder.HasIndex(result => result.StudioId).IsUnique();
+        builder.HasIndex(result => result.TagId).IsUnique();
+        builder.HasIndex(result => result.RunId);
+        builder.HasIndex(result => new { result.Outcome, result.BestConfidence });
+    }
+}
+
+public class EntityMatchRejectionConfiguration : IEntityTypeConfiguration<EntityMatchRejection>
+{
+    public void Configure(EntityTypeBuilder<EntityMatchRejection> builder)
+    {
+        builder.ToTable("entity_match_rejections", table => table.HasCheckConstraint(
+            "CK_entity_match_rejections_one_entity",
+            "num_nonnulls(\"PerformerId\", \"StudioId\", \"TagId\") = 1"));
+        builder.HasKey(rejection => rejection.Id);
+        builder.Property(rejection => rejection.Endpoint).IsRequired().HasMaxLength(1000);
+        builder.Property(rejection => rejection.RemoteId).IsRequired().HasMaxLength(500);
+        builder.HasOne(rejection => rejection.Performer).WithMany().HasForeignKey(rejection => rejection.PerformerId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(rejection => rejection.Studio).WithMany().HasForeignKey(rejection => rejection.StudioId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(rejection => rejection.Tag).WithMany().HasForeignKey(rejection => rejection.TagId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(rejection => new { rejection.PerformerId, rejection.Endpoint, rejection.RemoteId }).IsUnique();
+        builder.HasIndex(rejection => new { rejection.StudioId, rejection.Endpoint, rejection.RemoteId }).IsUnique();
+        builder.HasIndex(rejection => new { rejection.TagId, rejection.Endpoint, rejection.RemoteId }).IsUnique();
+    }
+}
+
 // User/Role/Permission configurations live in AuthConfigurations.cs (Cove.Data.Configuration).
 
 public class FolderConfiguration : IEntityTypeConfiguration<Folder>

@@ -592,6 +592,15 @@ public class PerformerRepository : IPerformerRepository
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Performer, filter.FavoriteCriterion);
 
+            // What the last Research run found for the performer.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(performer => !_db.EntityMatchResults.Any(result => result.PerformerId == performer.Id && result.Outcome == outcome))
+                    : query.Where(performer => _db.EntityMatchResults.Any(result => result.PerformerId == performer.Id && result.Outcome == outcome));
+            }
+
             // Multi-ID criteria
             query = FilterHelpers.ApplyMultiId(query, filter.TagsCriterion, p => p.PerformerTags.Select(pt => pt.TagId), expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups);
             if (filter.StudiosCriterion is { Modifier: CriterionModifier.IncludesAll, Value.Count: > 0 } studiosCriterion)
@@ -1047,6 +1056,15 @@ public class TagRepository : ITagRepository
             // Advanced criteria
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Tag, filter.FavoriteCriterion);
+
+            // What the last Research run found for the tag.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(tag => !_db.EntityMatchResults.Any(result => result.TagId == tag.Id && result.Outcome == outcome))
+                    : query.Where(tag => _db.EntityMatchResults.Any(result => result.TagId == tag.Id && result.Outcome == outcome));
+            }
 
             // Multi-ID criteria
             query = FilterHelpers.ApplyMultiId(query, parentsCriterion, t => t.ParentRelations.Select(tp => tp.ParentId), expandedParents?.ValueGroups, expandedParents?.RequiredIdGroups);
@@ -1618,6 +1636,15 @@ public class StudioRepository : IStudioRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Studio, filter.FavoriteCriterion);
+
+            // What the last Research run found for the studio.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(studio => !_db.EntityMatchResults.Any(result => result.StudioId == studio.Id && result.Outcome == outcome))
+                    : query.Where(studio => _db.EntityMatchResults.Any(result => result.StudioId == studio.Id && result.Outcome == outcome));
+            }
 
             // Multi-ID criteria
             query = FilterHelpers.ApplyMultiId(query, filter.TagsCriterion, s => s.StudioTags.Select(st => st.TagId), expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups);

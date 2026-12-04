@@ -549,6 +549,65 @@ public sealed partial class CoveClient
             response.GetProperty("itemCount").GetInt32());
     }
 
+    /// <summary>What Research finds right now for a performer, studio or tag ("performers", "studios", "tags").</summary>
+    public Task<EntityResearchPreviewDto<TMatch>> GetEntityResearchPreviewAsync<TMatch>(
+        string plural,
+        int id,
+        Uri endpoint,
+        string? term = null,
+        CancellationToken cancellationToken = default)
+        => SendAsync<EntityResearchPreviewDto<TMatch>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/{plural}/{id}/research?endpoint={Uri.EscapeDataString(endpoint.AbsoluteUri)}"
+                + (term == null ? string.Empty : $"&term={Uri.EscapeDataString(term)}")),
+            payload: null,
+            cancellationToken);
+
+    /// <summary>The stored result of the last research run; null when the entity has not been researched.</summary>
+    public async Task<EntityMatchResultDto?> GetEntityMatchResultAsync(
+        string plural,
+        int id,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _client.GetAsync(WithCacheNonce($"/api/{plural}/{id}/match-result"), cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
+            return null;
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"GET /api/{plural}/{id}/match-result returned {(int)response.StatusCode} ({response.StatusCode}).");
+        return await response.Content.ReadFromJsonAsync<EntityMatchResultDto>(ApiJson.Options, cancellationToken);
+    }
+
+    public Task RejectEntityMatchAsync(
+        string plural,
+        int id,
+        Uri endpoint,
+        string remoteId,
+        CancellationToken cancellationToken = default)
+        => SendForNoContentAsync(
+            HttpMethod.Post,
+            $"/api/{plural}/{id}/match-rejections",
+            new VideoMatchRejectionDto { Endpoint = endpoint.AbsoluteUri, RemoteId = remoteId },
+            cancellationToken);
+
+    public Task RestoreRejectedEntityMatchAsync(
+        string plural,
+        int id,
+        Uri endpoint,
+        string remoteId,
+        CancellationToken cancellationToken = default)
+        => SendForNoContentAsync(
+            HttpMethod.Delete,
+            $"/api/{plural}/{id}/match-rejections?endpoint={Uri.EscapeDataString(endpoint.AbsoluteUri)}&remoteId={Uri.EscapeDataString(remoteId)}",
+            new { },
+            cancellationToken);
+
+    /// <summary>Queues a research run of performers, studios or tags with that type's batch request.</summary>
+    public Task<EntityResearchQueuedDto> StartEntityResearchAsync(
+        string plural,
+        object request,
+        CancellationToken cancellationToken = default)
+        => SendAsync<EntityResearchQueuedDto>(HttpMethod.Post, $"/api/{plural}/research", request, cancellationToken);
+
     private async Task<string> StartMetadataJobAsync(
         string requestUri,
         object? payload,

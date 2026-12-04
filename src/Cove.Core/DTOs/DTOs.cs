@@ -119,7 +119,12 @@ public record PerformerDto(
     List<PerformerRemoteIdDto> RemoteIds,
     int VideoCount, int ImageCount, int GalleryCount, int GroupCount, int AudioCount, int TextCount,
     string? ImagePath, Dictionary<string, object>? CustomFields, string CreatedAt, string UpdatedAt,
-    List<FieldProvenanceDto>? FieldProvenance = null, int FaceCount = 0, int LikeCount = 0);
+    List<FieldProvenanceDto>? FieldProvenance = null, int FaceCount = 0, int LikeCount = 0)
+{
+    // Not positional, see src/Cove.Sdk/README.md. What an import from a metadata server could not
+    // do in full, such as another server's record of the same performer that could not be added.
+    public IReadOnlyList<string>? ImportWarnings { get; init; }
+}
 
 public record PerformerRemoteIdDto(string Endpoint, string RemoteId);
 
@@ -393,7 +398,12 @@ public record StudioDto(int Id, string Name, int? ParentId, string? ParentName, 
     List<string> Urls, List<string> Aliases, List<TagDto> Tags, List<StudioRemoteIdDto> RemoteIds,
     int VideoCount, int ImageCount, int GalleryCount, int GroupCount, int PerformerCount, int ChildStudioCount, int AudioCount, int TextCount,
     string? ImagePath, Dictionary<string, object>? CustomFields, string CreatedAt, string UpdatedAt,
-    List<FieldProvenanceDto>? FieldProvenance = null);
+    List<FieldProvenanceDto>? FieldProvenance = null)
+{
+    // Not positional, see src/Cove.Sdk/README.md. What an import from a metadata server could not
+    // do in full, such as another server's record of the same studio that could not be added.
+    public IReadOnlyList<string>? ImportWarnings { get; init; }
+}
 
 public record StudioRemoteIdDto(string Endpoint, string RemoteId);
 
@@ -1944,6 +1954,19 @@ public record MetadataServerPerformerMatchDto(
     /// property rather than a positional parameter so the record keeps its constructor arity.
     /// </summary>
     public List<string> ImageUrls { get; init; } = [];
+
+    // Research: not positional, see src/Cove.Sdk/README.md.
+    /// <summary>0 to 1: how sure Cove is that this record is the library's one. Null when not scored.</summary>
+    public double? Confidence { get; init; }
+
+    /// <summary>What the confidence is made of, one entry per piece of evidence.</summary>
+    public List<MatchSignalDto>? Signals { get; init; }
+
+    /// <summary>A person marked this candidate as not a match.</summary>
+    public bool Rejected { get; init; }
+
+    /// <summary>The same record on other metadata servers, among the candidates.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
 }
 
 public record MetadataServerPerformerImportRequestDto
@@ -1957,6 +1980,9 @@ public record MetadataServerPerformerImportRequestDto
     /// performer; anything else falls back to the source's first image.
     /// </summary>
     public string? ImageUrl { get; init; }
+
+    /// <summary>The same performer's records on other servers, added the way a research run adds them.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
 }
 
 public record MetadataServerStudioMatchDto(
@@ -1968,13 +1994,30 @@ public record MetadataServerStudioMatchDto(
     List<string> Aliases,
     List<string> Urls,
     string? ParentName
-);
+)
+{
+    // Research: not positional, see src/Cove.Sdk/README.md.
+    /// <summary>0 to 1: how sure Cove is that this record is the library's one. Null when not scored.</summary>
+    public double? Confidence { get; init; }
+
+    /// <summary>What the confidence is made of, one entry per piece of evidence.</summary>
+    public List<MatchSignalDto>? Signals { get; init; }
+
+    /// <summary>A person marked this candidate as not a match.</summary>
+    public bool Rejected { get; init; }
+
+    /// <summary>The same record on other metadata servers, among the candidates.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
+}
 
 public record MetadataServerStudioImportRequestDto
 {
     public string Endpoint { get; init; } = string.Empty;
     public string StudioId { get; init; } = string.Empty;
     public Dictionary<string, string>? FieldStrategies { get; init; }
+
+    /// <summary>The same studio's records on other servers, added the way a research run adds them.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
 }
 
 public record MetadataServerTagMatchDto(
@@ -1984,9 +2027,27 @@ public record MetadataServerTagMatchDto(
     string Name,
     string? Description,
     List<string> Aliases
-);
+)
+{
+    // Research: not positional, see src/Cove.Sdk/README.md.
+    /// <summary>0 to 1: how sure Cove is that this record is the library's one. Null when not scored.</summary>
+    public double? Confidence { get; init; }
 
-public record MetadataServerTagImportRequestDto(string Endpoint, string TagId);
+    /// <summary>What the confidence is made of, one entry per piece of evidence.</summary>
+    public List<MatchSignalDto>? Signals { get; init; }
+
+    /// <summary>A person marked this candidate as not a match.</summary>
+    public bool Rejected { get; init; }
+
+    /// <summary>The same record on other metadata servers, among the candidates.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
+}
+
+public record MetadataServerTagImportRequestDto(string Endpoint, string TagId)
+{
+    /// <summary>The same tag's records on other servers, added the way a research run adds them.</summary>
+    public List<MatchServerRecordDto>? AlsoOn { get; init; }
+}
 
 public record MetadataServerFindByIdsRequestDto(string Endpoint, List<string> Ids);
 
@@ -2014,6 +2075,18 @@ public record MetadataServerPerformerBatchTagRequestDto
     public bool SelectAll { get; init; }
     public bool RefreshAlreadyTagged { get; init; }
     public List<string>? ExcludeFields { get; init; }
+
+    /// <summary>
+    /// The metadata servers a research run asks, by endpoint or name, in order of preference. Empty
+    /// uses <see cref="Endpoint"/> alone when it is set, otherwise every configured server.
+    /// </summary>
+    public List<string>? Sources { get; init; }
+
+    /// <summary>
+    /// The confidence, in percent, a candidate must reach to be applied in this run. Null uses the
+    /// configured default.
+    /// </summary>
+    public int? MinConfidence { get; init; }
 }
 
 public record MetadataServerStudioBatchTagRequestDto
@@ -2025,6 +2098,18 @@ public record MetadataServerStudioBatchTagRequestDto
     public bool RefreshAlreadyTagged { get; init; }
     public List<string>? ExcludeFields { get; init; }
     public bool CreateParentStudios { get; init; } = true;
+
+    /// <summary>
+    /// The metadata servers a research run asks, by endpoint or name, in order of preference. Empty
+    /// uses <see cref="Endpoint"/> alone when it is set, otherwise every configured server.
+    /// </summary>
+    public List<string>? Sources { get; init; }
+
+    /// <summary>
+    /// The confidence, in percent, a candidate must reach to be applied in this run. Null uses the
+    /// configured default.
+    /// </summary>
+    public int? MinConfidence { get; init; }
 }
 
 public record MetadataServerTagBatchTagRequestDto
@@ -2035,6 +2120,18 @@ public record MetadataServerTagBatchTagRequestDto
     public bool SelectAll { get; init; }
     public bool RefreshAlreadyTagged { get; init; }
     public List<string>? ExcludeFields { get; init; }
+
+    /// <summary>
+    /// The metadata servers a research run asks, by endpoint or name, in order of preference. Empty
+    /// uses <see cref="Endpoint"/> alone when it is set, otherwise every configured server.
+    /// </summary>
+    public List<string>? Sources { get; init; }
+
+    /// <summary>
+    /// The confidence, in percent, a candidate must reach to be applied in this run. Null uses the
+    /// configured default.
+    /// </summary>
+    public int? MinConfidence { get; init; }
 }
 
 public record MetadataServerEntityCandidateDto(
@@ -2191,6 +2288,57 @@ public record VideoMatchRejectionDto
 {
     public string Endpoint { get; init; } = string.Empty;
     public string RemoteId { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// What Research finds for one performer, studio or tag right now: each record among the candidates
+/// once, best first, with the confidence a run would act on. Nothing is applied or stored.
+/// </summary>
+public record EntityResearchPreviewDto<TMatch>
+{
+    /// <summary>0 to 1: the confidence at which a run applies a candidate.</summary>
+    public double Threshold { get; init; }
+    public List<TMatch> Candidates { get; init; } = [];
+    public List<MatchSourceErrorDto> SourceErrors { get; init; } = [];
+}
+
+/// <summary>What the last research run found for a performer, studio or tag.</summary>
+public record EntityMatchResultDto
+{
+    /// <summary>One of EntityKinds: performer, studio or tag.</summary>
+    public string EntityType { get; init; } = string.Empty;
+    public int EntityId { get; init; }
+    public string RunId { get; init; } = string.Empty;
+    public DateTime EvaluatedAt { get; init; }
+    /// <summary>One of VideoMatchOutcomes.</summary>
+    public string Outcome { get; init; } = string.Empty;
+    public double? BestConfidence { get; init; }
+    /// <summary>The confidence a candidate had to reach in that run, 0 to 1.</summary>
+    public double Threshold { get; init; }
+    public List<EntityMatchResultCandidateDto> Candidates { get; init; } = [];
+    public string? AppliedSource { get; init; }
+    public string? AppliedRemoteId { get; init; }
+    public string? Error { get; init; }
+}
+
+public record EntityMatchResultCandidateDto
+{
+    public string Endpoint { get; init; } = string.Empty;
+    public string SourceName { get; init; } = string.Empty;
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string? Disambiguation { get; init; }
+    public double Confidence { get; init; }
+    public List<MatchSignalDto> Signals { get; init; } = [];
+}
+
+/// <summary>The job a research run of performers, studios or tags was queued as.</summary>
+public record EntityResearchQueuedDto
+{
+    public string JobId { get; init; } = string.Empty;
+    /// <summary>Shared by the stored result of every entity of the run.</summary>
+    public string RunId { get; init; } = string.Empty;
+    public int ItemCount { get; init; }
 }
 
 /// <summary>
