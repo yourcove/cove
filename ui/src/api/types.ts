@@ -121,6 +121,8 @@ export interface VideoUpdate extends Partial<VideoCreate> {
 
 export interface Performer {
   id: number;
+  /** Set on the reply to an import: what it could not do in full. */
+  importWarnings?: string[];
   name: string;
   imagePath?: string;
   disambiguation?: string;
@@ -510,6 +512,8 @@ export interface TagUpdate extends Partial<TagCreate> {
 
 export interface Studio {
   id: number;
+  /** Set on the reply to an import: what it could not do in full. */
+  importWarnings?: string[];
   name: string;
   imagePath?: string;
   parentId?: number;
@@ -2994,6 +2998,8 @@ export interface MetadataServerValidationResult {
 export interface MetadataServerPerformerMatch {
   endpoint: string;
   serverName: string;
+  /** The configured name of the server, as the server sends it. */
+  metadataServerName?: string;
   id: string;
   name: string;
   disambiguation?: string;
@@ -3007,6 +3013,13 @@ export interface MetadataServerPerformerMatch {
   mergedIntoId?: string;
   aliases: string[];
   urls: string[];
+  /** 0 to 1; present when the record came from Research. */
+  confidence?: number;
+  signals?: MatchSignal[];
+  /** A person marked this record as not this performer. */
+  rejected?: boolean;
+  /** The same performer's records on other servers. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerPerformerImportRequest {
@@ -3015,6 +3028,8 @@ export interface MetadataServerPerformerImportRequest {
   fieldStrategies?: Record<string, "ignore" | "merge" | "overwrite">;
   /** The source image to store; must be one of the performer's images at the source. Defaults to the first. */
   imageUrl?: string;
+  /** The same performer's records on other servers, added the way a Research run adds them. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerFindByIdsRequest {
@@ -3023,7 +3038,12 @@ export interface MetadataServerFindByIdsRequest {
 }
 
 export interface MetadataServerPerformerBatchTagRequest {
-  endpoint: string;
+  /** One server. A Research run names its servers in `sources` instead. */
+  endpoint?: string;
+  /** Servers by endpoint or name, in order of preference; every configured server when empty. */
+  sources?: string[];
+  /** Percent a candidate has to reach to be applied; the configured default when absent. */
+  minConfidence?: number;
   ids?: number[];
   filter?: PerformerFilterCriteria;
   selectAll?: boolean;
@@ -3034,22 +3054,38 @@ export interface MetadataServerPerformerBatchTagRequest {
 export interface MetadataServerStudioMatch {
   endpoint: string;
   serverName: string;
+  /** The configured name of the server, as the server sends it. */
+  metadataServerName?: string;
   id: string;
   name: string;
   imageUrl?: string;
   aliases: string[];
   urls: string[];
   parentName?: string;
+  /** 0 to 1; present when the record came from Research. */
+  confidence?: number;
+  signals?: MatchSignal[];
+  /** A person marked this record as not this studio. */
+  rejected?: boolean;
+  /** The same studio's records on other servers. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerStudioImportRequest {
   endpoint: string;
   studioId: string;
   fieldStrategies?: Record<string, string>;
+  /** The same studio's records on other servers, added the way a Research run adds them. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerStudioBatchTagRequest {
-  endpoint: string;
+  /** One server. A Research run names its servers in `sources` instead. */
+  endpoint?: string;
+  /** Servers by endpoint or name, in order of preference; every configured server when empty. */
+  sources?: string[];
+  /** Percent a candidate has to reach to be applied; the configured default when absent. */
+  minConfidence?: number;
   ids?: number[];
   filter?: StudioFilterCriteria;
   selectAll?: boolean;
@@ -3065,15 +3101,29 @@ export interface MetadataServerTagMatch {
   name: string;
   description?: string;
   aliases: string[];
+  /** 0 to 1; present when the record came from Research. */
+  confidence?: number;
+  signals?: MatchSignal[];
+  /** A person marked this record as not this tag. */
+  rejected?: boolean;
+  /** The same tag's records on other servers. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerTagImportRequest {
   endpoint: string;
   tagId: string;
+  /** The same tag's records on other servers, added the way a Research run adds them. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerTagBatchTagRequest {
-  endpoint: string;
+  /** One server. A Research run names its servers in `sources` instead. */
+  endpoint?: string;
+  /** Servers by endpoint or name, in order of preference; every configured server when empty. */
+  sources?: string[];
+  /** Percent a candidate has to reach to be applied; the configured default when absent. */
+  minConfidence?: number;
   ids?: number[];
   filter?: TagFilterCriteria;
   selectAll?: boolean;
@@ -3150,6 +3200,47 @@ export interface VideoResearchPreview {
   candidates: MetadataServerVideoMatch[];
   /** Servers that could not be asked. */
   sourceErrors: { source: string; message: string }[];
+}
+
+/** What Research finds right now for one performer, studio or tag; nothing is applied or stored. */
+export interface EntityResearchPreview<TMatch> {
+  /** 0 to 1: the confidence at which a run applies a candidate. */
+  threshold: number;
+  /** Each record once, best first. */
+  candidates: TMatch[];
+  /** Servers that could not be asked. */
+  sourceErrors: { source: string; message: string }[];
+}
+
+export interface EntityMatchResultCandidate {
+  endpoint: string;
+  sourceName: string;
+  id: string;
+  name: string;
+  disambiguation?: string;
+  confidence: number;
+  signals: MatchSignal[];
+}
+
+/** What the last Research run found for one performer, studio or tag. */
+export interface EntityMatchResult {
+  entityType: "performer" | "studio" | "tag";
+  entityId: number;
+  runId: string;
+  evaluatedAt: string;
+  outcome: string;
+  bestConfidence?: number;
+  threshold: number;
+  appliedSource?: string;
+  appliedRemoteId?: string;
+  error?: string;
+  candidates: EntityMatchResultCandidate[];
+}
+
+export interface EntityResearchQueued {
+  jobId: string;
+  runId: string;
+  itemCount: number;
 }
 
 export interface MatchSignal {
@@ -3457,6 +3548,8 @@ export interface VideoAggregate {
 
 export interface PerformerFilterCriteria {
   name?: string;
+  /** The outcome of the last Research run: one of VideoMatchOutcome. */
+  researchOutcomeCriterion?: StringCriterion;
   favorite?: boolean;
   rating?: number;
   tagIds?: number[];
@@ -3513,6 +3606,8 @@ export interface PerformerFilterCriteria {
 
 export interface TagFilterCriteria {
   name?: string;
+  /** The outcome of the last Research run: one of VideoMatchOutcome. */
+  researchOutcomeCriterion?: StringCriterion;
   favorite?: boolean;
   rating?: number;
   favoriteCriterion?: BoolCriterion;
@@ -3558,6 +3653,8 @@ export interface ExtensionFilterCriterion {
 
 export interface StudioFilterCriteria {
   name?: string;
+  /** The outcome of the last Research run: one of VideoMatchOutcome. */
+  researchOutcomeCriterion?: StringCriterion;
   favorite?: boolean;
   parentId?: number;
   tagIds?: number[];

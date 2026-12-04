@@ -34,6 +34,22 @@ import {
   TaggerToolbar,
   cleanTaggerQueryString,
 } from "./TaggerShared";
+import {
+  ALL_METADATA_SERVERS,
+  ApplyAllNotice,
+  ConfidenceBadge,
+  ServerOrderMenu,
+  UnlikelyMatchesToggle,
+  alsoOnLabel,
+  applyAllCandidate,
+  hiddenBelowConfidence,
+  isUnlikelyMatch,
+  runWithConcurrency,
+  sourceErrorsWarning,
+  useApplyAll,
+  useApplyMinConfidence,
+  useServerChoices,
+} from "./EntityResearchShared";
 import { Search, Loader2, Check, AlertCircle, CloudUpload, Fingerprint } from "lucide-react";
 import { toggleOptionsFromEvent, withOrderedToggle, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
 import { MetadataDiff, scalarStatus, summarizeDiff, type DiffSelection } from "./MetadataDiff";
@@ -71,6 +87,10 @@ interface PerformerSearchState {
   /** When the row last started a search: a library lookup answered before then is asked again. */
   searchedAt?: number;
   saved?: boolean;
+  /** Servers the search could not ask, so an incomplete result is not read as a complete one. */
+  searchWarning?: string;
+  /** What an apply could not do in full, such as another server's record that could not be added. */
+  warning?: string;
   fieldStrategies?: Record<string, PerformerFieldStrategy>;
   collectionModes?: Record<string, CollectionMode>;
   /**
@@ -95,6 +115,7 @@ type PerformerFieldStrategy = "ignore" | "merge" | "overwrite";
 type PerformerInputKind = "url" | "name";
 
 type PerformerSource =
+  | { kind: "all-servers"; value: string; label: string }
   | { kind: "metadata-server"; value: string; label: string; endpoint: string }
   | { kind: "scraper"; value: string; label: string; scraper: ScraperSummary };
 
@@ -396,21 +417,25 @@ function buildFilteredScrapedPerformer(
   return filtered;
 }
 
-async function runWithConcurrency<T>(
-  items: T[],
-  fn: (item: T) => Promise<void>,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<void> {
-  let index = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (index < items.length) {
-      if (signal?.aborted) return;
-      const i = index++;
-      await fn(items[i]);
-    }
-  });
-  await Promise.all(workers);
+/** Applies a metadata server's record to the performer, with the same performer's records on the other servers. */
+function importPerformerMatch(
+  performer: Performer,
+  result: UnifiedPerformerMatch,
+  state: PerformerSearchState | undefined,
+  sfwMode: boolean,
+) {
+  const importReq: MetadataServerPerformerImportRequest = {
+    endpoint: result.endpoint,
+    performerId: result.id,
+    fieldStrategies: {
+      ...buildPerformerFieldStrategies(performer, result, state),
+      ...(sfwMode ? SFW_IGNORED_METADATA_IMPORT_STRATEGIES : {}),
+    },
+    // The image on screen in the review, so the import stores that one instead of the source's first.
+    imageUrl: getChosenPerformerImage(result, state),
+    alsoOn: result.alsoOn,
+  };
+  return performers.importFromMetadataServer(performer.id, importReq);
 }
 
 export function PerformerTagger({
@@ -432,6 +457,16 @@ export function PerformerTagger({
   );
   const performerScrapers = scraperList.filter((scraper) => scraper.entityType.toLowerCase() === "performer");
   const sources: PerformerSource[] = [
+    // First, so it is the source until another is chosen, and what a remembered source that is gone falls back to.
+    ...(metadataServers.length > 0
+      ? [
+          {
+            kind: "all-servers" as const,
+            value: sourceValue("metadata-server", ALL_METADATA_SERVERS),
+            label: "All metadata servers",
+          },
+        ]
+      : []),
     ...metadataServers.map((server) => ({
       kind: "metadata-server" as const,
       value: sourceValue("metadata-server", server.endpoint),
@@ -447,8 +482,13 @@ export function PerformerTagger({
   ];
 
   const [taggerConfig, _setTaggerConfig] = useState<TaggerConfig>(() =>
-    loadPerformerTaggerConfig(metadataServers[0] ? sourceValue("metadata-server", metadataServers[0].endpoint) : ""),
+    loadPerformerTaggerConfig(metadataServers[0] ? sourceValue("metadata-server", ALL_METADATA_SERVERS) : ""),
   );
+  const queryClient = useQueryClient();
+  const serverChoices = useServerChoices(metadataServers);
+  const [applyMinConfidence, setApplyMinConfidence] = useApplyMinConfidence();
+  // For this visit only: a list that opens already narrowed would look as if rows were missing.
+  const [onlyConfident, setOnlyConfident] = useState(false);
   const setTaggerConfig = useCallback((updater: TaggerConfig | ((current: TaggerConfig) => TaggerConfig)) => {
     _setTaggerConfig((current) => {
       const next = typeof updater === "function" ? updater(current) : updater;
@@ -522,12 +562,15 @@ export function PerformerTagger({
         loading: true,
         searchedAt: Date.now(),
         error: undefined,
+        warning: undefined,
+        searchWarning: undefined,
         results: undefined,
         saved: false,
         ...CLEARED_DECISIONS,
       });
       try {
         let results: UnifiedPerformerMatch[];
+        let searchWarning: string | undefined;
         if (source?.kind === "scraper") {
           const inputKind = getScraperInputKind(performer, source);
           const supportsUrl = source.scraper.supportedScrapes.some((kind) => kind.toLowerCase() === "url");
@@ -546,17 +589,25 @@ export function PerformerTagger({
           });
           results = [mapScrapedPerformer(preview.scraped, source.scraper)];
         } else {
-          const endpoint = source?.endpoint || undefined;
-          results = (await performers.searchMetadataServer(performer.id, query, endpoint)).map((match) => ({
-            ...match,
-            sourceKind: "metadata-server" as const,
-          }));
+          if (!source) throw new Error("Choose a source to search.");
+          const endpoints = source.kind === "all-servers" ? serverChoices.endpoints : [source.endpoint];
+          if (endpoints.length === 0) throw new Error("Switch on at least one metadata server to search.");
+          // Research as a run would do it: the record the performer is linked to, otherwise its name. Words
+          // typed over the name are searched for as they are.
+          const defaultQuery = cleanTaggerQueryString(performer.name, taggerConfig.denylist);
+          const preview = await performers.research(performer.id, {
+            term: query.trim() && query.trim() !== defaultQuery.trim() ? query.trim() : undefined,
+            endpoints,
+          });
+          results = preview.candidates.map((match) => ({ ...match, sourceKind: "metadata-server" as const }));
+          searchWarning = sourceErrorsWarning(preview.sourceErrors);
         }
         results = results.map((match) => withoutSfwHiddenScrapedFields(match, sfwMode));
         updateSearchState(performer.id, {
           loading: false,
           results,
           selectedIndex: results.length > 0 ? 0 : undefined,
+          searchWarning,
         });
       } catch (err) {
         updateSearchState(performer.id, {
@@ -565,7 +616,63 @@ export function PerformerTagger({
         });
       }
     },
-    [getQuery, getScraperInputKind, selectedSource, sfwMode, updateSearchState],
+    [
+      getQuery,
+      getScraperInputKind,
+      selectedSource,
+      serverChoices.endpoints,
+      sfwMode,
+      taggerConfig.denylist,
+      updateSearchState,
+    ],
+  );
+
+  const setMatchRejected = useCallback(
+    async (performerId: number, result: UnifiedPerformerMatch, rejected: boolean) => {
+      if (rejected) await performers.rejectMatch(performerId, result.endpoint, result.id);
+      else await performers.restoreRejectedMatch(performerId, result.endpoint, result.id);
+      setSearchStates((prev) => ({
+        ...prev,
+        [performerId]: {
+          ...prev[performerId],
+          results: prev[performerId]?.results?.map((candidate) =>
+            candidate.endpoint === result.endpoint && candidate.id === result.id
+              ? { ...candidate, rejected }
+              : candidate,
+          ),
+        },
+      }));
+    },
+    [],
+  );
+
+  // Only a scored metadata-server match is applied in bulk; a scraper's result carries no confidence.
+  const applyAllTargets = performerList.filter((performer) =>
+    applyAllCandidate(searchStates[performer.id], applyMinConfidence),
+  );
+  const applyAll = useApplyAll(
+    useCallback(
+      async (performer: Performer) => {
+        const state = searchStates[performer.id];
+        const result = applyAllCandidate(state, applyMinConfidence);
+        if (!result) return;
+        try {
+          const imported = await importPerformerMatch(performer, result, state, sfwMode);
+          updateSearchState(performer.id, {
+            saved: true,
+            error: undefined,
+            warning: imported.importWarnings?.length ? imported.importWarnings.join(" ") : undefined,
+          });
+          void queryClient.invalidateQueries({ queryKey: ["performer", performer.id] });
+          void queryClient.invalidateQueries({ queryKey: ["performers"] });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "The import failed.";
+          updateSearchState(performer.id, { error: message });
+          throw new Error(`${performer.name}: ${message}`);
+        }
+      },
+      [applyMinConfidence, queryClient, searchStates, sfwMode, updateSearchState],
+    ),
   );
 
   const [batchSearching, setBatchSearching] = useState(false);
@@ -600,10 +707,14 @@ export function PerformerTagger({
   // The "hide already tagged" filter is a bulk-mode convenience for skipping done performers in a
   // batch. In detail mode the dialog was opened for this specific performer (and the toggle is
   // hidden), so always show it — otherwise an already-tagged performer yields an empty dialog.
-  const visiblePerformers =
+  const listedPerformers =
     mode === "detail" || taggerConfig.showTagged
       ? performerList
       : performerList.filter((p) => !p.remoteIds || p.remoteIds.length === 0);
+  const visiblePerformers =
+    mode === "detail" || !onlyConfident || selectedSource?.kind === "scraper"
+      ? listedPerformers
+      : listedPerformers.filter((performer) => !hiddenBelowConfidence(searchStates[performer.id], applyMinConfidence));
   const visiblePerformerIds = visiblePerformers.map((performer) => performer.id);
 
   return (
@@ -611,11 +722,47 @@ export function PerformerTagger({
       <TaggerToolbar
         sources={sources.map((source) => ({ value: source.value, label: source.label }))}
         selectedSource={selectedSource?.value ?? taggerConfig.selectedEndpoint}
+        sourceExtras={
+          selectedSource?.kind === "all-servers" ? (
+            <ServerOrderMenu
+              record="performer"
+              choices={serverChoices.choices}
+              onChange={(next) => {
+                serverChoices.save(next);
+                // Results from the previous servers and order describe a search that is no longer the one made.
+                setSearchStates({});
+                applyAll.clearNotice();
+              }}
+            />
+          ) : undefined
+        }
         onSourceChange={(value) => {
           setTaggerConfig((current) => ({ ...current, selectedEndpoint: value }));
+          setSearchStates({});
           setQueryOverrides({});
           setScraperInputKinds({});
+          applyAll.clearNotice();
         }}
+        itemNoun="performer"
+        applyAll={
+          mode === "bulk" && selectedSource?.kind !== "scraper"
+            ? {
+                onApply: () => void applyAll.apply(applyAllTargets),
+                onCancel: applyAll.cancel,
+                busy: applyAll.busy,
+                count: applyAllTargets.length,
+                minConfidence: {
+                  value: applyMinConfidence,
+                  onChange: setApplyMinConfidence,
+                  onlyThese: {
+                    value: onlyConfident,
+                    onChange: setOnlyConfident,
+                    hidden: listedPerformers.length - visiblePerformers.length,
+                  },
+                },
+              }
+            : undefined
+        }
         showToggle={
           mode === "bulk"
             ? {
@@ -653,6 +800,7 @@ export function PerformerTagger({
         </TaggerSettingsPanel>
       )}
 
+      <ApplyAllNotice notice={applyAll.notice} onDismiss={applyAll.clearNotice} />
       <LookupAnnouncementRegion queryKey="performer-tagger-resolve-relations" itemsLabel="performers" />
 
       {/* Performer list */}
@@ -676,6 +824,9 @@ export function PerformerTagger({
             metadataServers={metadataServers}
             taggerConfig={taggerConfig}
             resolveRelations={resolveRelations}
+            minConfidence={applyMinConfidence / 100}
+            onSetRejected={(result, rejected) => setMatchRejected(performer.id, result, rejected)}
+            locked={applyAll.busy}
             detailMode={mode === "detail"}
           />
         ))}
@@ -701,6 +852,9 @@ function PerformerTaggerRow({
   metadataServers,
   taggerConfig,
   resolveRelations,
+  minConfidence,
+  onSetRejected,
+  locked = false,
   detailMode = false,
 }: {
   performer: Performer;
@@ -719,6 +873,11 @@ function PerformerTaggerRow({
   metadataServers: MetadataServer[];
   taggerConfig: TaggerConfig;
   resolveRelations: (request: ResolveScrapeRelationsRequest) => Promise<ResolveScrapeRelationsResult>;
+  /** 0 to 1: the confidence at which Apply all applies a row. */
+  minConfidence: number;
+  onSetRejected: (result: UnifiedPerformerMatch, rejected: boolean) => Promise<void>;
+  /** Apply all is applying rows: this row's Save waits for it. */
+  locked?: boolean;
   detailMode?: boolean;
 }) {
   const sfwMode = useSfwMode();
@@ -771,6 +930,7 @@ function PerformerTaggerRow({
   );
   const tagMatchInfo = useMemo(() => buildMatchInfo(resolvedRelations?.tags), [resolvedRelations]);
   const [refreshBusyEndpoint, setRefreshBusyEndpoint] = useState<string | null>(null);
+  const [showUnlikely, setShowUnlikely] = useState(false);
 
   const refreshFromRemote = useCallback(
     async (endpoint: string, remoteId: string) => {
@@ -779,6 +939,8 @@ function PerformerTaggerRow({
         loading: true,
         searchedAt: Date.now(),
         error: undefined,
+        warning: undefined,
+        searchWarning: undefined,
         results: undefined,
         saved: false,
         ...CLEARED_DECISIONS,
@@ -847,20 +1009,13 @@ function PerformerTaggerRow({
           collectionModes: getPerformerCollectionModes(selectedResult, state),
         });
       }
-      const importReq: MetadataServerPerformerImportRequest = {
-        endpoint: selectedResult.endpoint,
-        performerId: selectedResult.id,
-        fieldStrategies: {
-          ...buildPerformerFieldStrategies(performer, selectedResult, state),
-          ...(sfwMode ? SFW_IGNORED_METADATA_IMPORT_STRATEGIES : {}),
-        },
-        // The image on screen in the review, so the import stores that one instead of the source's first.
-        imageUrl: getChosenPerformerImage(selectedResult, state),
-      };
-      return performers.importFromMetadataServer(performer.id, importReq);
+      return importPerformerMatch(performer, selectedResult, state, sfwMode);
     },
-    onSuccess: () => {
-      onUpdateState({ saved: true });
+    onSuccess: (imported) => {
+      onUpdateState({
+        saved: true,
+        warning: imported.importWarnings?.length ? imported.importWarnings.join(" ") : undefined,
+      });
       // A tag this apply created is in the library now, so other rows offering the same name ask again.
       void queryClient.invalidateQueries({ queryKey: ["performer-tagger-resolve-relations"] });
       queryClient.invalidateQueries({ queryKey: ["performer", performer.id] });
@@ -871,7 +1026,8 @@ function PerformerTaggerRow({
   const submitDraftMut = useMutation<{ draftId: string | null }, Error>({
     meta: { suppressGlobalError: true },
     mutationFn: () => {
-      if (source?.kind !== "metadata-server") throw new Error("Select a metadata-server source first.");
+      if (source?.kind !== "metadata-server")
+        throw new Error("Choose one metadata server as the source to submit a draft to it.");
       return performers.submitMetadataServerDraft(performer.id, source.endpoint);
     },
   });
@@ -1035,75 +1191,105 @@ function PerformerTaggerRow({
             </p>
           )}
 
+          {state?.searchWarning && (
+            <p className="text-xs text-amber-300 mb-2">
+              <AlertCircle className="w-3 h-3 inline mr-1" />
+              {state.searchWarning}
+            </p>
+          )}
+          {state?.warning && (
+            <p className="text-xs text-amber-300 mb-2">
+              <AlertCircle className="w-3 h-3 inline mr-1" />
+              Saved with warnings: {state.warning}
+            </p>
+          )}
+
           {state?.results && state.results.length === 0 && <p className="text-xs text-muted">No matches found.</p>}
 
           {state?.results && state.results.length > 0 && (
-            <div className="space-y-1">
-              {state.results.map((result, i) => (
-                <PerformerResultRow
-                  key={`${result.endpoint}-${result.id}`}
-                  performer={performer}
-                  result={result}
-                  isSelected={i === (state.selectedIndex ?? 0)}
-                  fieldStrategies={getPerformerFieldStrategies(performer, result, state)}
-                  collectionModes={getPerformerCollectionModes(result, state)}
-                  tagActions={getPerformerTagActions(
-                    performer,
-                    result,
-                    state,
-                    existingTagNames,
-                    taggerConfig.createMissingTags,
-                  )}
-                  existingTagNames={existingTagNames}
-                  tagMatchInfo={tagMatchInfo}
-                  createMissingTags={taggerConfig.createMissingTags}
-                  tagLookup={result.scraped?.tagNames?.length ? tagLookup : "ready"}
-                  tagLookupRetrying={tagLookupRetrying}
-                  // One failed request fails every row that shared it, so Retry asks again for all of them.
-                  onRetryLookup={() =>
-                    void queryClient.refetchQueries({
-                      queryKey: ["performer-tagger-resolve-relations"],
-                      type: "active",
-                      predicate: (query) => query.state.status === "error",
-                    })
-                  }
-                  showSelector={state.results!.length > 1}
-                  sourceName={
-                    result.sourceKind === "scraper"
-                      ? (source?.label ?? "the scraper").replace(/ \(Scraper\)$/, "")
-                      : result.serverName || metadataServerLabel(result.endpoint, metadataServers)
-                  }
-                  imageIndex={i === (state.selectedIndex ?? 0) ? (state.imageIndex ?? 0) : 0}
-                  onImageIndexChange={(imageIndex) => onUpdateState({ imageIndex })}
-                  onFieldStrategyChange={(field, strategy) =>
-                    onUpdateState({
-                      fieldStrategies: { ...getPerformerFieldStrategies(performer, result, state), [field]: strategy },
-                    })
-                  }
-                  onCollectionModeChange={(field, mode) =>
-                    onUpdateState({ collectionModes: { ...getPerformerCollectionModes(result, state), [field]: mode } })
-                  }
-                  onTagActionsChange={(actions) =>
-                    onUpdateState({
-                      // Only what was chosen; the rest keeps following the library.
-                      tagActions: { ...state.tagActions, ...actions },
-                    })
-                  }
-                  onClick={() =>
-                    onUpdateState(
-                      i === (state.selectedIndex ?? 0)
-                        ? { selectedIndex: i }
-                        : {
-                            selectedIndex: i,
-                            ...CLEARED_DECISIONS,
-                          },
-                    )
-                  }
-                  onSave={i === (state.selectedIndex ?? 0) ? () => importMut.mutate() : undefined}
-                  saving={i === (state.selectedIndex ?? 0) ? importMut.isPending : false}
-                  saved={state.saved}
-                />
-              ))}
+            <div className="flex flex-col gap-1">
+              {state.results.map((result, i) =>
+                !showUnlikely && isUnlikelyMatch(result) ? null : (
+                  <PerformerResultRow
+                    key={`${result.endpoint}-${result.id}`}
+                    performer={performer}
+                    result={result}
+                    isSelected={i === (state.selectedIndex ?? 0)}
+                    fieldStrategies={getPerformerFieldStrategies(performer, result, state)}
+                    collectionModes={getPerformerCollectionModes(result, state)}
+                    tagActions={getPerformerTagActions(
+                      performer,
+                      result,
+                      state,
+                      existingTagNames,
+                      taggerConfig.createMissingTags,
+                    )}
+                    existingTagNames={existingTagNames}
+                    tagMatchInfo={tagMatchInfo}
+                    createMissingTags={taggerConfig.createMissingTags}
+                    tagLookup={result.scraped?.tagNames?.length ? tagLookup : "ready"}
+                    tagLookupRetrying={tagLookupRetrying}
+                    // One failed request fails every row that shared it, so Retry asks again for all of them.
+                    onRetryLookup={() =>
+                      void queryClient.refetchQueries({
+                        queryKey: ["performer-tagger-resolve-relations"],
+                        type: "active",
+                        predicate: (query) => query.state.status === "error",
+                      })
+                    }
+                    showSelector={state.results!.length > 1}
+                    sourceName={
+                      result.sourceKind === "scraper"
+                        ? (source?.label ?? "the scraper").replace(/ \(Scraper\)$/, "")
+                        : result.metadataServerName ||
+                          result.serverName ||
+                          metadataServerLabel(result.endpoint, metadataServers)
+                    }
+                    imageIndex={i === (state.selectedIndex ?? 0) ? (state.imageIndex ?? 0) : 0}
+                    onImageIndexChange={(imageIndex) => onUpdateState({ imageIndex })}
+                    onFieldStrategyChange={(field, strategy) =>
+                      onUpdateState({
+                        fieldStrategies: {
+                          ...getPerformerFieldStrategies(performer, result, state),
+                          [field]: strategy,
+                        },
+                      })
+                    }
+                    onCollectionModeChange={(field, mode) =>
+                      onUpdateState({
+                        collectionModes: { ...getPerformerCollectionModes(result, state), [field]: mode },
+                      })
+                    }
+                    onTagActionsChange={(actions) =>
+                      onUpdateState({
+                        // Only what was chosen; the rest keeps following the library.
+                        tagActions: { ...state.tagActions, ...actions },
+                      })
+                    }
+                    onClick={() => {
+                      if (locked) return;
+                      onUpdateState(
+                        i === (state.selectedIndex ?? 0)
+                          ? { selectedIndex: i }
+                          : {
+                              selectedIndex: i,
+                              ...CLEARED_DECISIONS,
+                            },
+                      );
+                    }}
+                    onSave={i === (state.selectedIndex ?? 0) && !locked ? () => importMut.mutate() : undefined}
+                    saving={i === (state.selectedIndex ?? 0) ? importMut.isPending : false}
+                    saved={state.saved}
+                    minConfidence={minConfidence}
+                    onSetRejected={(rejected) => onSetRejected(result, rejected)}
+                  />
+                ),
+              )}
+              <UnlikelyMatchesToggle
+                count={state.results.filter(isUnlikelyMatch).length}
+                shown={showUnlikely}
+                onToggle={() => setShowUnlikely((value) => !value)}
+              />
             </div>
           )}
 
@@ -1143,6 +1329,8 @@ function PerformerResultRow({
   onSave,
   saving,
   saved,
+  minConfidence,
+  onSetRejected,
 }: {
   performer: Performer;
   result: UnifiedPerformerMatch;
@@ -1169,6 +1357,8 @@ function PerformerResultRow({
   onSave?: () => void;
   saving?: boolean;
   saved?: boolean;
+  minConfidence: number;
+  onSetRejected: (rejected: boolean) => Promise<void>;
 }) {
   // Accept-all is the common case, so the review opens as a list of facts; the full side-by-side
   // rows are one click away for per-item chips.
@@ -1226,7 +1416,7 @@ function PerformerResultRow({
       onTagActionsChange,
     });
   };
-  const identity = [result.disambiguation ? `(${result.disambiguation})` : null, sourceName]
+  const identity = [result.disambiguation ? `(${result.disambiguation})` : null, sourceName, alsoOnLabel(result)]
     .filter(Boolean)
     .join(" · ");
   const facts = [result.gender, result.country, result.birthDate].filter(Boolean).join(" · ");
@@ -1293,6 +1483,15 @@ function PerformerResultRow({
             <p className={isSelected ? "text-sm text-secondary" : "text-[11px] text-secondary"}>{identity}</p>
           ) : null}
           {!isSelected && facts ? <p className="truncate text-[11px] text-muted">{facts}</p> : null}
+          {/* A scraper's result, or one fetched by its id (a refresh), is not a guess, so it carries no confidence. */}
+          {result.confidence != null && (
+            <ConfidenceBadge
+              result={result}
+              subject="performer"
+              minConfidence={minConfidence}
+              onSetRejected={onSetRejected}
+            />
+          )}
         </div>
       </div>
 

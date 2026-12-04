@@ -195,6 +195,7 @@ export function TaggerToolbar({
   countLabel,
   dismissed,
   applyAll,
+  itemNoun = "video",
   settingsOpen,
   onToggleSettings,
 }: {
@@ -216,6 +217,8 @@ export function TaggerToolbar({
   runAllLabel?: string;
   showRunAll?: boolean;
   countLabel: string;
+  /** What a row is, in the singular, for the wording of the bulk controls. */
+  itemNoun?: string;
   /** Rows the user took off this pass, with a way back that does not need a page reload. */
   dismissed?: {
     count: number;
@@ -229,7 +232,15 @@ export function TaggerToolbar({
     /** How many rows would be applied; the button is disabled at zero. */
     count: number;
     /** Present when the matches carry a confidence: only rows at or above it (percent) are applied. */
-    minConfidence?: { value: number; onChange: (value: number) => void };
+    minConfidence?: {
+      value: number;
+      onChange: (value: number) => void;
+      /**
+       * Narrows the list to the rows that reach the confidence, so a pass can be made at 95% and a
+       * later one at 85%. `hidden` is how many searched rows it is keeping off the list.
+       */
+      onlyThese?: { value: boolean; onChange: (value: boolean) => void; hidden: number };
+    };
   };
   settingsOpen?: boolean;
   onToggleSettings?: () => void;
@@ -260,7 +271,7 @@ export function TaggerToolbar({
         <button
           type="button"
           onClick={dismissed.onRestore}
-          title="Put the videos dismissed in this search session back on the list"
+          title={`Put the ${itemNoun}s dismissed in this search session back on the list`}
           className="flex cursor-pointer items-center gap-1.5 rounded border border-border bg-input px-2 py-1 text-xs text-secondary hover:text-foreground"
         >
           <Undo2 className="w-3.5 h-3.5" />
@@ -361,6 +372,23 @@ export function TaggerToolbar({
                 % sure
               </label>
             )}
+            {applyAll.minConfidence?.onlyThese && (
+              <label
+                className="flex items-center gap-1 text-xs text-secondary"
+                title={`Hide the searched ${itemNoun}s whose best match is under ${applyAll.minConfidence.value}%, or that found nothing. Those not searched yet stay on the list.`}
+              >
+                <input
+                  type="checkbox"
+                  checked={applyAll.minConfidence.onlyThese.value}
+                  onChange={(event) => applyAll.minConfidence?.onlyThese?.onChange(event.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-border bg-card text-accent focus:ring-0"
+                />
+                Only show these
+                {applyAll.minConfidence.onlyThese.value && applyAll.minConfidence.onlyThese.hidden > 0 ? (
+                  <span className="text-muted">({applyAll.minConfidence.onlyThese.hidden} hidden)</span>
+                ) : null}
+              </label>
+            )}
             <button
               type="button"
               onClick={applyAll.onApply}
@@ -368,9 +396,9 @@ export function TaggerToolbar({
               title={
                 applyAll.count === 0
                   ? applyAll.minConfidence
-                    ? `No matched videos at or above ${applyAll.minConfidence.value}% to apply`
-                    : "No matched videos to apply"
-                  : `Apply the selected match on ${applyAll.count} video${applyAll.count === 1 ? "" : "s"}`
+                    ? `No matched ${itemNoun}s at or above ${applyAll.minConfidence.value}% to apply`
+                    : `No matched ${itemNoun}s to apply`
+                  : `Apply the selected match on ${applyAll.count} ${itemNoun}${applyAll.count === 1 ? "" : "s"}`
               }
               className="flex items-center gap-1.5 rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500 disabled:opacity-50 disabled:hover:bg-green-600"
             >

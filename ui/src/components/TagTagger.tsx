@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { tags } from "../api/client";
 import type { MetadataServer, MetadataServerTagImportRequest, MetadataServerTagMatch, Tag } from "../api/types";
 import { useAppConfig } from "../state/AppConfigContext";
@@ -10,6 +10,22 @@ import {
   TaggerToolbar,
   cleanTaggerQueryString,
 } from "./TaggerShared";
+import {
+  ALL_METADATA_SERVERS,
+  ApplyAllNotice,
+  ConfidenceBadge,
+  ServerOrderMenu,
+  UnlikelyMatchesToggle,
+  alsoOnLabel,
+  applyAllCandidate,
+  hiddenBelowConfidence,
+  isUnlikelyMatch,
+  runWithConcurrency,
+  sourceErrorsWarning,
+  useApplyAll,
+  useApplyMinConfidence,
+  useServerChoices,
+} from "./EntityResearchShared";
 import { AlertCircle, Check, CloudUpload, Loader2, Search, Tag as TagIcon } from "lucide-react";
 import { toggleOptionsFromEvent, withOrderedToggle, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
 import { LoadedImage } from "./LoadedImage";
@@ -35,35 +51,62 @@ interface TagSearchState {
   selectedIndex?: number;
   saved?: boolean;
   warning?: string;
+  /** Servers the search could not ask, so an incomplete result is not read as a complete one. */
+  searchWarning?: string;
 }
 
 const CONCURRENCY_LIMIT = 5;
+const TAG_TAGGER_CONFIG_KEY = "cove.tagTaggerConfig";
 
-async function runWithConcurrency<T>(
-  items: T[],
-  fn: (item: T) => Promise<void>,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<void> {
-  let index = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (index < items.length) {
-      if (signal?.aborted) return;
-      const itemIndex = index++;
-      await fn(items[itemIndex]);
-    }
-  });
-  await Promise.all(workers);
+function loadTagTaggerConfig(): TaggerConfig {
+  const fallback: TaggerConfig = {
+    selectedEndpoint: ALL_METADATA_SERVERS,
+    showTagged: true,
+    denylist: [...DEFAULT_TAGGER_DENYLIST],
+  };
+  try {
+    const raw = window.localStorage.getItem(TAG_TAGGER_CONFIG_KEY);
+    return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<TaggerConfig>) } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Applies a server's record to the tag, with the same tag's records on the other servers. */
+function importTagMatch(tag: Tag, result: MetadataServerTagMatch) {
+  const request: MetadataServerTagImportRequest = {
+    endpoint: result.endpoint,
+    tagId: result.id,
+    alsoOn: result.alsoOn,
+  };
+  return tags.importFromMetadataServer(tag.id, request);
 }
 
 export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSelect, mode = "bulk" }: TagTaggerProps) {
   const { config } = useAppConfig();
   const metadataServers = config?.scraping?.metadataServers ?? [];
-  const [taggerConfig, setTaggerConfig] = useState<TaggerConfig>({
-    selectedEndpoint: metadataServers[0]?.endpoint ?? "",
-    showTagged: true,
-    denylist: [...DEFAULT_TAGGER_DENYLIST],
-  });
+  const queryClient = useQueryClient();
+  const [taggerConfig, _setTaggerConfig] = useState<TaggerConfig>(loadTagTaggerConfig);
+  const setTaggerConfig = useCallback((updater: (current: TaggerConfig) => TaggerConfig) => {
+    _setTaggerConfig((current) => {
+      const next = updater(current);
+      try {
+        window.localStorage.setItem(TAG_TAGGER_CONFIG_KEY, JSON.stringify(next));
+      } catch {
+        // The choice still holds for this visit.
+      }
+      return next;
+    });
+  }, []);
+  const serverChoices = useServerChoices(metadataServers);
+  // A remembered server that is no longer configured falls back to asking them all.
+  const selectedEndpoint = metadataServers.some((server) => server.endpoint === taggerConfig.selectedEndpoint)
+    ? taggerConfig.selectedEndpoint
+    : ALL_METADATA_SERVERS;
+  const allServers = selectedEndpoint === ALL_METADATA_SERVERS;
+  const [applyMinConfidence, setApplyMinConfidence] = useApplyMinConfidence();
+  // For this visit only: a list that opens already narrowed would look as if rows were missing.
+  const [onlyConfident, setOnlyConfident] = useState(false);
   const [searchStates, setSearchStates] = useState<Record<number, TagSearchState>>({});
   const [queryOverrides, setQueryOverrides] = useState<Record<number, string>>({});
   const [batchSearching, setBatchSearching] = useState(false);
@@ -76,23 +119,74 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
 
   const searchTag = useCallback(
     async (tag: Tag) => {
-      const query = queryOverrides[tag.id] ?? cleanTaggerQueryString(tag.name, taggerConfig.denylist);
+      const defaultQuery = cleanTaggerQueryString(tag.name, taggerConfig.denylist);
+      const query = queryOverrides[tag.id] ?? defaultQuery;
       updateSearchState(tag.id, {
         loading: true,
         error: undefined,
         warning: undefined,
+        searchWarning: undefined,
         results: undefined,
         saved: false,
       });
       try {
-        const endpoint = taggerConfig.selectedEndpoint || undefined;
-        const results = await tags.searchMetadataServer(tag.id, query, endpoint);
-        updateSearchState(tag.id, { loading: false, results, selectedIndex: results.length > 0 ? 0 : undefined });
+        const endpoints = allServers ? serverChoices.endpoints : [selectedEndpoint];
+        if (endpoints.length === 0) throw new Error("Switch on at least one metadata server to search.");
+        // Research as a run would do it: the record the tag is linked to, otherwise its name. Words
+        // typed over the name are searched for as they are.
+        const preview = await tags.research(tag.id, {
+          term: query.trim() && query.trim() !== defaultQuery.trim() ? query.trim() : undefined,
+          endpoints,
+        });
+        updateSearchState(tag.id, {
+          loading: false,
+          results: preview.candidates,
+          selectedIndex: preview.candidates.length > 0 ? 0 : undefined,
+          searchWarning: sourceErrorsWarning(preview.sourceErrors),
+        });
       } catch (err) {
         updateSearchState(tag.id, { loading: false, error: err instanceof Error ? err.message : "Search failed" });
       }
     },
-    [queryOverrides, taggerConfig.denylist, taggerConfig.selectedEndpoint, updateSearchState],
+    [allServers, queryOverrides, selectedEndpoint, serverChoices.endpoints, taggerConfig.denylist, updateSearchState],
+  );
+
+  const setMatchRejected = useCallback(async (tagId: number, result: MetadataServerTagMatch, rejected: boolean) => {
+    if (rejected) await tags.rejectMatch(tagId, result.endpoint, result.id);
+    else await tags.restoreRejectedMatch(tagId, result.endpoint, result.id);
+    setSearchStates((prev) => ({
+      ...prev,
+      [tagId]: {
+        ...prev[tagId],
+        results: prev[tagId]?.results?.map((candidate) =>
+          candidate.endpoint === result.endpoint && candidate.id === result.id ? { ...candidate, rejected } : candidate,
+        ),
+      },
+    }));
+  }, []);
+
+  const applyAllTargets = tagList.filter((tag) => applyAllCandidate(searchStates[tag.id], applyMinConfidence));
+  const applyAll = useApplyAll(
+    useCallback(
+      async (tag: Tag) => {
+        const result = applyAllCandidate(searchStates[tag.id], applyMinConfidence);
+        if (!result) return;
+        try {
+          const imported = await importTagMatch(tag, result);
+          updateSearchState(tag.id, {
+            saved: true,
+            error: undefined,
+            warning: imported.importWarnings?.length ? imported.importWarnings.join(" ") : undefined,
+          });
+          void queryClient.invalidateQueries({ queryKey: ["tags"] });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "The import failed.";
+          updateSearchState(tag.id, { error: message });
+          throw new Error(`${tag.name}: ${message}`);
+        }
+      },
+      [applyMinConfidence, queryClient, searchStates, updateSearchState],
+    ),
   );
 
   const searchAll = useCallback(async () => {
@@ -124,19 +218,62 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
 
   // Detail mode was opened for this specific tag, so always show it (the bulk "hide tagged"
   // convenience filter would otherwise leave the dialog empty).
-  const visibleTags =
+  const listedTags =
     mode === "detail" || taggerConfig.showTagged ? tagList : tagList.filter((tag) => !searchStates[tag.id]?.saved);
+  const visibleTags =
+    mode === "detail" || !onlyConfident
+      ? listedTags
+      : listedTags.filter((tag) => !hiddenBelowConfidence(searchStates[tag.id], applyMinConfidence));
   const visibleTagIds = visibleTags.map((tag) => tag.id);
 
   return (
     <div className="space-y-0">
       <TaggerToolbar
-        sources={metadataServers.map((server) => ({ value: server.endpoint, label: server.name || server.endpoint }))}
-        selectedSource={taggerConfig.selectedEndpoint}
+        sources={[
+          { value: ALL_METADATA_SERVERS, label: "All metadata servers" },
+          ...metadataServers.map((server) => ({ value: server.endpoint, label: server.name || server.endpoint })),
+        ]}
+        selectedSource={selectedEndpoint}
+        sourceExtras={
+          allServers ? (
+            <ServerOrderMenu
+              record="tag"
+              choices={serverChoices.choices}
+              onChange={(next) => {
+                serverChoices.save(next);
+                // Results from the previous servers and order describe a search that is no longer the one made.
+                setSearchStates({});
+                applyAll.clearNotice();
+              }}
+            />
+          ) : undefined
+        }
         onSourceChange={(value) => {
           setTaggerConfig((current) => ({ ...current, selectedEndpoint: value }));
+          setSearchStates({});
           setQueryOverrides({});
+          applyAll.clearNotice();
         }}
+        itemNoun="tag"
+        applyAll={
+          mode === "bulk"
+            ? {
+                onApply: () => void applyAll.apply(applyAllTargets),
+                onCancel: applyAll.cancel,
+                busy: applyAll.busy,
+                count: applyAllTargets.length,
+                minConfidence: {
+                  value: applyMinConfidence,
+                  onChange: setApplyMinConfidence,
+                  onlyThese: {
+                    value: onlyConfident,
+                    onChange: setOnlyConfident,
+                    hidden: listedTags.length - visibleTags.length,
+                  },
+                },
+              }
+            : undefined
+        }
         showToggle={
           mode === "bulk"
             ? {
@@ -162,6 +299,7 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
           onDenylistChange={(items) => setTaggerConfig((current) => ({ ...current, denylist: items }))}
         />
       )}
+      <ApplyAllNotice notice={applyAll.notice} onDismiss={applyAll.clearNotice} />
 
       <div className="divide-y divide-border">
         {visibleTags.map((tag) => (
@@ -173,8 +311,11 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
             onQueryChange={(query) => setQueryOverrides((prev) => ({ ...prev, [tag.id]: query }))}
             onSearch={() => searchTag(tag)}
             onUpdateState={(update) => updateSearchState(tag.id, update)}
-            endpoint={taggerConfig.selectedEndpoint}
+            endpoint={allServers ? "" : selectedEndpoint}
             metadataServers={metadataServers}
+            minConfidence={applyMinConfidence / 100}
+            onSetRejected={(result, rejected) => setMatchRejected(tag.id, result, rejected)}
+            locked={applyAll.busy}
             detailMode={mode === "detail"}
             selected={selectedIds?.has(tag.id) ?? false}
             selecting={selecting}
@@ -195,6 +336,9 @@ function TagTaggerRow({
   onUpdateState,
   endpoint,
   metadataServers,
+  minConfidence,
+  onSetRejected,
+  locked = false,
   detailMode = false,
   selected,
   selecting,
@@ -206,19 +350,33 @@ function TagTaggerRow({
   onQueryChange: (query: string) => void;
   onSearch: () => void;
   onUpdateState: (update: Partial<TagSearchState>) => void;
+  /** The one server chosen as the source; empty when every server is asked. */
   endpoint: string;
   metadataServers: MetadataServer[];
+  /** 0 to 1: the confidence at which Apply all applies a row. */
+  minConfidence: number;
+  onSetRejected: (result: MetadataServerTagMatch, rejected: boolean) => Promise<void>;
+  /** Apply all is applying rows: this row's Save waits for it. */
+  locked?: boolean;
   detailMode?: boolean;
   selected: boolean;
   selecting: boolean;
   onSelect?: (tagId: number, options?: MultiSelectToggleOptions) => void;
 }) {
   const [refreshBusyEndpoint, setRefreshBusyEndpoint] = useState<string | null>(null);
+  const [showUnlikely, setShowUnlikely] = useState(false);
 
   const refreshFromRemote = useCallback(
     async (refreshEndpoint: string, remoteId: string) => {
       setRefreshBusyEndpoint(refreshEndpoint);
-      onUpdateState({ loading: true, error: undefined, warning: undefined, results: undefined, saved: false });
+      onUpdateState({
+        loading: true,
+        error: undefined,
+        warning: undefined,
+        searchWarning: undefined,
+        results: undefined,
+        saved: false,
+      });
       try {
         const results = await tags.findMetadataServerByIds({ endpoint: refreshEndpoint, ids: [remoteId] });
         onUpdateState({
@@ -240,8 +398,7 @@ function TagTaggerRow({
     mutationFn: () => {
       const selectedResult = state?.results?.[state.selectedIndex ?? 0];
       if (!selectedResult) throw new Error("No result selected");
-      const request: MetadataServerTagImportRequest = { endpoint: selectedResult.endpoint, tagId: selectedResult.id };
-      return tags.importFromMetadataServer(tag.id, request);
+      return importTagMatch(tag, selectedResult);
     },
     onSuccess: (result) =>
       onUpdateState({
@@ -254,7 +411,7 @@ function TagTaggerRow({
   const submitDraftMut = useMutation<{ draftId: string | null }, Error>({
     meta: { suppressGlobalError: true },
     mutationFn: () => {
-      if (!endpoint) throw new Error("Select a metadata-server source first.");
+      if (!endpoint) throw new Error("Choose one metadata server as the source to submit a draft to it.");
       return tags.submitMetadataServerDraft(tag.id, endpoint);
     },
   });
@@ -350,20 +507,37 @@ function TagTaggerRow({
               Saved with warnings: {state.warning}
             </p>
           )}
+          {state?.searchWarning && (
+            <p className="text-xs text-amber-300 mb-2">
+              <AlertCircle className="w-3 h-3 inline mr-1" />
+              {state.searchWarning}
+            </p>
+          )}
           {state?.results && state.results.length === 0 && <p className="text-xs text-muted">No matches found.</p>}
           {state?.results && state.results.length > 0 && (
-            <div className="space-y-1">
-              {state.results.map((result, index) => (
-                <TagResultRow
-                  key={`${result.endpoint}-${result.id}`}
-                  result={result}
-                  isSelected={index === (state.selectedIndex ?? 0)}
-                  onClick={() => onUpdateState({ selectedIndex: index })}
-                  onSave={index === (state.selectedIndex ?? 0) ? () => importMut.mutate() : undefined}
-                  saving={index === (state.selectedIndex ?? 0) ? importMut.isPending : false}
-                  saved={state.saved}
-                />
-              ))}
+            <div className="flex flex-col gap-1">
+              {state.results.map((result, index) =>
+                showUnlikely || !isUnlikelyMatch(result) ? (
+                  <TagResultRow
+                    key={`${result.endpoint}-${result.id}`}
+                    result={result}
+                    isSelected={index === (state.selectedIndex ?? 0)}
+                    onClick={() => {
+                      if (!locked) onUpdateState({ selectedIndex: index });
+                    }}
+                    onSave={index === (state.selectedIndex ?? 0) && !locked ? () => importMut.mutate() : undefined}
+                    saving={index === (state.selectedIndex ?? 0) ? importMut.isPending : false}
+                    saved={state.saved}
+                    minConfidence={minConfidence}
+                    onSetRejected={(rejected) => onSetRejected(result, rejected)}
+                  />
+                ) : null,
+              )}
+              <UnlikelyMatchesToggle
+                count={state.results.filter(isUnlikelyMatch).length}
+                shown={showUnlikely}
+                onToggle={() => setShowUnlikely((value) => !value)}
+              />
             </div>
           )}
           {state?.saved && (
@@ -385,6 +559,8 @@ function TagResultRow({
   onSave,
   saving,
   saved,
+  minConfidence,
+  onSetRejected,
 }: {
   result: MetadataServerTagMatch;
   isSelected: boolean;
@@ -392,7 +568,10 @@ function TagResultRow({
   onSave?: () => void;
   saving?: boolean;
   saved?: boolean;
+  minConfidence: number;
+  onSetRejected: (rejected: boolean) => Promise<void>;
 }) {
+  const alsoOn = alsoOnLabel(result);
   return (
     <div
       onClick={onClick}
@@ -403,9 +582,20 @@ function TagResultRow({
         <div className="flex-1 min-w-0">
           <p className="text-xs font-medium text-foreground truncate">{result.name}</p>
           <div className="flex items-center gap-2 text-[10px] text-muted">
+            {result.metadataServerName && <span className="shrink-0">{result.metadataServerName}</span>}
+            {alsoOn && <span className="shrink-0">{alsoOn}</span>}
             {result.description && <span className="truncate">{result.description}</span>}
-            {result.aliases.length > 0 && <span>{result.aliases.length} alias(es)</span>}
+            {result.aliases.length > 0 && <span className="shrink-0">{result.aliases.length} alias(es)</span>}
           </div>
+          {/* A result fetched by its id (a refresh) is not a guess, so it carries no confidence. */}
+          {result.confidence != null && (
+            <ConfidenceBadge
+              result={result}
+              subject="tag"
+              minConfidence={minConfidence}
+              onSetRejected={onSetRejected}
+            />
+          )}
         </div>
       </div>
       {isSelected && !saved && (
