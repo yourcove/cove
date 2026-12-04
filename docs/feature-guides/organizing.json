@@ -5,43 +5,36 @@
   "title": "Organizing your library",
   "description": "Use tags, tag groups, performers, studios, groups, and saved views to make a growing Cove library easier to revisit.",
   "order": 50,
-  "pages": ["tags", "tag"],
+  "pages": [
+    "tags",
+    "tag"
+  ],
   "sections": [
     {
-      "id": "organize-over-time",
-      "title": "Organize over time",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "Cove is built for libraries that become more structured over time. You do not need to classify everything perfectly at the beginning. Add enough structure to make the library easier to find, review, browse, and share each time you return."
-        },
-        {
-          "type": "image",
-          "src": "assets/organizing-tag.png",
-          "alt": "Blank Create Tag form with classification and relationship fields",
-          "caption": "A tag can start as a simple reusable name. Add a group, aliases, parent tags, timing thresholds, or custom fields only when they improve how you browse and search."
-        }
-      ]
-    },
-    {
       "id": "the-main-building-blocks",
-      "title": "The main building blocks",
+      "title": "What you can organize with",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Start with the record that owns the content, then add only the relationships that improve retrieval:"
+          "text": "You do not need to classify everything at the start. Add the ones that make things easier to find:"
         },
         {
           "type": "list",
           "items": [
             "performers and studios for identities reused across items",
             "tags for overlapping classification",
-            "tag groups for dividing a larger tag vocabulary into understandable categories",
+            "tag groups for dividing a large tag vocabulary into categories",
             "groups for a collection with its own identity or order",
-            "custom fields for metadata that Cove does not provide as a standard field",
+            "custom fields for metadata Cove has no standard field for",
             "saved filters for a view you want to revisit",
             "dynamic groups when a collection should resolve from a query"
           ]
+        },
+        {
+          "type": "image",
+          "src": "assets/organizing-tag.png",
+          "alt": "Blank Create Tag form with classification and relationship fields",
+          "caption": "A tag can start as just a name. Add a group, aliases, parent tags, timing thresholds, or custom fields when they help you browse and search."
         },
         {
           "type": "links",
@@ -83,26 +76,6 @@
       ]
     },
     {
-      "id": "a-practical-organization-loop",
-      "title": "A practical organization loop",
-      "blocks": [
-        {
-          "type": "steps",
-          "items": [
-            "Scan or import media into Cove.",
-            "Add the broad metadata that will help you find it later.",
-            "Create views you return to often with saved filters or dynamic groups.",
-            "Add more specific structure only where it pays off.",
-            "Review provenance when an automated workflow changes something important."
-          ]
-        },
-        {
-          "type": "note",
-          "text": "A useful library is not only organized. It is understandable: you can tell what a value means, where it came from, and why an item appears in a collection."
-        }
-      ]
-    },
-    {
       "id": "tags-versus-groups",
       "title": "Tags versus groups",
       "blocks": [
@@ -127,9 +100,8 @@
         {
           "type": "list",
           "items": [
-            "you are intentionally curating a collection",
-            "order or membership matters",
-            "the collection should behave like a chosen set instead of a shared label"
+            "you are curating a collection by hand",
+            "order or membership matters"
           ]
         },
         {
@@ -147,8 +119,34 @@
       ]
     },
     {
+      "id": "make-a-group",
+      "title": "Make a group",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Open Groups and select + New.",
+            "Enter a name and leave Kind set to static.",
+            "Select Save.",
+            "Open an item and select its Edit tab. Under Groups, search for the group and select it. For a video where order matters, set Video #.",
+            "Select Save, then open the group to see the item."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/tutorial-group-detail.webp",
+          "alt": "Sample static group detail page showing its description, media counts, and one video item",
+          "caption": "The group page shows its purpose, kind, item count, and member."
+        },
+        {
+          "type": "paragraph",
+          "text": "A group can hold any media type, so its members do not have to share a format."
+        }
+      ]
+    },
+    {
       "id": "tag-when-something-appears",
-      "title": "Tag when something appears",
+      "title": "Tag where something appears",
       "blocks": [
         {
           "type": "paragraph",
@@ -157,9 +155,9 @@
         {
           "type": "list",
           "items": [
-            "use normal tags when the whole item should carry the label",
-            "use occurrence tagging when timing matters and you need to know where something appears",
-            "occurrence tagging works with segments, which also power player bars, filters, and compilations"
+            "Use normal tags when the whole item should carry the label.",
+            "Use occurrence tagging when you need to know where in the video something appears.",
+            "Occurrence tagging works with segments, which also power player bars, filters, and compilations."
           ]
         },
         {
@@ -176,30 +174,6 @@
               "topicId": "segments-and-compilations"
             }
           ]
-        }
-      ]
-    },
-    {
-      "id": "when-to-go-deeper",
-      "title": "When to go deeper",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "A growing library usually benefits most from deeper structure in a few places:"
-        },
-        {
-          "type": "list",
-          "items": [
-            "high-value tags you search often",
-            "performer identity cleanup",
-            "studio normalization",
-            "recurring watch or review queues",
-            "groups you revisit often"
-          ]
-        },
-        {
-          "type": "paragraph",
-          "text": "Once those are stable, add advanced workflows such as contextual tagging, segments, sub-videos, and compilations where they provide a clear benefit."
         }
       ]
     }

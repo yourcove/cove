@@ -10,21 +10,21 @@
   "sections": [
     {
       "id": "definitions-and-values",
-      "title": "Define the field, then fill in its values",
+      "title": "Definitions and values",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A custom field adds metadata that Cove does not provide as a standard field. The definition controls its key, label, type, eligible record types, and query behavior. Each eligible video, audio, image, text, performer, tag, studio, gallery, or group can then store its own value for that definition."
+          "text": "A custom field adds metadata that Cove has no standard field for. The definition sets its key, label, type, eligible record types, and query behavior. Each eligible video, audio, image, text, performer, tag, studio, gallery, or group then stores its own value."
         },
         {
           "type": "note",
-          "text": "Create definitions in Settings. Enter values on the individual records that own the metadata. Custom-field values are stored in Cove's library database; editing one does not write the value into the source media file."
+          "text": "Create definitions in Settings. Enter values on the individual records. Values are stored in Cove's library database. Editing one does not write it into the source media file."
         }
       ]
     },
     {
       "id": "choose-a-type",
-      "title": "Choose a type that matches the value",
+      "title": "Choose a type",
       "blocks": [
         {
           "type": "table",
@@ -32,7 +32,7 @@
           "columns": ["Type", "Use it for", "Filtering and sorting"],
           "rows": [
             ["Text", "A short name, identifier, or other single-line value", "Optional"],
-            ["Long Text", "Notes, transcripts, or other unbounded multiline text", "Presence filter only; no content filtering or sorting"],
+            ["Long Text", "Notes, transcripts, or other unbounded multiline text", "Presence filter only. No content filtering or sorting"],
             ["Number", "A score, count, rank, or measurement", "Optional, with numeric comparisons and order"],
             ["Boolean", "A true or false state", "Optional"],
             ["Date", "A calendar date", "Optional, with date comparisons and order"],
@@ -44,7 +44,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Prefer the narrowest type that represents the value. A Number sorts numerically, a Date or Timestamp sorts chronologically, and an Enum prevents spelling variants. Use Long Text when the value is primarily for reading. Use JSON when several related properties belong together and you need to preserve their structure."
+          "text": "Pick the narrowest type that fits. A Number sorts numerically, a Date or Timestamp sorts chronologically, and an Enum prevents spelling variants. Use Long Text for values you mainly read. Use JSON when several related properties belong together and their structure matters."
         },
         {
           "type": "links",
@@ -60,7 +60,7 @@
     },
     {
       "id": "add-a-field",
-      "title": "Add your own custom field",
+      "title": "Add a custom field",
       "blocks": [
         {
           "type": "steps",
@@ -77,7 +77,7 @@
           "type": "image",
           "src": "assets/custom-field-definition.png",
           "alt": "Long Text custom-field definition for review notes, enabled for videos and performers",
-          "caption": "The definition decides where a field appears. Long Text accepts multiline values beyond 4,000 characters; its presence can be filtered, but its contents are not filterable or sortable."
+          "caption": "Long Text accepts multiline values beyond 4,000 characters."
         },
         {
           "type": "links",
@@ -91,7 +91,7 @@
         },
         {
           "type": "note",
-          "text": "Treat the key as a durable identifier. You can improve the label later, but changing the field type requires removing its existing values first. Removing a definition also removes the metadata stored under it. Faces can currently be selected in a definition, but the face editor does not yet provide a Custom Fields section for entering values."
+          "text": "Treat the key as permanent. You can change the label later, but changing the field type requires removing its existing values first. Removing a definition also removes the metadata stored under it. Faces can currently be selected in a definition, but the face editor does not yet provide a Custom Fields section for entering values."
         }
       ]
     },
@@ -104,18 +104,32 @@
           "items": [
             "Open an eligible video, audio, image, text, performer, tag, studio, gallery, or group.",
             "Choose Edit and find Custom Fields.",
-            "Enter or select the value using the type-specific control. JSON opens a validated editor with Format JSON and Apply JSON actions.",
+            "Enter or select the value. JSON opens a validated editor with Format JSON and Apply JSON actions.",
             "Choose Save on the record editor.",
-            "Return to Details to confirm the value. Long Text keeps line breaks, URLs become links, and JSON appears as a readable expandable document."
+            "Return to Details to confirm the value. Long Text keeps line breaks, URLs become links, and JSON appears as an expandable document."
           ]
         },
         {
           "type": "paragraph",
-          "text": "Leaving a field unset means that record has no value. To clear an existing value, empty its control or choose Unset where available, then save the record. A definition may be shared by several entity types, but every value still belongs to one specific record."
+          "text": "A field left unset has no value on that record. To clear a value, empty its control or choose Unset where available, then save the record. Several entity types can share a definition, but each value belongs to one record."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Edit many records at once"
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Select the videos or performers in the list and choose Edit.",
+            "Expand Custom fields and tick each field you want to change. Fields you do not tick are left unchanged.",
+            "Pick the mode. It applies to every ticked custom field. Overwrite replaces the value, Add appends entries to multi-value fields and overwrites single-value fields, and Remove drops matching entries.",
+            "Choose Clear value on a field to remove it from every selected record."
+          ]
         },
         {
           "type": "paragraph",
-          "text": "To change a custom field on many videos or performers at once, select them in the list, choose Edit, expand Custom fields, and tick the field. The section applies one mode to every ticked custom field: Overwrite replaces the value, Add appends entries to multi-value fields and overwrites single-value fields, and Remove drops matching entries. Choose Clear value on a field to remove it from every selected record. Fields you do not tick are left unchanged, and an invalid JSON value blocks Apply. The section appears only once at least one custom field is defined for that record type."
+          "text": "An invalid JSON value blocks Apply. The Custom fields section appears only when at least one custom field is defined for that record type."
         },
         {
           "type": "links",
@@ -144,8 +158,12 @@
             "Open the list page for an entity type enabled on the field and choose Filters.",
             "Select Custom Fields, then choose Add custom field filter.",
             "Choose the Field. For JSON, also choose either Presence or one configured path under Target.",
-            "Choose a Match operator, enter the value when the operator needs one, and choose Apply. The available operators follow the field or JSON-path type. Date and Timestamp fields also accept relative offsets such as -7d or -1h30min; Timestamp comparisons work to the whole second, and values without an offset are read as UTC."
+            "Choose a Match operator, enter the value when the operator needs one, and choose Apply."
           ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The available operators follow the field or JSON-path type. Date and Timestamp fields also accept relative offsets such as -7d or -1h30min. Timestamp comparisons work to the whole second, and values without an offset are read as UTC."
         },
         {
           "type": "heading",
@@ -163,7 +181,7 @@
         },
         {
           "type": "note",
-          "text": "Filterable and Sortable are independent. Filterable enables type-specific content filters; Long Text and JSON still provide a Presence filter even when their contents are not directly filterable. Sort choices appear only when enabled. Existing saved filters retain an unavailable field as a warning instead of silently changing its meaning."
+          "text": "Filterable and Sortable are independent. Filterable enables type-specific content filters. Long Text and JSON still provide a Presence filter. Sort choices appear only when Sortable is enabled. A saved filter that uses a field that is no longer available keeps it and shows a warning."
         },
         {
           "type": "links",
@@ -192,10 +210,6 @@
       "title": "Recipes",
       "blocks": [
         {
-          "type": "paragraph",
-          "text": "These starting points show when a simple typed field is clearer than a JSON document."
-        },
-        {
           "type": "recipes",
           "items": [
             {
@@ -207,14 +221,14 @@
                   "type": "steps",
                   "items": [
                     "Add a field with key review_notes, label Review notes, and type Long Text.",
-                    "Enable the supported entity types whose records need notes.",
+                    "Enable the entity types whose records need notes.",
                     "Open one eligible record, choose Edit, and enter the notes under Custom Fields.",
-                    "Save and read the formatted multiline value on the detail page."
+                    "Save, then read the notes on the detail page."
                   ]
                 },
                 {
                   "type": "note",
-                  "text": "Long Text is unbounded. You can filter whether a value is present, but you cannot filter its contents or sort by it. Pair it with a separate Enum or Number when a long note also needs a queryable status or score."
+                  "text": "You can filter on whether a Long Text value is present, but not on its contents, and you cannot sort by it. Pair it with a separate Enum or Number when a note also needs a queryable status or score."
                 }
               ]
             },
@@ -227,7 +241,7 @@
                   "type": "steps",
                   "items": [
                     "Add a Number field named Review priority and enable both Filterable and Sortable.",
-                    "Store a priority value on the records that belong in the workflow.",
+                    "Store a priority value on the records that belong in the queue.",
                     "On the matching list page, filter Review priority with Not Null to show only records in the queue.",
                     "Select Custom: Review priority as the Primary sort and choose descending order to put the highest values first."
                   ]
@@ -260,18 +274,27 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "During a first-run Stash import, Cove creates custom-field definitions with readable normalized keys and preserves the values on their imported records. A field becomes Number when all of its values are compatible numbers, JSON when all values are Cove-compatible JSON and the field is not numeric, and Long Text otherwise. Imported Number fields are filterable and sortable. Imported JSON fields keep the full documents but have no queryable paths until you configure them."
+          "text": "During a first-run Stash import, Cove creates custom-field definitions with readable normalized keys and keeps the values on their imported records."
+        },
+        {
+          "type": "list",
+          "items": [
+            "A field becomes Number when all of its values are compatible numbers. Imported Number fields are filterable and sortable.",
+            "A field becomes JSON when all values are Cove-compatible JSON and the field is not numeric. Imported JSON fields keep the full documents but have no queryable paths until you configure them.",
+            "Any other field becomes Long Text."
+          ]
         },
         {
           "type": "note",
-          "text": "Review imported definitions in Settings → Library → Custom Fields before building saved filters. A single incompatible source value intentionally makes the shared definition Long Text so Cove does not discard or reinterpret that value."
+          "text": "Review imported definitions in Settings → Library → Custom Fields before building saved filters. One incompatible source value makes the shared definition Long Text, so Cove does not discard or reinterpret that value."
         },
         {
           "type": "links",
           "items": [
             {
-              "label": "Import an existing library",
-              "href": "/docs/user/getting-started/import-existing-library/"
+              "label": "Move from Stash",
+              "href": "/docs/user/walkthroughs/move-from-stash/",
+              "topicId": "move-from-stash"
             },
             {
               "label": "Add queryable paths to imported JSON",

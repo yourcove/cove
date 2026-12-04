@@ -10,11 +10,11 @@
   "sections": [
     {
       "id": "video-records-and-files",
-      "title": "Keep the video record separate from its files",
+      "title": "Video records and their files",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A video is the library record that owns its title, description, relationships, and other shared metadata. Attached files own technical properties such as path, resolution, codecs, duration, and fingerprints. One video can have no file, one file, or several files."
+          "text": "A video is the library record that holds the title, description, relationships, and other shared metadata. Attached files hold technical properties such as path, resolution, codecs, duration, and fingerprints. A video can have no file, one file, or several."
         },
         {
           "type": "image",
@@ -25,25 +25,25 @@
     },
     {
       "id": "browse-and-play",
-      "title": "Choose a view for the way you want to watch",
+      "title": "Browse and play videos",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Use Grid for cover-oriented browsing, List for denser comparison, Wall for visual browsing, or Tagger for metadata review. Feed and Vertical Viewer provide continuous playback layouts and load results as you move through them."
+          "text": "Use Grid for cover-oriented browsing, List for denser comparison, Wall for visual browsing, or Tagger for metadata review. Feed and Vertical Viewer play continuously and load results as you move through them."
         },
         {
           "type": "paragraph",
-          "text": "Open a video to play it, resume where you left off, review its relationships and history, inspect attached files, or edit metadata. Available tabs and actions depend on permissions, configured services, and installed extensions."
+          "text": "Open a video to play it, resume where you left off, review its relationships and history, inspect attached files, or edit metadata. The tabs and actions you see depend on permissions, configured services, and installed extensions."
         }
       ]
     },
     {
       "id": "timeline-structure",
-      "title": "Use the timeline without duplicating media",
+      "title": "Segments, sub-videos, and compilations",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Segments mark points or ranges on a video. A sub-video presents a range from a parent video as its own video record while reusing the parent's media. Compilations play chosen videos or ranges in an ordered group."
+          "text": "Segments mark points or ranges on a video. A sub-video presents a range of a parent video as its own video record and reuses the parent's media. Compilations play chosen videos or ranges in an ordered group."
         },
         {
           "type": "links",

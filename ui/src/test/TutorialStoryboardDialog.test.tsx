@@ -67,9 +67,9 @@ describe("TutorialStoryboardDialog", () => {
     render(<TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId: "keyboard-shortcuts" }} />);
 
     expect(screen.getByRole("heading", { level: 3, name: "Keyboard shortcuts" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Press ? to open the shortcut reference" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Read single keys, combinations, and chords" })).toBeInTheDocument();
-    expect(screen.getByText(/Press \? from any page when you are not typing in a field/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Open the shortcut reference" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Read a binding" })).toBeInTheDocument();
+    expect(screen.getByText(/Press \? on any page when you are not typing in a field/)).toBeInTheDocument();
     expect(screen.getByAltText(/Keyboard Shortcuts reference showing global actions/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Customize keyboard shortcuts" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
@@ -152,13 +152,13 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "User Guide" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Guided tutorials" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Walkthroughs" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Browse and play" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Cove User Guide with a searchable topic list and a shared article"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Media types" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Scan your first library" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set up your first library" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Troubleshooting" })).toBeInTheDocument();
   });
 
@@ -211,8 +211,8 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Media types" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose the record that matches the content" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Learn the features of each media type" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pick a media type" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Guides for each type" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Cove navigation with video, image, audio, text, and gallery pages"),
     ).toBeInTheDocument();
@@ -232,7 +232,7 @@ describe("TutorialStoryboardDialog", () => {
 
     await user.click(topics.getByRole("button", { name: /^Images/ }));
     expect(screen.getByRole("heading", { level: 3, name: "Images" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Keep each still independently useful" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What an image record holds" })).toBeInTheDocument();
     expect(screen.getByAltText(/image detail page with the image viewer/)).toBeInTheDocument();
   });
 
@@ -242,9 +242,10 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Organizing your library" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "The main building blocks" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What you can organize with" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Make a group" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Tags versus groups" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Tag when something appears" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tag where something appears" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Blank Create Tag form with classification and relationship fields"),
     ).toBeInTheDocument();
@@ -262,7 +263,7 @@ describe("TutorialStoryboardDialog", () => {
 
     expect(screen.getByRole("heading", { level: 3, name: "When to use dynamic groups" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Decide whether you need a group" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Treat membership as current state" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Members change with the library" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Built-in groups" })).toBeInTheDocument();
     expect(screen.getByAltText("Blank Create Group form configured as a dynamic group")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Search and filters" })).toBeInTheDocument();
@@ -283,12 +284,10 @@ describe("TutorialStoryboardDialog", () => {
     expect(screen.getByRole("heading", { name: "Choose the right representation" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Raw segment" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Display profiles" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "What this enables" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "When to adopt timeline structure" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Display Profiles settings with built-in profiles and a resolution rule"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "When to use dynamic groups" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark moments and build compilations" })).toBeInTheDocument();
   });
 
   it("renders search and filters from the shared website guide", () => {
@@ -306,7 +305,6 @@ describe("TutorialStoryboardDialog", () => {
     expect(screen.getByRole("heading", { name: "Search across everything" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Remote ID filters" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Go further with filters" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "View modes and page size" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Filter editor with searchable video criteria and an empty configuration area"),
     ).toBeInTheDocument();
@@ -319,7 +317,6 @@ describe("TutorialStoryboardDialog", () => {
       <TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId: "combine-filters" }} extensionTopics={[]} />,
     );
 
-    expect(screen.getByRole("button", { name: /^Find anything/ })).toHaveAttribute("data-topic-depth", "0");
     expect(screen.getByRole("button", { name: /^Search and filters/ })).toHaveAttribute("data-topic-depth", "0");
     const savedFiltersButton = screen
       .getAllByRole("button", { name: /^Use saved filters/ })
@@ -395,9 +392,9 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Metadata provenance" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Why it matters" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "What to review" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Correct the right layer" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "See where a value came from" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Review a value you doubt" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Decide where to make the correction" })).toBeInTheDocument();
     expect(screen.getByAltText("Tag provenance popup showing a manual source and applied time")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Provenance reference" })).toHaveAttribute(
       "href",
@@ -416,20 +413,16 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Providers, scrapers, and downloaders" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "The three main roles" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What each one does" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Configure a metadata server" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Install and use downloaders" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Review repeatedly with Tagger" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("table", { name: "Choose services that match the material in your library." }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Endpoint" })).toBeInTheDocument();
     expect(screen.getByText("https://stashdb.org/graphql")).toBeInTheDocument();
     expect(
       screen.getByAltText(
         "Empty metadata server row showing name, endpoint, API key, request limit, and validation controls",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Review metadata provenance" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "See where a saved value came from" })).toBeInTheDocument();
   });
 
   it("renders users, roles, and permissions from the shared website guide", () => {
@@ -443,11 +436,9 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Users, roles, and permissions" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "The access model" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "A practical setup order" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "The four pieces" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Built-in roles" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Roles versus content rules" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Share links" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Internet exposure" })).toBeInTheDocument();
     expect(
       screen.getByAltText("New role form showing role, saved-filter, segment, and streaming permission choices"),
     ).toBeInTheDocument();
@@ -468,7 +459,7 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Backups, migrations, and upgrades" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Know what each backup contains" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What each backup contains" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Upgrade Docker" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Restore an existing installation" })).toBeInTheDocument();
     expect(
@@ -497,27 +488,22 @@ describe("TutorialStoryboardDialog", () => {
     expect(screen.getByRole("button", { name: "Metadata provenance" })).toBeInTheDocument();
   });
 
-  it("renders Scan your first library from the shared website guide", () => {
+  it("renders Set up your first library from the shared website guide", () => {
     render(
-      <TutorialStoryboardDialog
-        open
-        onClose={vi.fn()}
-        request={{ topicId: "scan-your-first-library" }}
-        extensionTopics={[]}
-      />,
+      <TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId: "getting-started" }} extensionTopics={[]} />,
     );
 
-    expect(screen.getByRole("heading", { level: 3, name: "Scan your first library" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Before you scan" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Set up your first library" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Answer the setup wizard" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Run the scan" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Recover from a bad first scan" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "If the scan went wrong" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Expanded Scan card showing generated-asset choices, force rescan, and the Run control"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Troubleshooting" })).toBeInTheDocument();
   });
 
-  it("renders Explore your library from the shared website guide", () => {
+  it("renders Browse your library from the shared website guide", () => {
     render(
       <TutorialStoryboardDialog
         open
@@ -527,54 +513,17 @@ describe("TutorialStoryboardDialog", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { level: 3, name: "Explore your library" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Browse your library" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Start from home" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Open one item" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Follow a relationship" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Leave one personal breadcrumb" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Save one for later" })).toBeInTheDocument();
     expect(
       screen.getByAltText("Cove home page showing rows of sample videos, studios, groups, and performers"),
     ).toBeInTheDocument();
     expect(
       screen.getByAltText("Sample video detail page with metadata and relationships beside the video player"),
     ).toBeInTheDocument();
-  });
-
-  it("renders Find anything from the shared website guide", () => {
-    render(
-      <TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId: "find-anything" }} extensionTopics={[]} />,
-    );
-
-    expect(screen.getByRole("heading", { level: 3, name: "Find anything" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Search across the whole library" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Narrow one list" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose the lightest useful tool" })).toBeInTheDocument();
-    expect(
-      screen.getByAltText("Global search for Lucia showing results grouped into performers, galleries, and images"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search and filters" })).toBeInTheDocument();
-  });
-
-  it("renders Organize a collection from the shared website guide", () => {
-    render(
-      <TutorialStoryboardDialog
-        open
-        onClose={vi.fn()}
-        request={{ topicId: "organize-a-collection" }}
-        extensionTopics={[]}
-      />,
-    );
-
-    expect(screen.getByRole("heading", { level: 3, name: "Organize a collection" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose a small theme" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Create the group" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Edit and add the item" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Verify the collection" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Know which structure you just used" })).toBeInTheDocument();
-    expect(
-      screen.getByAltText("Sample static group detail page showing its description, media counts, and one video item"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "User Guide" })).toBeInTheDocument();
   });
 
   it.each(["content-types", "content-images", "content-galleries", "content-audio", "content-texts"])(
@@ -708,7 +657,7 @@ describe("TutorialStoryboardDialog", () => {
     render(<TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId: "list-pages" }} />);
 
     expect(screen.getByRole("heading", { level: 3, name: "Use list pages" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Learn one toolbar for every media list" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Use the list toolbar" })).toBeInTheDocument();
     expect(screen.getByAltText(/Video list with view, sort, filter/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Special views" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
@@ -724,7 +673,7 @@ describe("TutorialStoryboardDialog", () => {
     await user.click(search);
 
     let results = screen.getByRole("region", { name: "Mobile topic search results" });
-    expect(within(results).getByRole("button", { name: /Your first hour with Cove/i })).toBeInTheDocument();
+    expect(within(results).getByRole("button", { name: /Set up your first library/i })).toBeInTheDocument();
     expect(within(results).getByRole("button", { name: /^Keyboard shortcuts/ })).toBeInTheDocument();
 
     await user.type(search, "keyboard");
@@ -732,7 +681,7 @@ describe("TutorialStoryboardDialog", () => {
     results = screen.getByRole("region", { name: "Mobile topic search results" });
     expect(within(results).getByRole("button", { name: /^Keyboard shortcuts/ })).toBeInTheDocument();
     expect(within(results).getByRole("button", { name: /Customize keyboard shortcuts/i })).toBeInTheDocument();
-    expect(within(results).queryByRole("button", { name: /Your first hour with Cove/i })).not.toBeInTheDocument();
+    expect(within(results).queryByRole("button", { name: /Set up your first library/i })).not.toBeInTheDocument();
 
     fireEvent.blur(search, { relatedTarget: null });
     expect(results).toBeInTheDocument();

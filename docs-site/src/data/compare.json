@@ -1,0 +1,2060 @@
+{
+ "products": {
+  "cove": "Cove",
+  "stash": "Stash",
+  "pv": "porn-vault"
+ },
+ "versions": {
+  "cove": "1.9.0",
+  "stash": "0.32.0",
+  "pv": "0.40.7"
+ },
+ "speed": [
+  {
+   "title": "1,000 videos, whole page loaded",
+   "unit": "s",
+   "x": "3.9x",
+   "xNote": "vs Stash",
+   "bars": [
+    {
+     "key": "cove",
+     "name": "Cove",
+     "width": 25.7,
+     "label": "8.4 s"
+    },
+    {
+     "key": "stash",
+     "name": "Stash",
+     "width": 100.0,
+     "label": "32.7 s"
+    },
+    {
+     "key": "pv",
+     "name": "porn-vault",
+     "width": null,
+     "label": "24 per page only"
+    }
+   ]
+  },
+  {
+   "title": "1,000 images, whole page loaded",
+   "unit": "s",
+   "x": "7.1x",
+   "xNote": "vs Stash",
+   "bars": [
+    {
+     "key": "cove",
+     "name": "Cove",
+     "width": 14.0,
+     "label": "10.3 s"
+    },
+    {
+     "key": "stash",
+     "name": "Stash",
+     "width": 100.0,
+     "label": "73.5 s"
+    },
+    {
+     "key": "pv",
+     "name": "porn-vault",
+     "width": null,
+     "label": "24 per page only"
+    }
+   ]
+  },
+  {
+   "title": "First scan, default settings",
+   "unit": "files/s",
+   "x": "10.0x",
+   "xNote": "vs Stash",
+   "bars": [
+    {
+     "key": "cove",
+     "name": "Cove",
+     "width": 100.0,
+     "label": "130 /s"
+    },
+    {
+     "key": "stash",
+     "name": "Stash",
+     "width": 10.0,
+     "label": "13 /s"
+    },
+    {
+     "key": "pv",
+     "name": "porn-vault*",
+     "width": 4.1,
+     "label": "5 /s"
+    }
+   ]
+  },
+  {
+   "title": "First scan, same worker count",
+   "unit": "files/s",
+   "x": "1.6x",
+   "xNote": "vs Stash",
+   "bars": [
+    {
+     "key": "cove",
+     "name": "Cove",
+     "width": 100.0,
+     "label": "130 /s"
+    },
+    {
+     "key": "stash",
+     "name": "Stash",
+     "width": 64.0,
+     "label": "83 /s"
+    },
+    {
+     "key": "pv",
+     "name": "porn-vault*",
+     "width": 4.1,
+     "label": "5 /s"
+    }
+   ]
+  }
+ ],
+ "notes": [
+  "Cove 1.9.0, Stash 0.32.0, porn-vault 0.40.7, December 2026. Screenshots use the same demo library at default settings. Features were checked against each app's source code; \"extension\" marks a feature that comes from an add-on installed inside the app.",
+  "Speed was measured on one Windows PC with a library of about 12,000 videos and 210,000 images. * porn-vault crashed while scanning it, so its scan speed is from a smaller library (about 1,000 videos and 11,000 images) and covers the part it finished; Cove scanned that same smaller library at 125 files per second."
+ ],
+ "headline": [
+  {
+   "label": "Multiple users, roles and permissions",
+   "cove": "full",
+   "stash": "none",
+   "pv": "none"
+  },
+  {
+   "label": "Video, images, audio and documents in one library",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Search that understands your library",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Filters, sorting and saved views",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Groups, playlists and compilations",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Segments, markers and sub-videos",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Ratings, favourites and watch history",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Dashboards, themes and feed views",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Metadata matching you can trust",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "Duplicate management",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "none"
+  },
+  {
+   "label": "Extension system",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "AI: faces, tagging, similarity, recommendations",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "none"
+  },
+  {
+   "label": "Trim, convert and hardware acceleration",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "none"
+  },
+  {
+   "label": "Parallel background jobs",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "basic"
+  },
+  {
+   "label": "VR playback",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "none"
+  },
+  {
+   "label": "Backup, import and updates",
+   "cove": "full",
+   "stash": "basic",
+   "pv": "none"
+  },
+  {
+   "label": "Casting and interactive devices",
+   "cove": "basic",
+   "stash": "basic",
+   "pv": "none"
+  },
+  {
+   "label": "Translations",
+   "cove": "none",
+   "stash": "full",
+   "pv": "basic"
+  }
+ ],
+ "sections": [
+  {
+   "title": "Setup and accounts",
+   "rows": [
+    {
+     "id": "pa01",
+     "label": "Windows, macOS and Linux builds",
+     "cove": {
+      "level": "full",
+      "summary": "Official release builds for Windows x64, Linux x64 and macOS Apple Silicon. No Intel macOS or ARM Linux native build."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Official release binaries for Windows, macOS and Linux (several architectures); binaries are unsigned."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "CI builds single-file Windows and Linux binaries; no macOS build, and the docs still say standalone releases are not available."
+     }
+    },
+    {
+     "id": "pa02",
+     "label": "Docker image",
+     "cove": {
+      "level": "full",
+      "summary": "Two official images on GitHub Container Registry: all-in-one with PostgreSQL, and app-only."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Official stashapp/stash Docker image with a sample docker-compose file."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Official Debian-based image on the GitLab registry (latest-debian, edge-debian); x86_64 only, other architectures must build it themselves."
+     }
+    },
+    {
+     "id": "pa03",
+     "label": "Nothing else to install first",
+     "cove": {
+      "level": "full",
+      "summary": "Native builds download FFmpeg and a managed PostgreSQL on first run. The app-only Docker image needs a separate database container."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Embedded SQLite database; setup offers to download FFmpeg. Linux users are advised to install ffmpeg themselves; some scrapers need Chrome."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Database and search are embedded, but ffmpeg, ffprobe and ImageMagick must be installed by the user; only the Docker image bundles them."
+     }
+    },
+    {
+     "id": "pa04",
+     "label": "Password login",
+     "cove": {
+      "level": "full",
+      "summary": "Username and password login with owner bootstrap and password change. Login is optional and off by default."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Optional username and password login, off by default; credentials step in the setup wizard."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No login; all routes and the GraphQL API are open to anyone who can reach the server."
+     }
+    },
+    {
+     "id": "pa05",
+     "label": "Multiple user accounts",
+     "cove": {
+      "level": "full",
+      "summary": "Several user accounts with create, edit, delete and invite."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "One username/password pair stored in config.yml; no user accounts."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No user accounts."
+     }
+    },
+    {
+     "id": "pa06",
+     "label": "Roles and permissions",
+     "cove": {
+      "level": "full",
+      "summary": "Roles built from about 80 named permissions (separate read, write, delete per content type), assigned to users."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No roles or permissions; the single login has full access."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No roles or permissions."
+     }
+    },
+    {
+     "id": "pa07",
+     "label": "Hide content per user or role",
+     "cove": {
+      "level": "full",
+      "summary": "Per-role content rules allow or deny content by kind, tag, studio or attribute, plus per-item overrides."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No per-user or per-role content visibility rules."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No users or roles, so no per-user content limits."
+     }
+    },
+    {
+     "id": "pa08",
+     "label": "Each user has their own ratings and history",
+     "cove": {
+      "level": "full",
+      "summary": "Ratings, favourites, view counts and resume position are stored per user."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Ratings, play history and favourites are global; there are no separate accounts."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Single shared state; ratings, favourites and watch history are stored on the item itself."
+     }
+    },
+    {
+     "id": "pa09",
+     "label": "API tokens",
+     "cove": {
+      "level": "full",
+      "summary": "Per-user API tokens can be created, listed and revoked."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "One API key for the whole instance (Stash has a single user): a non-expiring signed token sent in the ApiKey header or apikey URL parameter, with full access and no scopes. It can be regenerated or cleared, which is the only form of revoking."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No API keys; the API needs no credentials at all."
+     }
+    },
+    {
+     "id": "pa10",
+     "label": "Documented API",
+     "cove": {
+      "level": "full",
+      "summary": "REST API with a generated OpenAPI document, Swagger UI and a developer API overview page. No GraphQL."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "GraphQL API with schema descriptions in the repo and a built-in /playground explorer; no prose API reference in the manual."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "GraphQL API at /api/graphql with an interactive playground for exploring the schema; no written API documentation."
+     }
+    },
+    {
+     "id": "pa11",
+     "label": "Share links",
+     "cove": {
+      "level": "full",
+      "summary": "Share links give account-free read access to chosen items, with optional expiry and password."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No share links. Signed media URLs exist only for the logged-in session's playback and casting."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No share links."
+     }
+    },
+    {
+     "id": "pa12",
+     "label": "Audit log",
+     "cove": {
+      "level": "full",
+      "summary": "Audit log records logins, permission grants, deletes and similar actions, readable through an audit endpoint."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No audit log; only the general application log."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No audit log; only general application logs at configurable levels."
+     }
+    },
+    {
+     "id": "pa13",
+     "label": "One-click updates",
+     "cove": {
+      "level": "full",
+      "summary": "In-app update check, apply and revert for native installs. Docker installs get the check only."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "About page checks GitHub for the latest release and links to it; no in-app one-click update."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The sidebar only displays the running version; no update check or updater."
+     }
+    },
+    {
+     "id": "pa14",
+     "label": "Installs to a phone home screen",
+     "cove": {
+      "level": "full",
+      "summary": "Web app manifest with standalone display and an install prompt. No service worker found, so no offline use."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Web app manifest (standalone display) plus responsive layout and mobile player controls."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Responsive layout with a mobile sidebar and pagination; no web app manifest or service worker, so it cannot be installed."
+     }
+    },
+    {
+     "id": "pa15",
+     "label": "Translations",
+     "cove": {
+      "level": "none",
+      "summary": "English only. A Language setting exists but no translation framework or locale files were found.",
+      "planned": true
+     },
+     "stash": {
+      "level": "full",
+      "summary": "41 locale files. Counting leaf keys against en-GB (1389): 14 other languages are above 90% (15 with en-GB), 9 are 50-90%, 17 are below 50% (including en-US, a 13-key override file, and an empty ne-NP)."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Two languages ship, English and German; a French stub is disabled and some screens have hard-coded English text."
+     }
+    },
+    {
+     "id": "pa16",
+     "label": "Several libraries on one machine",
+     "cove": {
+      "level": "full",
+      "summary": "Instance Manager app, shipped with the native release, creates, starts and stops separate local libraries."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No instance manager tool. Separate instances can be run by hand with --config and --port flags."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No instance tool; separate libraries need separate processes started by hand with their own config path and port."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Media",
+   "rows": [
+    {
+     "id": "mt01",
+     "label": "Videos",
+     "cove": {
+      "level": "full",
+      "summary": "Videos are a core library type."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Videos are first-class items called scenes."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Videos (scenes) are scanned from configured folders and streamed to a built-in player."
+     }
+    },
+    {
+     "id": "mt02",
+     "label": "Images",
+     "cove": {
+      "level": "full",
+      "summary": "Images are a core library type (png, jpg, gif, webp, avif)."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Images are first-class items; short video loops can be scanned as image clips."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Images are scanned from folders or uploaded, with a list page, lightbox, labels, actors, rating and favourite."
+     }
+    },
+    {
+     "id": "mt03",
+     "label": "Galleries (folders and zip files)",
+     "cove": {
+      "level": "full",
+      "summary": "Galleries from zip and cbz archives, and from folders when a setting (off by default) is enabled."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Galleries from folders, from zip/cbz archives, or created manually."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No galleries or zip support; an unused 'album' field is marked as a future feature."
+     }
+    },
+    {
+     "id": "mt04",
+     "label": "Audio",
+     "cove": {
+      "level": "full",
+      "summary": "Audio files are their own library type with list page, player, tags and performers."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No audio item type; scan extensions cover video, image and gallery archives only."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No audio item type."
+     }
+    },
+    {
+     "id": "mt05",
+     "label": "Documents (PDF, EPUB, text)",
+     "cove": {
+      "level": "full",
+      "summary": "Text documents (txt, md, pdf, epub, rtf, html and more) are library items with a reader and PDF viewer."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No document item type or reader."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No text or document item type."
+     }
+    },
+    {
+     "id": "mt06",
+     "label": "Groups that mix media types and clips",
+     "cove": {
+      "level": "full",
+      "summary": "Groups are ordered, nest as sub-groups, and items can be videos, video time ranges, images, audio, text, galleries, segments and more, each with a title and notes field. Limit: item notes are stored, shown and API-settable, but no UI editor for them was found."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Groups hold scenes in a numbered order and can nest as sub-groups, each sub-group link with its own description. Members are whole scenes only (no images, audio, galleries or time ranges) and a scene entry has no note."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Movies are ordered collections of whole scenes (an index per scene) with covers, studio and custom fields. No sub-groups, no images/audio/galleries/time ranges as members, and no per-item note."
+     }
+    },
+    {
+     "id": "mt12",
+     "label": "Watch later and watch history lists",
+     "cove": {
+      "level": "full",
+      "summary": "Save for Later and Watch History (plus Continue Watching) are built-in, protected per-user dynamic groups; a bookmark button on cards and detail pages adds to Save for Later."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No save-for-later list and no watch-history list. The nearest things are a user-made tag plus saved filter, and sorting or filtering scenes by last played date."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "A View History page lists watched scenes grouped by day. Save-for-later is a bookmark flag with a bookmarked filter and sort on list pages, not a dedicated list; views are recorded by a manual +/- button, not by playback."
+     }
+    },
+    {
+     "id": "mt07",
+     "label": "Smart groups from filter rules",
+     "cove": {
+      "level": "full",
+      "summary": "Dynamic groups fill themselves from filter rules; built-in watch-history and save-for-later groups also exist."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Group membership is assigned manually; saved filters are separate list views, not groups."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Movies are filled by hand; no rule-based groups."
+     }
+    },
+    {
+     "id": "mt08",
+     "label": "VR playback",
+     "cove": {
+      "level": "full",
+      "summary": "Headset (WebXR) playback: equirectangular 180/360, fisheye and MKX200, flat 3D, mono/side-by-side/top-bottom, layout detected from the file or set by hand. Controller play, seek, zoom and recentre with an in-room timeline. Thumbnails and previews of VR videos are flattened to one eye; a VR filter exists. No drag-to-look view on a flat screen. A community HereSphere extension exists (github.com/abla7e/com.cove.heresphere; no release published yet)."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "VR mode in the web player (videojs-vr): the user picks one of three layouts by hand, 180 side-by-side, 360 top-bottom or 360 mono. No fisheye, no layout detection, and the button shows only when a chosen tag is on the scene. The VR mode is switched off in headset browsers, which get the flat player. Community companion servers for HereSphere and DeoVR exist (not checked here)."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Plain HTML5 video element; no VR projection."
+     }
+    },
+    {
+     "id": "mt09",
+     "label": "Subtitles",
+     "cove": {
+      "level": "full",
+      "summary": "Sidecar caption files are indexed at scan and shown as text tracks with a player toggle."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "SRT and VTT sidecar caption files with optional language code, selectable in the player and filterable."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No subtitle or caption support."
+     }
+    },
+    {
+     "id": "mt10",
+     "label": "Interactive device scripts",
+     "cove": {
+      "level": "none",
+      "summary": "No funscript or device sync. Unused Handy key config fields exist with no player code behind them; no registry extension found.",
+      "planned": true
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Funscript files synced to one device family, The Handy; heatmap and speed generation. No other devices in core."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No funscript or device support."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Organising",
+   "rows": [
+    {
+     "id": "or01",
+     "label": "Performers",
+     "cove": {
+      "level": "full",
+      "summary": "Performers have aliases, URLs, tags and about 20 attributes (gender, dates, measurements, career span, tattoos and more)."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Performers with alias list, disambiguation and many attributes (gender, birthdate, country, measurements, tattoos, career dates and more)."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Actors have aliases, birth date, nationality, description, external links and four image roles; other attributes need user-made custom fields."
+     }
+    },
+    {
+     "id": "or02",
+     "label": "Studios and sub-studios",
+     "cove": {
+      "level": "full",
+      "summary": "Studios have a parent studio and aliases."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Studios with a parent studio and child studios; counts roll up through sub-studios."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Studios have a parent studio and list their sub-studios."
+     }
+    },
+    {
+     "id": "or03",
+     "label": "Tag hierarchy",
+     "cove": {
+      "level": "full",
+      "summary": "Tags have many-to-many parent and child relations."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Tags with multiple parents and children."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Labels are flat in 0.40.7; the README mentions sub-labels but the label_group field is never set or shown."
+     }
+    },
+    {
+     "id": "or04",
+     "label": "Tag aliases and merging",
+     "cove": {
+      "level": "full",
+      "summary": "Tags have aliases and a merge action."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Tag aliases and tag merge, with a dialog to edit the merged tag."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Labels have aliases (including regex aliases) and a colour; there is no label merge."
+     }
+    },
+    {
+     "id": "or05",
+     "label": "Markers",
+     "cove": {
+      "level": "full",
+      "summary": "Segments mark a start time in a video (end time optional), carry a tag and have their own list page."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Scene markers at a time point with a primary tag, extra tags and generated previews."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Markers at a time point with name, labels, actors, rating, favourite and thumbnail; shown on the seek bar and a markers page."
+     }
+    },
+    {
+     "id": "or06",
+     "label": "Segments with a start and an end",
+     "cove": {
+      "level": "full",
+      "summary": "Segments have a start and an end time and a tag, so a tag can cover a time range."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Markers take an optional end time, so tags can cover a start-to-end range; range markers show on the player timeline."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Markers store a single time in seconds; no end time or ranges."
+     }
+    },
+    {
+     "id": "or07",
+     "label": "Tag one performer within a video",
+     "cove": {
+      "level": "full",
+      "summary": "Tag applications carry a context, so a tag can be put on one performer within a video."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Tags attach to the scene, the marker or the performer as a whole; not to one performer within a scene."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Labels apply to a whole scene, actor or marker; none are scoped to one actor within a scene."
+     }
+    },
+    {
+     "id": "or08",
+     "label": "Custom fields",
+     "cove": {
+      "level": "full",
+      "summary": "Typed custom fields (text, long text, number, boolean, date and more) on ten entity types, usable in filters and sorting."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Free-form custom fields on scenes, images, galleries, groups, performers, studios and tags, filterable. No declared types; values are text or auto-detected numbers."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Typed custom fields (number, text, boolean, single- and multi-select, optional unit) for scenes and actors; the filter menu is an unfinished stub."
+     }
+    },
+    {
+     "id": "or09",
+     "label": "Ratings",
+     "cove": {
+      "level": "full",
+      "summary": "Per-user ratings shown as 5 stars (full, half, quarter or tenth steps) or a 0-10 decimal; named rating aspects supported."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Stored as 1-100; shown as five stars (full, half, quarter or tenth precision) or as a decimal, user-selectable."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Ratings are stored 0-10 and shown as five stars with half steps."
+     }
+    },
+    {
+     "id": "or18",
+     "label": "Rate separate aspects of an item",
+     "cove": {
+      "level": "full",
+      "summary": "Each rating row carries an aspect name, and detail pages show a panel of per-aspect ratings (videos: audio, video quality, content, performers). The aspect names in the UI are preset per media type, not user-defined."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Each item has one overall rating (rating100, shown as stars or decimal). There are no separate named rating aspects."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Scenes, actors, studios and markers each have one overall 0-10 rating; there are no named rating aspects."
+     }
+    },
+    {
+     "id": "or10",
+     "label": "Rate tags, studios and performers",
+     "cove": {
+      "level": "full",
+      "summary": "Ratings apply to videos, images, performers, segments, faces, tags, studios, galleries, groups, audio and text."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Ratings on scenes, images, galleries, groups, performers and studios. Tags have no rating."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Actors, images and markers can be rated; studios and movies only show a computed average; labels cannot be rated."
+     }
+    },
+    {
+     "id": "or11",
+     "label": "Favourites",
+     "cove": {
+      "level": "full",
+      "summary": "Per-user favourites on entities, plus bookmarks (watch later)."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Favourite flag on performers, studios and tags only; scenes, images and galleries have none."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Favourite flag plus a separate bookmark on scenes, actors, studios, movies, images and markers."
+     }
+    },
+    {
+     "id": "or12",
+     "label": "Play count and resume",
+     "cove": {
+      "level": "full",
+      "summary": "Per-user play count and resume position are recorded from playback sessions, shown on the video page and cards, and available as filters. A Continue Watching group lists unfinished items."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Each scene stores play count, play history timestamps, play duration and a resume time that the player saves and offers to continue from."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Each view is stored as a timestamped record, giving a play count and last-viewed date, but views are added with a manual +/- button on the scene page. No resume position is stored."
+     }
+    },
+    {
+     "id": "or19",
+     "label": "Watch history page",
+     "cove": {
+      "level": "full",
+      "summary": "The built-in Watch History group is a browsable page of everything the current user has consumed, most recent first. It is a group view, not a per-play log with timestamps for each viewing."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "No history page. A scene has a History tab with its own play dates, and the scenes list can be sorted by last played and filtered by last played date, play count or resume time; such a filter can be saved and put on the front page."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "A View History page in the sidebar lists watched scenes, newest first, grouped by day and paginated. It only reflects views the user recorded with the manual view button."
+     }
+    },
+    {
+     "id": "or13",
+     "label": "Merge videos, performers, tags and studios",
+     "cove": {
+      "level": "full",
+      "summary": "Merge actions for videos (with an assess step), performers, tags and studios."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Merge for scenes, performers and tags. No studio merge."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No merge function for scenes, actors, labels or studios."
+     }
+    },
+    {
+     "id": "or14",
+     "label": "Bulk editing",
+     "cove": {
+      "level": "full",
+      "summary": "Bulk edit for selected videos, images, galleries, audio, groups, performers, studios and tags."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Bulk edit dialogs for scenes, markers, images, galleries, groups, performers, studios and tags."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Multi-select with bulk add/remove labels (scenes, images), bulk studio assignment (movies) and bulk delete (images, movies); no general bulk editor."
+     }
+    },
+    {
+     "id": "or15",
+     "label": "Shows where each value came from",
+     "cove": {
+      "level": "full",
+      "summary": "Field provenance stores a source key and run id per field (user, scraper, server), shown on hover."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No per-field source tracking; only stash-box IDs and URLs record where an item came from."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No record of which source set a value."
+     }
+    },
+    {
+     "id": "or17",
+     "label": "Face detection and grouping",
+     "cove": {
+      "level": "addon",
+      "summary": "Core has the Faces page and data model but an empty suggester; detection and grouping need the official AI Faces extension.",
+      "ext": "official"
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No face detection or grouping in core; none named in the bundled docs."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No face detection or grouping."
+     }
+    },
+    {
+     "id": "or20",
+     "label": "Segments keep their source and confidence",
+     "cove": {
+      "level": "full",
+      "summary": "Raw segments keep a source key, source run and confidence per record, so user, scraper and AI segments stay separate."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Markers have a title, start, optional end, primary tag and tags only. There is no source or confidence field."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Markers are single time points with no source or confidence field."
+     }
+    },
+    {
+     "id": "or23",
+     "label": "Adjustable segment detail",
+     "cove": {
+      "level": "full",
+      "summary": "Display profiles with ordered, user-editable rules filter by source, kind, tag, confidence and duration, merge pieces across small gaps and hide short ones. The stored raw segments are not changed, and profiles can differ per user."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "A marker is shown exactly as it was saved. There are no display rules for merging, hiding or regrouping markers."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Markers are shown as saved; no display rules."
+     }
+    },
+    {
+     "id": "or21",
+     "label": "Browse and play segments",
+     "cove": {
+      "level": "full",
+      "summary": "Segments have their own list page with filters (resolved segments and raw segments), a segment detail page, and a play page that plays the listed segments one after another."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Markers have their own list page with wall and grid views, text search, filters (tags, scene tags, performers, duration, dates), sorting and Play random. There is no way to play the listed markers one after another."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Markers have their own list page with text search, label/actor/studio filters, favourite/bookmark/rating and sorting. A marker card opens its scene at that time; markers are time points, and there is no play-one-after-another mode."
+     }
+    },
+    {
+     "id": "or22",
+     "label": "Sub-videos",
+     "cove": {
+      "level": "full",
+      "summary": "A sub-video is a child video record with a parent reference and clip start/end; it has its own metadata and plays the parent's file range, so no new file is made."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No sub-videos. A marker has its own title, tags and preview, but it is not a library item: no performers, rating, studio or history of its own."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No way to make a time range of a video its own library item; markers are points on a scene and scenes map to one file."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Search and browsing",
+   "rows": [
+    {
+     "id": "fi01",
+     "label": "Search box on every list",
+     "cove": {
+      "level": "full",
+      "summary": "All list pages (videos, images, galleries, audio, text, performers, studios, tags, groups, faces, segments) use the shared list page, which has a text search box in the toolbar."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Every list page has a text search box (scenes, images, galleries, groups, markers, performers, studios, tags). It is a substring LIKE match over a fixed set of columns per type, with quoted phrases, OR and exclusion."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Scenes, actors, movies, studios, markers and images lists each have a search box backed by a Tantivy index; labels has a client-side name filter. Tokens are ANDed across the searched fields; results are not relevance-ranked."
+     }
+    },
+    {
+     "id": "fi15",
+     "label": "Search matches performers, tags and studios",
+     "cove": {
+      "level": "full",
+      "summary": "Videos-page text search covers title, studio code, description, director, captions and file paths, plus studio name, performer names and aliases, tag names and aliases, gallery titles and group names, with a Relevance sort. Not searched: URLs, studio or group aliases, custom fields."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Scene search is a substring match on scene title, details, file path, file fingerprint and marker titles. Performer, tag, studio and group names are not searched; those need filters."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Scene search matches scene name, label names, actor names and aliases, and studio names with parent studios. It does not search file paths, descriptions or movie names."
+     }
+    },
+    {
+     "id": "fi18",
+     "label": "Results ranked by relevance",
+     "cove": {
+      "level": "full",
+      "summary": "Video text search scores matches by field (title and studio code highest) and offers a Relevance sort, selected by default on the first query."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Search only narrows the list; results follow the chosen sort order. There is no relevance ranking."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The 'relevance' sort is newest-added first; matches are not ranked."
+     }
+    },
+    {
+     "id": "fi02",
+     "label": "Search everything from one box",
+     "cove": {
+      "level": "full",
+      "summary": "One global search box returns grouped results across entity types."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Search is per list page; no single box across all entity types."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "The top-bar search shows matching actors and scenes on one page; movies, studios, images and markers are not included."
+     }
+    },
+    {
+     "id": "fi03",
+     "label": "Detailed filters",
+     "cove": {
+      "level": "full",
+      "summary": "Criterion filters with modifiers for include, exclude and comparisons, including custom-field criteria."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Many criteria with modifiers: equals, greater/less, between, includes all/any, excludes, is null, regex."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Fixed filter set: favourite, bookmark, minimum rating, duration range, unwatched, actors, studios, labels include/exclude. No general per-field comparison operators."
+     }
+    },
+    {
+     "id": "fi04",
+     "label": "Nested AND / OR / NOT filters",
+     "cove": {
+      "level": "full",
+      "summary": "Filter expression editor nests groups joined by AND, OR, JUST ONE and NOT."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "The filter editor allows one criterion per type and no groups. Nested AND/OR/NOT exists only in the API."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No nested filter groups; only one AND/OR switch for the included labels."
+     }
+    },
+    {
+     "id": "fi05",
+     "label": "Saved filters",
+     "cove": {
+      "level": "full",
+      "summary": "Saved filters with create, update and delete."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Saved filters per list page with rename, overwrite, delete and set-as-default."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No saved filters; each list only remembers its last query in the browser."
+     }
+    },
+    {
+     "id": "fi06",
+     "label": "Many sort options",
+     "cove": {
+      "level": "full",
+      "summary": "Many sort fields per list, including seeded random and custom fields."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Many sort fields per list, including random; sort options can be pinned."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Up to twelve sort fields per list (added, rating, views, duration, resolution, size, release date and more); no random sort."
+     }
+    },
+    {
+     "id": "fi07",
+     "label": "Sort by several fields",
+     "cove": {
+      "level": "full",
+      "summary": "Multi-sort control sends an ordered list of sort clauses."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "One sort field and direction at a time."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "One sort field and direction at a time."
+     }
+    },
+    {
+     "id": "fi08",
+     "label": "Choose the page size",
+     "cove": {
+      "level": "full",
+      "summary": "Page size presets from 20 to 1000 or a custom number; server maximum is 1000 per page."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Presets 20 to 1000 per page plus a custom number; the API accepts -1 for all results."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Page size is fixed at 24 items; only card size can be changed."
+     }
+    },
+    {
+     "id": "fi09",
+     "label": "Infinite scroll",
+     "cove": {
+      "level": "full",
+      "summary": "Infinite page-size option on list pages, and virtualised infinite lists in feeds."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Lists are paginated; no infinite scroll or virtualised lists."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Lists use numbered pages only."
+     }
+    },
+    {
+     "id": "fi10",
+     "label": "Find visually similar items",
+     "cove": {
+      "level": "addon",
+      "summary": "Similar tab on image and video pages, filled by the AI Visual extension's embeddings. The extension is available to the author's Patreon members."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No search for visually similar content. Perceptual-hash matching finds near-duplicates only, which the duplicate-detection row covers."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No visual similarity search."
+     }
+    },
+    {
+     "id": "fi11",
+     "label": "Recommendations",
+     "cove": {
+      "level": "addon",
+      "summary": "Not in core. Official Recommendations extension has a 1.0.0 registry entry file, but the registry index checked did not list it.",
+      "ext": "official"
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No personalised recommendations; front-page rows are saved or premade filter queries."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No recommendations feed; actor pages list a few similar actors by shared labels."
+     }
+    },
+    {
+     "id": "fi12",
+     "label": "Dashboards built from widgets",
+     "cove": {
+      "level": "full",
+      "summary": "Users create several named dashboards and set each widget's width, rows, card size and pages. Core widgets are card rows from preset lists, saved filters or groups; widgets of other kinds are contributed by extensions through a dashboard-widget extension point."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "One front page made of horizontal rows. Each row is a saved filter or a premade filter (such as recently added or released items); the user can add, remove and drag to reorder rows. No widget sizes, other widget kinds or multiple dashboards."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The overview page is a fixed, hard-coded set of three widgets (stats, processing queue, favourites); the user cannot add, remove, resize or arrange them, and there is one page only."
+     }
+    },
+    {
+     "id": "fi16",
+     "label": "Feed and reel views",
+     "cove": {
+      "level": "full",
+      "summary": "Built into core: the Videos page has Feed (one scrolling column of inline-playing cards) and Vertical (one item fills the viewport, optional auto-scroll and sound) display modes; the Images page has Feed. No extension needed."
+     },
+     "stash": {
+      "level": "addon",
+      "summary": "No feed or reel view in core; lists offer grid, table, wall and tagger views. Community plugins add a TikTok-style scrolling feed (for example Stash TV), unverified because they are not in this source.",
+      "ext": "community"
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No feed or reel view; lists are paginated card grids or a table, and the image lightbox is a one-at-a-time viewer."
+     }
+    },
+    {
+     "id": "fi17",
+     "label": "Themes and layout options",
+     "cove": {
+      "level": "full",
+      "summary": "Settings let the user choose navigation menu items and pick a built-in theme or custom colours; lists have a card-size control. No setting for which fields cards show."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Without code the user can choose and order navigation menu items, change card size with a zoom slider, and pick columns in table view. Cards have no per-field options and there is no theme picker; restyling needs custom CSS or a theme plugin."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Light/dark toggle, two card sizes plus a table view for scenes, and thumbnail aspect-ratio settings. The navigation menu is fixed, and there is no control over which fields cards show (a card-labels setting exists in code without a UI control)."
+     }
+    },
+    {
+     "id": "fi13",
+     "label": "Library statistics",
+     "cove": {
+      "level": "full",
+      "summary": "Stats page with entity counts and engagement totals."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Stats page with item counts, total size and duration, play count, play duration and O-count totals."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "No statistics page; a home widget shows item counts and scene disk usage, and actor pages show per-actor stats."
+     }
+    },
+    {
+     "id": "fi14",
+     "label": "Rebindable keyboard shortcuts",
+     "cove": {
+      "level": "full",
+      "summary": "Keyboard shortcuts throughout; users can rebind them by recording new keys, with presets."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Extensive documented keyboard shortcuts across lists, player and editors. They are fixed; no rebinding setting."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Fixed shortcuts in the video player (seek, volume, fullscreen, mute) and image lightbox; the user cannot rebind them."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Files and jobs",
+   "rows": [
+    {
+     "id": "fs01",
+     "label": "Several files per video",
+     "cove": {
+      "level": "full",
+      "summary": "A video holds a collection of files with one marked primary."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "A scene holds several video files with a selectable primary; files can be reassigned between scenes."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "A scene has exactly one file path."
+     }
+    },
+    {
+     "id": "fs02",
+     "label": "Survives moving and renaming files",
+     "cove": {
+      "level": "full",
+      "summary": "Scan re-points a moved or renamed file by matching size and oshash, keeping its metadata."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Scan identifies files by a quick hash, so files moved or renamed within library paths keep their metadata."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Scans match by path, so a moved file becomes a new scene; a manual 'change path' action keeps the metadata."
+     }
+    },
+    {
+     "id": "fs03",
+     "label": "Duplicate finder",
+     "cove": {
+      "level": "full",
+      "summary": "Duplicate finder matches by perceptual hash at a chosen distance (0-16), with compare and resolve screens."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Scene dupe checker using video perceptual hash at four accuracy levels, with select-by helpers for bulk resolve."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "No perceptual hash; a scene's diagnostics panel lists other scenes with the identical oshash. No library-wide review screen."
+     }
+    },
+    {
+     "id": "fs13",
+     "label": "Finds duplicates beyond matching frames",
+     "cove": {
+      "level": "full",
+      "summary": "The duplicate finder covers videos by perceptual hash, identical file hash, same title and same remote ID, and several files on one video. It does not cover images."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "The duplicate checker covers scenes only, by perceptual hash distance and duration difference. Images get a perceptual hash and a phash-distance filter but no duplicate review page, and there is no check between several files of one scene."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The only duplicate check is an exact oshash match between scenes; nothing for images, and a scene has a single file."
+     }
+    },
+    {
+     "id": "fs14",
+     "label": "Side-by-side duplicate review",
+     "cove": {
+      "level": "full",
+      "summary": "Duplicate groups show a comparison table that highlights differing rows and the best value, with a side-by-side compare dialog. An ordered, user-editable keeper rule list (resolution, bitrate, codec, size, metadata, engagement, date, path) picks the copy to keep."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Each duplicate group is listed together with sprite, title, path, metadata popovers, duration, file size, resolution, bitrate and codec. Auto-select picks all but the largest resolution, largest file, preferred codec, oldest or youngest. Differences are not highlighted and only the first file is shown."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "A scene page warning lists other scenes with the same oshash as thumbnail links. There is no side-by-side comparison of properties and no keep suggestion."
+     }
+    },
+    {
+     "id": "fs15",
+     "label": "Resolve duplicates in one step",
+     "cove": {
+      "level": "full",
+      "summary": "Resolving a group merges the other copies into the keeper in one step, carrying metadata, ratings, play history and bookmarks, with choices to delete the other files or attach them to the kept video."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Merge opens a per-field dialog for one group, moves the source files onto the kept scene, optionally adds play and O history, and removes the source scenes while keeping their files. Deleting the extra files is a separate delete action; no bulk resolve."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No duplicate resolve or merge action; the user has to edit or delete scenes by hand."
+     }
+    },
+    {
+     "id": "fs04",
+     "label": "Delete files from the app",
+     "cove": {
+      "level": "full",
+      "summary": "Delete dialogs can remove the file from disk, behind a file-delete permission."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Delete dialogs for scenes, images and galleries can also delete the file and generated files."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Deleting an image removes its file from disk; deleting a scene removes only the database entry and keeps the video file."
+     }
+    },
+    {
+     "id": "fs05",
+     "label": "Rename files by template",
+     "cove": {
+      "level": "addon",
+      "summary": "Core only moves files to another folder. Template renaming is the community Renamer extension (alextomas955), listed in the official registry.",
+      "ext": "community"
+     },
+     "stash": {
+      "level": "addon",
+      "summary": "No template renamer in core (moveFiles API exists, unused by UI). Community plugins such as renamerOnUpdate do it; not in bundled docs.",
+      "ext": "community"
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The app never renames or moves video files."
+     }
+    },
+    {
+     "id": "fs06",
+     "label": "Scan exclusions",
+     "cove": {
+      "level": "full",
+      "summary": "Per-folder .coveignore and .stashignore files plus global exclude patterns in settings."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Regex exclude patterns for videos and images in settings, plus gitignore-style .stashignore files."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Each scan folder takes include and exclude regex lists and an extension whitelist, set in the config file."
+     }
+    },
+    {
+     "id": "fs07",
+     "label": "Parallel scanning",
+     "cove": {
+      "level": "full",
+      "summary": "One max-parallel-tasks setting for scan and generation work; default is CPU cores minus 3, at least 1."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Setting for the number of parallel scan/generation tasks; default 1, and 0 auto-detects from CPU count."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Scanning walks folders serially and one worker processes scenes one at a time; there is no worker-count setting."
+     }
+    },
+    {
+     "id": "fs08",
+     "label": "File names used as scored evidence",
+     "cove": {
+      "level": "full",
+      "summary": "File and folder names are scored evidence (title words, studio, cast, date, code, folder neighbours) in a 0-1 confidence for candidates from an online metadata server. Nothing matches file names against names already in the library offline; the filename parser only sets title and date."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Auto Tag adds existing performers, studios and tags whose whole-word name appears in the path (studio and tag aliases yes, performer aliases no); no score, applied directly. The scene tagger builds its stash-box keyword query from the file name, and the user picks a result."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "At import the file path is split into terms, candidate actors, studios and labels are looked up in the index, and one is applied when its normalised name, alias or regex alias occurs in the path (single-word actor names optionally skipped). Matches are applied directly with no confidence score."
+     }
+    },
+    {
+     "id": "fs09",
+     "label": "File name parser",
+     "cove": {
+      "level": "full",
+      "summary": "Filename parser page applies user-written token patterns to set title, date, performer, studio and tags on videos."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Scene filename parser sets metadata from a user-entered filename pattern."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "User-written regex aliases on actors and labels match file paths; no patterns to extract titles or dates (date parsing is a plugin)."
+     }
+    },
+    {
+     "id": "fs10",
+     "label": "Trim videos",
+     "cove": {
+      "level": "full",
+      "summary": "Trim editor cuts a video by time ranges, with a preview before committing."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No cut or trim function."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No cut or trim function."
+     }
+    },
+    {
+     "id": "fs11",
+     "label": "Convert videos",
+     "cove": {
+      "level": "full",
+      "summary": "Conversion job writes a new stored file in another codec or container, with an encoder choice."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Generate task can make MP4 transcodes for streaming unsupported formats. Stored as generated files; original kept, codec and container not selectable."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No conversion or re-encode function."
+     }
+    },
+    {
+     "id": "fs12",
+     "label": "Job queue",
+     "cove": {
+      "level": "full",
+      "summary": "Job drawer (not a separate page) shows running jobs with progress, history, cancel and reorder."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Tasks page shows the job queue with progress and a stop button. Finished jobs fade out; no job history."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "A home widget shows the processing queue length and scan status; no per-job progress, history or cancel."
+     }
+    },
+    {
+     "id": "fs16",
+     "label": "Jobs run in parallel",
+     "cove": {
+      "level": "full",
+      "summary": "Parallel where jobs allow it: each job is enqueued as exclusive (the default, e.g. scan and generate) or not. Exclusive jobs run one at a time from a reorderable queue; non-exclusive jobs (identify, clean, duplicate resolve, updates) start at once alongside them."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Jobs run one at a time in queue order. Only the work inside one job is parallel (parallel tasks setting for scan and generate). A concurrent Start method exists in the job manager but nothing calls it."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "One at a time in order: video scan, then image scan, then one processing loop. There is no general job system."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Playback",
+   "rows": [
+    {
+     "id": "pg01",
+     "label": "Cover images",
+     "cove": {
+      "level": "full",
+      "summary": "Generated screenshot per video, or a cover the user sets."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Scene cover generated from a screenshot; can be regenerated at a chosen time, replaced or deleted."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Thumbnail generated automatically on import; replaceable by upload or by a screenshot at the current player time."
+     }
+    },
+    {
+     "id": "pg02",
+     "label": "Hover previews",
+     "cove": {
+      "level": "full",
+      "summary": "Generated preview clip plays when hovering a video card."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Hover previews as generated mp4 video, or optional animated webp."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Scene cards show a static thumbnail; only actor cards swap to a second still image on hover."
+     }
+    },
+    {
+     "id": "pg03",
+     "label": "Scrub-bar thumbnails",
+     "cove": {
+      "level": "full",
+      "summary": "Sprite sheet with VTT index for seek-bar thumbnails."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Generated sprite sheets shown in the scrubber below the player; sprite count and size configurable."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Optional preview strip image shown when hovering the seek bar, plus an on-demand preview grid (contact sheet) per scene."
+     }
+    },
+    {
+     "id": "pg04",
+     "label": "Live transcoding",
+     "cove": {
+      "level": "full",
+      "summary": "Live transcoding to MP4 and HLS at a chosen resolution."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Live transcoding via ffmpeg to MP4, WebM, HLS and DASH streams."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The original file is served directly with range requests; no transcoding."
+     }
+    },
+    {
+     "id": "pg05",
+     "label": "Hardware acceleration",
+     "cove": {
+      "level": "full",
+      "summary": "NVENC, Quick Sync, VAAPI and AMF, used for live transcoding, preview generation and conversion, with software fallback."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Hardware encoding applies to live transcoding only; the setting is read only in the stream code, not in preview/sprite/cover generation."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No hardware-acceleration options; ffmpeg is called without hwaccel flags."
+     }
+    },
+    {
+     "id": "pg06",
+     "label": "Play queue",
+     "cove": {
+      "level": "full",
+      "summary": "Play queue of whole videos with next, previous, shuffle and repeat; groups serve as saved ordered lists."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Scene play queue built from a filter or selection, with next, previous, random and continue-playing."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "The player plays one scene; no play queue or playlist."
+     }
+    },
+    {
+     "id": "pg07",
+     "label": "Compilations without new files",
+     "cove": {
+      "level": "full",
+      "summary": "Compilation player plays chosen segments from several videos in sequence without writing new files."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "The queue plays whole scenes; no playback of chosen segments across several videos in sequence."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No compilation playback."
+     }
+    },
+    {
+     "id": "pg09",
+     "label": "Chromecast and AirPlay",
+     "cove": {
+      "level": "basic",
+      "summary": "AirPlay is allowed on the video element and the audio player has an AirPlay picker (Safari only). No Chromecast."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Chromecast and AirPlay buttons in the player, turned on by an interface option."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No casting; a 'chromecast' playback-target constant is defined but never used."
+     }
+    },
+    {
+     "id": "pg10",
+     "label": "Image viewer with slideshow",
+     "cove": {
+      "level": "full",
+      "summary": "Image lightbox with timed slideshow and zoom up to 5x, including pinch zoom."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Image lightbox with slideshow (configurable delay), zoom and pan, and delete."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Lightbox with arrow-key navigation, a details sidebar and rating, favourite and bookmark hotkeys; no slideshow or zoom."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Metadata and extensions",
+   "rows": [
+    {
+     "id": "me01",
+     "label": "Website scrapers",
+     "cove": {
+      "level": "full",
+      "summary": "Core ships the scraper engine and one generic web-page scraper; site scrapers (about 595 in the registry) are installed extensions."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Built-in scraper engine. Two scrapers ship (Freeones performer search, Auto Tag); site scrapers are installed in-app from the default CommunityScrapers source."
+     },
+     "pv": {
+      "level": "addon",
+      "summary": "None out of the box; seven official scraper plugins (TPDB, traxxx, Adult Empire, Analvids, PornBox, Private, XEmpire) are registered by hand.",
+      "ext": "community"
+     }
+    },
+    {
+     "id": "me02",
+     "label": "Matching against metadata servers",
+     "cove": {
+      "level": "full",
+      "summary": "Candidates from a metadata server are scored on fingerprints plus title words, studio, cast names, date, studio code, duration and folder neighbours, giving one confidence per candidate."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Matches by file fingerprint (phash, oshash, MD5), or by a text query built from the file name whose results the user picks from by hand. No scoring of other signals."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No metadata-server matching; an oshash is computed and passed to plugins only."
+     }
+    },
+    {
+     "id": "me03",
+     "label": "Safe unattended metadata linking",
+     "cove": {
+      "level": "full",
+      "summary": "The identify job scores every candidate and applies the best one only when its confidence reaches a threshold the user sets; it has a dry-run mode and records below-threshold results for review."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "The Identify task runs unattended over the library and applies results with per-field ignore, merge or overwrite strategies. There is no confidence score, threshold or dry run."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No batch identify; plugins run per scene on import or by hand."
+     }
+    },
+    {
+     "id": "me04",
+     "label": "Batch tagging of performers, studios and tags",
+     "cove": {
+      "level": "full",
+      "summary": "Batch-tag endpoints and tagger views for performers, studios and tags."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Tagger views and batch jobs for performers, studios and tags against stash-box, with selectable fields."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No batch tagger for actors, studios or labels."
+     }
+    },
+    {
+     "id": "me05",
+     "label": "Contribute back to metadata servers",
+     "cove": {
+      "level": "full",
+      "summary": "Submits video fingerprints and drafts for videos, performers, studios and tags to a metadata server."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Submits fingerprints, and scene and performer drafts, to a stash-box instance."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No stash-box integration, so nothing is submitted back."
+     }
+    },
+    {
+     "id": "me12",
+     "label": "Extensions: background work and events",
+     "cove": {
+      "level": "full",
+      "summary": "Compiled extensions can register jobs, run background workers and subscribe to host events such as entity lifecycle and rating events."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Plugins define tasks and post-hooks on create, update and destroy of eight object types. Tasks go through the single job queue, so they wait behind a running scan; there are no background workers and no scheduling."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Plugins are external scripts registered in the config and run serially on fixed events: scene/movie/actor created, the manual 'custom' run, scene and actor favorited, and scene path changed. They cannot add background or scheduled tasks."
+     }
+    },
+    {
+     "id": "me13",
+     "label": "Extensions: own API and database tables",
+     "cove": {
+      "level": "full",
+      "summary": "Extensions map their own HTTP endpoints and define their own database tables through an EF model hook and tracked SQL migrations; a key-value store is also provided."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "A plugin cannot register HTTP routes or database tables. The nearest things are the generic runPluginOperation mutation, key-value settings and raw SQL mutations."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "A plugin is a child process that receives JSON as an argument and prints JSON; it cannot register API endpoints or database tables."
+     }
+    },
+    {
+     "id": "me14",
+     "label": "Extensions: pages, tabs and widgets",
+     "cove": {
+      "level": "full",
+      "summary": "A UI manifest lets extensions declare pages, tabs, panes, slots, dashboard widgets, settings tabs and panels, list filters and sorts, and themes, all documented. Custom CSS and JS injection also exists but is not the only route."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "The UI plugin API, marked experimental, lets plugin JavaScript register page routes and patch a published list of core components. There are no declared slots for tabs, widgets, list filters or themes; anything else means patching or injecting script and CSS."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Plugins have no UI extension points; the only UI link is a button that runs the configured 'custom' event plugins for a scene, actor or movie."
+     }
+    },
+    {
+     "id": "me15",
+     "label": "Per-role access to extension features",
+     "cove": {
+      "level": "full",
+      "summary": "Extensions contribute their own permissions, and an admin assigns them to roles like any other permission. Extensions themselves run with full access; declared network hosts are informational."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No user accounts or roles, so no per-user control over plugins."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No user accounts or roles, so no per-user control over plugins."
+     }
+    },
+    {
+     "id": "me16",
+     "label": "Extensions: scan steps, sources, downloaders",
+     "cove": {
+      "level": "full",
+      "summary": "Extension interfaces exist for scan participants, scraper (metadata source) providers and downloader providers, plus entity filter providers and jobs."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Plugins cannot register scan steps or downloaders; they can only react after an item is created or updated, including during scan. Metadata sources are added through the separate scraper system (YAML or script scrapers and stash-box), which Identify and the tagger use."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Plugins hook into scan processing as metadata sources: on scene/actor/movie creation they may return name, description, release date, studio, actors, labels, custom fields, markers and images. No downloaders or other pipeline stage types."
+     }
+    },
+    {
+     "id": "me07",
+     "label": "In-app extension browser",
+     "cove": {
+      "level": "full",
+      "summary": "In-app registry search, install, update and uninstall from a GitHub-hosted registry; also install from URL or zip."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Settings pages list, install, update and uninstall plugins and scrapers from configurable sources; a community source is preset."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No in-app plugin browser; plugins are downloaded by hand and registered in the config file."
+     }
+    },
+    {
+     "id": "me08",
+     "label": "Custom CSS",
+     "cove": {
+      "level": "full",
+      "summary": "Custom CSS setting and a bundled theme collection (about 35 themes); extensions can add themes."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Custom CSS and custom JavaScript fields in settings; themes are community CSS or plugins, no built-in theme picker."
+     },
+     "pv": {
+      "level": "basic",
+      "summary": "Light/dark theme toggle and thumbnail aspect-ratio settings; no custom CSS or user themes."
+     }
+    },
+    {
+     "id": "me09",
+     "label": "Download online videos",
+     "cove": {
+      "level": "addon",
+      "summary": "Core has the download dialogs, single and batch download jobs with progress, and fetches direct file URLs itself. Site videos come through downloader extensions by design, such as the official yt-dlp Downloader.",
+      "ext": "official"
+     },
+     "stash": {
+      "level": "none",
+      "summary": "No downloader for online videos in core; scrapers fetch metadata only. Third-party download plugins may exist but none is visible in this source."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No video downloader; the only downloads are images fetched from URLs returned by plugins."
+     }
+    },
+    {
+     "id": "me17",
+     "label": "Match confidence and per-field review",
+     "cove": {
+      "level": "full",
+      "summary": "For videos matched against metadata servers, each candidate shows a confidence and a list of signals for and against it, and each field has a keep/replace choice with per-tag and per-performer exclusion before applying. Scraper results carry no confidence; performer, studio and tag research is not at HEAD."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "No confidence score. The tagger shows evidence per result (hash matches with phash distance, how many fingerprint durations match) and each proposed field can be excluded before saving. The Identify task applies results unreviewed using per-field ignore, merge or overwrite strategies."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "Plugin results are merged and written straight to the item with no confidence, evidence or per-field review; the only safeguard is per-field locks that stop plugins overwriting a field."
+     }
+    },
+    {
+     "id": "me10",
+     "label": "AI tagging",
+     "cove": {
+      "level": "addon",
+      "summary": "Core stores AI runs, detections and embeddings but runs no models. Tagging is the AI Tagging extension with its AI server, available to the author's Patreon members."
+     },
+     "stash": {
+      "level": "addon",
+      "summary": "No AI tagging in core (Auto Tag matches filenames). Community plugins such as AI Tagger provide it; not named in bundled docs.",
+      "ext": "community"
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No AI or ML tagging; labels come from file-path matching and plugins."
+     }
+    }
+   ]
+  },
+  {
+   "title": "Backup and migration",
+   "rows": [
+    {
+     "id": "ds01",
+     "label": "Backup and restore",
+     "cove": {
+      "level": "full",
+      "summary": "Database backup and restore from the app, plus separate config backup and restore."
+     },
+     "stash": {
+      "level": "basic",
+      "summary": "Backup task writes the database, optionally with blobs, to a directory or download. Restore is a manual file copy and restart."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No backup or restore function; command-line flags cover only maintenance (compact, reindex, cleanup)."
+     }
+    },
+    {
+     "id": "ds03",
+     "label": "Import from another organiser",
+     "cove": {
+      "level": "full",
+      "summary": "Imports a whole Stash library from its SQLite database, with a preview step. No other organiser."
+     },
+     "stash": {
+      "level": "none",
+      "summary": "Import reads only Stash's own JSON export; no importer for other organisers."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No importer for other organisers; migrations only upgrade Porn Vault's own data."
+     }
+    },
+    {
+     "id": "ds04",
+     "label": "Metadata export",
+     "cove": {
+      "level": "full",
+      "summary": "Export job writes metadata to one JSON file; a matching import reads it back."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "Full or selective export to JSON files with a documented spec, and matching import."
+     },
+     "pv": {
+      "level": "none",
+      "summary": "No metadata export; data is reachable only through the GraphQL API."
+     }
+    },
+    {
+     "id": "ds06",
+     "label": "SFW mode",
+     "cove": {
+      "level": "full",
+      "summary": "SFW mode hides adult-oriented performer fields, filter criteria, sorts and scraped fields. It does not blur or hide media."
+     },
+     "stash": {
+      "level": "full",
+      "summary": "SFW content mode hides adult-specific fields, swaps default images and renames the O-counter. It does not blur media."
+     },
+     "pv": {
+      "level": "full",
+      "summary": "Safe-mode toggle in the sidebar blurs thumbnails, images and the video player; it does not hide fields."
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,198 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "move-from-stash",
+  "title": "Move from Stash",
+  "description": "What the Stash importer brings across, what has a different name in Cove, and what to run once it finishes.",
+  "order": 13,
+  "sections": [
+    {
+      "id": "before-you-start",
+      "title": "Before you start",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Stash importer is part of the setup wizard on a new Cove. It is not in Settings, so start a fresh instance for it."
+        },
+        {
+          "type": "paragraph",
+          "text": "It reads stash-go.sqlite and the config.yml beside it, and changes neither. Your media files stay where they are, so Cove has to be able to read the same folders Stash did."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Back up Stash.",
+            "Make stash-go.sqlite and the config.yml beside it readable by Cove.",
+            "Make every media folder readable by Cove too. The importer copies no media.",
+            "In Docker, mount the Stash configuration read-only and the media at a container path:"
+          ]
+        },
+        {
+          "type": "code",
+          "language": "yaml",
+          "lines": [
+            "volumes:",
+            "  - /srv/stash/config:/stash:ro",
+            "  - /srv/media:/media"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "In the wizard you then enter /stash/stash-go.sqlite, not the host path."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Cove compared with other media organizers",
+              "href": "https://yourcove.net/compare/"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "run-the-import",
+      "title": "Run the import",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "In the wizard, select Get Started and then Import from Stash.",
+            "Create the owner account when asked. It comes first because imported ratings and favorites are stored against it.",
+            "Enter the path to stash-go.sqlite and select Preview. Check the counts under Database Summary against what Stash shows.",
+            "If Cove sees your media under different paths than Stash did, for example in Docker, expand Optional import settings and add a row under Stash path mappings for each one.",
+            "Select Import and leave the page open until the progress card finishes."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Migrate generated content is ticked by default. It copies Stash's previews, sprite sheets, VTT files and screenshots, which saves generating them again."
+        },
+        {
+          "type": "paragraph",
+          "text": "If Preview finds no generated content, the import still works but those files are not copied. Fix path mappings before you import. A record whose file Cove cannot read will not play."
+        }
+      ]
+    },
+    {
+      "id": "what-comes-across",
+      "title": "What comes across",
+      "blocks": [
+        {
+          "type": "table",
+          "columns": [
+            "In Stash",
+            "In Cove"
+          ],
+          "rows": [
+            [
+              "Scenes",
+              "Videos"
+            ],
+            [
+              "Scene markers",
+              "Segments"
+            ],
+            [
+              "O-counter",
+              "Likes"
+            ],
+            [
+              "Movies or groups",
+              "Groups"
+            ],
+            [
+              "Stash-box endpoints and API keys",
+              "Metadata servers, under Settings → Data Sources & Data → Metadata Servers"
+            ],
+            [
+              "Stash IDs",
+              "Remote IDs, so videos stay linked to their scenes"
+            ],
+            [
+              "Identify",
+              "Research"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Images, galleries and their chapters, performers, studios, tags and their parent links, custom fields, captions, play history and resume points come across under the same names. So do file fingerprints, phash included."
+        },
+        {
+          "type": "paragraph",
+          "text": "Ratings and favorites become the owner's own. In Cove those are per user, so another account you create later starts with none."
+        },
+        {
+          "type": "paragraph",
+          "text": "Custom fields get readable keys. A field becomes Number when every value is a number, JSON when every value is valid JSON, and Long Text otherwise."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "JSON custom fields",
+              "href": "/docs/user/library/custom-fields/json/",
+              "topicId": "json-custom-fields"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "what-does-not",
+      "title": "What does not",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Saved filters. The two filter systems differ. The Stash Filter Importer extension converts them afterwards and needs your Stash database, so keep it.",
+            "Scrapers and plugins. Install Cove extensions for the sites you scrape from Settings → Extensions → Discover.",
+            "Stash users."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "what-to-run-afterwards",
+      "title": "What to run afterwards",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Open a few videos from different folders and play them. A video that will not play usually means a path mapping was missed.",
+            "Run a scan from Settings → Operations → Scan & Generate. It picks up files Stash never had.",
+            "If generated content was not migrated, expand Generate on the same page and tick what you want made.",
+            "Run Research on the videos Stash never matched. Your servers and fingerprints are already in place."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/settings-scan-generate.webp",
+          "alt": "Scan and Generate cards under Settings, Operations, Scan and Generate",
+          "caption": "Scan first, then Generate for anything that was not migrated."
+        },
+        {
+          "type": "paragraph",
+          "text": "Keep Stash and its backup until you have used Cove long enough to trust the result."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
+            },
+            {
+              "label": "Set up your first library",
+              "href": "/docs/user/walkthroughs/first-library/",
+              "topicId": "getting-started"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

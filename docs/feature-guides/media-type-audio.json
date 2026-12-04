@@ -10,11 +10,11 @@
   "sections": [
     {
       "id": "play-and-organize-audio",
-      "title": "Play and organize sound-first media",
+      "title": "Play and organize audio",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "An audio record represents sound content without requiring a video component. Its detail page combines the player with descriptive metadata and relationships. Play or pause, scrub to a position, change volume, and connect the item with ratings, tags, performers, studios, and groups."
+          "text": "An audio record holds sound content and does not need a video component. On its detail page you can play or pause, scrub to a position, change volume, and add ratings, tags, performers, studios, and groups."
         },
         {
           "type": "image",
@@ -25,11 +25,11 @@
     },
     {
       "id": "tracks-and-segments",
-      "title": "Describe meaningful parts of the timeline",
+      "title": "Mark parts of the timeline",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Audio tracks describe named, ordered ranges without turning every range into a separate primary record. Raw segments can preserve points or ranges supplied by users, metadata providers, or analysis workflows."
+          "text": "Audio tracks are named, ordered ranges. A track does not become a separate primary record. Raw segments can keep points or ranges supplied by users, metadata providers, or analysis workflows."
         },
         {
           "type": "links",

@@ -19,7 +19,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove can export its logs, traces, and metrics over OTLP to an OpenTelemetry collector or to any backend that accepts OTLP for those signals, such as Grafana, Honeycomb, or SigNoz. Export is off by default, and each signal is enabled separately. Nothing is registered for a disabled signal."
+          "text": "Cove can export logs, traces, and metrics over OTLP to an OpenTelemetry collector or any backend that accepts OTLP for those signals, such as Grafana, Honeycomb, or SigNoz. Export is off by default. You enable each signal separately, and nothing is registered for a disabled signal."
         },
         {
           "type": "table",
@@ -46,7 +46,7 @@
           "type": "image",
           "src": "assets/logs-server-log-level.png",
           "alt": "Logs settings controls with the Server log level selector set to Info",
-          "caption": "The Server log level in Settings → System Info → Logs also controls which log events are exported."
+          "caption": "The Server log level also controls which log events are exported."
         },
         {
           "type": "note",
@@ -60,7 +60,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Configure export with environment variables. Nested keys are separated by double underscores. Cove reads them only at startup, and they are not available on the Settings page. An Enabled value other than true or false is ignored with a warning in the log, and that signal stays off."
+          "text": "Configure export with environment variables. Nested keys are separated by double underscores. Cove reads them only at startup, and they are not on the Settings page. An Enabled value other than true or false is ignored with a warning in the log, and that signal stays off."
         },
         {
           "type": "table",
@@ -130,7 +130,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Instances started from the Instance Manager inherit the Instance Manager's environment. Set the variables in the environment that launches the Instance Manager, then restart the Instance Manager itself. Restarting only an instance keeps the values it started with."
+          "text": "Instances started from the Instance Manager inherit its environment. Set the variables in the environment that launches the Instance Manager, then restart the Instance Manager itself. Restarting only an instance keeps the values it started with."
         }
       ]
     },
@@ -140,14 +140,14 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove also honors standard OpenTelemetry environment variables, and a Cove setting takes precedence over the matching standard variable. Traces and metrics support the variables of the OpenTelemetry .NET SDK. Logs support only the general OTLP endpoint, protocol, headers, and timeout variables plus OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES, and OTEL_SDK_DISABLED; signal-specific variables such as OTEL_EXPORTER_OTLP_LOGS_ENDPOINT do not apply to logs. Commonly used variables:"
+          "text": "Cove also honors standard OpenTelemetry environment variables. A Cove setting takes precedence over the matching standard variable. Traces and metrics support the variables of the OpenTelemetry .NET SDK. Logs support only the general OTLP endpoint, protocol, headers, and timeout variables plus OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES, and OTEL_SDK_DISABLED. Signal-specific variables such as OTEL_EXPORTER_OTLP_LOGS_ENDPOINT do not apply to logs. Commonly used variables:"
         },
         {
           "type": "list",
           "items": [
             "OTEL_EXPORTER_OTLP_ENDPOINT sets the collector address.",
             "OTEL_EXPORTER_OTLP_PROTOCOL selects grpc (the default, usually port 4317) or http/protobuf (usually port 4318). Set it whenever the endpoint uses OTLP over HTTP.",
-            "OTEL_EXPORTER_OTLP_HEADERS adds request headers as comma-separated key=value pairs, such as the API key a hosted backend requires. Keep these values in environment variables or a secrets mechanism rather than in a committed file.",
+            "OTEL_EXPORTER_OTLP_HEADERS adds request headers as comma-separated key=value pairs, such as the API key a hosted backend requires. Keep these values in environment variables or a secrets mechanism, not in a committed file.",
             "OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES label the data, for example with deployment.environment=home.",
             "OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG reduce trace volume. For example, parentbased_traceidratio with 0.1 keeps about one request in ten.",
             "OTEL_SDK_DISABLED=true turns off all export regardless of the Cove settings."

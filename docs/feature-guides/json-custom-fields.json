@@ -11,19 +11,19 @@
   "sections": [
     {
       "id": "store-a-document-query-selected-values",
-      "title": "Store a document, query selected values",
+      "title": "Store JSON and query paths in it",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A JSON custom field stores one complete JSON value on each eligible record. Cove validates the value while you edit it and presents objects and arrays as a readable expandable document on the detail page. You can filter for the presence of the document, but its contents are filterable or sortable only through configured paths."
+          "text": "A JSON custom field stores one JSON value on each eligible record. Cove validates the value while you edit it and shows objects and arrays as an expandable document on the detail page. You can filter on whether the document is present. Its contents are filterable or sortable only through configured paths."
         },
         {
           "type": "paragraph",
-          "text": "When one property should drive a filter or sort, add a queryable JSON path to the field definition. Each path gives Cove a JSON Pointer, a reader-friendly label, an expected Text, Number, or Boolean type, and separate Filterable and Sortable choices. You can add several paths without flattening or duplicating the stored document."
+          "text": "To filter or sort on one property, add a queryable JSON path to the field definition. A path has a JSON Pointer, a label, a Text, Number, or Boolean type, and separate Filterable and Sortable choices. A field can have several paths. The stored document is not changed."
         },
         {
           "type": "note",
-          "text": "Queryable paths do not restrict what the JSON document may contain. Objects and arrays may contain strings, booleans, nulls, and finite numbers; only configured scalar targets become query controls. A root JSON null clears the custom-field value instead of storing a document."
+          "text": "Paths do not restrict what the document may contain. Objects and arrays may contain strings, booleans, nulls, and finite numbers. Only configured scalar targets become query controls. A root JSON null clears the custom-field value instead of storing a document."
         }
       ]
     },
@@ -64,8 +64,8 @@
             "Begin with / and add one /-separated token for each object property or array position.",
             "Property names are case-sensitive. /production/score and /Production/score are different paths.",
             "A numeric token selects an array position when the current value is an array, or a property with that exact name when the current value is an object.",
-            "Escape a slash inside a property name as ~1 and a tilde as ~0. For example, the property a/b~c uses the token a~1b~0c.",
-            "The root pointer is not available as a query target. Point to a non-root Text, Number, or Boolean value."
+            "Escape a slash inside a property name as ~1 and a tilde as ~0. The property a/b~c uses the token a~1b~0c.",
+            "The root pointer cannot be a query target. Point to a non-root Text, Number, or Boolean value."
           ]
         }
       ]
@@ -79,17 +79,17 @@
           "items": [
             "Open Settings → Library → Custom Fields and add or locate the JSON field.",
             "Under Queryable JSON paths, choose Add path.",
-            "Enter the JSON Pointer and a Label that describes the resolved property rather than the whole document.",
+            "Enter the JSON Pointer and a Label that describes the resolved property, not the whole document.",
             "Choose the property's Value type: Text, Number, or Boolean.",
-            "Enable Filterable, Sortable, or both. Add another path for every other property that needs its own query control.",
-            "Move focus out of a text control after editing it. Cove saves the valid definition automatically and reconciles any database indexes needed for filterable paths."
+            "Enable Filterable, Sortable, or both. Add a path for each other property that needs its own query control.",
+            "Move focus out of a text control after editing it. Cove then saves the valid definition and reconciles the database indexes that filterable paths need."
           ]
         },
         {
           "type": "image",
           "src": "assets/json-custom-field-definition.png",
           "alt": "JSON custom-field definition with the numeric Profile score pointer enabled for filtering and sorting",
-          "caption": "The document remains one JSON value. Profile score becomes a typed Number target because only /profile/score is configured for queries."
+          "caption": "The document stays one JSON value. Only /profile/score is configured, so Profile score becomes a Number target."
         },
         {
           "type": "links",
@@ -103,7 +103,7 @@
         },
         {
           "type": "note",
-          "text": "Adding or changing a path applies to JSON values already stored on records; you do not need to reopen and save every record. A newly changed filterable path may take a moment to become indexed while the background job completes."
+          "text": "A new or changed path applies to JSON values already stored. You do not need to reopen and save each record. A changed filterable path may take a moment to index while the background job runs."
         }
       ]
     },
@@ -123,7 +123,7 @@
         },
         {
           "type": "paragraph",
-          "text": "The editor will not accept malformed JSON. Keep numbers unquoted when a Number path should resolve them, and use true or false without quotes for a Boolean path. Quoted values are strings even when they look like numbers or booleans."
+          "text": "The editor rejects malformed JSON. Leave numbers unquoted for a Number path, and write true or false without quotes for a Boolean path. Quoted values are strings even when they look like numbers or booleans."
         }
       ]
     },
@@ -141,8 +141,8 @@
           "items": [
             "Open an eligible entity list and choose Filters → Custom Fields.",
             "Choose Add custom field filter and select the JSON Field.",
-            "Under Target, choose a configured path label. Choose Presence instead when only the existence of the whole JSON value matters.",
-            "Choose a type-appropriate Match operator and enter a value when required, then choose Apply."
+            "Under Target, choose a configured path label. Choose Presence to filter on whether the whole JSON value exists.",
+            "Choose a Match operator for the type, enter a value if it needs one, then choose Apply."
           ]
         },
         {
@@ -155,12 +155,12 @@
           "items": [
             "Open Primary sort above the list.",
             "Choose Custom: field label › path label.",
-            "Choose ascending or descending order, and add another sort when records with equal or missing values need a stable tie-breaker."
+            "Choose ascending or descending order. Add another sort as a tie-breaker for records with equal or missing values."
           ]
         },
         {
           "type": "note",
-          "text": "A missing property, explicit null, or value of the wrong type is treated as missing for that typed target. Is Null finds those records. Inverse operators such as Does Not Equal and Not Between also include missing targets."
+          "text": "A missing property, an explicit null, or a value of the wrong type counts as missing for that target. Is Null finds those records. Inverse operators such as Does Not Equal and Not Between include them too."
         },
         {
           "type": "links",
@@ -180,7 +180,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Start with the shape of your document, then expose only the paths that support a real browsing workflow."
+          "text": "Expose only the paths you will filter or sort on."
         },
         {
           "type": "recipes",
@@ -213,7 +213,7 @@
                 },
                 {
                   "type": "note",
-                  "text": "Do not configure /review as Text. It resolves to an object, not a scalar, so the typed target would be missing."
+                  "text": "Do not configure /review as Text. It resolves to an object, not a scalar, so the target would be missing."
                 }
               ]
             },
@@ -244,7 +244,7 @@
                 },
                 {
                   "type": "note",
-                  "text": "A JSON Pointer addresses one exact position; it does not search every item in an array. Store a summary property elsewhere in the document when the query should mean any item matched."
+                  "text": "A JSON Pointer addresses one exact position. It does not search every item in an array. If the query should mean any item matched, store a summary property elsewhere in the document."
                 }
               ]
             },
@@ -271,10 +271,6 @@
                     "Write width~1height~0source for the property token.",
                     "Configure /measurements/width~1height~0source as Text."
                   ]
-                },
-                {
-                  "type": "paragraph",
-                  "text": "~1 represents / and ~0 represents ~ inside a token. Other tilde escape sequences are invalid."
                 }
               ]
             },
@@ -289,7 +285,7 @@
                     "Configure the intended property with its real scalar type and enable Filterable.",
                     "Open Filters → Custom Fields and choose that target.",
                     "Set Match to Is Null and apply the filter.",
-                    "Review records where the property is absent, null, or stored as another type, then correct their JSON values."
+                    "Correct the JSON on the records it finds. The property there is absent, null, or stored as another type."
                   ]
                 },
                 {
