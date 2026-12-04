@@ -47,6 +47,26 @@
           "type": "links",
           "items": [
             {
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
+            },
+            {
+              "label": "Add new content",
+              "href": "/docs/user/walkthroughs/add-new-content/",
+              "topicId": "add-new-content"
+            },
+            {
+              "label": "See where a saved value came from",
+              "href": "/docs/user/metadata/provenance/",
+              "topicId": "metadata-provenance"
+            }
+          ]
+        },
+        {
+          "type": "links",
+          "items": [
+            {
               "label": "Metadata providers reference",
               "href": "/docs/reference/metadata-providers/"
             },
@@ -57,31 +77,6 @@
             {
               "label": "Downloaders reference",
               "href": "/docs/reference/downloaders/"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "a-recommended-workflow",
-      "title": "Matching a library",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "Identify your library walks through the whole job in order: adding a server, scanning with fingerprints, running Research, and reviewing what it left in Tagger view."
-        },
-        {
-          "type": "links",
-          "items": [
-            {
-              "label": "Identify your library",
-              "href": "/docs/user/walkthroughs/identify-your-library/",
-              "topicId": "identify-your-library"
-            },
-            {
-              "label": "See where a saved value came from",
-              "href": "/docs/user/metadata/provenance/",
-              "topicId": "metadata-provenance"
             }
           ]
         }
@@ -158,47 +153,6 @@
               "href": "/docs/reference/metadata-servers/"
             }
           ]
-        }
-      ]
-    },
-    {
-      "id": "use-downloaders",
-      "title": "Install and use downloaders",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "Downloaders are extensions, each for particular sites. Install the one you need from Settings → Extensions → Discover. Downloads run in the background and the item appears in the library when its file arrives."
-        },
-        {
-          "type": "paragraph",
-          "text": "To download, select + New on a list page, set Create From to URL and paste the page address. Cove passes it to the installed downloader that handles that site."
-        },
-        {
-          "type": "note",
-          "text": "Which sites work depends on the downloaders you have installed."
-        },
-        {
-          "type": "links",
-          "items": [
-            {
-              "label": "Extensions reference",
-              "href": "/docs/reference/extensions/"
-            },
-            {
-              "label": "Extension development guides",
-              "href": "/docs/developer/"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "review-with-tagger",
-      "title": "Tagger view",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "Tagger is one of the view buttons on a list page. It turns each item into a row with a search box and the candidates a source returned for it. For videos searched on metadata servers, every candidate shows how sure Cove is and the evidence behind that number. You apply a row with its green Apply button, or every row above a confidence you choose with Apply all. Not a match on a candidate stops Research from ever applying it to that video."
         }
       ]
     }

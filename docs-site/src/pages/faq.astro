@@ -12,31 +12,24 @@ const faqStructuredData = [
         name: 'What is Cove?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Cove is a free, open-source media organizer that runs on your own machine and keeps videos, images, galleries, audio, and text in one searchable library.',
+          text: 'A free, open-source media organizer that runs on your own machine. It keeps videos, images, galleries, audio and text in one library you can search.',
         },
       },
       {
         '@type': 'Question',
-        name: 'Do I need a cloud account to use Cove?',
+        name: 'Do I need an account to use Cove?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'No. Cove runs where you install it and does not require a cloud account between you and your own library.',
+          text: 'No. Cove never asks you to create an account with anyone.',
         },
       },
-      {
-        '@type': 'Question',
-        name: 'Can Cove organize more than video?',
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: 'Yes. Cove can organize videos, images, galleries, audio, and text, then connect them with tags, people, groups, studios, and other details.',
-        },
-      },
+      
       {
         '@type': 'Question',
         name: 'Can I share a Cove library with other people?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes. Cove supports users, roles, permissions, and share links, so everyone on your network can have their own account instead of sharing one login.',
+          text: 'Yes. Each person gets an account with a role, and content rules can hide parts of the library from a role. A share link shows chosen items to someone with no account.',
         },
       },
     ],
@@ -52,7 +45,6 @@ const faqStructuredData = [
 >
   <section class="marketing-section">
     <div class="marketing-section-inner">
-      <p class="eyebrow-small">FAQ</p>
       <h1 class="page-heading">Common questions</h1>
       <p class="page-copy">
         Short answers. The docs have the long ones.
@@ -62,23 +54,23 @@ const faqStructuredData = [
 
   <section class="marketing-section">
     <div class="marketing-section-inner">
-      <h2 class="section-kicker">Getting started</h2>
+      <h2 class="section-kicker">The basics</h2>
       <div class="feature-grid">
         <article class="feature-card">
           <h3>What is Cove?</h3>
-          <p>A free, open-source media organizer that runs on your own machine and keeps videos, images, galleries, audio, and text in one searchable library.</p>
+          <p>A free, open-source media organizer that runs on your own machine. It keeps videos, images, galleries, audio and text in one library you can search.</p>
         </article>
         <article class="feature-card">
-          <h3>Do I need a cloud account to use it?</h3>
-          <p>No. Cove runs where you install it and never asks you to create an account.</p>
+          <h3>What does it cost?</h3>
+          <p>Nothing. Cove is free and open source.</p>
         </article>
         <article class="feature-card">
-          <h3>Can Cove organize more than video?</h3>
-          <p>Yes. Images, galleries, audio, and text live in the same library, connected by the same tags, people, and groups.</p>
+          <h3>Do I need an account?</h3>
+          <p>No. Cove never asks you to create an account with anyone.</p>
         </article>
         <article class="feature-card">
-          <h3>Do I have to learn everything first?</h3>
-          <p>No. Install it, scan a folder, and start browsing. The deeper features can wait until your library needs them.</p>
+          <h3>Do I have to reorganize my files first?</h3>
+          <p>No. Cove reads your folders as they are. Tags and groups are stored in its database, and nothing moves on disk.</p>
         </article>
       </div>
     </div>
@@ -89,20 +81,20 @@ const faqStructuredData = [
       <h2 class="section-kicker">Privacy and sharing</h2>
       <div class="feature-grid">
         <article class="feature-card">
-          <h3>Can I share a library with other people?</h3>
-          <p>Yes. Everyone gets their own account, and roles and permissions control what each person can see and do. Share links work for people without accounts.</p>
-        </article>
-        <article class="feature-card">
-          <h3>Is Cove private by default?</h3>
-          <p>Yes. Your media, metadata, previews, and accounts stay on your machine.</p>
-        </article>
-        <article class="feature-card">
-          <h3>Does it work for a household or home server?</h3>
-          <p>Yes. One library can serve several people, each with their own account and their own level of access.</p>
+          <h3>Where is my library stored?</h3>
+          <p>On the machine you install Cove on. That covers the media, the metadata, the previews and the accounts.</p>
         </article>
         <article class="feature-card">
           <h3>Does Cove phone home?</h3>
-          <p>No. There's no telemetry, and the app doesn't talk to anything outside your network unless you configure it to.</p>
+          <p>There is no telemetry. Cove does fetch things from the internet: FFmpeg and PostgreSQL on a native install's first run, release updates, the extension catalog, and any metadata server or downloader you add.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Can I share a library with other people?</h3>
+          <p>Yes. Each person gets an account with a role, and content rules can hide parts of the library from a role. A share link shows chosen items to someone with no account.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Can I reach it from outside my home?</h3>
+          <p>Yes, if you expose it. Put a reverse proxy with TLS in front of Cove and keep sign-in switched on.</p>
         </article>
       </div>
     </div>
@@ -110,23 +102,23 @@ const faqStructuredData = [
 
   <section class="marketing-section">
     <div class="marketing-section-inner">
-      <h2 class="section-kicker">Library fit</h2>
+      <h2 class="section-kicker">Coming from something else</h2>
       <div class="feature-grid">
         <article class="feature-card">
-          <h3>Is Cove only for one kind of library?</h3>
-          <p>No. It works for a broad mixed collection just as well as for something specific or sensitive.</p>
+          <h3>Can I import a Stash library?</h3>
+          <p>Yes. The setup wizard on a new Cove reads your Stash database and brings across scenes, markers, performers, studios, tags, ratings and play history. Your files stay where they are.</p>
         </article>
         <article class="feature-card">
-          <h3>Do I have to reorganize my files first?</h3>
-          <p>No. Cove sits on top of your existing folders. Search, tags, and groups work without anything moving on disk.</p>
+          <h3>How does it compare with other media organizers?</h3>
+          <p>The <a href={withBase('compare/')}>comparison page</a> has a feature table and measured scan and page-load times for all three.</p>
         </article>
         <article class="feature-card">
-          <h3>Does it hold up once the library gets large?</h3>
-          <p>Yes. Search and filters are built for large libraries, and previews and thumbnails can be generated on your graphics card.</p>
+          <h3>Does it hold up with a large library?</h3>
+          <p>The comparison page has scan and page-load times for a library of about 12,000 videos and 210,000 images.</p>
         </article>
         <article class="feature-card">
-          <h3>Can I add more to Cove later?</h3>
-          <p>Yes. Extensions can add downloaders, scrapers, themes, pages, and more as your setup grows.</p>
+          <h3>Can I add features later?</h3>
+          <p>Yes. Extensions add downloaders, scrapers, themes and pages. You install them from Settings → Extensions → Discover.</p>
         </article>
       </div>
     </div>
@@ -134,26 +126,15 @@ const faqStructuredData = [
 
   <section class="marketing-section">
     <div class="marketing-section-inner">
-      <h2 class="section-kicker">Adult and sensitive libraries</h2>
-      <p class="page-copy">
-        A lot of people find Cove while looking for a private way to manage an adult library, so here are the direct answers.
-      </p>
+      <h2 class="section-kicker">Adult libraries</h2>
       <div class="feature-grid">
         <article class="feature-card">
-          <h3>Can Cove organize adult media libraries?</h3>
-          <p>Yes. It runs on your own hardware, and performers, studios, scene matching against metadata servers, and per-user access are built in.</p>
-        </article>
-        <article class="feature-card">
-          <h3>Does my library stay off other people's servers?</h3>
-          <p>Yes. Everything stays on your own machine or server instead of inside someone else's system.</p>
-        </article>
-        <article class="feature-card">
-          <h3>Can Cove work as a porn organizer?</h3>
-          <p>Yes. It covers the things people want from one: search, tagging, multiple viewing styles, and per-user permissions for shared access on your network.</p>
+          <h3>Can Cove organize an adult library?</h3>
+          <p>Yes. Performers, studios, and scene matching against metadata servers are built in.</p>
         </article>
         <article class="feature-card">
           <h3>Is Cove only for adult libraries?</h3>
-          <p>No. Cove organizes any personal media library. Adult use is one case it handles well, not the whole use-case.</p>
+          <p>No. It organizes any personal media library. SFW mode hides the adult-oriented performer fields and filters.</p>
         </article>
       </div>
     </div>
@@ -162,13 +143,13 @@ const faqStructuredData = [
   <section class="marketing-section">
     <div class="marketing-section-inner doc-split-grid">
       <article class="doc-track-card">
-        <h2>Want the feature tour?</h2>
-        <p>See the actual app and how search, browsing, permissions, extensions, and themes work in practice.</p>
+        <h2>See the app</h2>
+        <p>The feature tour has a screenshot of each part.</p>
         <a class="button-ghost" href={withBase('features/')}>Open features</a>
       </article>
       <article class="doc-track-card">
-        <h2>Ready to install it?</h2>
-        <p>Start with the download page, then use the docs for setup, scanning, importing, and sharing.</p>
+        <h2>Install it</h2>
+        <p>Native builds for Windows, macOS and Linux, or Docker.</p>
         <a class="button-ghost" href={withBase('download/')}>Go to download</a>
       </article>
     </div>

@@ -16,20 +16,20 @@
           "type": "list",
           "items": [
             "Play or pause, seek, change volume, and enter fullscreen from the player controls.",
-            "Change playback speed when you need to review a moment more slowly or move through it faster.",
-            "Set and repeat a loop when you need to inspect the same interval.",
-            "Use the active shortcut preset for keyboard playback controls."
+            "Change playback speed to review a moment slowly or move through it faster.",
+            "Set a loop to repeat the same interval.",
+            "Keyboard playback controls follow the active shortcut preset."
           ]
         }
       ]
     },
     {
       "id": "timeline-overlays",
-      "title": "Use more than a progress bar",
+      "title": "Jump to moments on the timeline",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Timeline swimlanes show where segments, detections, faces, and other supported overlays occur. Select an interval to jump directly to that moment, and collapse or filter overlays when the timeline becomes crowded."
+          "text": "Timeline swimlanes show where segments, detections, faces, and other supported overlays occur. Select an interval to jump to it. Collapse or filter overlays when the timeline gets crowded."
         },
         {
           "type": "image",

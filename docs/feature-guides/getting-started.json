@@ -2,36 +2,95 @@
   "$schema": "./schema.json",
   "schemaVersion": 1,
   "id": "getting-started",
-  "title": "Your first hour with Cove",
-  "description": "Start with files on disk and finish with a small, useful collection you can find again.",
+  "title": "Set up your first library",
+  "description": "Answer the setup wizard, add one folder, scan it and check the result.",
   "order": 10,
   "pages": [
     "home",
     "settings"
   ],
+  "contexts": [
+    "settings-tab:operations/scan-generate",
+    "route:/settings/operations/scan-generate"
+  ],
   "sections": [
     {
-      "id": "choose-path",
-      "title": "Choose where to begin",
+      "id": "answer-the-setup-wizard",
+      "title": "Answer the setup wizard",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "This tour takes about an hour and needs nothing but a running Cove and a folder of media. If Cove is not installed yet, do that and the setup wizard first. If you imported or restored a library that already has content, skip to Explore your library."
+          "text": "A new Cove opens a setup wizard in your browser. Select Get Started, then pick one answer at How would you like to start?"
         },
         {
-          "type": "image",
-          "src": "assets/nav-bar.webp",
-          "alt": "Cove navigation showing the library areas available after setup"
+          "type": "table",
+          "columns": [
+            "Choice",
+            "Pick it when"
+          ],
+          "rows": [
+            [
+              "Start Fresh",
+              "You have folders of media and no library yet. The rest of this page follows it."
+            ],
+            [
+              "Import from Stash",
+              "You are moving from Stash. Follow Move from Stash instead."
+            ],
+            [
+              "Restore Cove Backup",
+              "You are moving or recovering an existing Cove."
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The wizard also has you set the owner username and password and offers a theme. It runs once and does not come back."
+        },
+        {
+          "type": "note",
+          "text": "Until an owner exists, anyone who can reach the server can finish setup. Do not leave a Cove that is reachable on your network at this step."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Install Cove",
+              "href": "/docs/user/getting-started/install/"
+            },
+            {
+              "label": "Move from Stash",
+              "href": "/docs/user/walkthroughs/move-from-stash/",
+              "topicId": "move-from-stash"
+            },
+            {
+              "label": "Restore an existing installation",
+              "href": "/docs/user/admin/backups-migrations-upgrades/#restore-an-existing-installation",
+              "topicId": "backups-migrations-upgrades"
+            }
+          ]
         }
       ]
     },
     {
-      "id": "connect-library",
+      "id": "add-one-folder",
       "title": "Add one folder",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings → Library → Paths & Storage and add a folder with a small sample of your media. Cove reads files where they are and does not move them."
+          "text": "Start Fresh asks for folders. Begin with one small folder, because path and permission problems are easier to spot there. Cove reads files where they are and does not move them."
+        },
+        {
+          "type": "paragraph",
+          "text": "After setup, folders are under Settings → Library → Paths & Storage:"
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Select Add path and enter a directory Cove can read.",
+            "To skip a media type in that folder, tick its exclusion.",
+            "Settings save themselves a moment after you edit. There is no Save button."
+          ]
         },
         {
           "type": "image",
@@ -40,65 +99,119 @@
         },
         {
           "type": "note",
-          "text": "One row per folder. A row's exclusions are for a folder that should skip videos, images, audio, or text."
+          "text": "In Docker, enter the container path, such as /media. Cove cannot see a host folder that is not mounted into the container."
         }
       ]
     },
     {
-      "id": "scan-generate",
-      "title": "Scan, then generate",
+      "id": "run-the-scan",
+      "title": "Run the scan",
       "blocks": [
         {
           "type": "steps",
           "items": [
-            "Open Settings → Operations → Scan & Generate.",
-            "Run Scan. It finds the files and creates a library record for each.",
-            "Run Generate to make the thumbnails, previews and sprites you see while browsing.",
-            "Both run in the background, so you can start looking around while they work."
+            "Open Settings → Operations → Scan & Generate and expand Scan.",
+            "Tick the assets to make during the scan, such as video covers, previews, sprite sheets and hashes.",
+            "Under Selective scan, select the folder you added. Leave every folder unselected only when you mean to scan the whole library.",
+            "Leave Force rescan (ignore mtime) off.",
+            "Select Run on the Scan card."
           ]
         },
         {
           "type": "image",
-          "src": "assets/settings-scan-generate.webp",
-          "alt": "Scan and Generate controls in Cove settings"
+          "src": "assets/first-scan-options.webp",
+          "alt": "Expanded Scan card showing generated-asset choices, force rescan, and the Run control",
+          "caption": "The selective folder chooser continues below these asset options."
+        },
+        {
+          "type": "paragraph",
+          "text": "A scan records each file and makes only the assets you ticked. To make the others later, expand Generate on the same page."
         }
       ]
     },
     {
-      "id": "first-hour-path",
-      "title": "The rest of the hour",
+      "id": "check-the-result",
+      "title": "Check the result",
       "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Scans run in the background. Settings → Operations → Jobs shows what is running, queued, finished or failed."
+        },
         {
           "type": "steps",
           "items": [
-            "Scan your first library covers the scan in more detail and how to check it worked.",
-            "Explore your library tours the home page, cards and detail pages.",
-            "Find anything covers global search and list-page filters.",
-            "Organize a collection adds metadata to an item and puts it in a group."
+            "When the scan has finished, open Videos, Images, Audios or Texts and look for files from the folder.",
+            "Open one. Check that it plays and that the path shown is right.",
+            "Go back to Jobs and check that nothing failed."
           ]
         },
         {
           "type": "links",
           "items": [
             {
-              "label": "Scan your first library",
-              "href": "/docs/user/getting-started/first-scan/",
-              "topicId": "scan-your-first-library"
+              "label": "Troubleshooting",
+              "href": "/docs/user/troubleshooting/",
+              "topicId": "troubleshooting"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "if-the-scan-went-wrong",
+      "title": "If the scan went wrong",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "No items appear: check the path, the Docker volume mount, the folder's media-type exclusions and the configured file extensions.",
+            "Only some files appear: read the scan job's error and the logs for unreadable paths, unsupported files or exclude patterns.",
+            "Covers or previews are missing: check that the generated path is writable and read the FFmpeg messages under Settings → System Info → Logs.",
+            "A replaced file was skipped: select only its folder and scan again with Force rescan (ignore mtime) on.",
+            "The job is still running: do not queue another full scan. Watch or cancel it under Jobs first."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Once the test folder is right, add the rest of your folders, or leave Selective scan empty to scan everything."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Scans reference",
+              "href": "/docs/reference/scans/"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "what-to-do-next",
+      "title": "What to do next",
+      "blocks": [
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
             },
             {
-              "label": "Explore your library",
-              "href": "/docs/tutorial/explore-your-library/",
+              "label": "Add new content",
+              "href": "/docs/user/walkthroughs/add-new-content/",
+              "topicId": "add-new-content"
+            },
+            {
+              "label": "Browse your library",
+              "href": "/docs/user/library/browse/",
               "topicId": "explore-your-library"
             },
             {
-              "label": "Find anything",
-              "href": "/docs/tutorial/find-anything/",
-              "topicId": "find-anything"
-            },
-            {
-              "label": "Organize a collection",
-              "href": "/docs/tutorial/organize-a-collection/",
-              "topicId": "organize-a-collection"
+              "label": "Search and filters",
+              "href": "/docs/user/library/search-and-filters/",
+              "topicId": "search-and-filters"
             }
           ]
         }

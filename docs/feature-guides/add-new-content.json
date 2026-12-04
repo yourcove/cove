@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "New media gets into Cove in two ways. Either Cove downloads it from a web page, or you put the file in a library folder yourself and scan. Cove does not watch folders and has no upload, so a file you copy in appears only after a scan."
+          "text": "Cove can download a file from a web page, from inside Cove or from a browser extension. Or you put the file in a library folder and scan. Cove does not watch folders and has no upload, so a file you copy in appears only after a scan."
         }
       ]
     },
@@ -69,6 +69,38 @@
       ]
     },
     {
+      "id": "send-pages-from-your-browser",
+      "title": "Send pages from your browser",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Cove Downloader Helper is a Chrome extension that sends the page you are looking at to Cove. It expects Cove at http://localhost:5073. If yours is somewhere else, or sign-in is on, open Settings in its panel and enter the Cove URL and an API token."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Right-click a page or a link and choose Send page to Cove or Send link to Cove.",
+            "Press Alt+Shift+C to send the current page.",
+            "Select the toolbar icon for a side panel where you pick the downloader and quality and watch progress.",
+            "Add pages to the pool while you browse, then send the pool as one job."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "It uses the downloaders installed in Cove, so it handles the same sites + New does."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Cove Downloader Helper in the Chrome Web Store",
+              "href": "https://chromewebstore.google.com/detail/cove-downloader-helper/hkecjoaneliplkbnhkndmldlogklnjmc"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "download-many",
       "title": "Download many",
       "blocks": [
@@ -95,10 +127,6 @@
             "If scraping was ticked, the scraper for that site runs and fills in what it finds. Where two scrapers claim a site, Preferred Scrapers under Settings → Data Sources & Data → Scrapers decides.",
             "A single download makes no previews, sprites or perceptual hashes. Run Generate, or tick them in a batch."
           ]
-        },
-        {
-          "type": "paragraph",
-          "text": "Because the URL is saved, Research and the Tagger can scrape the item again later without you pasting it."
         }
       ]
     },
@@ -118,14 +146,14 @@
           "type": "links",
           "items": [
             {
-              "label": "Identify your library",
-              "href": "/docs/user/walkthroughs/identify-your-library/",
-              "topicId": "identify-your-library"
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
             },
             {
-              "label": "Scan your first library",
-              "href": "/docs/user/getting-started/first-scan/",
-              "topicId": "scan-your-first-library"
+              "label": "Set up your first library",
+              "href": "/docs/user/walkthroughs/first-library/",
+              "topicId": "getting-started"
             },
             {
               "label": "Discover and install extensions",

@@ -10,11 +10,11 @@
   "sections": [
     {
       "id": "performer-page",
-      "title": "See a person's library relationships",
+      "title": "Read a performer page",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A performer page collects the media and groups associated with one person. Summary counts show which content exists before you switch tabs. Ratings, descriptive fields, tags, and the biography help distinguish people with similar names."
+          "text": "A performer page lists the media and groups linked to one person. The counts on the tabs show what exists before you switch. Ratings, descriptive fields, tags, and the biography help you tell apart people with similar names."
         },
         {
           "type": "image",
@@ -30,10 +30,10 @@
         {
           "type": "list",
           "items": [
-            "Content tabs divide appearances by media type and show a count for each.",
+            "Content tabs split appearances by media type, with a count on each.",
             "Appears With ranks the people this performer shares videos with by how many videos they have together.",
-            "Similar suggests other performers based on Cove's available similarity data.",
-            "Edit updates identity, descriptive metadata, images, tags, and other fields when your role permits it."
+            "Similar suggests other performers from Cove's available similarity data.",
+            "Edit changes identity, descriptive metadata, images, tags, and other fields when your role permits it."
           ]
         },
         {
@@ -52,10 +52,10 @@
         {
           "type": "list",
           "items": [
-            "Co-stars are listed in one ranked list, a page at a time. Frequent partners share five or more videos with the performer, recurring co-stars two to four, and one-time co-stars one; the Frequent, Recurring and One-time filters show just one of these, with a count on each.",
-            "Each co-star shows the years and studios of their videos together and the latest of them. The play button queues those videos, and the arrow opens them in the Videos tab, or opens the video itself when there is only one.",
-            "Filters offers the same video filters as the Videos tab. Only the shared videos they match count, so filtering by a tag shows who the performer appears with in videos with that tag, ranked by those videos, and the links to those videos keep the filter.",
-            "Duos only counts just the videos with the two of them. The gender and Favorites filters narrow the list, and Sort orders it by videos together, the most recent or first video together, the longest partnership, or name.",
+            "Co-stars appear in one ranked list, a page at a time. Frequent partners share five or more videos with the performer, recurring co-stars two to four, and one-time co-stars one. The Frequent, Recurring and One-time filters show one of these, with a count on each.",
+            "Each co-star shows the years and studios of their videos together and the latest of them. The play button queues those videos. The arrow opens them in the Videos tab, or opens the video itself when there is only one.",
+            "Filters offers the same video filters as the Videos tab. Only matching shared videos count, so filtering by a tag ranks co-stars by their videos with that tag. The links to those videos keep the filter.",
+            "Duos only counts just the videos with the two of them. The gender and Favorites filters narrow the list. Sort orders it by videos together, the most recent or first video together, the longest partnership, or name.",
             "Tick co-stars to build a lineup. It counts the videos with all of them and with any of them, and opens either list."
           ]
         }

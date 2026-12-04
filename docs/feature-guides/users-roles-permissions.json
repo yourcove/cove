@@ -71,6 +71,10 @@
             {
               "label": "API tokens reference",
               "href": "/docs/reference/api-tokens/"
+            },
+            {
+              "label": "Share links reference",
+              "href": "/docs/reference/share-links/"
             }
           ]
         }
@@ -144,53 +148,6 @@
               "label": "Content rules reference",
               "href": "/docs/reference/content-rules/"
             }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "share-links",
-      "title": "Share links",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "A share link lets someone open chosen items without an account. You create it under Settings → Security & Access → Share links by entering the entity kind and the ids of the items, with an optional expiry and password. The link is shown once. Revoke it from the same list."
-        },
-        {
-          "type": "list",
-          "items": [
-            "The recipient browses as a read-only guest.",
-            "A shared group or gallery includes what was in it when the link was made.",
-            "Dynamic groups cannot be shared.",
-            "Give someone an account instead when they need their own ratings and history."
-          ]
-        },
-        {
-          "type": "links",
-          "items": [
-            {
-              "label": "Share links reference",
-              "href": "/docs/reference/share-links/"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "internet-exposure",
-      "title": "Internet exposure",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "If you publish Cove to the internet:"
-        },
-        {
-          "type": "list",
-          "items": [
-            "Put it behind your own reverse proxy with TLS.",
-            "Keep Authentication required on.",
-            "Sign in from outside with an ordinary account, not the owner.",
-            "Look through the Share links list now and then and revoke what is no longer needed."
           ]
         }
       ]

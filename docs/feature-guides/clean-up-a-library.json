@@ -51,7 +51,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Start with Identical files, because it is never wrong. Looks the same has an accuracy setting and starts on High. Lower it and you get more groups, some of them not duplicates."
+          "text": "Start with Identical files. Looks the same has an accuracy setting that starts on High. Lower it and you get more groups, some of them not duplicates."
         },
         {
           "type": "steps",
@@ -78,7 +78,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Two performers that are one person, or the same video scanned twice: select both on their list page and select Merge in the selection bar. This works for videos, performers and studios. For a tag, open the tag and use Merge... on its page."
+          "text": "Select both records on their list page and select Merge in the selection bar. This works for videos, performers and studios. For a tag, open the tag and use Merge... on its page."
         },
         {
           "type": "paragraph",
@@ -148,9 +148,9 @@
               "topicId": "saved-filters"
             },
             {
-              "label": "Identify your library",
-              "href": "/docs/user/walkthroughs/identify-your-library/",
-              "topicId": "identify-your-library"
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
             }
           ]
         }

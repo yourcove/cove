@@ -1,5 +1,6 @@
 ---
 import MarketingLayout from '../layouts/MarketingLayout.astro';
+import { withBase } from '../lib/paths';
 ---
 
 <MarketingLayout
@@ -11,16 +12,15 @@ import MarketingLayout from '../layouts/MarketingLayout.astro';
   <section class="marketing-section">
     <div class="marketing-section-inner two-column">
       <div>
-        <p class="eyebrow-small">About Cove</p>
-        <h1 class="page-heading">A serious personal library, without the cloud</h1>
+        <h1 class="page-heading">About Cove</h1>
         <p class="lead">
-          Cove is for people who keep their media on their own hardware and want it to be as nice to use as any streaming app.
+          Cove is for people who keep their media on their own hardware and want to search and browse it the way they would a streaming app.
         </p>
       </div>
       <div class="panel">
         <h2>Why it exists</h2>
         <p>
-          Most media software picks a side. It's either simple but shallow, or powerful but miserable for the first week. Cove tries to be easy on day one and still have the depth waiting when a library gets big, detailed, or shared.
+          Media organizers tend to be either quick to start and limited, or capable and hard to set up. Cove aims to work after one scan and still have what a large or shared library needs later.
         </p>
       </div>
     </div>
@@ -29,26 +29,25 @@ import MarketingLayout from '../layouts/MarketingLayout.astro';
   <section class="marketing-section">
     <div class="marketing-section-inner info-grid">
       <article class="info-card">
-        <h2>Local-first</h2>
-        <p>Your media, metadata, previews, and accounts stay on the machine you control.</p>
+        <h2>Local</h2>
+        <p>Media, metadata, previews and accounts stay on the machine you install it on.</p>
       </article>
       <article class="info-card">
-        <h2>Built around everyday use</h2>
-        <p>Searching, browsing, tagging, and picking up where you left off are the core of the app.</p>
+        <h2>Open source</h2>
+        <p>The code is on <a href="https://github.com/yourcove/cove">GitHub</a>. Cove is free.</p>
       </article>
       <article class="info-card">
-        <h2>Extensible by design</h2>
-        <p>Extensions can add downloaders, scrapers, background jobs, and themes, and you can write your own.</p>
+        <h2>Extensible</h2>
+        <p>Extensions add downloaders, scrapers, background jobs and themes. You can write your own.</p>
       </article>
     </div>
   </section>
 
   <section class="marketing-section">
     <div class="marketing-section-inner">
-      <p class="section-kicker">A low floor and a high ceiling</p>
-      <h2 class="section-heading">Useful in the first hour, still growing years later.</h2>
+      <h2 class="section-heading">What you get on day one, and later</h2>
       <p class="page-copy">
-        You can install Cove, point it at a folder, and use the library before learning a single advanced concept. Search, tags, filters, and watch history are just there. The rest stays out of your way until you want it: tagging inside videos, more media types, accounts and permissions for sharing, downloader tools, and an extension system for whatever's missing.
+        After the first scan you have search, tags, filters and watch history. Segments inside videos, accounts for other people, downloaders and extensions are there when you want them. The <a href={withBase('compare/')}>comparison page</a> lists every feature next to Stash and porn-vault.
       </p>
     </div>
   </section>

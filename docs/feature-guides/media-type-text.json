@@ -10,11 +10,11 @@
   "sections": [
     {
       "id": "read-documents",
-      "title": "Read documents without leaving the library",
+      "title": "Read a document",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Text records open in Cove's document reader. Plain text and supported document formats stay connected to library metadata, while PDFs add page controls so you can move directly through the document."
+          "text": "Text records open in Cove's document reader. Plain text and supported document formats keep their library metadata. PDFs add page controls."
         },
         {
           "type": "image",
@@ -25,11 +25,11 @@
     },
     {
       "id": "record-and-document-body",
-      "title": "Keep metadata separate from the document body",
+      "title": "Text records and their files",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A text record can have no file or several attached files. Cove selects an attached file for reading and extracts content when requested. The render mode follows the source format, while the title, description, relationships, provenance, and organization state remain metadata on the text record."
+          "text": "A text record can have no file or several. Cove selects an attached file for reading and extracts content when requested. The render mode follows the source format. The title, description, relationships, provenance, and organization state are metadata on the text record."
         },
         {
           "type": "links",

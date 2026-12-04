@@ -3,7 +3,7 @@ title: Choose an installation
 description: Choose the supported Cove installation that fits your computer or server.
 ---
 
-Cove can run as a native app on a supported desktop platform or as a Docker deployment. Choose one path here, complete its installation page, and then return to the shared [first-run setup](../first-run-setup/).
+Cove runs as a native app on Windows, macOS and Linux, or in Docker. Pick one, follow its page, then [set up your first library](../../walkthroughs/first-library/).
 
 ## Choose by where Cove will run
 
@@ -12,35 +12,35 @@ Cove can run as a native app on a supported desktop platform or as a Docker depl
 | [Windows](../install-windows/) | Windows on an x64 processor | A Windows computer that will run Cove directly | Cove Instance Manager, PostgreSQL, pgvector, and FFmpeg |
 | [macOS](../install-macos/) | macOS on Apple silicon (`arm64`) | An Apple silicon Mac that will run Cove directly | Cove Instance Manager, PostgreSQL, pgvector, and FFmpeg |
 | [Linux](../install-linux/) | Linux on an x64 processor | A Debian- or Ubuntu-family computer that will run Cove directly | Cove Instance Manager plus managed dependencies on supported distributions |
-| [Docker](../install-docker/) | Docker with Compose on a system that can run Linux `amd64` or `arm64` containers | A server or desktop where containers are the preferred installation model | Cove and its supporting services inside containers |
+| [Docker](../install-docker/) | Docker with Compose on a system that can run Linux `amd64` or `arm64` containers | A server or desktop where you prefer containers | Cove and its supporting services inside containers |
 
-The native downloads currently target Windows x64, Linux x64, and macOS ARM64. There is no native macOS Intel or Linux ARM64 archive. The published Docker images target Linux `amd64` and `arm64` containers, which can run through Docker Engine on Linux or Docker Desktop on matching Windows and macOS systems.
+There is no native archive for Intel Macs or Linux ARM64. The Docker images run under Docker Engine on Linux, or Docker Desktop on matching Windows and macOS systems.
 
-If native Linux cannot use Cove's managed PostgreSQL path, the [Linux installation page](../install-linux/) explains the supported alternatives. Platform-specific NAS instructions are not included because Cove does not currently publish or test dedicated packages for those systems.
+If native Linux cannot use Cove's managed PostgreSQL, the [Linux installation page](../install-linux/) lists the supported alternatives. There are no NAS instructions because Cove does not currently publish or test packages for those systems.
 
 ## Before you install
 
-- Choose a machine that can read the media you plan to add.
-- Reserve writable storage for Cove's database, configuration, generated assets, backups, and logs.
-- Keep source media backed up independently. A Cove database backup does not contain the source files.
-- Allow outbound network access during the first native start. Cove may need to download its managed PostgreSQL and FFmpeg dependencies.
+- Pick a machine that can read the media you plan to add.
+- Set aside writable storage for Cove's database, configuration, generated assets, backups, and logs.
+- Back up your source media separately. A Cove database backup does not contain the source files.
+- Keep the machine online for the first native start. Cove may need to download its managed PostgreSQL and FFmpeg.
 
-For Docker, decide which host directories will hold persistent Cove data and media before starting the deployment. Container paths, not host paths, are entered in Cove's setup wizard.
+For Docker, decide which host directories will hold Cove's data and your media before you start the deployment. The setup wizard takes container paths, not host paths.
 
 ## Keeping Cove up to date
 
 Cove checks for new releases in the background and shows a notice to the owner. **Settings → System Info → Updates** shows the release notes and how to update:
 
-- **Native installs** can install the update from that page. Cove downloads and verifies it, backs up the database and configuration, replaces the `Cove` and `Cove.InstanceManager` executables, and restarts. If the new version does not start, Cove restores the previous one. Until a database migration has been run, **Revert** returns to the previous version. Your data folder is never touched by an update.
+- **Native installs** can install the update from that page. Cove downloads and verifies it, backs up the database and configuration, replaces the `Cove` and `Cove.InstanceManager` executables, and restarts. If the new version does not start, Cove restores the previous one. Until a database migration has been run, **Revert** returns to the previous version. An update never touches your data folder.
 - **Docker** shows the notice only. Update by pulling the new image: `docker compose pull && docker compose up -d`.
 - If Cove runs as a **systemd** service, it exits with code 75 to restart into the new version, so the unit needs `Restart=on-failure` (or `RestartForceExitStatus=75`).
 - If Cove cannot write to its program folder, the page lists the manual steps instead.
 
-Automatic installs are off by default. When enabled on the same page, they run only inside a time window you choose (03:00–05:00 by default) and only while no jobs are running. A version that failed to install, did not start, or that you reverted is never installed automatically again; you can still install it yourself from the page.
+Automatic installs are off by default. You turn them on from the same page. They run only inside a time window you choose (03:00–05:00 by default) and only while no jobs are running. A version that failed to install, did not start, or that you reverted is never installed automatically again. You can still install it yourself from the page.
 
 ## What happens next
 
-Every supported installation path ends with Cove running and the setup wizard open in a browser. From there you choose one of three shared setup routes:
+Every installation ends with Cove running and the setup wizard open in a browser. The wizard offers three ways to start:
 
 - **Start Fresh** to add library paths and build a new Cove library.
 - **Import from Stash** to migrate an existing Stash library.

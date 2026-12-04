@@ -5,34 +5,36 @@
   "title": "Search and filters",
   "description": "Use Cove search, filters, saved views, and browsing controls to move through a large media library quickly.",
   "order": 41,
-  "pages": ["search"],
+  "pages": [
+    "search"
+  ],
   "sections": [
     {
       "id": "what-to-use-first",
       "title": "What to use first",
       "blocks": [
         {
-          "type": "paragraph",
-          "text": "Cove's list pages use the same controls across content types, so you can narrow a large library without relearning each page. Most of the time, start in this order:"
+          "type": "list",
+          "items": [
+            "Use Search all… when you do not know which page holds the result.",
+            "Use Search list when you know the record type and remember a word or relationship.",
+            "Use Filter when you need a rule such as missing metadata, a rating range, a technical property, or several conditions together.",
+            "Use Saved filters when that rule describes a view you will revisit."
+          ]
         },
         {
-          "type": "steps",
-          "items": [
-            "Choose the content page you want.",
-            "Use search to narrow by the thing you remember.",
-            "Apply filters when the result is still too broad.",
-            "Save the view if you know you will come back to it."
-          ]
+          "type": "paragraph",
+          "text": "Search first. Add filters only when the result is still too broad."
         }
       ]
     },
     {
       "id": "what-search-is-for",
-      "title": "What search is for",
+      "title": "When to use search",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Search is best when you already know something concrete, such as part of a title, performer, tag, studio, group, or other meaningful metadata. It finds likely candidates quickly."
+          "text": "Search works best when you already know something concrete, such as part of a title, performer, tag, studio, group, or other metadata."
         },
         {
           "type": "heading",
@@ -59,23 +61,29 @@
         },
         {
           "type": "paragraph",
-          "text": "Use global search when you are not sure where something lives. Results are grouped by content type so you can jump directly to an item without browsing each page first."
+          "text": "Use global search when you are not sure where something lives. Results are grouped by content type."
+        },
+        {
+          "type": "image",
+          "src": "assets/tutorial-global-search.webp",
+          "alt": "Global search for Lucia showing results grouped into performers, galleries, and images",
+          "caption": "One query finds related records across several media types."
         }
       ]
     },
     {
       "id": "what-filters-are-for",
-      "title": "What filters are for",
+      "title": "When to use filters",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Filters deliberately shape a result set: for example, one orientation, items missing metadata, a specific rating or state, or a recurring review workflow. They turn 'somewhere in the library' into the exact slice you want now."
+          "text": "Filters narrow a list to a defined slice, for example one orientation, items missing metadata, a specific rating or state, or a recurring review workflow."
         },
         {
           "type": "image",
           "src": "assets/search-and-filters.png",
           "alt": "Filter editor with searchable video criteria and an empty configuration area",
-          "caption": "Search the available criteria, choose one to configure it, and apply the completed filter to the current content page."
+          "caption": "Search the criteria, choose one to configure it, and apply the filter to the current page."
         },
         {
           "type": "heading",
@@ -84,11 +92,11 @@
         },
         {
           "type": "paragraph",
-          "text": "Videos, performers, studios, and tags provide a Remote ID filter. Enter the external identifier and optionally select a configured metadata service. Any metadata service searches identifiers across every endpoint. Cove stores the endpoint separately, so a saved filter that refers to a removed service keeps that endpoint as an unconfigured selection until you choose another service."
+          "text": "Videos, performers, studios, and tags have a Remote ID filter. Enter the external identifier and optionally select a configured metadata service. Any metadata service searches identifiers across every endpoint. Cove stores the endpoint separately, so a saved filter that refers to a removed service keeps that endpoint as an unconfigured selection until you choose another service."
         },
         {
           "type": "paragraph",
-          "text": "Equals, Includes, and Regex compare identifier values without regard to letter case. Their inverse operators also include records with no matching remote ID. With Any metadata service, Is Null and Not Null check whether a record has any remote ID; with a selected service, they are scoped to that service. Remote ID Count always checks the total number of remote IDs."
+          "text": "Equals, Includes, and Regex compare identifier values without regard to letter case. Their inverse operators also include records with no matching remote ID. With Any metadata service, Is Null and Not Null check whether a record has any remote ID. With a selected service, they are scoped to that service. Remote ID Count always checks the total number of remote IDs."
         },
         {
           "type": "heading",
@@ -101,7 +109,7 @@
         },
         {
           "type": "paragraph",
-          "text": "You can combine units under one leading sign in largest-to-smallest order: -1y3m means one year and three months ago, while -1d6h means one day and six hours ago and -1h30min means ninety minutes ago in a timestamp filter. To find items created in the past six hours, choose Created At, choose Later Than, and enter -6h. For a rolling range, choose Between and use offsets for both bounds, such as -1y3m and 0d. Cove recalculates the dates whenever the filter runs and accepts the bounds in either order."
+          "text": "You can combine units under one leading sign in largest-to-smallest order. -1y3m means one year and three months ago. In a timestamp filter, -1d6h means one day and six hours ago and -1h30min means ninety minutes ago. To find items created in the past six hours, choose Created At, choose Later Than, and enter -6h. For a rolling range, choose Between and use offsets for both bounds, such as -1y3m and 0d. Cove recalculates the dates whenever the filter runs and accepts the bounds in either order."
         }
       ]
     },
@@ -111,7 +119,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Most searches need only a few ordinary conditions. When the relationship between those conditions matters, use Combine Filters. When you will use the same result set again, save it as a named filter or make it the page default."
+          "text": "Use Combine Filters when the relationship between conditions matters. When you will use the same result set again, save it as a named filter or make it the page default."
         },
         {
           "type": "links",
@@ -130,25 +138,10 @@
               "label": "Filter by related performers",
               "href": "/docs/user/library/search-and-filters/related-performers/",
               "topicId": "related-performers"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "view-modes-and-page-size",
-      "title": "View modes and page size",
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "Search and filters work alongside sort order, view mode, page size, and feed or vertical-style browsing. A useful result set is not only about what it includes, but also how you plan to move through it next."
-        },
-        {
-          "type": "links",
-          "items": [
+            },
             {
-              "label": "How list pages work",
-              "href": "/docs/tutorial/explore-your-library/",
+              "label": "Use list pages",
+              "href": "/docs/user/library/list-pages/",
               "topicId": "list-pages"
             }
           ]
@@ -161,7 +154,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Sorting changes the order of the current result set without changing which records it contains. These examples start simple and then add a stable tie-breaker."
+          "text": "Sorting changes the order of the current result set without changing which records it contains."
         },
         {
           "type": "recipes",
@@ -181,7 +174,7 @@
                 },
                 {
                   "type": "note",
-                  "text": "The arrow shows the active direction. Ascending Title order starts at the beginning of the alphabet; descending order reverses it."
+                  "text": "The arrow shows the active direction."
                 }
               ]
             },
@@ -196,13 +189,13 @@
                     "Open Videos and choose Studio as the Primary sort.",
                     "Choose Add another sort to open Sort order.",
                     "Choose Add sort, then set the new field to Date and its direction to descending.",
-                    "Keep Studio first and Date second. Use the move controls if you need to change their priority.",
+                    "Keep Studio first and Date second. Use the move controls to change their priority.",
                     "Close Sort order. The compact control summarizes the active fields in priority order."
                   ]
                 },
                 {
                   "type": "note",
-                  "text": "Earlier fields take priority. Here Cove groups records by studio first, then shows the newest video first within each studio."
+                  "text": "Earlier fields take priority, so the newest video comes first within each studio."
                 }
               ]
             }

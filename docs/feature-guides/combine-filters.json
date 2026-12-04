@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Select a group's operator when the conditions should relate differently. The operator applies only to the direct conditions and subgroups inside that group."
+          "text": "Select a group's operator to change how its conditions relate. The operator applies only to the direct conditions and subgroups inside that group."
         },
         {
           "type": "list",
@@ -33,11 +33,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Each Related Performers condition can itself require several facts about the same performer. Its relationship mode controls whether at least one performer, every performer, or no performer must match those nested facts. The surrounding group then controls how the separate relationship conditions work together."
+          "text": "One Related Performers condition can require several facts about the same performer. Its relationship mode sets whether at least one performer, every performer, or no performer must match those facts. The surrounding group controls how separate relationship conditions combine."
         },
         {
           "type": "note",
-          "text": "Age (now) uses the performer's current age. Use Age (then) when the age at the video's date is what matters."
+          "text": "Age (now) uses the performer's current age. Use Age (then) for the age at the video's date."
         },
         {
           "type": "links",
@@ -53,7 +53,7 @@
     },
     {
       "id": "shape-and-reuse-the-result",
-      "title": "Shape and reuse the result",
+      "title": "Edit, group, and save the filter",
       "blocks": [
         {
           "type": "paragraph",
@@ -65,6 +65,10 @@
           "text": "Create a subgroup"
         },
         {
+          "type": "paragraph",
+          "text": "A subgroup lets part of the search use a different rule."
+        },
+        {
           "type": "steps",
           "items": [
             "Open the group menu and choose Create subgroup.",
@@ -74,15 +78,25 @@
         },
         {
           "type": "paragraph",
-          "text": "A subgroup lets only part of the search use a different rule. You can dissolve it later without losing its conditions. Choose Cancel grouping to leave the search unchanged. A None subgroup can contain one or more selections; the other subgroup types need at least two."
+          "text": "Choose Cancel grouping to leave the search unchanged. A None subgroup can contain one or more selections. The other subgroup types need at least two. You can dissolve a subgroup later without losing its conditions."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Use the keyboard"
         },
         {
           "type": "paragraph",
-          "text": "For keyboard control, Tab moves between control groups, arrow keys move within controls that use roving focus, and Enter or Space activates the focused control. Escape closes the current picker or menu, cancels a keyboard move, or returns to the preceding filter view."
+          "text": "Tab moves between control groups, arrow keys move within controls that use roving focus, and Enter or Space activates the focused control. Escape closes the current picker or menu, cancels a keyboard move, or returns to the preceding filter view."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Save the filter"
         },
         {
           "type": "paragraph",
-          "text": "Apply the filter and check that the result represents the question you meant to ask. If it is a view you will revisit, save it only after that check so the named filter preserves the finished expression."
+          "text": "Apply the filter and check the result before you save it, so the named filter holds the finished expression."
         },
         {
           "type": "links",
@@ -101,10 +115,6 @@
       "title": "Recipes",
       "blocks": [
         {
-          "type": "paragraph",
-          "text": "Use these practical combinations as starting points, then replace the example values with the ones that matter in your library."
-        },
-        {
           "type": "recipes",
           "items": [
             {
@@ -114,7 +124,7 @@
               "blocks": [
                 {
                   "type": "paragraph",
-                  "text": "The permanent demo library includes public and private archive URLs on its records, so you can reproduce this example after any demo reset."
+                  "text": "The permanent demo library has public and private archive URLs on its records, so this example works after any demo reset."
                 },
                 {
                   "type": "steps",
@@ -134,7 +144,7 @@
                 },
                 {
                   "type": "note",
-                  "text": "Excludes also matches a record with no URL containing that text. Pairing it with Includes archive.example ensures the result has an archive URL first, then removes the private subset."
+                  "text": "Excludes also matches a record with no URL containing that text. Pairing it with Includes archive.example means the result has an archive URL first, then drops the private subset."
                 }
               ]
             },
@@ -156,17 +166,17 @@
                 },
                 {
                   "type": "paragraph",
-                  "text": "May reuse a performer allows one performer aged 30 through 40 to satisfy both conditions. Use a different performer for each instead requires one related performer for each range; Cove assigns the matches rather than merely counting performers on the video."
+                  "text": "May reuse a performer allows one performer aged 30 through 40 to satisfy both conditions. Use a different performer for each requires one related performer for each range. Cove assigns the matches, it does not just count performers on the video."
                 },
                 {
                   "type": "image",
                   "src": "assets/combine-filters-distinct-performers.webp",
                   "alt": "Related Performers group with two overlapping age ranges and Use a different performer for each selected",
-                  "caption": "Distinct assignment is useful when several related records must play different roles in one result."
+                  "caption": "Two overlapping age ranges with Use a different performer for each selected."
                 },
                 {
                   "type": "note",
-                  "text": "If the ranges overlap, switching between reuse and distinct assignment is an easy way to confirm that the relationship changes the result set."
+                  "text": "When the ranges overlap, switch between reuse and distinct assignment to see the result set change."
                 }
               ]
             }

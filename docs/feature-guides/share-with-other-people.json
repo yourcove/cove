@@ -16,7 +16,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Cove also switches sign-in on by itself if a request arrives from a public address while it is off. That is a backstop for mistakes, so tick the box yourself before anyone else connects."
+          "text": "Cove also switches sign-in on by itself if a request arrives from a public address while it is off. Do not rely on that. Tick the box before anyone else connects."
         }
       ]
     },
@@ -126,6 +126,10 @@
         {
           "type": "paragraph",
           "text": "Host and Port are under Settings → Server → Host & Network and take effect after a restart. For access from outside your home network, put a reverse proxy with TLS in front of Cove and keep Authentication required on."
+        },
+        {
+          "type": "paragraph",
+          "text": "Sign in from outside with an ordinary account, not the owner."
         },
         {
           "type": "links",

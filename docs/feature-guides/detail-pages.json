@@ -9,11 +9,11 @@
   "sections": [
     {
       "id": "page-anatomy",
-      "title": "Move between the item and its supporting information",
+      "title": "Find your way around a detail page",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A detail page keeps the primary viewer or player close to everything Cove knows about one item. Tabs separate descriptive details, segments or related media, similarity tools, file information, history, and editing. The exact tabs depend on the media type and your permissions."
+          "text": "A detail page puts the viewer or player next to everything Cove knows about one item. Tabs hold descriptive details, segments or related media, similarity tools, file information, history, and editing. Which tabs you see depends on the media type and your permissions."
         },
         {
           "type": "image",
@@ -24,11 +24,11 @@
     },
     {
       "id": "actions",
-      "title": "Rate, favorite, and track your review state",
+      "title": "Rate, favorite, and mark an item organized",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Use ratings and favorites to record personal preference. Organized is an optional workflow marker for an item whose metadata you consider reviewed; it is not required before an item becomes useful. Cove also records supported engagement and history information."
+          "text": "Ratings and favorites record your personal preference. Organized is an optional marker for an item whose metadata you have reviewed. Nothing requires it. Cove also records supported engagement and history information."
         },
         {
           "type": "image",
@@ -39,11 +39,11 @@
     },
     {
       "id": "edit-metadata",
-      "title": "Edit known details without losing their origin",
+      "title": "Edit an item's metadata",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "When your role grants write access, the Edit tab lets you correct titles, dates, descriptions, relationships, tags, and grouping. Manual changes participate in field provenance, so Cove can show how the effective value was chosen."
+          "text": "If your role has write access, use the Edit tab to correct titles, dates, descriptions, relationships, tags, and grouping. Manual changes are tracked in field provenance, so Cove can show how the effective value was chosen."
         },
         {
           "type": "image",
