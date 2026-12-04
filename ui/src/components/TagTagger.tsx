@@ -165,7 +165,12 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
     }));
   }, []);
 
-  const applyAllTargets = tagList.filter((tag) => applyAllCandidate(searchStates[tag.id], applyMinConfidence));
+  // The rows on the list before any narrowing by confidence. Search all and Apply all act on these and
+  // no others. Detail mode was opened for this specific tag, so it always shows it (the bulk "hide
+  // tagged" convenience filter would otherwise leave the dialog empty).
+  const listedTags =
+    mode === "detail" || taggerConfig.showTagged ? tagList : tagList.filter((tag) => !searchStates[tag.id]?.saved);
+  const applyAllTargets = listedTags.filter((tag) => applyAllCandidate(searchStates[tag.id], applyMinConfidence));
   const applyAll = useApplyAll(
     useCallback(
       async (tag: Tag) => {
@@ -193,11 +198,11 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
     setBatchSearching(true);
     const controller = new AbortController();
     abortRef.current = controller;
-    const toSearch = tagList.filter((tag) => !searchStates[tag.id]?.saved);
+    const toSearch = listedTags.filter((tag) => !searchStates[tag.id]?.saved);
     await runWithConcurrency(toSearch, (tag) => searchTag(tag), CONCURRENCY_LIMIT, controller.signal);
     setBatchSearching(false);
     abortRef.current = null;
-  }, [tagList, searchStates, searchTag]);
+  }, [listedTags, searchStates, searchTag]);
 
   const cancelBatchSearch = useCallback(() => {
     abortRef.current?.abort();
@@ -216,10 +221,6 @@ export function TagTagger({ tags: tagList, selectedIds, selecting = false, onSel
     );
   }
 
-  // Detail mode was opened for this specific tag, so always show it (the bulk "hide tagged"
-  // convenience filter would otherwise leave the dialog empty).
-  const listedTags =
-    mode === "detail" || taggerConfig.showTagged ? tagList : tagList.filter((tag) => !searchStates[tag.id]?.saved);
   const visibleTags =
     mode === "detail" || !onlyConfident
       ? listedTags

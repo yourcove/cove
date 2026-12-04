@@ -284,7 +284,15 @@ export function StudioTagger({
     [],
   );
 
-  const applyAllTargets = studioList.filter((studio) => applyAllCandidate(searchStates[studio.id], applyMinConfidence));
+  // The rows on the list before any narrowing by confidence. Search all and Apply all act on these and
+  // no others: a row the list is hiding must not be searched, counted or applied behind the user's back.
+  const listedStudios =
+    mode === "detail" || taggerConfig.showTagged
+      ? studioList
+      : studioList.filter((s) => !s.remoteIds || s.remoteIds.length === 0);
+  const applyAllTargets = listedStudios.filter((studio) =>
+    applyAllCandidate(searchStates[studio.id], applyMinConfidence),
+  );
   const applyAll = useApplyAll(
     useCallback(
       async (studio: Studio) => {
@@ -315,11 +323,11 @@ export function StudioTagger({
     setBatchSearching(true);
     const controller = new AbortController();
     abortRef.current = controller;
-    const toSearch = studioList.filter((s) => !searchStates[s.id]?.saved);
+    const toSearch = listedStudios.filter((s) => !searchStates[s.id]?.saved);
     await runWithConcurrency(toSearch, (s) => searchStudio(s), CONCURRENCY_LIMIT, controller.signal);
     setBatchSearching(false);
     abortRef.current = null;
-  }, [studioList, searchStates, searchStudio]);
+  }, [listedStudios, searchStates, searchStudio]);
 
   const cancelBatchSearch = useCallback(() => {
     abortRef.current?.abort();
@@ -340,10 +348,6 @@ export function StudioTagger({
 
   // Detail mode was opened for this specific studio, so always show it (the bulk "hide tagged"
   // convenience filter would otherwise leave the dialog empty for an already-tagged studio).
-  const listedStudios =
-    mode === "detail" || taggerConfig.showTagged
-      ? studioList
-      : studioList.filter((s) => !s.remoteIds || s.remoteIds.length === 0);
   const visibleStudios =
     mode === "detail" || !onlyConfident
       ? listedStudios

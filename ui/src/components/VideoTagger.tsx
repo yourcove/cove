@@ -1447,11 +1447,24 @@ export function VideoTagger({
     [updateSearchState],
   );
 
-  // Batch scrape all (concurrent)
+  // Videos the user has taken off this pass, so a bad or unwanted match stops occupying the list and
+  // stays out of Search all and Apply all. Deliberately component state and nothing more: a dismissal
+  // lasts for this visit to the tagger and the video is back on the next load.
+  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<number>>(() => new Set());
+  const dismissVideo = useCallback((videoId: number) => {
+    setDismissedIds((current) => new Set(current).add(videoId));
+  }, []);
+  const restoreDismissed = useCallback(() => setDismissedIds(new Set()), []);
+
+  // Batch scrape all (concurrent). A video not searched yet is searched even while unmatched videos are
+  // hidden, since the search is what finds its match; a dismissed one is off this pass. Detail mode
+  // shows its video whatever was dismissed, so it searches it too.
   const [batchSearching, setBatchSearching] = useState(false);
   const searchBatchRef = useRef<AbortController | null>(null);
   const searchAll = useCallback(async () => {
-    const toSearch = videoList.filter((s) => !searchStates[s.id]?.saved);
+    const toSearch = videoList.filter(
+      (s) => !searchStates[s.id]?.saved && (mode === "detail" || !dismissedIds.has(s.id)),
+    );
     await runWithConcurrency(
       searchBatchRef,
       toSearch,
@@ -1462,21 +1475,12 @@ export function VideoTagger({
         onFinish: () => setBatchSearching(false),
       },
     );
-  }, [videoList, searchStates, searchVideo]);
+  }, [videoList, searchStates, searchVideo, mode, dismissedIds]);
 
   // Stops rows being started; the toolbar stays busy until the searches already sent come back.
   const cancelBatchSearch = useCallback(() => {
     searchBatchRef.current?.abort();
   }, []);
-
-  // Videos the user has taken off this pass, so a bad or unwanted match stops occupying the list and
-  // stays out of Apply all. Deliberately component state and nothing more: a dismissal lasts for this
-  // visit to the tagger and the video is back on the next load.
-  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<number>>(() => new Set());
-  const dismissVideo = useCallback((videoId: number) => {
-    setDismissedIds((current) => new Set(current).add(videoId));
-  }, []);
-  const restoreDismissed = useCallback(() => setDismissedIds(new Set()), []);
 
   // Bulk apply. Each row publishes its own apply here, so Apply all sends exactly the request the
   // row's own Apply button would, honouring every per-row exclusion and field choice already made.

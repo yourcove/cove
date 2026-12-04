@@ -208,6 +208,30 @@ describe("PerformerTagger with Research", () => {
   });
 });
 
+describe("PerformerTagger rows the list is hiding", () => {
+  it("neither searches nor applies an already tagged performer while those are hidden", async () => {
+    const user = userEvent.setup();
+    const tagged = { ...performer(9, "Already Tagged"), remoteIds: [{ endpoint: FIRST, remoteId: "linked" }] };
+    mocks.performerResearch.mockImplementation((id: number) =>
+      Promise.resolve(preview(performerMatch(`remote-${id}`, 0.99))),
+    );
+    renderWithClient(<PerformerTagger performers={[tagged, performer(1, "Untagged")]} />);
+
+    expect(await screen.findByDisplayValue("Untagged")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Already Tagged")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Search all/i }));
+
+    // One row on the list, one search, one row for Apply all.
+    await screen.findByRole("button", { name: /Apply all \(1\)/ });
+    expect(mocks.performerResearch).toHaveBeenCalledTimes(1);
+    expect(mocks.performerResearch).toHaveBeenCalledWith(1, expect.anything());
+
+    await user.click(screen.getByRole("button", { name: /Apply all \(1\)/ }));
+    await waitFor(() => expect(mocks.performerImport).toHaveBeenCalledTimes(1));
+    expect(mocks.performerImport).toHaveBeenCalledWith(1, expect.anything());
+  });
+});
+
 describe("TagTagger with Research", () => {
   it("asks every metadata server by default, shows the confidence and applies the other servers' records", async () => {
     const user = userEvent.setup();

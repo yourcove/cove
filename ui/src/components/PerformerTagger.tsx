@@ -647,7 +647,14 @@ export function PerformerTagger({
   );
 
   // Only a scored metadata-server match is applied in bulk; a scraper's result carries no confidence.
-  const applyAllTargets = performerList.filter((performer) =>
+  // The rows on the list before any narrowing by confidence. Search all and Apply all act on these and
+  // no others: a row the list is hiding must not be searched, counted or applied behind the user's back.
+  // The "hide already tagged" filter is a bulk-mode convenience; detail mode shows the performer it was opened for.
+  const listedPerformers =
+    mode === "detail" || taggerConfig.showTagged
+      ? performerList
+      : performerList.filter((p) => !p.remoteIds || p.remoteIds.length === 0);
+  const applyAllTargets = listedPerformers.filter((performer) =>
     applyAllCandidate(searchStates[performer.id], applyMinConfidence),
   );
   const applyAll = useApplyAll(
@@ -681,11 +688,11 @@ export function PerformerTagger({
     setBatchSearching(true);
     const controller = new AbortController();
     abortRef.current = controller;
-    const toSearch = performerList.filter((p) => !searchStates[p.id]?.saved);
+    const toSearch = listedPerformers.filter((p) => !searchStates[p.id]?.saved);
     await runWithConcurrency(toSearch, (p) => searchPerformer(p), CONCURRENCY_LIMIT, controller.signal);
     setBatchSearching(false);
     abortRef.current = null;
-  }, [performerList, searchStates, searchPerformer]);
+  }, [listedPerformers, searchStates, searchPerformer]);
 
   const cancelBatchSearch = useCallback(() => {
     abortRef.current?.abort();
@@ -707,10 +714,6 @@ export function PerformerTagger({
   // The "hide already tagged" filter is a bulk-mode convenience for skipping done performers in a
   // batch. In detail mode the dialog was opened for this specific performer (and the toggle is
   // hidden), so always show it — otherwise an already-tagged performer yields an empty dialog.
-  const listedPerformers =
-    mode === "detail" || taggerConfig.showTagged
-      ? performerList
-      : performerList.filter((p) => !p.remoteIds || p.remoteIds.length === 0);
   const visiblePerformers =
     mode === "detail" || !onlyConfident || selectedSource?.kind === "scraper"
       ? listedPerformers
