@@ -265,7 +265,9 @@ public sealed class EntityResearchJobService(
                 logger.LogWarning("Research run {RunId} completed: {Summary}", runId, summary);
             else
                 logger.LogInformation("Research run {RunId} completed: {Summary}", runId, summary);
-        }, exclusive: false);
+        // Exclusive, as the batch tag jobs these routes queued before were: a run rewrites performers,
+        // studios and tags, and creates the ones a match brings with it, which a scan must not race.
+        }, exclusive: true);
 
         return new QueuedIdentifyRun(jobId, runId);
     }
