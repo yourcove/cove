@@ -43,7 +43,6 @@ import {
   syncRouteHistory,
 } from "./router/location";
 import { DetailListStateCacheProvider } from "./hooks/useDetailListUrlState";
-import { SimilarReviewChoicesProvider } from "./components/similarReviewChoices";
 import { AppFloatingUI } from "./components/AppFloatingUI";
 import { ServerAvailabilityBanner } from "./components/ServerAvailabilityBanner";
 import { MutationFailureNotice } from "./components/MutationFailureNotice";
@@ -666,10 +665,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
               )
             }
           >
-            {/* Above the routes, so a face's similar-faces review survives leaving the face and coming back. */}
-            <SimilarReviewChoicesProvider>
-              <AppRoutes route={route} navigate={navigate} />
-            </SimilarReviewChoicesProvider>
+            <AppRoutes route={route} navigate={navigate} />
           </Suspense>
         </ErrorBoundary>
       </main>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Eye,
@@ -69,7 +69,7 @@ import {
   useDetailListUrlState,
   useDetailTabUrlState,
 } from "../hooks/useDetailListUrlState";
-import { similarReviewKey, useSimilarReview, type SimilarReviewChoices } from "../components/similarReviewChoices";
+import { toggleOptionsFromEvent, useMultiSelect, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
 import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -89,40 +89,14 @@ function isFaceTab(value: string): value is FaceTab {
   return (FACE_TABS as readonly string[]).includes(value);
 }
 
-/** Without a choice, a new candidate is linked and a face already marked "not this performer" stays so. */
-function linksByDefault(face: FaceSimilar) {
-  return !face.rejectedForSourcePerformer;
-}
-
-/** Leaves out the choices for the given faces, keeping those made elsewhere in the review. */
-function withoutChoices(choices: ReadonlyMap<number, boolean>, faceIds: Iterable<number>) {
-  const next = new Map(choices);
-  for (const faceId of faceIds) next.delete(faceId);
-  return next;
-}
-
-/** An unlinked similar face the review can decide on, including one already turned down for the performer. */
+/** An unlinked similar face that can be selected and linked, including one already marked as someone else. */
 function isSimilarReviewCandidate(face: FaceSimilar) {
   return face.performerId == null && face.mergedIntoFaceId == null && !face.ignored;
 }
 
-/** Whether the batch links this candidate: the reviewer's choice, or the default without one. */
-function isLinkedByReview(face: FaceSimilar, choices: ReadonlyMap<number, boolean>) {
-  return choices.get(face.id) ?? linksByDefault(face);
-}
-
-/**
- * Records a decision. A skip is always kept, so it holds even if the face's default changes later. A decision
- * to link a face that is not marked as someone else matches the default and is dropped, so it cannot later
- * outweigh a mark saved for the face afterwards. A decision to link a marked face, an override of the mark, is
- * kept until a batch carries it out, "Reset choices" clears it or the reviewer changes it, so it still applies if
- * the mark is removed elsewhere and saved again later.
- */
-function withChoice(choices: ReadonlyMap<number, boolean>, face: FaceSimilar, links: boolean) {
-  const next = new Map(choices);
-  if (links && linksByDefault(face)) next.delete(face.id);
-  else next.set(face.id, links);
-  return next;
+/** A candidate the grid selection can reach: one not marked "Not <performer>". */
+function isUnmarkedCandidate(face: FaceSimilar) {
+  return isSimilarReviewCandidate(face) && !face.rejectedForSourcePerformer;
 }
 
 /** A similar face opens on its own Similar Faces tab, so walking a chain of look-alikes stays one click per face. */
@@ -236,7 +210,115 @@ function useFaceSimilarList(faceId: number) {
     filter: urlState.filter,
     queryFn: (nextFilter) => querySimilarFaces(faceId, similarFaceFilters, nextFilter),
   });
-  return { ...urlState, similarFaceFilters, zoomLevel, setZoomLevel, query };
+  const selection = useSimilarFaceSelection(
+    query.data.items,
+    query.infinitePageSize,
+    JSON.stringify([faceId, query.infiniteFilterKey ?? null, similarFaceFilters]),
+    query.infinitePageSize ? 1 : (urlState.filter.page ?? 1),
+  );
+  return { ...urlState, similarFaceFilters, zoomLevel, setZoomLevel, query, selection };
+}
+
+/**
+ * Faces to link are picked the way items are picked in the other grids: nothing starts selected, so a page where
+ * only a few faces match takes a few clicks, while "Select all" covers a page that is all one person. Only unlinked
+ * faces can be selected, and the selection is cleared when the page, the filters or the face change.
+ *
+ * A face the reviewer marked "Not <performer>" is kept out of the grid selection: select all, invert and a Shift
+ * range never reach it, and it never becomes a range anchor. Picking it with its own toggle records an override,
+ * the reviewer's choice to link it after all. A face marked after it was picked (from another tab, say) drops out,
+ * so a pick made before the mark never overrides it. Faces a batch could not link stay selected for another try,
+ * even when the refreshed list no longer shows the faces that were linked, until the reviewer changes the selection.
+ */
+function useSimilarFaceSelection(items: FaceSimilar[], infinitePageSize: boolean, resetKey: string, page: number) {
+  const {
+    selectedIds: pickedIds,
+    toggle,
+    selectIds,
+    selectNone,
+  } = useMultiSelect(items, {
+    isSelectable: isUnmarkedCandidate,
+    preserveOnItemsChange: infinitePageSize,
+    resetKey,
+  });
+  // Overrides go when the grid selection resets (another page, filter or face); faces kept for another try outlast
+  // a change of the page's faces, since a batch often changes them, but not a move to another page.
+  const retryKey = `${resetKey}|${page}`;
+  const pageKey = `${resetKey}|${infinitePageSize ? "" : items.map((face) => face.id).join(",")}`;
+  const [overrides, setOverrides] = useState({ key: pageKey, ids: new Set<number>() as ReadonlySet<number> });
+  const [retry, setRetry] = useState({
+    key: retryKey,
+    ids: new Map<number, boolean>() as ReadonlyMap<number, boolean>,
+  });
+  if (overrides.key !== pageKey) setOverrides({ key: pageKey, ids: new Set() });
+  if (retry.key !== retryKey) setRetry({ key: retryKey, ids: new Map() });
+  const overrideIds = overrides.key === pageKey ? overrides.ids : new Set<number>();
+  const retryIds = retry.key === retryKey ? retry.ids : new Map<number, boolean>();
+
+  const candidates = new Map(items.filter(isSimilarReviewCandidate).map((face) => [face.id, face]));
+  const unmarkedIds = [...candidates.values()]
+    .filter((face) => !face.rejectedForSourcePerformer)
+    .map((face) => face.id);
+  const isMarked = (faceId: number) => Boolean(candidates.get(faceId)?.rejectedForSourcePerformer);
+  const selectedIds: ReadonlySet<number> = new Set([
+    // Picks stay by id while a list refreshes; one marked since then is no longer selected.
+    ...[...pickedIds].filter((faceId) => !isMarked(faceId)),
+    ...[...overrideIds].filter((faceId) => isMarked(faceId)),
+    ...[...retryIds]
+      .filter(([faceId, override]) => candidates.has(faceId) && (override || !isMarked(faceId)))
+      .map(([faceId]) => faceId),
+  ]);
+  const selectedOverrides = () => [...selectedIds].filter(isMarked);
+  const setOverrideIds = (ids: Iterable<number>) => setOverrides({ key: pageKey, ids: new Set(ids) });
+  // A change made while faces are kept for another try starts from what is shown as selected.
+  const settleRetry = () => {
+    if (retryIds.size === 0) return;
+    selectIds([...selectedIds].filter((faceId) => !isMarked(faceId)));
+    setOverrideIds(selectedOverrides());
+    setRetry({ key: retryKey, ids: new Map() });
+  };
+
+  return {
+    selectedIds,
+    toggle: (faceId: number, options?: MultiSelectToggleOptions) => {
+      const face = candidates.get(faceId);
+      if (!face) return;
+      if (face.rejectedForSourcePerformer) {
+        const next = new Set(selectedOverrides());
+        if (next.has(faceId)) next.delete(faceId);
+        else next.add(faceId);
+        settleRetry();
+        setOverrideIds(next);
+        return;
+      }
+      settleRetry();
+      toggle(faceId, options);
+    },
+    selectAll: () => {
+      const keptOverrides = selectedOverrides();
+      selectIds(unmarkedIds);
+      setOverrideIds(keptOverrides);
+      setRetry({ key: retryKey, ids: new Map() });
+    },
+    // Inverts the unmarked faces. A marked face picked on its own is dropped rather than kept, since Invert is
+    // often used to select the faces that are someone else first.
+    invertSelection: () => {
+      selectIds(unmarkedIds.filter((faceId) => !selectedIds.has(faceId)));
+      setOverrideIds([]);
+      setRetry({ key: retryKey, ids: new Map() });
+    },
+    selectNone: () => {
+      selectNone();
+      setOverrideIds([]);
+      setRetry({ key: retryKey, ids: new Map() });
+    },
+    /** After a batch: only the faces it could not link stay selected, as overrides if they were sent as such. */
+    keepForRetry: (faceIds: number[], overrideFaceIds: number[]) => {
+      selectNone();
+      setOverrideIds([]);
+      setRetry({ key: retryKey, ids: new Map(faceIds.map((faceId) => [faceId, overrideFaceIds.includes(faceId)])) });
+    },
+  };
 }
 
 type FaceSimilarList = ReturnType<typeof useFaceSimilarList>;
@@ -523,13 +605,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     },
   });
 
-  // Similar faces are usually the same person, so the unlinked ones on the page are reviewed as one batch for
-  // this face's performer: every candidate is linked unless the reviewer skips it, and a skip is remembered
-  // as "not this performer" so the face stops being offered for them. The review lives in the session store,
-  // keyed by this face and its performer, so it outlasts this page: leaving the face mid-review or mid-batch
-  // and coming back finds the same choices and the same batch state. Only the last outcome is this page's.
-  const similarReviewKeyForFace = face?.performerId != null ? similarReviewKey(id, face.performerId) : null;
-  const { record: similarReviewRecord, store: similarReviewStore } = useSimilarReview(similarReviewKeyForFace);
+  // The unlinked similar faces of a linked face can be selected and linked to its performer in one batch, or
+  // marked as "not this performer" so they stop being offered for them. Faces left unselected are not touched.
   const [similarReviewOutcome, setSimilarReviewOutcome] = useState<FaceBatchLinkResult | null>(null);
   // Batches are read from the mutation cache rather than this page's observer, so a batch sent before the page
   // was left still holds the review when the reviewer comes back. Every face's review waits for any batch: two
@@ -543,21 +620,12 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const otherFaceBatchInFlight = batchesInFlight > ownBatchesInFlight;
   const batchLinkSimilarMutation = useMutation({
     mutationKey: SIMILAR_BATCH_MUTATION_KEY,
-    mutationFn: ({
-      reviewKey: _reviewKey,
-      sourceFaceId: _sourceFaceId,
-      ...request
-    }: FaceBatchLinkRequest & { reviewKey: string; sourceFaceId: number }) => faces.batchLink(request),
+    mutationFn: ({ sourceFaceId: _sourceFaceId, ...request }: FaceBatchLinkRequest & { sourceFaceId: number }) =>
+      faces.batchLink(request),
     meta: { suppressGlobalError: true },
-    onSuccess: async (result, { reviewKey, performerId }) => {
-      // The faces the batch linked leave the review, so their choices go. Skips stay: they are what the
-      // reviewer said, and a list fetched before the batch then still shows them as skipped. A face that
-      // failed keeps its choice, so the next batch tries it again. The server refuses to link a face the
-      // reviewer marked as someone else unless the review overrides that mark, so no list, however old, can
-      // send a skipped face to be linked.
-      similarReviewStore.update(reviewKey, (current) => ({
-        choices: withoutChoices(current.choices, result.linked),
-      }));
+    onSuccess: async (result, { performerId }) => {
+      // The server refuses to link a face the reviewer marked as someone else unless the request overrides that
+      // mark, so no list, however old, can send a marked face to be linked.
       setSimilarReviewOutcome(result);
       for (const faceId of [...result.linked, ...result.rejected]) {
         void queryClient.invalidateQueries({ queryKey: ["face", faceId] });
@@ -570,8 +638,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         predicate: (query) => query.queryKey[0] === "face" && query.queryKey[2] === "similar",
       });
     },
-    // A failed batch may still have saved part of its work (the skips are saved before any link), so the lists
-    // are refreshed then too, and a later "link it after all" sees the skip it would have to override.
+    // A failed batch may still have saved part of its work, so the lists are refreshed then too, and a later
+    // "link it after all" sees the mark it would have to override.
     onError: async (_error, { performerId, faceIds, rejectFaceIds = [], overrideRejectFaceIds = [] }) => {
       for (const faceId of [...faceIds, ...rejectFaceIds, ...overrideRejectFaceIds]) {
         void queryClient.invalidateQueries({ queryKey: ["face", faceId] });
@@ -1071,46 +1139,65 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           infiniteQuery: similarInfiniteQuery,
           loadMore: loadMoreSimilar,
         },
+        selection: {
+          selectedIds: selectedSimilarIds,
+          toggle: toggleSimilar,
+          selectAll: selectAllSimilar,
+          selectNone: selectNoSimilar,
+          invertSelection: invertSimilarSelection,
+          keepForRetry: keepSimilarForRetry,
+        },
       }) => {
         const similarReviewTarget: SimilarFaceLinkTarget | undefined =
           canWriteFace && face.performerId
             ? { performerId: face.performerId, performerName: face.performerName || `Performer #${face.performerId}` }
             : undefined;
-        const reviewChoices = similarReviewRecord.choices;
-        // The batch covers the faces on the page being looked at, so nothing is linked without being seen.
         const similarReviewCandidates = similarFacesPage.items.filter(isSimilarReviewCandidate);
-        const similarReviewLinkIds = similarReviewCandidates
-          .filter((candidate) => !candidate.rejectedForSourcePerformer && isLinkedByReview(candidate, reviewChoices))
+        // Only loaded faces that are still unlinked are sent, so a face linked elsewhere since it was selected, or
+        // one no longer loaded, is left out.
+        const selectedCandidates = similarReviewCandidates.filter((candidate) => selectedSimilarIds.has(candidate.id));
+        const selectedUnmarkedIds = selectedCandidates
+          .filter((candidate) => !candidate.rejectedForSourcePerformer)
           .map((candidate) => candidate.id);
-        // A face marked "not this performer" that the reviewer chose to link after all is sent as an override of
-        // that mark; the server links no marked face without one.
-        const similarReviewOverrideIds = similarReviewCandidates
-          .filter((candidate) => candidate.rejectedForSourcePerformer && isLinkedByReview(candidate, reviewChoices))
-          .map((candidate) => candidate.id);
-        // A face already marked "not this performer" needs no new reject, so only fresh skips are sent.
-        const similarReviewSkipIds = similarReviewCandidates
-          .filter((candidate) => !candidate.rejectedForSourcePerformer && !isLinkedByReview(candidate, reviewChoices))
-          .map((candidate) => candidate.id);
-        const similarReviewChangedIds = similarReviewCandidates
-          .filter((candidate) => isLinkedByReview(candidate, reviewChoices) !== linksByDefault(candidate))
+        // A selected face marked "not this performer" was picked on its own as an override of that mark (see
+        // useSimilarFaceSelection); the server links no marked face without one.
+        const selectedOverrideIds = selectedCandidates
+          .filter((candidate) => candidate.rejectedForSourcePerformer)
           .map((candidate) => candidate.id);
         // While a batch is out, or while the list still shows an earlier query (another filter or page), the faces
-        // on screen are not the ones being reviewed, so nothing can be chosen or sent.
+        // on screen are not the ones being reviewed, so nothing can be selected or sent.
         const similarReviewLocked = similarBatchInFlight || otherFaceBatchInFlight || similarShowsPreviousResults;
-        const changeChoices = (change: (choices: SimilarReviewChoices) => SimilarReviewChoices) => {
-          if (!similarReviewKeyForFace) return;
+        const changeSelection = (change: () => void) => {
+          if (similarReviewLocked) return;
           setSimilarReviewOutcome(null);
-          similarReviewStore.update(similarReviewKeyForFace, (current) => ({ choices: change(current.choices) }));
+          change();
         };
-        const toggleSimilarChoice = (candidate: FaceSimilar) =>
-          changeChoices((choices) => withChoice(choices, candidate, !isLinkedByReview(candidate, choices)));
+        const sendSimilarBatch = (request: Omit<FaceBatchLinkRequest, "performerId">) => {
+          if (!similarReviewTarget) return;
+          batchLinkSimilarMutation.mutate(
+            { sourceFaceId: id, performerId: similarReviewTarget.performerId, ...request },
+            {
+              // Faces that failed stay selected, so the next batch can try them again.
+              onSuccess: (result) =>
+                result.failed.length > 0
+                  ? keepSimilarForRetry(
+                      result.failed.map((item) => item.faceId),
+                      request.overrideRejectFaceIds ?? [],
+                    )
+                  : selectNoSimilar(),
+            },
+          );
+        };
         const showsFacesLeftToReview =
           similarFaceFilters.linked === false && similarFaceFilters.markedNotPerformer === false;
         const similarReviewBar = similarReviewTarget ? (
           <SimilarReviewBar
             target={similarReviewTarget}
-            linkCount={similarReviewLinkIds.length + similarReviewOverrideIds.length}
-            skipCount={similarInfinitePageSize ? 0 : similarReviewSkipIds.length}
+            candidateCount={similarReviewCandidates.filter((candidate) => !candidate.rejectedForSourcePerformer).length}
+            endless={similarInfinitePageSize}
+            markedCount={similarReviewCandidates.filter((candidate) => candidate.rejectedForSourcePerformer).length}
+            selectedCount={selectedCandidates.length}
+            selectedMarkedCount={selectedOverrideIds.length}
             pending={similarBatchInFlight}
             waitingForOtherBatch={otherFaceBatchInFlight}
             locked={similarReviewLocked}
@@ -1119,22 +1206,16 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             onRetryRefresh={() => {
               void retrySimilar();
             }}
-            infinitePageSize={similarInfinitePageSize}
             result={similarReviewOutcome}
-            onSubmit={() =>
-              batchLinkSimilarMutation.mutate({
-                reviewKey: similarReviewKey(id, similarReviewTarget.performerId),
-                sourceFaceId: id,
-                performerId: similarReviewTarget.performerId,
-                faceIds: similarReviewLinkIds,
-                rejectFaceIds: similarReviewSkipIds,
-                overrideRejectFaceIds: similarReviewOverrideIds,
-              })
+            onSelectAll={() => changeSelection(selectAllSimilar)}
+            onInvertSelection={() => changeSelection(invertSimilarSelection)}
+            onSelectNone={() => changeSelection(selectNoSimilar)}
+            onLink={() =>
+              sendSimilarBatch({ faceIds: selectedUnmarkedIds, overrideRejectFaceIds: selectedOverrideIds })
             }
-            changedCount={similarInfinitePageSize ? 0 : similarReviewChangedIds.length}
-            onResetChoices={() => changeChoices((choices) => withoutChoices(choices, similarReviewChangedIds))}
+            // A face already marked needs no new mark, so only the others are sent.
+            onMarkNotPerformer={() => sendSimilarBatch({ faceIds: [], rejectFaceIds: selectedUnmarkedIds })}
             listEmpty={similarFacesPage.totalCount === 0}
-            pendingOverrideCount={similarInfinitePageSize ? 0 : similarReviewOverrideIds.length}
             onShowUnlinkedOnly={
               showsFacesLeftToReview
                 ? undefined
@@ -1219,9 +1300,9 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   displayMode={similarDisplayMode}
                   onNavigate={onNavigate}
                   canReadPerformers={canReadPerformers}
-                  reviewTarget={similarInfinitePageSize ? undefined : similarReviewTarget}
-                  choices={reviewChoices}
-                  onToggleChoice={toggleSimilarChoice}
+                  reviewTarget={similarReviewTarget}
+                  selectedIds={selectedSimilarIds}
+                  onToggle={(faceId, options) => changeSelection(() => toggleSimilar(faceId, options))}
                   reviewDisabled={similarReviewLocked}
                   zoomLevel={similarZoomLevel}
                   infinitePageSize={similarInfinitePageSize}
@@ -1767,8 +1848,8 @@ function SimilarFacesView({
   onNavigate,
   canReadPerformers,
   reviewTarget,
-  choices,
-  onToggleChoice,
+  selectedIds,
+  onToggle,
   reviewDisabled,
   zoomLevel,
   infinitePageSize,
@@ -1780,10 +1861,10 @@ function SimilarFacesView({
   displayMode: "grid" | "list";
   onNavigate: (r: any) => void;
   canReadPerformers: boolean;
-  /** The performer linked to the face being viewed; its unlinked similar faces are reviewed for it. */
+  /** The performer linked to the face being viewed; its unlinked similar faces can be selected and linked to it. */
   reviewTarget?: SimilarFaceLinkTarget;
-  choices: ReadonlyMap<number, boolean>;
-  onToggleChoice: (face: FaceSimilar) => void;
+  selectedIds: ReadonlySet<number>;
+  onToggle: (faceId: number, options?: MultiSelectToggleOptions) => void;
   reviewDisabled: boolean;
   zoomLevel: number;
   infinitePageSize: boolean;
@@ -1791,19 +1872,19 @@ function SimilarFacesView({
   isFetchingNextPage?: boolean;
   loadMore: () => void;
 }) {
-  // A candidate the batch leaves out (skipped now, or still marked as someone else) is dimmed.
-  const isSkipped = (face: FaceSimilar) =>
-    reviewTarget != null && isSimilarReviewCandidate(face) && !isLinkedByReview(face, choices);
-  const reviewToggle = (face: FaceSimilar, className: string) => (
-    <SimilarReviewToggle
-      face={face}
-      target={reviewTarget}
-      linked={!isSkipped(face)}
-      onToggle={onToggleChoice}
-      disabled={reviewDisabled}
-      className={className}
-    />
-  );
+  const isSelectable = (face: FaceSimilar) => reviewTarget != null && isSimilarReviewCandidate(face);
+  // As in the other grids, once anything is selected a click on a face selects it instead of opening it.
+  const selecting = reviewTarget != null && faceItems.some((face) => isSelectable(face) && selectedIds.has(face.id));
+  const markedBadge = (face: FaceSimilar, className: string) =>
+    reviewTarget && isSimilarReviewCandidate(face) && face.rejectedForSourcePerformer ? (
+      <span
+        title={`You marked this face as not ${reviewTarget.performerName}. Select it and link it to link it after all.`}
+        className={`inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-secondary ${className}`}
+      >
+        <UserX className="h-3 w-3 shrink-0" />
+        <span className="truncate">Not {reviewTarget.performerName}</span>
+      </span>
+    ) : null;
 
   if (displayMode === "list") {
     return (
@@ -1811,14 +1892,38 @@ function SimilarFacesView({
         <div className="divide-y divide-border/70">
           {faceItems.map((face) => {
             const title = faceDisplayName(face);
+            const selectable = isSelectable(face);
+            const selected = selectable && selectedIds.has(face.id);
             return (
               <div
                 key={face.id}
-                className={`flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-card-hover ${isSkipped(face) ? "opacity-60" : ""}`}
+                className={`flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-card-hover ${selected ? "bg-accent/10" : ""}`}
               >
+                {reviewTarget ? (
+                  selectable ? (
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      disabled={reviewDisabled}
+                      onChange={() => {}}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onToggle(face.id, toggleOptionsFromEvent(event));
+                      }}
+                      aria-label={`Select ${title}`}
+                      className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+                    />
+                  ) : (
+                    <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => onNavigate(similarFaceRoute(face.id))}
+                  onClick={(event) =>
+                    selecting
+                      ? selectable && onToggle(face.id, toggleOptionsFromEvent(event))
+                      : onNavigate(similarFaceRoute(face.id))
+                  }
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface">
@@ -1847,7 +1952,7 @@ function SimilarFacesView({
                     </span>
                   ) : null}
                 </button>
-                {reviewToggle(face, "w-32 shrink-0")}
+                {markedBadge(face, "max-w-40 shrink-0")}
               </div>
             );
           })}
@@ -1869,13 +1974,21 @@ function SimilarFacesView({
       hasNextPage={hasNextPage}
       isFetchingNextPage={isFetchingNextPage}
       loadMore={loadMore}
-      renderItem={(candidate) => (
-        <div className={isSkipped(candidate) ? "opacity-60" : undefined}>
-          <SimilarFaceTile face={candidate} onNavigate={onNavigate} canReadPerformers={canReadPerformers}>
-            {reviewToggle(candidate, "mt-2 w-full")}
+      renderItem={(candidate) => {
+        const selectable = isSelectable(candidate);
+        return (
+          <SimilarFaceTile
+            face={candidate}
+            onNavigate={onNavigate}
+            canReadPerformers={canReadPerformers}
+            selected={selectable ? selectedIds.has(candidate.id) : undefined}
+            selecting={selecting}
+            onSelect={selectable ? (options) => onToggle(candidate.id, options) : undefined}
+          >
+            {markedBadge(candidate, "mt-2 max-w-full")}
           </SimilarFaceTile>
-        </div>
-      )}
+        );
+      }}
     />
   );
 }
@@ -1890,70 +2003,17 @@ function formatCount(count: number, singular: string, plural = `${singular}s`) {
 }
 
 /**
- * The review state of one similar face for the viewed face's performer. A new candidate is linked with the
- * batch until it is skipped. A face already turned down for that performer stays "Not <performer>" until the
- * reviewer chooses to link it after all, which the batch then does, turning the earlier reject into an accept.
- */
-function SimilarReviewToggle({
-  face,
-  target,
-  linked,
-  onToggle,
-  disabled,
-  className = "",
-}: {
-  face: FaceSimilar;
-  target?: SimilarFaceLinkTarget;
-  linked: boolean;
-  onToggle: (face: FaceSimilar) => void;
-  disabled: boolean;
-  className?: string;
-}) {
-  if (!target || !isSimilarReviewCandidate(face)) return null;
-
-  const title = faceDisplayName(face);
-  const name = target.performerName;
-  const saved = Boolean(face.rejectedForSourcePerformer);
-  const label = linked ? "Will link" : saved ? `Not ${name}` : "Skipped";
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle(face);
-      }}
-      disabled={disabled}
-      // The name leads with the visible text, so a voice command naming what is on screen reaches it.
-      aria-label={linked ? `${label} ${title}, skip it` : `${label} ${title}, link it after all`}
-      title={
-        linked
-          ? `Will be linked to ${name}. Click to skip it if it is someone else.`
-          : saved
-            ? `You marked this face as not ${name}. Click to link it to ${name} after all.`
-            : `Skipped: will be remembered as not ${name}. Click to link it after all.`
-      }
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-        linked
-          ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-          : "border-border text-secondary hover:border-accent"
-      } ${className}`}
-    >
-      {linked ? <Link2 className="h-3.5 w-3.5 shrink-0" /> : <UserX className="h-3.5 w-3.5 shrink-0" />}
-      <span className="truncate">{label}</span>
-    </button>
-  );
-}
-
-/**
- * One fixed place to act on the review: how many faces on the page will be linked and skipped, and the
- * button that links them all, so the reviewer never chases a button that moves from tile to tile.
+ * One fixed place to act on the selected similar faces: how many are selected, the usual select all, invert and
+ * deselect actions, and the two things to do with them, so the reviewer never chases a button that moves from
+ * tile to tile. With nothing selected it says how to start and offers to select every face on the page.
  */
 function SimilarReviewBar({
   target,
-  linkCount,
-  skipCount,
-  changedCount,
+  candidateCount,
+  endless,
+  markedCount,
+  selectedCount,
+  selectedMarkedCount,
   pending,
   waitingForOtherBatch,
   locked,
@@ -1961,18 +2021,24 @@ function SimilarReviewBar({
   refreshFailed,
   onRetryRefresh,
   result,
-  onSubmit,
-  onResetChoices,
+  onSelectAll,
+  onInvertSelection,
+  onSelectNone,
+  onLink,
+  onMarkNotPerformer,
   onShowUnlinkedOnly,
-  pendingOverrideCount,
   listEmpty,
-  infinitePageSize,
 }: {
   target: SimilarFaceLinkTarget;
-  linkCount: number;
-  skipCount: number;
-  /** Faces on this page whose default the reviewer changed, which "Reset choices" puts back. */
-  changedCount: number;
+  /** Unlinked faces not marked "Not <performer>", which "Select all" selects. */
+  candidateCount: number;
+  /** Endless scrolling: "Select all" covers the faces loaded so far. */
+  endless: boolean;
+  /** Unlinked faces marked "Not <performer>", which only their own toggle selects. */
+  markedCount: number;
+  selectedCount: number;
+  /** Selected faces already marked "Not <performer>"; linking them overrides the mark. */
+  selectedMarkedCount: number;
   pending: boolean;
   /** Another face's similar-faces batch is saving, and every review waits for it. */
   waitingForOtherBatch: boolean;
@@ -1983,54 +2049,72 @@ function SimilarReviewBar({
   refreshFailed: boolean;
   onRetryRefresh: () => void;
   result: FaceBatchLinkResult | null;
-  onSubmit: () => void;
-  onResetChoices: () => void;
-  /**
-   * Narrows the list to unlinked faces not marked "Not <performer>", so faces already reviewed drop out and the
-   * next batch moves up. Removing the filter brings the marked faces back, so a mark can still be changed.
-   */
+  onSelectAll: () => void;
+  onInvertSelection: () => void;
+  onSelectNone: () => void;
+  onLink: () => void;
+  onMarkNotPerformer: () => void;
+  /** Narrows the list to unlinked faces not marked "Not <performer>", so faces already reviewed drop out. */
   onShowUnlinkedOnly?: () => void;
-  /**
-   * Faces on this page marked "Not <performer>" that the reviewer chose to link after all and has not linked yet.
-   * The shortcut would hide them and drop the choice from the batch, so it waits until they are linked or reset.
-   */
-  pendingOverrideCount: number;
   /** The list has no faces, and its empty state already says so. */
   listEmpty: boolean;
-  /** Endless scrolling has no page to review, so the batch waits for a page size to be picked. */
-  infinitePageSize: boolean;
 }) {
-  const hasCandidates = !infinitePageSize && linkCount + skipCount > 0;
-  const overrideNoteId = useId();
   const name = target.performerName;
-  const actionLabel = pending
-    ? "Saving..."
-    : linkCount > 0
-      ? `Link ${formatCount(linkCount, "face")} to ${name}`
-      : `Mark ${formatCount(skipCount, "face")} as not ${name}`;
+  const newlySelectedCount = selectedCount - selectedMarkedCount;
+  const textButtonClass = "text-xs text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50";
+  const outlineButtonClass =
+    "rounded-lg border border-border px-3 py-1.5 text-xs text-secondary transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <div
       role="region"
-      aria-label={`Review similar faces for ${name}`}
-      className="sticky top-14 z-30 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-500/30 bg-card/95 px-4 py-3 shadow-lg backdrop-blur"
+      aria-label={`Link similar faces to ${name}`}
+      className={`sticky top-14 z-30 flex flex-wrap items-center gap-3 rounded-xl border bg-card/95 px-4 py-2.5 shadow-lg backdrop-blur ${
+        selectedCount > 0 ? "border-accent/50" : "border-border"
+      }`}
     >
       <div className="min-w-0 flex-1 text-sm">
-        {infinitePageSize ? (
-          <span className="text-secondary">Pick a page size to review similar faces for {name} in batches.</span>
-        ) : listEmpty ? null : !hasCandidates ? (
-          <span className="text-secondary">No faces on this page will be linked to {name}.</span>
-        ) : (
-          <span className="text-foreground">
-            <span className="font-medium">{formatCount(linkCount, "face")}</span> on this page will be linked to {name}
-            {skipCount > 0 ? (
-              <>
-                , <span className="font-medium">{skipCount}</span> skipped as someone else
-              </>
-            ) : null}
-            . Skip any face that is not {name}.
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {listEmpty ? null : selectedCount > 0 ? (
+            <>
+              <span className="font-medium text-foreground">{selectedCount} selected</span>
+              {selectedCount - selectedMarkedCount < candidateCount ? (
+                <button type="button" onClick={onSelectAll} disabled={locked} className={textButtonClass}>
+                  Select all
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onInvertSelection}
+                disabled={locked}
+                className="text-xs text-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Invert
+              </button>
+              <button
+                type="button"
+                onClick={onSelectNone}
+                disabled={locked}
+                className="text-xs text-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Deselect all
+              </button>
+            </>
+          ) : candidateCount > 0 ? (
+            <>
+              <span className="text-secondary">Select the faces that are {name} to link them.</span>
+              <button type="button" onClick={onSelectAll} disabled={locked} className={textButtonClass}>
+                {endless ? `Select all ${candidateCount} loaded` : `Select all ${candidateCount} unlinked`}
+              </button>
+            </>
+          ) : (
+            <span className="text-secondary">
+              {markedCount > 0
+                ? `Every unlinked face here is marked as not ${name}. Select one to link it after all.`
+                : `No faces here can be linked to ${name}.`}
+            </span>
+          )}
+        </div>
         {/* Mounted before it has anything to say, so assistive technology announces the outcome. */}
         <div role="status" className="text-xs text-secondary">
           {result ? <SimilarReviewOutcome result={result} performerName={name} /> : null}
@@ -2050,49 +2134,47 @@ function SimilarReviewBar({
             </button>
           </div>
         ) : null}
-        {onShowUnlinkedOnly && pendingOverrideCount > 0 ? (
-          <p id={overrideNoteId} className="mt-1 text-xs text-secondary">
-            Link or reset the {formatCount(pendingOverrideCount, "face")} you chose to link after all before showing
-            only faces left to review.
-          </p>
-        ) : null}
         {error ? (
           <div role="alert" className="mt-1 text-xs text-red-400">
             {error instanceof Error ? error.message : "Could not save the review."}
           </div>
         ) : null}
       </div>
-      {onShowUnlinkedOnly ? (
-        <button
-          type="button"
-          onClick={onShowUnlinkedOnly}
-          disabled={locked || pendingOverrideCount > 0}
-          aria-describedby={pendingOverrideCount > 0 ? overrideNoteId : undefined}
-          className="rounded-lg border border-border px-3 py-1.5 text-xs text-secondary transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
-        >
+      {onShowUnlinkedOnly && selectedCount === 0 ? (
+        <button type="button" onClick={onShowUnlinkedOnly} disabled={locked} className={outlineButtonClass}>
           Show faces left to review
         </button>
       ) : null}
-      {changedCount > 0 ? (
-        <button
-          type="button"
-          onClick={onResetChoices}
-          disabled={locked}
-          className="rounded-lg border border-border px-3 py-1.5 text-xs text-secondary transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Reset choices
-        </button>
-      ) : null}
-      {hasCandidates ? (
-        <button
-          type="button"
-          onClick={onSubmit}
-          disabled={locked}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Link2 className="h-4 w-4" />
-          {actionLabel}
-        </button>
+      {selectedCount > 0 ? (
+        <>
+          <button
+            type="button"
+            onClick={onMarkNotPerformer}
+            disabled={locked || newlySelectedCount === 0}
+            title={
+              newlySelectedCount === 0
+                ? `The selected faces are already marked as not ${name}.`
+                : `Remember the selected faces as someone else, so they stop being offered for ${name}.`
+            }
+            className={`inline-flex items-center gap-1.5 ${outlineButtonClass}`}
+          >
+            <UserX className="h-3.5 w-3.5" />
+            {newlySelectedCount > 0 ? `Mark ${newlySelectedCount} as not ${name}` : `Mark as not ${name}`}
+          </button>
+          <button
+            type="button"
+            onClick={onLink}
+            disabled={locked}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Link2 className="h-4 w-4" />
+            {pending
+              ? "Saving..."
+              : `Link ${formatCount(selectedCount, "face")} to ${name}${
+                  selectedMarkedCount > 0 ? `, including ${selectedMarkedCount} marked as not ${name}` : ""
+                }`}
+          </button>
+        </>
       ) : null}
     </div>
   );
@@ -2167,22 +2249,38 @@ function SimilarFaceTile({
   face,
   onNavigate,
   canReadPerformers,
+  selected,
+  selecting,
+  onSelect,
   children,
 }: {
   face: FaceSimilar;
   onNavigate: (r: any) => void;
   canReadPerformers: boolean;
+  selected?: boolean;
+  selecting?: boolean;
+  onSelect?: (options?: MultiSelectToggleOptions) => void;
   children?: React.ReactNode;
 }) {
   return (
-    <FaceTile face={face} detailTab="similar" onClick={() => onNavigate(similarFaceRoute(face.id))}>
+    <FaceTile
+      face={face}
+      detailTab="similar"
+      selected={selected}
+      selecting={selecting}
+      onSelect={onSelect}
+      selectionLabel={faceDisplayName(face)}
+      // While selecting, a card selects instead of opening, and a face that cannot be selected does nothing, as in
+      // the other grids, so a stray click does not leave the page and drop the selection.
+      onClick={(options) => (selecting ? onSelect?.(options) : onNavigate(similarFaceRoute(face.id)))}
+    >
       <div className="space-y-1 text-xs text-secondary">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Closest match</div>
         <div className="mt-1 text-sm font-medium text-foreground">Distance {face.distance.toFixed(3)}</div>
         {face.performerId ? (
           <button
             type="button"
-            onClick={() => canReadPerformers && onNavigate({ page: "performer", id: face.performerId })}
+            onClick={() => !selecting && canReadPerformers && onNavigate({ page: "performer", id: face.performerId })}
             className={`mt-2 text-left text-xs ${canReadPerformers ? "text-accent hover:underline" : "text-secondary"}`}
           >
             {face.performerName || `Performer #${face.performerId}`}

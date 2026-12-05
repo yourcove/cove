@@ -133,6 +133,8 @@ interface EntityTileFrameProps {
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
   selectable?: boolean;
+  /** Names the item in the selection toggle's accessible name. */
+  selectionLabel?: string;
   mediaClassName?: string;
   bodyClassName?: string;
   extensionClassName?: string;
@@ -174,6 +176,7 @@ export function EntityTileFrame({
   onSelect,
   selecting,
   selectable = true,
+  selectionLabel,
   mediaClassName = "aspect-video bg-gradient-to-br from-surface to-card",
   bodyClassName = "p-2.5",
   extensionClassName = "px-2 py-1.5",
@@ -204,7 +207,7 @@ export function EntityTileFrame({
       >
         {media}
         {selectable && (selected !== undefined || selecting) ? (
-          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
+          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} label={selectionLabel} />
         ) : null}
       </div>
       <div className={`card-body flex flex-1 flex-col gap-1 border-t border-border/50 ${bodyClassName}`}>{body}</div>
@@ -3278,10 +3281,13 @@ export function FaceTile({
   selected,
   onSelect,
   selecting,
+  selectionLabel,
   children,
 }: {
   face: Face;
   onClick: (options?: MultiSelectToggleOptions) => void;
+  /** Names the face in the selection toggle's accessible name. */
+  selectionLabel?: string;
   /** The face page tab the tile opens; defaults to the page's first tab. */
   detailTab?: string;
   selected?: boolean;
@@ -3299,6 +3305,7 @@ export function FaceTile({
       selected={selected}
       onSelect={onSelect}
       selecting={selecting}
+      selectionLabel={selectionLabel}
       mediaClassName="aspect-square bg-surface/80"
       bodyClassName="p-2.5"
       extensionClassName="border-t border-border/50 p-2.5"
