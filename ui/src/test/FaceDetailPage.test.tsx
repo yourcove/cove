@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FaceDetailRoute } from "../pages/FaceDetailPage";
-import { SimilarReviewChoicesProvider } from "../components/similarReviewChoices";
 import { navigateToUrl } from "../router/location";
 
 const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, noDeleteImpact } = vi.hoisted(() => ({
@@ -87,12 +86,10 @@ function renderPage() {
 
   mockFaces.list.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 500 });
 
-  // Rendered as App renders it: the review choices store above a route that gives each face its own page.
+  // Rendered as App renders it: a route that gives each face its own page.
   const page = (faceId: number) => (
     <QueryClientProvider client={queryClient}>
-      <SimilarReviewChoicesProvider>
-        <FaceDetailRoute id={faceId} onNavigate={onNavigate} />
-      </SimilarReviewChoicesProvider>
+      <FaceDetailRoute id={faceId} onNavigate={onNavigate} />
     </QueryClientProvider>
   );
   const { rerender, unmount } = render(page(7));
@@ -258,241 +255,249 @@ describe("FaceDetailPage", () => {
     expect(mockGoBack).toHaveBeenCalled();
   });
 
-  it("reviews the page's unlinked similar faces and links them in one batch, remembering skips", async () => {
+  function mockLinkedFaceWithSimilar(items: Record<string, unknown>[]) {
     mockAuth.canWrite = true;
     mockFaces.get.mockResolvedValue(linkedFace);
     mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
     mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
-    const reviewedPage = [
+    mockFaces.similar.mockResolvedValue({ items, totalCount: items.length, page: 1, perPage: 18 });
+    mockFaces.detections.mockResolvedValue([]);
+    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockEntityEngagement.get.mockResolvedValue(null);
+  }
+
+  it("starts with nothing selected, so a page where only a few faces match takes a few clicks", async () => {
+    mockLinkedFaceWithSimilar([
       similarFace({ id: 17, label: "Lookalike A" }),
       similarFace({ id: 18, label: "Other", performerId: 40, performerName: "Someone Else" }),
       similarFace({ id: 19, label: "Lookalike B" }),
       similarFace({ id: 20, label: "Lookalike C" }),
-      similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true }),
       similarFace({ id: 22, label: "Ignored one", ignored: true }),
-    ];
-    // Answered by phase rather than call order: the page before the batch, then the page after it, whose
-    // first refresh is held back to see the batch stay pending until the page shows the outcome.
-    const afterBatch = {
-      items: reviewedPage.map((item) =>
-        item.id === 17 || item.id === 20
-          ? { ...item, performerId: 12, performerName: "Jane Doe" }
-          : item.id === 19
-            ? { ...item, rejectedForSourcePerformer: true }
-            : item,
-      ),
-      totalCount: 6,
-      page: 1,
-      perPage: 18,
-    };
-    let batchSent = false;
-    let finishRefresh: () => void = () => {};
-    const heldRefresh = new Promise((resolve) => {
-      finishRefresh = () => resolve(afterBatch);
-    });
-    mockFaces.similar.mockImplementation(() =>
-      batchSent ? heldRefresh : Promise.resolve({ items: reviewedPage, totalCount: 6, page: 1, perPage: 18 }),
-    );
-    mockFaces.batchLink.mockImplementation(async () => {
-      batchSent = true;
-      return { linked: [17, 20], rejected: [19], skipped: [], failed: [] };
-    });
-    mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
-    mockEntityEngagement.get.mockResolvedValue(null);
+    ]);
+    mockFaces.batchLink.mockResolvedValue({ linked: [19], rejected: [], skipped: [], failed: [] });
 
     renderPage();
     await screen.findByRole("heading", { name: "Jane Doe" });
     fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
-    const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
 
-    // Every new unlinked face starts in the batch. A face already turned down for this performer stays out of it
-    // until the reviewer links it after all, and a face linked to someone else or an ignored face is not offered.
-    expect(within(review).getByRole("button", { name: "Link 3 faces to Jane Doe" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: /Other, skip it/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Turned down, skip it/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Ignored one, skip it/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Not Jane Doe")).toBeInTheDocument();
+    // Nothing is picked for the reviewer, and nothing is linked or marked without being selected.
+    expect(within(bar).getByText("Select the faces that are Jane Doe to link them.")).toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: /^Link / })).not.toBeInTheDocument();
+    // A face linked to someone else or an ignored face cannot be selected.
+    expect(selectButton("Someone Else")).toBeNull();
+    expect(selectButton("Ignored one")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Will link Lookalike B, skip it" }));
-    expect(screen.getByRole("button", { name: "Skipped Lookalike B, link it after all" })).toBeInTheDocument();
-    expect(within(review).getByText(/skipped as someone else/)).toBeInTheDocument();
+    fireEvent.click(selectButton("Lookalike B")!);
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
 
-    fireEvent.click(within(review).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
+    await waitFor(() =>
+      expect(mockFaces.batchLink).toHaveBeenCalledWith({ performerId: 12, faceIds: [19], overrideRejectFaceIds: [] }),
+    );
+    expect(mockFaces.link).not.toHaveBeenCalled();
+    expect(await within(bar).findByRole("status")).toHaveTextContent("Linked 1 face to Jane Doe.");
+    // The faces left unselected were not marked as someone else, and the selection is cleared for the next pick.
+    expect(within(bar).queryByText("1 selected")).not.toBeInTheDocument();
+  });
+
+  it("selects every unlinked face on the page in one click for a page that is all one person", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Other", performerId: 40, performerName: "Someone Else" }),
+      similarFace({ id: 19, label: "Lookalike B" }),
+      similarFace({ id: 20, label: "Lookalike C" }),
+    ]);
+    mockFaces.batchLink.mockResolvedValue({ linked: [17, 20], rejected: [], skipped: [], failed: [] });
+
+    renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+
+    fireEvent.click(within(bar).getByRole("button", { name: "Select all 3 unlinked" }));
+    expect(within(bar).getByText("3 selected")).toBeInTheDocument();
+    // The one look-alike that is someone else is taken out again; a click on a card while selecting selects it
+    // instead of opening it, as in the other grids.
+    fireEvent.click(screen.getByRole("heading", { name: "Lookalike B" }));
+    expect(within(bar).getByText("2 selected")).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
 
     await waitFor(() =>
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [17, 20],
-        rejectFaceIds: [19],
         overrideRejectFaceIds: [],
       }),
     );
-    expect(mockFaces.link).not.toHaveBeenCalled();
-
-    // Until the refreshed page arrives the old one cannot be submitted again, which would link the skipped face.
-    expect(await within(review).findByRole("button", { name: "Saving..." })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Skipped Lookalike B, link it after all" })).toBeDisabled();
-    await act(async () => finishRefresh());
-    await waitFor(() => expect(screen.getAllByText("Not Jane Doe")).toHaveLength(2));
-    expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
-    expect(within(review).getByRole("status")).toHaveTextContent(
-      "Linked 2 faces to Jane Doe. Remembered 1 face as not Jane Doe.",
-    );
-
-    // Reviewed faces stay on the page they were on; hiding linked faces and faces marked as someone else brings
-    // the next batch up.
-    fireEvent.click(within(review).getByRole("button", { name: "Show faces left to review" }));
-    await waitFor(() =>
-      expect(mockFaces.similar).toHaveBeenLastCalledWith(
-        7,
-        expect.objectContaining({ linked: false, markedNotPerformer: false, page: 1 }),
-      ),
-    );
   });
 
-  it("lets a face already marked as someone else be linked after all", async () => {
-    mockAuth.canWrite = true;
-    mockFaces.get.mockResolvedValue(linkedFace);
-    mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
-    mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
-    mockFaces.similar.mockResolvedValue({
-      items: [
-        similarFace({ id: 17, label: "Lookalike A" }),
-        similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true }),
-      ],
-      totalCount: 2,
-      page: 1,
-      perPage: 18,
-    });
-    mockFaces.batchLink.mockResolvedValue({ linked: [17, 21], rejected: [], skipped: [], failed: [] });
-    mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
-    mockEntityEngagement.get.mockResolvedValue(null);
+  it("selects a range with Shift, and inverts and clears the selection", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Lookalike B" }),
+      similarFace({ id: 19, label: "Lookalike C" }),
+      similarFace({ id: 20, label: "Lookalike D" }),
+    ]);
 
     renderPage();
     await screen.findByRole("heading", { name: "Jane Doe" });
     fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
-    const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
 
-    // The earlier choice stands until it is changed: the face is left out of the batch.
-    expect(within(review).getByRole("button", { name: "Link 1 face to Jane Doe" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Not Jane Doe Turned down, link it after all" }));
-    expect(screen.getByRole("button", { name: "Will link Turned down, skip it" })).toBeInTheDocument();
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(selectButton("Lookalike C")!, { shiftKey: true });
+    expect(within(bar).getByText("3 selected")).toBeInTheDocument();
 
-    // Reset puts the saved choice back.
-    fireEvent.click(within(review).getByRole("button", { name: "Reset choices" }));
-    expect(screen.getByRole("button", { name: "Not Jane Doe Turned down, link it after all" })).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: "Invert" }));
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+    expect(selectButton("Lookalike D")).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Not Jane Doe Turned down, link it after all" }));
-    fireEvent.click(within(review).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
-    // It goes as an override of its mark, which the server needs to link it and to turn the reject into an
-    // accept, and not as a new skip.
+    fireEvent.click(within(bar).getByRole("button", { name: "Deselect all" }));
+    expect(within(bar).getByText("Select the faces that are Jane Doe to link them.")).toBeInTheDocument();
+  });
+
+  it("marks the selected faces as someone else on request", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 19, label: "Not her" }),
+      similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true }),
+    ]);
+    mockFaces.batchLink.mockResolvedValue({ linked: [], rejected: [19], skipped: [], failed: [] });
+
+    renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    // A face already marked as someone else says so.
+    expect(screen.getByText("Not Jane Doe")).toBeInTheDocument();
+
+    // A face already marked needs no new mark, so with only it selected there is nothing to mark.
+    fireEvent.click(await findSelectButton("Turned down"));
+    expect(within(bar).getByRole("button", { name: "Mark as not Jane Doe" })).toBeDisabled();
+
+    fireEvent.click(selectButton("Not her")!);
+    fireEvent.click(within(bar).getByRole("button", { name: "Mark 1 as not Jane Doe" }));
+    await waitFor(() =>
+      expect(mockFaces.batchLink).toHaveBeenCalledWith({ performerId: 12, faceIds: [], rejectFaceIds: [19] }),
+    );
+    expect(await within(bar).findByRole("status")).toHaveTextContent("Remembered 1 face as not Jane Doe.");
+  });
+
+  it("leaves faces marked as someone else out of bulk selection, and links one picked on its own as an override", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true }),
+      similarFace({ id: 19, label: "Lookalike B" }),
+    ]);
+    mockFaces.batchLink.mockResolvedValue({ linked: [17, 19, 21], rejected: [], skipped: [], failed: [] });
+
+    renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+
+    // Select all, Invert and a Shift range never pick a marked face, so a bulk pick cannot undo a mark.
+    fireEvent.click(within(bar).getByRole("button", { name: "Select all 2 unlinked" }));
+    expect(selectButton("Turned down")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(bar).getByRole("button", { name: "Deselect all" }));
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(selectButton("Lookalike B")!, { shiftKey: true });
+    expect(within(bar).getByText("2 selected")).toBeInTheDocument();
+    expect(selectButton("Turned down")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(bar).getByRole("button", { name: "Invert" }));
+    expect(within(bar).getByText("Select the faces that are Jane Doe to link them.")).toBeInTheDocument();
+
+    // Picked on its own, it is linked after all, as an override the server needs to link it and turn the mark
+    // into an accept.
+    fireEvent.click(within(bar).getByRole("button", { name: "Select all 2 unlinked" }));
+    fireEvent.click(selectButton("Turned down")!);
+    fireEvent.click(
+      within(bar).getByRole("button", { name: "Link 3 faces to Jane Doe, including 1 marked as not Jane Doe" }),
+    );
     await waitFor(() =>
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
-        faceIds: [17],
-        rejectFaceIds: [],
+        faceIds: [17, 19],
         overrideRejectFaceIds: [21],
       }),
     );
   });
 
-  it("keeps each choice as made while the list refreshes, and keeps a failed link's choice for the next batch", async () => {
-    mockAuth.canWrite = true;
-    mockFaces.get.mockResolvedValue(linkedFace);
-    mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
-    mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
-    mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
-    mockEntityEngagement.get.mockResolvedValue(null);
-    const page = (items: Record<string, unknown>[]) => ({
-      items,
-      totalCount: items.length,
-      page: 1,
-      perPage: 18,
-    });
-    const fresh = similarFace({ id: 17, label: "Fresh" });
-    const skippedNow = similarFace({ id: 18, label: "Skipped now" });
-    const savedReject = similarFace({ id: 19, label: "Saved reject", rejectedForSourcePerformer: true });
-    // Answered by request and phase rather than call order: the first page, filtered to unlinked faces; the page
-    // without that filter, held back, in which the face skipped now was meanwhile rejected elsewhere; and the page
-    // after the batch.
-    let batchSent = false;
-    let finishRefresh: () => void = () => {};
-    const heldUnfiltered = new Promise((resolve) => {
-      finishRefresh = () =>
-        resolve(page([fresh, similarFace({ ...skippedNow, rejectedForSourcePerformer: true }), savedReject]));
-    });
-    mockFaces.similar.mockImplementation((_faceId: number, options: { linked?: boolean }) =>
-      batchSent
-        ? Promise.resolve(page([savedReject]))
-        : options.linked === false
-          ? Promise.resolve(page([fresh, skippedNow, savedReject]))
-          : heldUnfiltered,
-    );
-    mockFaces.batchLink.mockImplementation(async () => {
-      batchSent = true;
-      return { linked: [17], rejected: [], skipped: [], failed: [{ faceId: 19, error: "Host update failed." }] };
-    });
-    window.history.replaceState(
-      null,
-      "",
-      `/face/7?tab=similar&filters=${encodeURIComponent(JSON.stringify({ linkedCriterion: { value: false } }))}`,
-    );
+  it("drops a marked face picked on its own when the selection is inverted", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true }),
+      similarFace({ id: 19, label: "Lookalike B" }),
+      similarFace({ id: 20, label: "Lookalike C" }),
+    ]);
+    mockFaces.batchLink.mockResolvedValue({ linked: [19, 20], rejected: [], skipped: [], failed: [] });
 
     renderPage();
     await screen.findByRole("heading", { name: "Jane Doe" });
-    const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-    fireEvent.click(screen.getByRole("button", { name: "Will link Skipped now, skip it" }));
-    fireEvent.click(screen.getByRole("button", { name: "Not Jane Doe Saved reject, link it after all" }));
-    expect(within(review).getByRole("button", { name: "Link 2 faces to Jane Doe" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
 
-    // The shortcut would hide the face chosen to link after all, so it waits for that choice to be linked or reset.
-    expect(within(review).getByRole("button", { name: "Show faces left to review" })).toBeDisabled();
-    expect(within(review).getByText(/Link or reset the 1 face you chose to link after all/)).toBeInTheDocument();
-
-    // While the earlier list is still on screen nothing can be chosen or sent.
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter: Linked" }));
-    expect(within(review).getByRole("button", { name: "Link 2 faces to Jane Doe" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Will link Fresh, skip it" })).toBeDisabled();
-    await act(async () => finishRefresh());
-
-    // The face skipped now stays out although its saved state changed, and the saved reject stays in.
-    expect(await screen.findByRole("button", { name: "Not Jane Doe Skipped now, link it after all" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Will link Saved reject, skip it" })).toBeInTheDocument();
-    fireEvent.click(within(review).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
+    // The faces that are someone else are ticked first, then the selection is inverted to link the rest.
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(selectButton("Turned down")!);
+    fireEvent.click(within(bar).getByRole("button", { name: "Invert" }));
+    expect(selectButton("Turned down")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
     await waitFor(() =>
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
-        faceIds: [17],
-        rejectFaceIds: [],
-        overrideRejectFaceIds: [19],
+        faceIds: [19, 20],
+        overrideRejectFaceIds: [],
       }),
     );
-
-    // The saved reject failed to link, so it is still offered as the reviewer chose it.
-    expect(await within(review).findByText(/1 face could not be linked/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Will link Saved reject, skip it" })).toBeEnabled();
   });
 
-  it("keeps the outcome of the batch that leaves no faces to review", async () => {
-    mockAuth.canWrite = true;
-    mockFaces.get.mockResolvedValue(linkedFace);
-    mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
-    mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
-    mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
-    mockEntityEngagement.get.mockResolvedValue(null);
+  it("does not let a marked face picked on its own become the start of a Shift range", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Lookalike B" }),
+      similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true }),
+      similarFace({ id: 19, label: "Lookalike C" }),
+    ]);
+
+    renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(selectButton("Turned down")!);
+    fireEvent.click(selectButton("Lookalike C")!, { shiftKey: true });
+
+    // The range runs from Lookalike A, the last face picked by the grid, over the unmarked faces.
+    expect(selectButton("Lookalike B")).toHaveAttribute("aria-pressed", "true");
+    expect(within(bar).getByText("4 selected")).toBeInTheDocument();
+  });
+
+  it("says how to link a face when every unlinked face shown is marked as someone else", async () => {
+    mockLinkedFaceWithSimilar([similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true })]);
+
+    renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    expect(
+      within(bar).getByText("Every unlinked face here is marked as not Jane Doe. Select one to link it after all."),
+    ).toBeInTheDocument();
+    expect(await findSelectButton("Turned down")).toBeEnabled();
+  });
+
+  it("keeps a failed face selected when the refreshed list no longer shows the faces that were linked", async () => {
+    mockLinkedFaceWithSimilar([]);
     let batchSent = false;
-    const remaining = [similarFace({ id: 17, label: "Last one" }), similarFace({ id: 18, label: "Someone else" })];
+    const failing = similarFace({ id: 18, label: "Lookalike B" });
     mockFaces.similar.mockImplementation(async () => {
-      const items = batchSent ? [] : remaining;
+      const items = batchSent ? [failing] : [similarFace({ id: 17, label: "Lookalike A" }), failing];
       return { items, totalCount: items.length, page: 1, perPage: 18 };
     });
     mockFaces.batchLink.mockImplementation(async () => {
       batchSent = true;
-      return { linked: [17], rejected: [18], skipped: [], failed: [] };
+      return { linked: [17], rejected: [], skipped: [], failed: [{ faceId: 18, error: "Host update failed." }] };
     });
     window.history.replaceState(
       null,
@@ -503,37 +508,245 @@ describe("FaceDetailPage", () => {
     );
 
     renderPage();
-    const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(selectButton("Lookalike B")!);
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
+
+    expect(await within(bar).findByText(/1 face could not be linked/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Lookalike A", level: 3 })).toBeNull());
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+    expect(selectButton("Lookalike B")).toHaveAttribute("aria-pressed", "true");
+
+    // The next change starts from what is shown.
+    fireEvent.click(selectButton("Lookalike B")!);
+    expect(within(bar).queryByText("1 selected")).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed override selected as an override, and forgets it on another page", async () => {
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.similar.mockImplementation(async (_faceId: number, options: { page?: number }) => ({
+      items:
+        options.page === 2
+          ? [similarFace({ id: 40, label: "Page two" })]
+          : [similarFace({ id: 21, label: "Turned down", rejectedForSourcePerformer: true })],
+      totalCount: 36,
+      page: options.page ?? 1,
+      perPage: 18,
+    }));
+    mockFaces.batchLink.mockResolvedValue({
+      linked: [],
+      rejected: [],
+      skipped: [],
+      failed: [{ faceId: 21, error: "Host update failed." }],
+    });
+    window.history.replaceState(null, "", "/face/7?tab=similar");
+
+    renderPage();
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Turned down"));
+    const linkName = "Link 1 face to Jane Doe, including 1 marked as not Jane Doe";
+    fireEvent.click(within(bar).getByRole("button", { name: linkName }));
+    expect(await within(bar).findByText(/1 face could not be linked/)).toBeInTheDocument();
+
+    fireEvent.click(within(bar).getByRole("button", { name: linkName }));
+    await waitFor(() => expect(mockFaces.batchLink).toHaveBeenCalledTimes(2));
+    expect(mockFaces.batchLink.mock.calls[1][0]).toEqual({ performerId: 12, faceIds: [], overrideRejectFaceIds: [21] });
+    await within(bar).findByText(/1 face could not be linked/);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Page 2" })[0]);
+    await screen.findByRole("heading", { name: "Page two", level: 3 });
+    fireEvent.click(screen.getAllByRole("button", { name: "Page 1" })[0]);
+    await screen.findByRole("heading", { name: "Turned down", level: 3 });
+    expect(within(bar).queryByText("1 selected")).not.toBeInTheDocument();
+  });
+
+  it("drops a selected face from the selection when it is marked as someone else meanwhile", async () => {
+    let marked = false;
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.similar.mockImplementation(async () => ({
+      items: [
+        similarFace({ id: 17, label: "Lookalike A" }),
+        similarFace({ id: 18, label: "Marked elsewhere", rejectedForSourcePerformer: marked }),
+      ],
+      totalCount: 2,
+      page: 1,
+      perPage: 18,
+    }));
+    mockFaces.batchLink.mockResolvedValue({ linked: [17], rejected: [], skipped: [], failed: [] });
+    window.history.replaceState(null, "", "/face/7?tab=similar");
+
+    const { queryClient } = renderPage();
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(selectButton("Marked elsewhere")!);
+    expect(within(bar).getByText("2 selected")).toBeInTheDocument();
+
+    marked = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["face", 7, "similar"] });
+    });
+
+    // The pick was made before the mark, so it does not override it.
+    expect(await within(bar).findByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
+    await waitFor(() =>
+      expect(mockFaces.batchLink).toHaveBeenCalledWith({ performerId: 12, faceIds: [17], overrideRejectFaceIds: [] }),
+    );
+  });
+
+  it("keeps the faces a batch could not link selected for the next try", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Lookalike B" }),
+    ]);
+    mockFaces.batchLink.mockResolvedValue({
+      linked: [17],
+      rejected: [],
+      skipped: [],
+      failed: [{ faceId: 18, error: "Host update failed." }],
+    });
+    window.history.replaceState(null, "", "/face/7?tab=similar");
+
+    renderPage();
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Select all 2 unlinked" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 2 faces to Jane Doe" }));
+
+    expect(await within(bar).findByText(/1 face could not be linked/)).toBeInTheDocument();
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+    expect(selectButton("Lookalike B")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not open a face that cannot be selected while a selection is being made", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Other", performerId: 40, performerName: "Someone Else" }),
+    ]);
+
+    const { onNavigate } = renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(screen.getByRole("link", { name: "Open face Lookalike A" }));
+    expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ page: "face", id: 17 }));
+    onNavigate.mockClear();
+
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(screen.getByRole("heading", { name: "Someone Else", level: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "Someone Else" }));
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+  });
+
+  it("clears the selection when another page of similar faces is shown", async () => {
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.similar.mockImplementation(async (_faceId: number, options: { page?: number }) => ({
+      items: [similarFace({ id: options.page === 2 ? 40 : 17, label: options.page === 2 ? "Page two" : "Page one" })],
+      totalCount: 36,
+      page: options.page ?? 1,
+      perPage: 18,
+    }));
+    window.history.replaceState(null, "", "/face/7?tab=similar");
+
+    renderPage();
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Page one"));
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Page 2" })[0]);
+    await screen.findByRole("heading", { name: "Page two", level: 3 });
+    expect(within(bar).queryByText("1 selected")).not.toBeInTheDocument();
+  });
+
+  it("says Select all covers the loaded faces with endless scrolling, in list view", async () => {
+    mockLinkedFaceWithSimilar([similarFace({ id: 17, label: "Lookalike A" })]);
+    window.history.replaceState(null, "", "/face/7?tab=similar&view=list&perPage=0");
+
+    renderPage();
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    expect(await within(bar).findByRole("button", { name: "Select all 1 loaded" })).toBeInTheDocument();
+  });
+
+  it("holds the selection while a batch saves and until the refreshed page arrives", async () => {
+    const before = [similarFace({ id: 17, label: "Lookalike A" }), similarFace({ id: 18, label: "Lookalike B" })];
+    mockLinkedFaceWithSimilar(before);
+    let batchSent = false;
+    let finishRefresh: () => void = () => {};
+    const heldRefresh = new Promise((resolve) => {
+      finishRefresh = () =>
+        resolve({
+          items: [{ ...before[0], performerId: 12, performerName: "Jane Doe" }, before[1]],
+          totalCount: 2,
+          page: 1,
+          perPage: 18,
+        });
+    });
+    mockFaces.similar.mockImplementation(() =>
+      batchSent ? heldRefresh : Promise.resolve({ items: before, totalCount: 2, page: 1, perPage: 18 }),
+    );
+    mockFaces.batchLink.mockImplementation(async () => {
+      batchSent = true;
+      return { linked: [17], rejected: [], skipped: [], failed: [] };
+    });
+
+    renderPage();
+    await screen.findByRole("heading", { name: "Jane Doe" });
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Lookalike A"));
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
+
+    // Until the refreshed page arrives the old one cannot be sent again or changed.
+    expect(await within(bar).findByRole("button", { name: "Saving..." })).toBeDisabled();
+    fireEvent.click(selectButton("Lookalike B")!);
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
+    await act(async () => finishRefresh());
+    expect(await within(bar).findByRole("status")).toHaveTextContent("Linked 1 face to Jane Doe.");
+    expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
+    // The selection starts again, and only the face left unlinked can be in it.
+    expect(within(bar).getByRole("button", { name: "Select all 1 unlinked" })).toBeEnabled();
+  });
+
+  it("keeps the outcome of the batch that leaves no faces to review", async () => {
+    mockLinkedFaceWithSimilar([]);
+    let batchSent = false;
+    const remaining = [similarFace({ id: 17, label: "Last one" })];
+    mockFaces.similar.mockImplementation(async () => {
+      const items = batchSent ? [] : remaining;
+      return { items, totalCount: items.length, page: 1, perPage: 18 };
+    });
+    mockFaces.batchLink.mockImplementation(async () => {
+      batchSent = true;
+      return { linked: [17], rejected: [], skipped: [], failed: [] };
+    });
+    window.history.replaceState(
+      null,
+      "",
+      `/face/7?tab=similar&filters=${encodeURIComponent(
+        JSON.stringify({ linkedCriterion: { value: false }, markedNotPerformerCriterion: { value: false } }),
+      )}`,
+    );
+
+    renderPage();
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
     expect(mockFaces.similar).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ linked: false, markedNotPerformer: false }),
     );
     // Already showing only faces left to review, so the shortcut has nothing to add.
-    expect(within(review).queryByRole("button", { name: "Show faces left to review" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Will link Someone else, skip it" }));
-    fireEvent.click(within(review).getByRole("button", { name: "Link 1 face to Jane Doe" }));
+    expect(within(bar).queryByRole("button", { name: "Show faces left to review" })).not.toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: "Select all 1 unlinked" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
 
     expect(await screen.findByText("No faces are left to review for Jane Doe.")).toBeInTheDocument();
-    expect(screen.queryByText("No faces on this page will be linked to Jane Doe.")).not.toBeInTheDocument();
     expect(
-      within(screen.getByRole("region", { name: "Review similar faces for Jane Doe" })).getByRole("status"),
-    ).toHaveTextContent("Linked 1 face to Jane Doe. Remembered 1 face as not Jane Doe.");
+      within(screen.getByRole("region", { name: "Link similar faces to Jane Doe" })).getByRole("status"),
+    ).toHaveTextContent("Linked 1 face to Jane Doe.");
   });
 
   it("offers the shortcut on a list filtered to unlinked faces only, and sends the marked filter", async () => {
-    mockAuth.canWrite = true;
-    mockFaces.get.mockResolvedValue(linkedFace);
-    mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
-    mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
-    mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
-    mockEntityEngagement.get.mockResolvedValue(null);
-    mockFaces.similar.mockResolvedValue({
-      items: [similarFace({ id: 17, label: "Candidate" })],
-      totalCount: 1,
-      page: 1,
-      perPage: 18,
-    });
+    mockLinkedFaceWithSimilar([similarFace({ id: 17, label: "Candidate" })]);
     window.history.replaceState(
       null,
       "",
@@ -541,8 +754,8 @@ describe("FaceDetailPage", () => {
     );
 
     renderPage();
-    const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-    fireEvent.click(within(review).getByRole("button", { name: "Show faces left to review" }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Show faces left to review" }));
     await waitFor(() =>
       expect(mockFaces.similar).toHaveBeenLastCalledWith(
         7,
@@ -551,33 +764,26 @@ describe("FaceDetailPage", () => {
     );
   });
 
-  it("refreshes the similar list after a failed batch, since its skips may already be saved", async () => {
-    mockAuth.canWrite = true;
-    mockFaces.get.mockResolvedValue(linkedFace);
-    mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
-    mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
-    mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
-    mockEntityEngagement.get.mockResolvedValue(null);
-    mockFaces.similar.mockResolvedValue({
-      items: [similarFace({ id: 17, label: "Lookalike A" }), similarFace({ id: 18, label: "Lookalike B" })],
-      totalCount: 2,
-      page: 1,
-      perPage: 18,
-    });
+  it("refreshes the similar list after a failed batch, since part of it may already be saved", async () => {
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Lookalike B" }),
+    ]);
     mockFaces.batchLink.mockRejectedValue(new Error("API Error 500: Internal Server Error"));
 
     renderPage();
     await screen.findByRole("heading", { name: "Jane Doe" });
     fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
-    const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-    fireEvent.click(screen.getByRole("button", { name: "Will link Lookalike B, skip it" }));
+    const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+    fireEvent.click(await findSelectButton("Lookalike B"));
     const callsBefore = mockFaces.similar.mock.calls.length;
 
-    fireEvent.click(within(review).getByRole("button", { name: "Link 1 face to Jane Doe" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Mark 1 as not Jane Doe" }));
 
-    expect(await within(review).findByRole("alert")).toHaveTextContent("Internal Server Error");
+    expect(await within(bar).findByRole("alert")).toHaveTextContent("Internal Server Error");
     await waitFor(() => expect(mockFaces.similar.mock.calls.length).toBeGreaterThan(callsBefore));
+    // A failed batch keeps the selection, so it can be sent again.
+    expect(within(bar).getByText("1 selected")).toBeInTheDocument();
   });
 
   it("offers no review for the similar faces of a face that is not linked yet", async () => {
@@ -606,8 +812,8 @@ describe("FaceDetailPage", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
     await screen.findByText("Lookalike A");
 
-    expect(screen.queryByRole("region", { name: /Review similar faces/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /skip it$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /Link similar faces/ })).not.toBeInTheDocument();
+    expect(selectButton("Lookalike A")).toBeNull();
   });
 
   it("corrects a wrong appearance from the Appears In tab", async () => {
@@ -938,7 +1144,7 @@ describe("FaceDetailPage", () => {
       mockLinkedFaceWithManySimilar();
 
       renderPage();
-      const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
+      const review = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
       fireEvent.click(within(review).getByRole("button", { name: "Show faces left to review" }));
 
       await waitFor(() =>
@@ -968,270 +1174,64 @@ describe("FaceDetailPage", () => {
       perPage: 18,
     });
 
-    /** A page with "Keep" and "Not them", and a batch that holds its answer until `finishBatch` is called. */
-    function mockBatchFlow(afterBatch: () => Promise<unknown>) {
-      const keep = similarFace({ id: 17, label: "Keep" });
-      const notThem = similarFace({ id: 18, label: "Not them" });
-      const state = { batchSent: false, finishBatch: () => {} };
-      mockFaces.similar.mockImplementation(() =>
-        state.batchSent ? afterBatch() : Promise.resolve(page([keep, notThem])),
-      );
-      mockFaces.batchLink.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            state.finishBatch = () => {
-              state.batchSent = true;
-              resolve({ linked: [17], rejected: [18], skipped: [], failed: [] });
-            };
-          }),
-      );
-      return state;
-    }
-    const refreshedPage = () =>
-      page([
-        similarFace({ id: 17, label: "Keep", performerId: 12, performerName: "Jane Doe" }),
-        similarFace({ id: 18, label: "Not them", rejectedForSourcePerformer: true }),
-      ]);
-
-    async function skipNotThemAndLink() {
-      const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-      fireEvent.click(await screen.findByRole("button", { name: "Will link Not them, skip it" }));
-      fireEvent.click(within(review).getByRole("button", { name: "Link 1 face to Jane Doe" }));
+    async function selectAndLink(label: string) {
+      const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+      fireEvent.click(await findSelectButton(label));
+      fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
       await waitFor(() => expect(mockFaces.batchLink).toHaveBeenCalledTimes(1));
-      return review;
+      return bar;
     }
-
-    it("keeps a skip as made on a page from before the batch, after leaving the tab while it saved", async () => {
-      mockReviewableFace();
-      const flow = mockBatchFlow(() => Promise.resolve(refreshedPage()));
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      renderPage();
-      await skipNotThemAndLink();
-      fireEvent.click(screen.getByRole("tab", { name: /Overview/i }));
-      await act(async () => {
-        flow.finishBatch();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
-
-      // Whichever page shows first, the skip still reads as made, and the list comes back refreshed.
-      expect(
-        await screen.findByRole("button", { name: /^(Skipped|Not Jane Doe) Not them, link it after all$/ }),
-      ).toBeInTheDocument();
-      expect(await screen.findByRole("button", { name: "Not Jane Doe Not them, link it after all" })).toBeEnabled();
-      expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
-    });
 
     it("says when the list could not be refreshed and offers to try again", async () => {
       mockReviewableFace();
-      let refreshFails = true;
-      const flow = mockBatchFlow(() =>
-        refreshFails ? Promise.reject(new Error("API Error 504: Gateway Timeout")) : Promise.resolve(refreshedPage()),
-      );
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      renderPage();
-      const review = await skipNotThemAndLink();
-      await act(async () => flow.finishBatch());
-
-      const alert = await within(review).findByRole("alert");
-      expect(alert).toHaveTextContent("could not be refreshed");
-      // The page is the one from before the batch; the skip still reads as made.
-      expect(screen.getByRole("button", { name: "Skipped Not them, link it after all" })).toBeInTheDocument();
-
-      refreshFails = false;
-      fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-      expect(await screen.findByRole("button", { name: "Not Jane Doe Not them, link it after all" })).toBeEnabled();
-      expect(within(review).queryByRole("alert")).not.toBeInTheDocument();
-    });
-
-    it("keeps the review held when the reviewer leaves the face during a batch and comes back", async () => {
-      mockReviewableFace();
-      const flow = mockBatchFlow(() => Promise.resolve(refreshedPage()));
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      const { showFace } = renderPage();
-      await skipNotThemAndLink();
-      act(() => {
-        navigateToUrl("/face/8?tab=similar");
-      });
-      showFace(8);
-      await waitFor(() => expect(mockFaces.similar).toHaveBeenCalledWith(8, expect.anything()));
-      act(() => {
-        navigateToUrl("/face/7?tab=similar");
-      });
-      showFace(7);
-
-      // The batch sent before leaving still holds the page, which shows the choices from the store.
-      const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-      expect(within(review).getByRole("button", { name: "Saving..." })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Skipped Not them, link it after all" })).toBeDisabled();
-
-      await act(async () => flow.finishBatch());
-      expect(await screen.findByRole("button", { name: "Not Jane Doe Not them, link it after all" })).toBeEnabled();
-      expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
-    });
-
-    it("lets the faces a batch linked drop their choices, so a later mark on them counts again", async () => {
-      mockReviewableFace();
       let batchSent = false;
-      // After the batch linked it, the face was unlinked and marked as someone else again elsewhere.
-      mockFaces.similar.mockImplementation(async () =>
-        page([similarFace({ id: 19, label: "Saved reject", rejectedForSourcePerformer: true })]),
+      let refreshFails = true;
+      mockFaces.similar.mockImplementation(() =>
+        !batchSent
+          ? Promise.resolve(page([similarFace({ id: 17, label: "Keep" })]))
+          : refreshFails
+            ? Promise.reject(new Error("API Error 504: Gateway Timeout"))
+            : Promise.resolve(
+                page([similarFace({ id: 17, label: "Keep", performerId: 12, performerName: "Jane Doe" })]),
+              ),
       );
       mockFaces.batchLink.mockImplementation(async () => {
         batchSent = true;
-        return { linked: [19], rejected: [], skipped: [], failed: [] };
+        return { linked: [17], rejected: [], skipped: [], failed: [] };
       });
       window.history.replaceState(null, "", "/face/7?tab=similar");
 
       renderPage();
-      const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-      fireEvent.click(await screen.findByRole("button", { name: "Not Jane Doe Saved reject, link it after all" }));
-      fireEvent.click(within(review).getByRole("button", { name: "Link 1 face to Jane Doe" }));
-      await waitFor(() => expect(batchSent).toBe(true));
+      const bar = await selectAndLink("Keep");
 
-      // The choice to link it was carried out, so it no longer stands over the newer mark.
-      expect(await within(review).findByRole("status")).toHaveTextContent("Linked 1 face");
-      expect(screen.getByRole("button", { name: "Not Jane Doe Saved reject, link it after all" })).toBeEnabled();
+      const alert = await within(bar).findByRole("alert");
+      expect(alert).toHaveTextContent("could not be refreshed");
+
+      refreshFails = false;
+      fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(within(bar).queryByRole("alert")).not.toBeInTheDocument());
+      expect(within(bar).getByText("No faces here can be linked to Jane Doe.")).toBeInTheDocument();
     });
 
-    // A list can show a face as an ordinary candidate after the reviewer marked it as someone else: a search
-    // answered from before the batch, another face's list from before it, or a list from before the face was
-    // linked to another performer. Whatever the list shows, the face goes only as an ordinary candidate, never as
-    // an override, and the server leaves it alone; the review reports that.
-    const markedSkip = { faceId: 18, reason: "Face is marked as not this performer." };
-
-    it("sends a skipped face shown by a search answered from before the batch only as a candidate the server refuses", async () => {
-      mockReviewableFace();
-      const keep = similarFace({ id: 17, label: "Keep" });
-      const notThem = similarFace({ id: 18, label: "Not them" });
-      let answerSearch: () => void = () => {};
-      const heldSearch = new Promise((resolve) => {
-        answerSearch = () => resolve(page([keep, notThem]));
-      });
-      mockFaces.similar.mockImplementation((_faceId: number, options: { q?: string }) =>
-        options.q ? heldSearch : Promise.resolve(page([keep, notThem])),
-      );
-      let finishBatch: () => void = () => {};
-      mockFaces.batchLink
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              finishBatch = () => resolve({ linked: [17], rejected: [18], skipped: [], failed: [] });
-            }),
-        )
-        .mockResolvedValue({ linked: [], rejected: [], skipped: [markedSkip], failed: [] });
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      renderPage();
-      const review = await skipNotThemAndLink();
-      fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "o" } });
-      await waitFor(() => expect(mockFaces.similar).toHaveBeenCalledWith(7, expect.objectContaining({ q: "o" })));
-      await act(async () => {
-        finishBatch();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      await act(async () => {
-        answerSearch();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-
-      // The page answers from before the batch, but the skip still reads as made, so the face goes as a skip again.
-      fireEvent.click(await within(review).findByRole("button", { name: /^(Link|Mark) / }));
-      await waitFor(() => expect(mockFaces.batchLink).toHaveBeenCalledTimes(2));
-      const second = mockFaces.batchLink.mock.calls[1][0];
-      expect(second.faceIds).not.toContain(18);
-      expect(second.overrideRejectFaceIds).not.toContain(18);
-    });
-
-    it("sends a face another face's old list still offers only as a candidate the server refuses", async () => {
+    // A list can show a face as an ordinary candidate after the reviewer marked it as someone else, for example
+    // another face's list cached from before that mark. Selected there, the face goes only as an ordinary
+    // candidate, never as an override, so the server leaves it alone; the review reports that.
+    it("sends a face another face's old list shows unmarked only as a candidate the server refuses", async () => {
       mockReviewableFace();
       mockFaces.suggestions.mockResolvedValue([]);
-      let batchDone = false;
-      let answerRefresh17: () => void = () => {};
-      const heldRefresh17 = new Promise((resolve) => {
-        answerRefresh17 = () =>
-          resolve(page([similarFace({ id: 18, label: "Not them", rejectedForSourcePerformer: true })]));
+      mockFaces.similar.mockResolvedValue(page([similarFace({ id: 18, label: "Not them" })]));
+      mockFaces.batchLink.mockResolvedValue({
+        linked: [],
+        rejected: [],
+        skipped: [{ faceId: 18, reason: "Face is marked as not this performer." }],
+        failed: [],
       });
-      mockFaces.similar.mockImplementation((faceId: number) => {
-        if (faceId === 17)
-          return batchDone ? heldRefresh17 : Promise.resolve(page([similarFace({ id: 18, label: "Not them" })]));
-        return Promise.resolve(
-          page([similarFace({ id: 17, label: "Keep" }), similarFace({ id: 18, label: "Not them" })]),
-        );
-      });
-      mockFaces.batchLink
-        .mockImplementationOnce(async () => {
-          batchDone = true;
-          return { linked: [17], rejected: [18], skipped: [], failed: [] };
-        })
-        .mockResolvedValue({ linked: [], rejected: [], skipped: [markedSkip], failed: [] });
-      // Face 17\x27s list was looked at first and is cached from before the batch.
-      window.history.replaceState(null, "", "/face/17?tab=similar");
-      const { showFace } = renderPage();
-      showFace(17);
-      await screen.findByText("Not them");
-      act(() => navigateToUrl("/face/7?tab=similar"));
-      showFace(7);
-      await skipNotThemAndLink();
-      expect(await screen.findByRole("button", { name: "Skipped Not them, link it after all" })).toBeEnabled();
-
-      act(() => navigateToUrl("/face/17?tab=similar"));
-      showFace(17);
-      const review17 = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-      // The batch marked every face's similar list out of date, so face 17's is fetched again on the way in.
-      await waitFor(() => expect(mockFaces.similar.mock.calls.filter(([faceId]) => faceId === 17)).toHaveLength(2));
-      fireEvent.click(within(review17).getByRole("button", { name: "Link 1 face to Jane Doe" }));
-
-      await waitFor(() => expect(mockFaces.batchLink).toHaveBeenCalledTimes(2));
-      expect(mockFaces.batchLink.mock.calls[1][0]).toEqual({
-        performerId: 12,
-        faceIds: [18],
-        rejectFaceIds: [],
-        overrideRejectFaceIds: [],
-      });
-      expect(await within(review17).findByRole("status")).toHaveTextContent(
-        "Left 1 face unchanged: Face is marked as not this performer.",
-      );
-      await act(async () => answerRefresh17());
-    });
-
-    it("sends a face a list from before a performer change offers only as a candidate the server refuses", async () => {
-      mockReviewableFace();
-      let performer = 12;
-      mockFaces.get.mockImplementation(async (faceId: number) =>
-        performer === 12
-          ? { ...linkedFace, id: faceId }
-          : { ...linkedFace, id: faceId, performerId: 13, performerName: "Other Person" },
-      );
-      // Face 18 was marked as not Other Person earlier; the list for them never arrives.
-      mockFaces.similar.mockImplementation(() =>
-        performer === 12 ? Promise.resolve(page([similarFace({ id: 18, label: "Not them" })])) : new Promise(() => {}),
-      );
-      mockFaces.batchLink.mockResolvedValue({ linked: [], rejected: [], skipped: [markedSkip], failed: [] });
       window.history.replaceState(null, "", "/face/7?tab=similar");
 
-      const { queryClient } = renderPage();
-      await screen.findByRole("button", { name: "Will link Not them, skip it" });
-      performer = 13;
-      await act(async () => {
-        void queryClient.invalidateQueries({ queryKey: ["face", 7] });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      const review = await screen.findByRole("region", { name: "Review similar faces for Other Person" });
-      fireEvent.click(within(review).getByRole("button", { name: "Link 1 face to Other Person" }));
-
-      await waitFor(() =>
-        expect(mockFaces.batchLink).toHaveBeenCalledWith({
-          performerId: 13,
-          faceIds: [18],
-          rejectFaceIds: [],
-          overrideRejectFaceIds: [],
-        }),
-      );
-      expect(await within(review).findByRole("status")).toHaveTextContent(
+      renderPage();
+      const bar = await selectAndLink("Not them");
+      expect(mockFaces.batchLink).toHaveBeenCalledWith({ performerId: 12, faceIds: [18], overrideRejectFaceIds: [] });
+      expect(await within(bar).findByRole("status")).toHaveTextContent(
         "Left 1 face unchanged: Face is marked as not this performer.",
       );
     });
@@ -1249,10 +1249,10 @@ describe("FaceDetailPage", () => {
       await waitFor(() => expect(mockFaces.similar).toHaveBeenCalledWith(20, expect.anything()));
       act(() => navigateToUrl("/face/7?tab=similar"));
       showFace(7);
-      const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-      fireEvent.click(await screen.findByRole("button", { name: "Will link Not them, skip it" }));
-      fireEvent.click(within(review).getByRole("button", { name: "Mark 1 face as not Jane Doe" }));
-      expect(await within(review).findByRole("status")).toHaveTextContent("Remembered 1 face");
+      const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+      fireEvent.click(await findSelectButton("Not them"));
+      fireEvent.click(within(bar).getByRole("button", { name: "Mark 1 as not Jane Doe" }));
+      expect(await within(bar).findByRole("status")).toHaveTextContent("Remembered 1 face");
 
       act(() => navigateToUrl("/face/20?tab=similar"));
       showFace(20);
@@ -1274,85 +1274,43 @@ describe("FaceDetailPage", () => {
       window.history.replaceState(null, "", "/face/7?tab=similar");
 
       const { showFace } = renderPage();
-      const review = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
-      fireEvent.click(await screen.findByRole("button", { name: "Will link Not them, skip it" }));
-      fireEvent.click(within(review).getByRole("button", { name: "Mark 1 face as not Jane Doe" }));
+      const bar = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
+      fireEvent.click(await findSelectButton("Not them"));
+      fireEvent.click(within(bar).getByRole("button", { name: "Mark 1 as not Jane Doe" }));
       await waitFor(() => expect(mockFaces.batchLink).toHaveBeenCalledTimes(1));
 
       // Face 20, linked to the same performer, is opened while face 7's batch saves: two batches at once could
       // race, so its review waits and says why.
       act(() => navigateToUrl("/face/20?tab=similar"));
       showFace(20);
-      const review20 = await screen.findByRole("region", { name: "Review similar faces for Jane Doe" });
+      const bar20 = await screen.findByRole("region", { name: "Link similar faces to Jane Doe" });
       expect(
-        await within(review20).findByText("Another face's batch is saving. This review waits until it is done."),
+        await within(bar20).findByText("Another face's batch is saving. This review waits until it is done."),
       ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Will link Other look-alike, skip it" })).toBeDisabled();
-      expect(within(review20).getByRole("button", { name: "Link 1 face to Jane Doe" })).toBeDisabled();
+      expect(within(bar20).getByRole("button", { name: "Select all 1 unlinked" })).toBeDisabled();
+      fireEvent.click(await findSelectButton("Other look-alike"));
+      expect(within(bar20).queryByText("1 selected")).not.toBeInTheDocument();
 
       await act(async () => finishBatch());
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Will link Other look-alike, skip it" })).toBeEnabled(),
-      );
-      expect(within(review20).queryByText(/Another face's batch is saving/)).not.toBeInTheDocument();
+      await waitFor(() => expect(within(bar20).getByRole("button", { name: "Select all 1 unlinked" })).toBeEnabled());
+      expect(within(bar20).queryByText(/Another face's batch is saving/)).not.toBeInTheDocument();
     });
 
-    it("keeps a review to the performer it was made for", async () => {
+    it("starts a selection afresh on another face", async () => {
       mockReviewableFace();
-      mockFaces.similar.mockResolvedValue(page([similarFace({ id: 18, label: "Not them" })]));
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      const { queryClient } = renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "Will link Not them, skip it" }));
-
-      // The face is linked to another performer meanwhile: the skip was about the first one.
-      mockFaces.get.mockResolvedValue({ ...linkedFace, performerId: 13, performerName: "Other Person" });
-      await act(async () => {
-        await queryClient.invalidateQueries({ queryKey: ["face", 7], exact: true });
-      });
-
-      expect(await screen.findByRole("region", { name: "Review similar faces for Other Person" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Will link Not them, skip it" })).toBeEnabled();
-    });
-
-    it("does not let a choice put back to the default outweigh a reject saved later", async () => {
-      mockReviewableFace();
-      let rejectedElsewhere = false;
-      mockFaces.similar.mockImplementation(async () =>
-        page([similarFace({ id: 18, label: "Not them", rejectedForSourcePerformer: rejectedElsewhere })]),
+      mockFaces.similar.mockImplementation(async (faceId: number) =>
+        faceId === 7 ? page([similarFace({ id: 17, label: "Keep" })]) : page([similarFace({ id: 30, label: "Other" })]),
       );
       window.history.replaceState(null, "", "/face/7?tab=similar");
 
-      const { queryClient } = renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "Will link Not them, skip it" }));
-      fireEvent.click(screen.getByRole("button", { name: "Skipped Not them, link it after all" }));
+      const { showFace } = renderPage();
+      fireEvent.click(await findSelectButton("Keep"));
+      expect(screen.getByText("1 selected")).toBeInTheDocument();
 
-      // The face is then marked as someone else elsewhere; the reviewer's last word matched the old default only.
-      rejectedElsewhere = true;
-      await act(async () => {
-        await queryClient.invalidateQueries({ queryKey: ["face", 7, "similar"] });
-      });
-      expect(await screen.findByRole("button", { name: "Not Jane Doe Not them, link it after all" })).toBeEnabled();
-    });
-
-    it("keeps a skip made on a face marked as someone else, even once that mark goes", async () => {
-      mockReviewableFace();
-      let stillMarked = true;
-      mockFaces.similar.mockImplementation(async () =>
-        page([similarFace({ id: 18, label: "Not them", rejectedForSourcePerformer: stillMarked })]),
-      );
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      const { queryClient } = renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "Not Jane Doe Not them, link it after all" }));
-      fireEvent.click(screen.getByRole("button", { name: "Will link Not them, skip it" }));
-
-      // The mark is then removed elsewhere; the reviewer's own word was to leave the face out.
-      stillMarked = false;
-      await act(async () => {
-        await queryClient.invalidateQueries({ queryKey: ["face", 7, "similar"] });
-      });
-      expect(await screen.findByRole("button", { name: "Skipped Not them, link it after all" })).toBeEnabled();
+      act(() => navigateToUrl("/face/8?tab=similar"));
+      showFace(8);
+      await screen.findByRole("heading", { name: "Other", level: 3 });
+      expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
     });
 
     it("shows no Similar Faces count, rather than 0, while no answer at the defaults exists", async () => {
@@ -1384,32 +1342,6 @@ describe("FaceDetailPage", () => {
       await screen.findByRole("heading", { name: "Jane Doe" });
       await waitFor(() => expect(screen.getByRole("tab", { name: /Appears In/i })).toHaveTextContent("5"));
       expect(mockFaces.appearances).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps a face's review choices when the reviewer leaves the face and comes back", async () => {
-      mockReviewableFace();
-      mockFaces.similar.mockImplementation(async (faceId: number) =>
-        faceId === 7
-          ? page([similarFace({ id: 17, label: "Keep" }), similarFace({ id: 18, label: "Not them" })])
-          : page([]),
-      );
-      window.history.replaceState(null, "", "/face/7?tab=similar");
-
-      const { showFace } = renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "Will link Not them, skip it" }));
-
-      act(() => {
-        navigateToUrl("/face/8?tab=similar");
-      });
-      showFace(8);
-      await waitFor(() => expect(mockFaces.similar).toHaveBeenCalledWith(8, expect.anything()));
-      act(() => {
-        navigateToUrl("/face/7?tab=similar");
-      });
-      showFace(7);
-
-      expect(await screen.findByRole("button", { name: "Skipped Not them, link it after all" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Will link Keep, skip it" })).toBeInTheDocument();
     });
 
     it("starts each face's lists from its own defaults, not from another face's last settings", async () => {
@@ -1623,4 +1555,20 @@ function similarFace(overrides: Record<string, unknown>) {
     distance: 0.1234,
     ...overrides,
   };
+}
+
+/** The selection toggle of the similar face card titled `label`, or null when that face cannot be selected. */
+function selectButton(label: string) {
+  const card = screen.getByRole("heading", { name: label, level: 3 }).closest(".entity-card");
+  if (!card) throw new Error(`No card for ${label}`);
+  return within(card as HTMLElement).queryByRole("button", {
+    name: (name) => name === `Select ${label}` || name === `Deselect ${label}`,
+  });
+}
+
+async function findSelectButton(label: string) {
+  await screen.findByRole("heading", { name: label, level: 3 });
+  const button = selectButton(label);
+  if (!button) throw new Error(`${label} cannot be selected`);
+  return button;
 }
