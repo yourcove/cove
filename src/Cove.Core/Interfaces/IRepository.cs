@@ -435,6 +435,8 @@ public class VideoFilter
 public class PerformerFilter
 {
     public string? Name { get; set; }
+    /// <summary>The outcome the last Research run stored for the performer, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public bool? Favorite { get; set; }
     public int? Rating { get; set; }
     public List<int>? TagIds { get; set; }
@@ -494,6 +496,8 @@ public class PerformerFilter
 public class TagFilter
 {
     public string? Name { get; set; }
+    /// <summary>The outcome the last Research run stored for the tag, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public bool? Favorite { get; set; }
     public int? Rating { get; set; }
     // Advanced criteria
@@ -543,6 +547,8 @@ public sealed class ExtensionFilterCriterion
 public class StudioFilter
 {
     public string? Name { get; set; }
+    /// <summary>The outcome the last Research run stored for the studio, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public bool? Favorite { get; set; }
     public int? ParentId { get; set; }
     public List<int>? TagIds { get; set; }

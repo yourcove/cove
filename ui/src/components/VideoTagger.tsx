@@ -67,6 +67,16 @@ import {
   type TaggerReviewInput,
 } from "./VideoTaggerReview";
 import {
+  ALL_METADATA_SERVERS,
+  ConfidenceBadge,
+  UNLIKELY_MATCH_PERCENT,
+  confidenceTone,
+  effectiveConfidence,
+  hiddenBelowConfidence,
+  isUnlikelyMatch,
+  preferredServerEndpoints,
+} from "./EntityResearchShared";
+import {
   DEFAULT_TAGGER_DENYLIST,
   RemoteRefreshButtons,
   TaggerSettingsPanel,
@@ -92,9 +102,7 @@ import {
   CloudUpload,
   MoreHorizontal,
   ChevronDown,
-  ChevronUp,
   ExternalLink,
-  Undo2,
 } from "lucide-react";
 import { useMetadataServerDraftSubmit } from "../hooks/useMetadataServerDraftSubmit";
 import { toggleOptionsFromEvent, withOrderedToggle, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
@@ -186,19 +194,6 @@ function upgradeSavedPerformerGenders(saved: Partial<TaggerConfig>) {
   return isGenderOptionChecked(genders, "Unknown") ? genders : [...genders, "Unknown"];
 }
 
-/** The source that asks every configured metadata server and folds the same scene into one result. */
-const ALL_METADATA_SERVERS = "*";
-
-/**
- * The servers Research asks, in the order it prefers them: the ones switched on in the server list the
- * Tagger and the Research dialog share. The first server that holds a scene is the one its fields come from.
- */
-function preferredServerEndpoints(metadataServers: MetadataServer[]): string[] {
-  return metadataServerSources(metadataServers, loadIdentifyPreferences().sources)
-    .filter((source) => source.enabled)
-    .map(metadataServerSourceEndpoint);
-}
-
 /**
  * What result rows need to show and act on a match's confidence. A context, because the rows sit
  * several components below the list that owns the results.
@@ -210,11 +205,6 @@ interface MatchConfidenceContextValue {
   setRejected: (videoId: number, result: MetadataServerVideoMatch, rejected: boolean) => Promise<void>;
 }
 const MatchConfidenceContext = createContext<MatchConfidenceContextValue | null>(null);
-
-/** A candidate the user marked as not a match counts as zero, whatever the evidence said. */
-function effectiveConfidence(result: MetadataServerVideoMatch): number | undefined {
-  return result.rejected ? 0 : result.confidence;
-}
 
 type SearchStateUpdate =
   | Partial<VideoSearchState>
@@ -1188,6 +1178,9 @@ export function VideoTagger({
   // results, not a preference, and a stored "hide" would greet the next visit with an empty list before
   // anything has been searched.
   const [showUnmatched, setShowUnmatched] = useState(true);
+  // Narrows the list to the rows that reach the Apply all confidence. Like hiding unmatched, a way to
+  // work through one pass, so it is not stored and a new page starts without it.
+  const [onlyConfident, setOnlyConfident] = useState(false);
   // Reset during render rather than in an effect, so a new page never flashes as an empty list. The
   // key, not the video ids, marks a new list: an apply that refetches the list and drops a video the
   // filter now excludes must not undo the user's choice mid-pass.
@@ -1195,6 +1188,7 @@ export function VideoTagger({
   if (showUnmatchedResetKey !== resetKey) {
     setShowUnmatchedResetKey(resetKey);
     setShowUnmatched(true);
+    setOnlyConfident(false);
   }
   const [searchStates, setSearchStates] = useState<Record<number, VideoSearchState>>({});
   // The rows share their library lookups, so a page of results asks the server once rather than once a row.
@@ -1453,11 +1447,24 @@ export function VideoTagger({
     [updateSearchState],
   );
 
-  // Batch scrape all (concurrent)
+  // Videos the user has taken off this pass, so a bad or unwanted match stops occupying the list and
+  // stays out of Search all and Apply all. Deliberately component state and nothing more: a dismissal
+  // lasts for this visit to the tagger and the video is back on the next load.
+  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<number>>(() => new Set());
+  const dismissVideo = useCallback((videoId: number) => {
+    setDismissedIds((current) => new Set(current).add(videoId));
+  }, []);
+  const restoreDismissed = useCallback(() => setDismissedIds(new Set()), []);
+
+  // Batch scrape all (concurrent). A video not searched yet is searched even while unmatched videos are
+  // hidden, since the search is what finds its match; a dismissed one is off this pass. Detail mode
+  // shows its video whatever was dismissed, so it searches it too.
   const [batchSearching, setBatchSearching] = useState(false);
   const searchBatchRef = useRef<AbortController | null>(null);
   const searchAll = useCallback(async () => {
-    const toSearch = videoList.filter((s) => !searchStates[s.id]?.saved);
+    const toSearch = videoList.filter(
+      (s) => !searchStates[s.id]?.saved && (mode === "detail" || !dismissedIds.has(s.id)),
+    );
     await runWithConcurrency(
       searchBatchRef,
       toSearch,
@@ -1468,21 +1475,12 @@ export function VideoTagger({
         onFinish: () => setBatchSearching(false),
       },
     );
-  }, [videoList, searchStates, searchVideo]);
+  }, [videoList, searchStates, searchVideo, mode, dismissedIds]);
 
   // Stops rows being started; the toolbar stays busy until the searches already sent come back.
   const cancelBatchSearch = useCallback(() => {
     searchBatchRef.current?.abort();
   }, []);
-
-  // Videos the user has taken off this pass, so a bad or unwanted match stops occupying the list and
-  // stays out of Apply all. Deliberately component state and nothing more: a dismissal lasts for this
-  // visit to the tagger and the video is back on the next load.
-  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<number>>(() => new Set());
-  const dismissVideo = useCallback((videoId: number) => {
-    setDismissedIds((current) => new Set(current).add(videoId));
-  }, []);
-  const restoreDismissed = useCallback(() => setDismissedIds(new Set()), []);
 
   // Bulk apply. Each row publishes its own apply here, so Apply all sends exactly the request the
   // row's own Apply button would, honouring every per-row exclusion and field choice already made.
@@ -1640,13 +1638,17 @@ export function VideoTagger({
   // Detail mode was opened for this specific video, so always show it (the bulk "hide unmatched"
   // convenience filter would otherwise leave the dialog empty). Hiding unmatched keeps only videos
   // that actually have a match right now: one that has not been searched at all is unmatched too.
-  const matchingList =
+  const unnarrowedList =
     mode === "detail" || showUnmatched
       ? videoList
       : videoList.filter((s) => {
           const state = searchStates[s.id];
           return !!state?.results && state.results.length > 0;
         });
+  const matchingList =
+    mode === "detail" || !onlyConfident || !anyScoredResult
+      ? unnarrowedList
+      : unnarrowedList.filter((video) => !hiddenBelowConfidence(searchStates[video.id], applyMinConfidence));
   // Detail mode is about one video the user opened deliberately, so a stale dismissal must not empty it.
   const visibleVideos =
     mode === "detail" || dismissedIds.size === 0
@@ -1729,7 +1731,15 @@ export function VideoTagger({
                   busy: applyingAll,
                   count: applyAllTargets.length,
                   minConfidence: anyScoredResult
-                    ? { value: applyMinConfidence, onChange: setApplyMinConfidence }
+                    ? {
+                        value: applyMinConfidence,
+                        onChange: setApplyMinConfidence,
+                        onlyThese: {
+                          value: onlyConfident,
+                          onChange: setOnlyConfident,
+                          hidden: unnarrowedList.length - matchingList.length,
+                        },
+                      }
                     : undefined,
                 }
               : undefined
@@ -2914,17 +2924,6 @@ function TaggerVideoRow({
 
 /* ── Tagger Results ── */
 
-/**
- * Below this a match is left out of the list until asked for. Measured on 4,072 videos with a known
- * scene, searched by text alone: of the candidates under 1%, one in a thousand was the right scene; of
- * those from 1% up, most were. A match marked "not a match" is not hidden: a person put it there.
- */
-export const UNLIKELY_MATCH_PERCENT = 1;
-
-function isUnlikelyMatch(result: UnifiedVideoMatch): boolean {
-  return result.confidence != null && !result.rejected && result.confidence * 100 < UNLIKELY_MATCH_PERCENT;
-}
-
 interface TaggerResultsProps {
   /** Apply all is applying the row: the selected result, its review and Apply cannot change. */
   locked?: boolean;
@@ -3080,120 +3079,18 @@ function TaggerResults({
 }
 
 /**
- * The colour a confidence is shown in: bright green where a match is all but certain, through darker
- * green, yellow and orange as it falls, and grey at 50% or lower, where a candidate is as likely
- * wrong as right. `applies` is the same tone filled in, for a row Apply all would take.
- */
-const CONFIDENCE_TONES = [
-  { from: 95, tone: "border-green-400/60 text-green-400", applies: "bg-green-400/10" },
-  { from: 85, tone: "border-green-600/60 text-green-600", applies: "bg-green-600/10" },
-  { from: 70, tone: "border-yellow-400/50 text-yellow-400", applies: "bg-yellow-400/10" },
-  { from: 51, tone: "border-orange-400/50 text-orange-400", applies: "bg-orange-400/10" },
-  { from: 0, tone: "border-border text-secondary", applies: "bg-surface" },
-];
-
-export function confidenceTone(percent: number, applies: boolean): string {
-  const band = CONFIDENCE_TONES.find((candidate) => percent >= candidate.from) ?? CONFIDENCE_TONES[4];
-  return applies ? `${band.tone} ${band.applies}` : band.tone;
-}
-
-/**
  * How sure Cove is that a candidate is the video, the evidence behind that, and the way to say it is
  * not the video at all.
  */
 function MatchConfidence({ videoId, result }: { videoId: number; result: MetadataServerVideoMatch }) {
   const context = useContext(MatchConfidenceContext);
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const confidence = effectiveConfidence(result) ?? 0;
-  const percent = Math.floor(confidence * 100);
-  const reachesThreshold = context != null && confidence >= context.minConfidence;
-  const signals = result.signals ?? [];
-
-  const toggleRejected = async () => {
-    if (!context) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await context.setRejected(videoId, result, !result.rejected);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The change could not be saved.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    // The row selects on click; these controls act on the candidate without choosing it.
-    <div className="mt-1 text-[11px]" onClick={(event) => event.stopPropagation()}>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((current) => !current)}
-          title={open ? "Hide the evidence" : "Show the evidence behind this confidence"}
-          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
-            result.rejected ? "border-border text-muted" : confidenceTone(percent, reachesThreshold)
-          }`}
-        >
-          {result.rejected ? "Marked not a match" : `${percent}% sure`}
-          {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-        </button>
-        {context ? (
-          <button
-            type="button"
-            onClick={() => void toggleRejected()}
-            disabled={busy}
-            title={
-              result.rejected
-                ? "Let this candidate be matched to the video again"
-                : "This is a different video. Research will never apply it to this one."
-            }
-            className={`inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 font-medium text-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
-              result.rejected
-                ? "hover:border-accent/40 hover:text-foreground"
-                : "hover:border-red-500/40 hover:text-red-400"
-            }`}
-          >
-            {result.rejected ? <Undo2 className="h-3 w-3" /> : <X className="h-3 w-3" />}
-            {result.rejected ? "Undo" : "Not a match"}
-          </button>
-        ) : null}
-        {error ? (
-          <span role="alert" className="text-red-400">
-            {error}
-          </span>
-        ) : null}
-      </div>
-      {open ? (
-        signals.length > 0 ? (
-          <ul className="mt-1 space-y-0.5" aria-label="Evidence">
-            {signals.map((signal, index) => (
-              <li key={`${signal.key}-${index}`} className="flex items-baseline gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className={`w-2 shrink-0 text-center ${
-                    signal.weight > 0 ? "text-green-400" : signal.weight < 0 ? "text-red-400" : "text-muted"
-                  }`}
-                >
-                  {signal.weight > 0 ? "+" : signal.weight < 0 ? "−" : "·"}
-                </span>
-                <span className="text-secondary">
-                  <span className="sr-only">
-                    {signal.weight > 0 ? "Supports: " : signal.weight < 0 ? "Against: " : ""}
-                  </span>
-                  {signal.label}
-                  {signal.detail ? <span className="text-muted"> — {signal.detail}</span> : null}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-1 text-muted">No evidence was recorded for this candidate.</p>
-        )
-      ) : null}
-    </div>
+    <ConfidenceBadge
+      result={result}
+      subject="video"
+      minConfidence={context?.minConfidence}
+      onSetRejected={context ? (rejected) => context.setRejected(videoId, result, rejected) : undefined}
+    />
   );
 }
 
@@ -3623,3 +3520,5 @@ function CoverPanel({
     />
   );
 }
+
+export { UNLIKELY_MATCH_PERCENT, confidenceTone };

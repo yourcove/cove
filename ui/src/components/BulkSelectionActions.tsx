@@ -63,6 +63,7 @@ import { BatchDownloadOptionsDialog } from "./BatchDownloadOptionsDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { GenerateDialog } from "./GenerateDialog";
 import { IdentifyDialog } from "./IdentifyDialog";
+import { MetadataServerBatchDialog } from "./MetadataServerBatchDialog";
 import { VideoQueue } from "./VideoQueue";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
 import { MediaScrapeDialog } from "./MediaScrapeDialog";
@@ -464,6 +465,16 @@ export function BulkSelectionActions({
   const isAudios = entityType === "audios";
   const isTexts = entityType === "texts";
   const canIdentify = isVideos && hasPermission("library.identify") && canWrite;
+  // Performers, studios and tags are researched on metadata servers too; the run needs only their write permission.
+  const researchEntity =
+    entityType === "performers"
+      ? ("performer" as const)
+      : entityType === "studios"
+        ? ("studio" as const)
+        : entityType === "tags"
+          ? ("tag" as const)
+          : null;
+  const canResearchEntity = !!researchEntity && canWrite;
   const mergeable = isVideos || entityType === "performers" || entityType === "studios";
   const selectedItemsForMerge = useMemo(() => {
     if (!mergeable) return [];
@@ -607,7 +618,7 @@ export function BulkSelectionActions({
           Edit
         </button>
       )}
-      {canIdentify && (
+      {(canIdentify || canResearchEntity) && (
         <button
           onClick={() => setShowIdentify(true)}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
@@ -729,6 +740,14 @@ export function BulkSelectionActions({
       )}
       {showIdentify && canIdentify && (
         <IdentifyDialog open onClose={() => setShowIdentify(false)} videoIds={[...selectedIds]} />
+      )}
+      {showIdentify && canResearchEntity && researchEntity && (
+        <MetadataServerBatchDialog
+          open
+          entityType={researchEntity}
+          selectedIds={[...selectedIds]}
+          onClose={() => setShowIdentify(false)}
+        />
       )}
       {showMerge && (
         <MergeDialog

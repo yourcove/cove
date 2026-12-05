@@ -234,6 +234,9 @@ import type {
   DashboardSummary,
   DashboardView,
   DashboardWidget,
+  EntityMatchResult,
+  EntityResearchPreview,
+  EntityResearchQueued,
 } from "./types";
 
 const API_BASE = "/api";
@@ -1256,7 +1259,46 @@ export const entityEngagement = {
 };
 
 // ===== Performers =====
+/**
+ * Research for performers, studios and tags, which share their routes' shape: the preview, the stored
+ * result of the last run, the "not a match" rejection, and the queued run.
+ */
+function entityResearch<TMatch, TRunRequest>(plural: "performers" | "studios" | "tags") {
+  return {
+    /**
+     * What Research finds for the entity right now, the way a run would: nothing is applied or stored.
+     * With a term, a search for those words. The endpoints are in order of preference.
+     */
+    research: (id: number, opts?: { term?: string; endpoints?: string[] }, signal?: AbortSignal) => {
+      const params = new URLSearchParams();
+      if (opts?.term) params.set("term", opts.term);
+      for (const endpoint of opts?.endpoints ?? []) params.append("endpoint", endpoint);
+      const query = params.toString();
+      return request<EntityResearchPreview<TMatch>>(`/${plural}/${id}/research${query ? `?${query}` : ""}`, {
+        signal,
+        timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+      });
+    },
+    /** What the last Research run found; undefined when the entity has never been researched. */
+    getMatchResult: (id: number) => request<EntityMatchResult | undefined>(`/${plural}/${id}/match-result`),
+    /** Records that a candidate is not this entity, so no run applies it. */
+    rejectMatch: (id: number, endpoint: string, remoteId: string) =>
+      request<void>(`/${plural}/${id}/match-rejections`, {
+        method: "POST",
+        body: JSON.stringify({ endpoint, remoteId }),
+      }),
+    restoreRejectedMatch: (id: number, endpoint: string, remoteId: string) =>
+      request<void>(`/${plural}/${id}/match-rejections${buildQuery(undefined, { endpoint, remoteId })}`, {
+        method: "DELETE",
+      }),
+    /** Queues a Research run of the selected entities. */
+    researchRun: (data: TRunRequest) =>
+      request<EntityResearchQueued>(`/${plural}/research`, { method: "POST", body: JSON.stringify(data) }),
+  };
+}
+
 export const performers = {
+  ...entityResearch<MetadataServerPerformerMatch, MetadataServerPerformerBatchTagRequest>("performers"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Performer>>(`/performers${buildQuery(filter, extra)}`),
   findFiltered: (req: PerformerFilteredQueryRequest) =>
@@ -1344,6 +1386,7 @@ export const performers = {
 
 // ===== Tags =====
 export const tags = {
+  ...entityResearch<MetadataServerTagMatch, MetadataServerTagBatchTagRequest>("tags"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Tag>>(`/tags${buildQuery(filter, extra)}`),
   /** Every readable tag, as list entries' tag ids are shown. */
@@ -1503,6 +1546,7 @@ export function createAudioSimilarityClient(apiBasePath: string) {
 
 // ===== Studios =====
 export const studios = {
+  ...entityResearch<MetadataServerStudioMatch, MetadataServerStudioBatchTagRequest>("studios"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Studio>>(`/studios${buildQuery(filter, extra)}`),
   findFiltered: (req: FilteredQueryRequest<StudioFilterCriteria>) =>

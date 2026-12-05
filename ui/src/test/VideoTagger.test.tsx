@@ -1639,7 +1639,12 @@ describe("VideoTagger", () => {
     expect(screen.getByText("Second local video")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply all (1)" })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Apply all (1)" }));
+    // Search all leaves the dismissed video alone too: only the one still on the list is asked again.
+    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
+    await waitFor(() => expect(mocks.searchMetadataServer).toHaveBeenCalledTimes(3));
+    expect(mocks.searchMetadataServer.mock.calls.filter(([videoId]) => videoId === 123)).toHaveLength(1);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Apply all (1)" }));
     await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
     expect(mocks.importFromMetadataServer).toHaveBeenCalledWith(456, expect.anything());
 

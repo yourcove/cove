@@ -7,9 +7,9 @@ import { MetadataServerBatchDialog } from "../components/MetadataServerBatchDial
 const mocks = vi.hoisted(() => ({ batchTag: vi.fn(), sfwMode: false }));
 
 vi.mock("../api/client", () => ({
-  performers: { batchTagMetadataServer: mocks.batchTag },
-  studios: { batchTagMetadataServer: vi.fn() },
-  tags: { batchTagMetadataServer: vi.fn() },
+  performers: { researchRun: mocks.batchTag },
+  studios: { researchRun: vi.fn() },
+  tags: { researchRun: vi.fn() },
 }));
 
 const config = {
@@ -39,13 +39,29 @@ describe("MetadataServerBatchDialog in SFW mode", () => {
   beforeEach(() => {
     mocks.batchTag.mockReset().mockResolvedValue({});
     mocks.sfwMode = false;
+    window.localStorage.clear();
+  });
+
+  it("queues a Research run of the selection on the servers switched on, in order", async () => {
+    renderDialog();
+
+    await userEvent.click(screen.getByRole("button", { name: "Research" }));
+
+    await waitFor(() => expect(mocks.batchTag).toHaveBeenCalledTimes(1));
+    expect(mocks.batchTag.mock.calls[0][0]).toMatchObject({
+      sources: ["https://metadata.example/graphql"],
+      ids: [1, 2],
+      refreshAlreadyTagged: false,
+    });
+    // The configured threshold applies unless another is typed.
+    expect(mocks.batchTag.mock.calls[0][0].minConfidence).toBeUndefined();
   });
 
   it("offers the adult-oriented fields and sends only the chosen exclusions outside SFW mode", async () => {
     renderDialog();
 
     for (const label of HIDDEN_LABELS) expect(screen.getByText(label)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /queue tagging/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Research" }));
 
     await waitFor(() => expect(mocks.batchTag).toHaveBeenCalledTimes(1));
     expect(mocks.batchTag.mock.calls[0][0].excludeFields).toEqual(["country"]);
@@ -57,7 +73,7 @@ describe("MetadataServerBatchDialog in SFW mode", () => {
 
     for (const label of HIDDEN_LABELS) expect(screen.queryByText(label)).not.toBeInTheDocument();
     expect(screen.getByText("Ethnicity")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /queue tagging/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Research" }));
 
     await waitFor(() => expect(mocks.batchTag).toHaveBeenCalledTimes(1));
     expect(mocks.batchTag.mock.calls[0][0].excludeFields).toEqual([

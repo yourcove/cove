@@ -22,7 +22,7 @@ namespace Cove.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("Npgsql:CollationDefinition:cove_natural", "und-u-kn,und-u-kn,icu,True")
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
@@ -1673,6 +1673,125 @@ namespace Cove.Data.Migrations
                     b.HasIndex("HostType", "HostId", "Modality", "SectionIndex");
 
                     b.ToTable("embeddings", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchRejection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int?>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RemoteId")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int?>("StudioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TagId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PerformerId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.HasIndex("StudioId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.HasIndex("TagId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.ToTable("entity_match_rejections", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_entity_match_rejections_one_entity", "num_nonnulls(\"PerformerId\", \"StudioId\", \"TagId\") = 1");
+                        });
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchResult", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AppliedRemoteId")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("AppliedSource")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<double?>("BestConfidence")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("CandidatesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("EvaluatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int?>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int?>("StudioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TagId")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("Threshold")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PerformerId")
+                        .IsUnique();
+
+                    b.HasIndex("RunId");
+
+                    b.HasIndex("StudioId")
+                        .IsUnique();
+
+                    b.HasIndex("TagId")
+                        .IsUnique();
+
+                    b.HasIndex("Outcome", "BestConfidence");
+
+                    b.ToTable("entity_match_results", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_entity_match_results_one_entity", "num_nonnulls(\"PerformerId\", \"StudioId\", \"TagId\") = 1");
+                        });
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.ExtensionData", b =>
@@ -5932,6 +6051,54 @@ namespace Cove.Data.Migrations
                     b.Navigation("Group");
 
                     b.Navigation("Video");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchRejection", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Performer", "Performer")
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Studio", "Studio")
+                        .WithMany()
+                        .HasForeignKey("StudioId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Tag", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Performer");
+
+                    b.Navigation("Studio");
+
+                    b.Navigation("Tag");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchResult", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Performer", "Performer")
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Studio", "Studio")
+                        .WithMany()
+                        .HasForeignKey("StudioId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Tag", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Performer");
+
+                    b.Navigation("Studio");
+
+                    b.Navigation("Tag");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.Face", b =>

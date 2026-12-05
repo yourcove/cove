@@ -227,8 +227,28 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
   },
 ];
 
+/**
+ * What the last Research run decided for a performer, studio or tag. A linked record is trusted and
+ * refreshed, so there is no "link in question" here as there is for videos.
+ */
+const entityResearchOutcomeCriterion = () => ({
+  id: "researchOutcome",
+  label: "Research Result",
+  type: "enum" as const,
+  filterKey: "researchOutcomeCriterion" as const,
+  modifiers: VALUE_ONLY_ENUM_MODIFIERS,
+  searchTerms: ["research", "identify", "match", "link", "review", "confidence"],
+  options: [
+    { value: "BelowThreshold", label: "Below confidence" },
+    { value: "Applied", label: "Applied" },
+    { value: "NoCandidates", label: "No candidates" },
+    { value: "Failed", label: "Failed" },
+  ],
+});
+
 export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria> = [
   { id: "name", label: "Name", type: "string", filterKey: "nameCriterion" },
+  entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
   {
@@ -439,6 +459,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
 ];
 
 export const TAG_CRITERIA: CriteriaDefinitionList<TagFilterCriteria> = [
+  entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
   {
@@ -543,6 +564,7 @@ export const TAG_CRITERIA: CriteriaDefinitionList<TagFilterCriteria> = [
 
 export const STUDIO_CRITERIA: CriteriaDefinitionList<StudioFilterCriteria> = [
   { id: "name", label: "Name", type: "string", filterKey: "nameCriterion" },
+  entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.EntityFrameworkCore;
 using Cove.Api.Services;
+using Cove.Api.Services.Matching;
 using Cove.Api.Helpers;
 using Cove.Core.Auth;
 using Cove.Core.Common;
@@ -547,9 +548,12 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
         {
             return Conflict(new { code = "STUDIO_NAME_CONFLICT", message = exception.Message });
         }
+        // The same studio on other servers, as a research run would add it.
+        var importWarnings = await EntityResearchEndpoints.CompleteManualApplyAsync(
+            this, db, metadataServerService, StudioResearchAdapter.Instance, studio, dto.Endpoint, dto.StudioId, dto.AlsoOn, ct);
         eventBus?.Publish(new EntityEvent(EventType.StudioUpdated, "Studio", studio.Id));
         var updated = await studioRepo.GetByIdWithRelationsAsync(id, ct);
-        return Ok(await MapToDetailDtoAsync(updated!, ct));
+        return Ok((await MapToDetailDtoAsync(updated!, ct)) with { ImportWarnings = importWarnings.Count == 0 ? null : importWarnings });
     }
 
     [HttpPost("{id:int}/metadata-server/submit-draft")]
@@ -583,6 +587,46 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
         }
     }
 
+    /// <summary>
+    /// What Research finds for the studio right now, without applying or storing anything: the same
+    /// candidates, grouping and confidence a run uses. With a term, a search for those words. The
+    /// endpoints, in order of preference, limit and order the servers; all configured ones otherwise.
+    /// </summary>
+    [HttpGet("{id:int}/research")]
+    public async Task<ActionResult<EntityResearchPreviewDto<MetadataServerStudioMatchDto>>> ResearchPreview(int id, [FromQuery] string? term, [FromQuery] string[]? endpoint, CancellationToken ct)
+        => await EntityResearchEndpoints.PreviewAsync(this, db, metadataServerService, StudioResearchAdapter.Instance, await StudioResearchAdapter.Instance.LoadAsync(db, id, ct), term, endpoint, ct);
+
+    /// <summary>What the last research run found for the studio; no content when it has not been researched.</summary>
+    [HttpGet("{id:int}/match-result")]
+    public async Task<ActionResult<EntityMatchResultDto>> GetMatchResult(int id, CancellationToken ct)
+        => await EntityResearchEndpoints.MatchResultAsync(this, db, metadataServerService, StudioResearchAdapter.Instance, id, ct);
+
+    /// <summary>Marks a candidate as not a match for the studio. Later research runs and searches honour it.</summary>
+    [HttpPost("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.StudiosWrite)]
+    [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosWrite)]
+    public async Task<IActionResult> RejectMatch(int id, [FromBody] VideoMatchRejectionDto dto, CancellationToken ct)
+        => await EntityResearchEndpoints.RejectAsync(this, db, metadataServerService, StudioResearchAdapter.Instance, id, dto, ct);
+
+    /// <summary>Takes back a "not a match".</summary>
+    [HttpDelete("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.StudiosWrite)]
+    [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosWrite)]
+    public async Task<IActionResult> RestoreRejectedMatch(int id, [FromQuery] string endpoint, [FromQuery] string remoteId, CancellationToken ct)
+        => await EntityResearchEndpoints.RestoreAsync(this, db, metadataServerService, StudioResearchAdapter.Instance, id, endpoint, remoteId, ct);
+
+    /// <summary>
+    /// Queues a research run of the selected studios: each one's candidates from the chosen metadata
+    /// servers are scored, and the best is applied when it reaches the confidence asked for.
+    /// </summary>
+    [HttpPost("research")]
+    [RequiresPermission(Permissions.StudiosWrite)]
+    [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
+    public async Task<ActionResult<EntityResearchQueuedDto>> Research([FromBody] MetadataServerStudioBatchTagRequestDto dto, CancellationToken ct)
+        => await EntityResearchEndpoints.QueueAsync(
+            this, StudioResearchAdapter.Instance, await ResolveSelectedStudioIdsAsync(dto, ct), Permissions.StudiosWrite,
+            dto.Sources, dto.Endpoint, dto.MinConfidence, dto.RefreshAlreadyTagged, dto.ExcludeFields, dto.CreateParentStudios, ct);
+
     [HttpPost("metadata-server/batch-tag")]
     [RequiresPermission(Permissions.StudiosWrite)]
     [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
@@ -595,34 +639,10 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
         if (ids.Count == 0)
             return BadRequest(new { message = "No studios selected for batch tagging" });
 
-        var principal = principalAccessor.Current;
-        if (principal == null)
-            return Forbid();
-
-        foreach (var id in ids)
-        {
-            var result = await authorizationService.AuthorizeAsync(
-                principal,
-                Permissions.StudiosWrite,
-                new EntityRef(EntityKinds.Studio, id.ToString()),
-                ct);
-
-            if (!result.Allowed)
-                return Forbid();
-        }
-
-        var jobId = jobService.EnqueueFor(
-            JobOwner.FromPrincipal(principal),
-            "metadata-server:studios",
-            $"Tagging {ids.Count} studios from {dto.Endpoint}",
-            async (progress, jobCt) =>
-            {
-                using var scope = scopeFactory.CreateScope();
-                var metadataServerService = scope.ServiceProvider.GetRequiredService<MetadataServerService>();
-                await metadataServerService.BatchTagStudiosAsync(dto.Endpoint, ids, dto.RefreshAlreadyTagged, dto.ExcludeFields, dto.CreateParentStudios, progress, jobCt);
-            });
-
-        return Ok(new { jobId, itemCount = ids.Count });
+        // One server's worth of a research run: the same scoring and the same confidence threshold.
+        return (await EntityResearchEndpoints.QueueAsync(
+            this, StudioResearchAdapter.Instance, ids, Permissions.StudiosWrite,
+            [dto.Endpoint], null, dto.MinConfidence, dto.RefreshAlreadyTagged, dto.ExcludeFields, dto.CreateParentStudios, ct)).Result!;
     }
 
     private async Task<List<int>> ResolveSelectedStudioIdsAsync(MetadataServerStudioBatchTagRequestDto dto, CancellationToken ct)
