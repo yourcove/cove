@@ -40,18 +40,27 @@ internal static class ScanExistingFileIndex
 
     public static ScanFileChangeReason GetChangeReason(ExistingFileScanInfo existingFile, DiscoveredFile file, bool rescan)
     {
-        if (existingFile.Size != file.Size)
-            return ScanFileChangeReason.SizeChanged;
-
-        if (file.ModTime > existingFile.ModTime
-            && file.ModTime - existingFile.ModTime > FileModTimeUnchangedTolerance)
-            return ScanFileChangeReason.ModTimeChanged;
+        var onDisk = GetChangeReason(existingFile.Size, existingFile.ModTime, file.Size, file.ModTime);
+        if (onDisk != ScanFileChangeReason.Unchanged)
+            return onDisk;
 
         if (rescan)
             return ScanFileChangeReason.RescanForced;
 
         if (existingFile.NeedsMetadataProbe)
             return ScanFileChangeReason.MetadataProbe;
+
+        return ScanFileChangeReason.Unchanged;
+    }
+
+    /// <summary>Classifies a stored size/modtime against the current on-disk stat; other change reasons are scan-specific.</summary>
+    public static ScanFileChangeReason GetChangeReason(long storedSize, DateTime storedModTime, long size, DateTime modTime)
+    {
+        if (storedSize != size)
+            return ScanFileChangeReason.SizeChanged;
+
+        if (modTime > storedModTime && modTime - storedModTime > FileModTimeUnchangedTolerance)
+            return ScanFileChangeReason.ModTimeChanged;
 
         return ScanFileChangeReason.Unchanged;
     }

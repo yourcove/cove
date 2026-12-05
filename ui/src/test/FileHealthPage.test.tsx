@@ -1,0 +1,523 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  FileHealthCatalog,
+  FileHealthIssue,
+  FileHealthIssuePage,
+  FileHealthSettings,
+  FileHealthSummary,
+} from "../api/types";
+import { fixIntersection, automaticFixes } from "../components/health/healthModel";
+import { FileHealthPage } from "../pages/FileHealthPage";
+
+const mocks = vi.hoisted(() => ({
+  catalog: vi.fn(),
+  summary: vi.fn(),
+  listIssues: vi.fn(),
+  listRuns: vi.fn(),
+  getRun: vi.fn(),
+  applyFix: vi.fn(),
+  restoreIssue: vi.fn(),
+  startRun: vi.fn(),
+  settings: vi.fn(),
+  saveSettings: vi.fn(),
+  diagnostics: vi.fn(),
+}));
+
+vi.mock("../api/client", () => ({
+  fileHealth: {
+    catalog: mocks.catalog,
+    summary: mocks.summary,
+    listIssues: mocks.listIssues,
+    listRuns: mocks.listRuns,
+    getRun: mocks.getRun,
+    applyFix: mocks.applyFix,
+    restoreIssue: mocks.restoreIssue,
+    startRun: mocks.startRun,
+    settings: mocks.settings,
+    saveSettings: mocks.saveSettings,
+    diagnostics: mocks.diagnostics,
+    deleteRun: vi.fn(),
+    ignoreIssue: vi.fn(),
+    relinkIssue: vi.fn(),
+    entityIssues: vi.fn(),
+  },
+  jobs: { get: vi.fn() },
+  metadata: { libraryFolders: vi.fn(async () => []) },
+}));
+
+vi.mock("../auth/AuthContext", () => ({
+  useAuth: () => ({ hasPermission: () => true }),
+}));
+
+const catalog: FileHealthCatalog = {
+  checks: [
+    {
+      id: "missing-files",
+      displayName: "Missing files",
+      description: "Records whose files are gone.",
+      entityKinds: ["video"],
+      supportedFixes: ["re-probe", "remove-record", "ignore"],
+    },
+    {
+      id: "missing-assets",
+      displayName: "Missing generated assets",
+      description: "Videos without covers.",
+      entityKinds: ["video"],
+      supportedFixes: ["regenerate-assets", "ignore"],
+    },
+  ],
+  fixes: [
+    {
+      id: "re-probe",
+      displayName: "Check again",
+      description: "Re-run the check.",
+      destructive: false,
+      runsInBackground: true,
+      requiredPermission: "jobs.run",
+      requiresInput: false,
+    },
+    {
+      id: "remove-record",
+      displayName: "Remove record",
+      description: "Delete the record.",
+      destructive: true,
+      runsInBackground: true,
+      requiredPermission: "library.clean",
+      requiresInput: false,
+    },
+    {
+      id: "regenerate-assets",
+      displayName: "Regenerate assets",
+      description: "Generate the assets.",
+      destructive: false,
+      runsInBackground: true,
+      requiredPermission: "jobs.run",
+      requiresInput: false,
+    },
+    {
+      id: "ignore",
+      displayName: "Ignore",
+      description: "Hide the issue.",
+      destructive: false,
+      runsInBackground: false,
+      requiredPermission: "library.clean",
+      requiresInput: false,
+    },
+  ],
+};
+
+const summary: FileHealthSummary = {
+  open: 3,
+  ignored: 0,
+  fixFailed: 0,
+  checks: [
+    {
+      checkId: "missing-files",
+      open: 2,
+      ignored: 0,
+      fixFailed: 0,
+      openByCode: { "missing-file": 1, "dangling-file": 1 },
+    },
+    { checkId: "missing-assets", open: 1, ignored: 0, fixFailed: 0, openByCode: { "missing-assets": 1 } },
+  ],
+  lastRun: null,
+  activeRun: null,
+};
+
+const settings: FileHealthSettings = {
+  checks: [
+    { checkId: "missing-files", enabled: true, showOnVideos: true },
+    { checkId: "missing-assets", enabled: true, showOnVideos: true },
+  ],
+};
+
+function issue(overrides: Partial<FileHealthIssue>): FileHealthIssue {
+  return {
+    id: 1,
+    checkId: "missing-files",
+    entityKind: "video",
+    entityId: 10,
+    fileId: 5,
+    entityTitle: "Holiday clip",
+    code: "missing-file",
+    path: "/library/holiday.mp4",
+    detail: "The file no longer exists on disk.",
+    applicableFixes: ["re-probe", "remove-record", "ignore"],
+    status: "open",
+    firstSeenAt: "2026-09-18T00:00:00Z",
+    lastSeenAt: "2026-09-18T00:00:00Z",
+    ...overrides,
+  };
+}
+
+const issues: FileHealthIssue[] = [
+  issue({ id: 1 }),
+  issue({
+    id: 2,
+    entityId: 11,
+    entityTitle: "Old dangling row",
+    code: "dangling-file",
+    applicableFixes: ["remove-record"],
+    detail: "The file row has no owning entity.",
+  }),
+  issue({
+    id: 3,
+    entityId: 12,
+    entityTitle: "Only ignorable",
+    code: "orphan",
+    applicableFixes: ["ignore"],
+    detail: "Its only file is missing.",
+  }),
+];
+
+function page(items: FileHealthIssue[]): FileHealthIssuePage {
+  return {
+    items,
+    totalCount: items.length,
+    page: 1,
+    perPage: 50,
+    counts: { open: items.length, ignored: 0, resolved: 0, fixFailed: 0 },
+  };
+}
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The app mounts under StrictMode, which double-invokes state updaters; mirror it so impure updaters show up here.
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <StrictMode>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    </StrictMode>
+  );
+  return { client, ...render(<FileHealthPage onNavigate={vi.fn()} />, { wrapper }) };
+}
+
+describe("FileHealthPage", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/file-health");
+    mocks.catalog.mockResolvedValue(catalog);
+    mocks.summary.mockResolvedValue(summary);
+    mocks.listIssues.mockResolvedValue(page(issues));
+    mocks.listRuns.mockResolvedValue([]);
+    mocks.applyFix.mockResolvedValue({ queued: 1, applied: 0, skipped: [], jobId: "fix-job" });
+    mocks.restoreIssue.mockResolvedValue(undefined);
+    mocks.settings.mockResolvedValue(settings);
+    mocks.saveSettings.mockImplementation(async () => settings);
+    mocks.startRun.mockResolvedValue({ runId: "run-1", jobId: "job-1" });
+    // A started run is followed on the page, which loads it; an undefined result would fail the query.
+    mocks.getRun.mockImplementation(async (id: string) => ({
+      id,
+      jobId: "job-1",
+      status: "running",
+      checkIds: ["missing-assets"],
+      includePaths: [],
+      options: {},
+      createdAt: "2026-11-13T00:00:00Z",
+      checks: [],
+    }));
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("shows one tab per check with its open count and lists the issues", async () => {
+    renderPage();
+    const nav = await screen.findByRole("navigation", { name: "Checks" });
+    expect(await within(nav).findByRole("button", { name: /Missing files/ })).toHaveTextContent("2");
+    expect(within(nav).getByRole("button", { name: /Missing generated assets/ })).toHaveTextContent("1");
+    expect(await screen.findAllByTestId("health-issue")).toHaveLength(3);
+    expect(screen.getByText("Holiday clip")).toBeInTheDocument();
+  });
+
+  it("pages from controls above and below the list", async () => {
+    mocks.listIssues.mockResolvedValue({ ...page(issues), totalCount: 120 });
+    renderPage();
+    const top = await screen.findByRole("navigation", { name: "Issue pages" });
+    const bottom = screen.getByRole("navigation", { name: "Issue pages (bottom)" });
+    const list = screen.getAllByTestId("health-issue");
+    // The top pager precedes the first issue; the bottom one follows the last.
+    expect(top.compareDocumentPosition(list[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(list[list.length - 1]) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(within(top).getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(mocks.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
+    fireEvent.click(within(bottom).getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(mocks.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 })));
+  });
+
+  it("says plainly when an issue has no automatic fix", async () => {
+    renderPage();
+    const rows = await screen.findAllByTestId("health-issue");
+    const ignorableOnly = rows[2];
+    expect(within(ignorableOnly).getByText("No automatic fix")).toBeInTheDocument();
+    expect(within(rows[0]).queryByText("No automatic fix")).not.toBeInTheDocument();
+    expect(automaticFixes(issues[2])).toEqual([]);
+  });
+
+  it("offers only the fixes every selected issue shares in the bulk bar", async () => {
+    renderPage();
+    await screen.findAllByTestId("health-issue");
+    fireEvent.click(screen.getByLabelText("Select Holiday clip"));
+    fireEvent.click(screen.getByLabelText("Select Old dangling row"));
+    const bar = await screen.findByTestId("bulk-bar");
+    expect(bar).toHaveTextContent("2 selected");
+    expect(within(bar).getByRole("button", { name: "Remove record" })).toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    expect(fixIntersection([issues[0], issues[1]])).toEqual(["remove-record"]);
+  });
+
+  it("selects the whole range between two rows on shift-click", async () => {
+    const many = Array.from({ length: 6 }, (_, index) =>
+      issue({ id: index + 1, entityId: 20 + index, entityTitle: `Clip ${index + 1}` }),
+    );
+    mocks.listIssues.mockResolvedValue(page(many));
+    renderPage();
+    await screen.findAllByTestId("health-issue");
+    fireEvent.click(screen.getByLabelText("Select Clip 2"));
+    fireEvent.click(screen.getByLabelText("Select Clip 5"), { shiftKey: true });
+    expect(await screen.findByTestId("bulk-bar")).toHaveTextContent("4 selected");
+    const checked = many.map(
+      (item) => (screen.getByLabelText(`Select ${item.entityTitle}`) as HTMLInputElement).checked,
+    );
+    expect(checked).toEqual([false, true, true, true, true, false]);
+  });
+
+  it("selects and clears the whole page from the page checkbox, even with rows already selected", async () => {
+    renderPage();
+    await screen.findAllByTestId("health-issue");
+    fireEvent.click(screen.getByLabelText("Select Holiday clip"));
+    const pageBox = (await screen.findByLabelText("Select all on this page")) as HTMLInputElement;
+    expect(pageBox.checked).toBe(false);
+    expect(pageBox.indeterminate).toBe(true);
+    fireEvent.click(pageBox);
+    expect(await screen.findByTestId("bulk-bar")).toHaveTextContent("3 selected");
+    const allBox = screen.getByLabelText("Select all on this page") as HTMLInputElement;
+    expect(allBox.checked).toBe(true);
+    expect(allBox.indeterminate).toBe(false);
+    fireEvent.click(allBox);
+    await waitFor(() => expect(screen.queryByTestId("bulk-bar")).not.toBeInTheDocument());
+    for (const title of ["Holiday clip", "Old dangling row", "Only ignorable"])
+      expect(screen.getByLabelText(`Select ${title}`)).not.toBeChecked();
+  });
+
+  it("keeps the selection when a refetch changes the rows but clears it on another page", async () => {
+    mocks.listIssues.mockResolvedValue({ ...page(issues), totalCount: 120 });
+    const { client } = renderPage();
+    await screen.findAllByTestId("health-issue");
+    fireEvent.click(screen.getByLabelText("Select Holiday clip"));
+    fireEvent.click(screen.getByLabelText("Select Old dangling row"));
+    expect(await screen.findByTestId("bulk-bar")).toHaveTextContent("2 selected");
+
+    // A fix resolved one issue; the polled refetch drops its row.
+    mocks.listIssues.mockResolvedValue({ ...page([issues[0], issues[2]]), totalCount: 119 });
+    await client.refetchQueries({ queryKey: ["file-health", "issues"] });
+    await waitFor(() => expect(screen.getAllByTestId("health-issue")).toHaveLength(2));
+    expect(screen.getByTestId("bulk-bar")).toHaveTextContent("1 selected");
+    expect(screen.getByLabelText("Select Holiday clip")).toBeChecked();
+
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Issue pages" })).getByRole("button", { name: "Next page" }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("bulk-bar")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Select Holiday clip")).not.toBeChecked();
+  });
+
+  it("requires an acknowledgement before a destructive fix is applied", async () => {
+    renderPage();
+    const rows = await screen.findAllByTestId("health-issue");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove record" }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Remove record" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(mocks.applyFix).toHaveBeenCalledWith("remove-record", { issueIds: [1], input: undefined }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Remove record: 1 queued");
+  });
+
+  it("offers only Restore for an ignored issue", async () => {
+    mocks.listIssues.mockResolvedValue(page([issue({ id: 9, status: "ignored", ignoredAt: "2026-09-18T00:00:00Z" })]));
+    renderPage();
+    const rows = await screen.findAllByTestId("health-issue");
+    expect(within(rows[0]).queryByRole("button", { name: "Remove record" })).not.toBeInTheDocument();
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(mocks.restoreIssue).toHaveBeenCalledWith(9));
+  });
+
+  it("applies a non-destructive fix immediately and refetches", async () => {
+    renderPage();
+    const rows = await screen.findAllByTestId("health-issue");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(mocks.applyFix).toHaveBeenCalledWith("re-probe", { issueIds: [1], input: undefined }));
+    await waitFor(() => expect(mocks.listIssues.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("marks a turned-off check and says its issues are hidden", async () => {
+    mocks.settings.mockResolvedValue({
+      ...settings,
+      checks: [settings.checks[0], { checkId: "missing-assets", enabled: false, showOnVideos: true }],
+    });
+    renderPage();
+    const nav = await screen.findByRole("navigation", { name: "Checks" });
+    await waitFor(() =>
+      expect(within(nav).getByRole("button", { name: /Missing generated assets/ })).toHaveTextContent("Off"),
+    );
+    expect(screen.getByText(/are hidden because that check is turned off/)).toBeInTheDocument();
+  });
+
+  it("starts a run with only the checks that are on", async () => {
+    mocks.settings.mockResolvedValue({
+      ...settings,
+      checks: [{ checkId: "missing-files", enabled: false, showOnVideos: true }, settings.checks[1]],
+    });
+    renderPage();
+    await screen.findAllByTestId("health-issue");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Settings/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Run checks/ }));
+    const dialog = await screen.findByRole("dialog");
+    const missingFiles = within(dialog).getByRole("checkbox", { name: /Missing files/ });
+    expect(missingFiles).toBeDisabled();
+    expect(missingFiles).not.toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(mocks.startRun).toHaveBeenCalledWith({
+        checkIds: ["missing-assets"],
+        includePaths: [],
+        options: { probeMode: "openIssuesOnly" },
+      }),
+    );
+  });
+
+  it("saves the check switches from the settings dialog", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Settings/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Settings/ }));
+    const dialog = await screen.findByRole("dialog");
+    const [, assetsCard] = within(dialog).getAllByRole("listitem");
+    fireEvent.click(within(assetsCard).getByRole("checkbox", { name: /Show on videos/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.saveSettings).toHaveBeenCalledWith({
+        checks: [
+          { checkId: "missing-files", enabled: true, showOnVideos: true },
+          { checkId: "missing-assets", enabled: true, showOnVideos: false },
+        ],
+      }),
+    );
+  });
+
+  it("labels issues that are stale after their check was turned back on", async () => {
+    mocks.listIssues.mockResolvedValue(page([issue({ id: 1, stale: true })]));
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    expect(within(row).getByText("Stale")).toBeInTheDocument();
+  });
+  it("shows a file the scan did not import by its name, without a link", async () => {
+    mocks.listIssues.mockResolvedValue(
+      page([
+        issue({
+          id: 1,
+          checkId: "unreadable-media",
+          entityKind: "unimported",
+          entityId: 0,
+          fileId: 0,
+          entityTitle: null,
+          code: "container-truncated",
+          path: "/library/broken.mp4",
+          applicableFixes: ["re-probe", "ignore"],
+        }),
+      ]),
+    );
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    expect(within(row).getByText("Not imported")).toBeInTheDocument();
+    expect(within(row).getByText("broken.mp4")).toBeInTheDocument();
+    expect(within(row).queryByRole("link", { name: /broken\.mp4/ })).not.toBeInTheDocument();
+  });
+
+  it("offers Show on videos only for checks that report videos", async () => {
+    mocks.catalog.mockResolvedValue({
+      ...catalog,
+      checks: [catalog.checks[0], { ...catalog.checks[1], entityKinds: ["library-path"] }],
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Settings/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Settings/ }));
+    const dialog = await screen.findByRole("dialog");
+    const [filesCard, otherCard] = within(dialog).getAllByRole("listitem");
+    expect(within(filesCard).getByRole("checkbox", { name: /Show on videos/ })).toBeInTheDocument();
+    expect(within(otherCard).queryByRole("checkbox", { name: /Show on videos/ })).not.toBeInTheDocument();
+  });
+  it("diagnoses an unreadable file and copies a report without names by default", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mocks.listIssues.mockResolvedValue(
+      page([
+        issue({ id: 7, checkId: "unreadable-media", code: "container-truncated", applicableFixes: ["re-probe"] }),
+        issue({ id: 8 }),
+      ]),
+    );
+    mocks.diagnostics.mockImplementation(async (_id: number, includeNames: boolean) => ({
+      report: {
+        generatedAt: "2026-11-13T00:00:00Z",
+        coveVersion: "1.0.0",
+        operatingSystem: "Linux",
+        includesNames: includeNames,
+        issue: { checkId: "unreadable-media", code: "container-truncated", entityKind: "video", imported: true },
+        file: { name: includeNames ? "holiday.mp4" : "file.mp4", extension: ".mp4", mediaKind: "video", exists: true },
+        verdict: {
+          status: "invalid",
+          reason: "the ISO media container is shorter than a declared box",
+          rejectedBy: "container structure",
+        },
+        container: null,
+        ffprobe: null,
+      },
+      markdown: includeNames ? "### report holiday.mp4" : "### report file.mp4",
+    }));
+    renderPage();
+    const rows = await screen.findAllByTestId("health-issue");
+    expect(within(rows[1]).queryByRole("button", { name: "Diagnose" })).not.toBeInTheDocument();
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Diagnose" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/invalid: the ISO media container/)).toBeInTheDocument();
+    expect(mocks.diagnostics).toHaveBeenLastCalledWith(7, false);
+    fireEvent.click(within(dialog).getByRole("button", { name: /Copy report/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("### report file.mp4"));
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Include file and folder names/ }));
+    await waitFor(() => expect(mocks.diagnostics).toHaveBeenLastCalledWith(7, true));
+    expect(await within(dialog).findByText("### report holiday.mp4")).toBeInTheDocument();
+  });
+  it("says so when the clipboard is unavailable", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    mocks.listIssues.mockResolvedValue(
+      page([issue({ id: 7, checkId: "unreadable-media", applicableFixes: ["re-probe"] })]),
+    );
+    mocks.diagnostics.mockResolvedValue({
+      report: {
+        generatedAt: "2026-11-13T00:00:00Z",
+        coveVersion: "1.0.0",
+        operatingSystem: "Linux",
+        includesNames: false,
+        issue: { checkId: "unreadable-media", code: "probe-invalid", entityKind: "video", imported: true },
+        file: { name: "file.mp4", extension: ".mp4", mediaKind: "video", exists: false },
+      },
+      markdown: "### report",
+    });
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    fireEvent.click(within(row).getByRole("button", { name: "Diagnose" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("The file could not be found.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Include file and folder names/ })).toHaveFocus();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Copy report/ }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not reach the clipboard");
+  });
+});

@@ -150,6 +150,7 @@ const BUILTIN_ROUTE_PERMISSIONS: Partial<Record<Route["page"], string>> = {
   faces: "faces.read",
   videoparser: "videos.read",
   duplicates: "videos.read",
+  "file-health": "system.read",
   stats: "system.read",
 };
 
@@ -191,6 +192,7 @@ const SegmentsPlayPage = lazy(() => import("./pages/SegmentsPlayPage").then((m) 
 const ImageDetailPage = lazy(() => import("./pages/ImageDetailPage").then((m) => ({ default: m.ImageDetailPage })));
 const FacesPage = lazy(() => import("./pages/FacesPage").then((m) => ({ default: m.FacesPage })));
 const FaceDetailRoute = lazy(() => import("./pages/FaceDetailPage").then((m) => ({ default: m.FaceDetailRoute })));
+const FileHealthPage = lazy(() => import("./pages/FileHealthPage").then((m) => ({ default: m.FileHealthPage })));
 const DuplicateFinderPage = lazy(() =>
   import("./pages/DuplicateFinderPage").then((m) => ({ default: m.DuplicateFinderPage })),
 );
@@ -839,6 +841,7 @@ export function AppRoutes({ route, navigate }: { route: Route; navigate: (r: Rou
       {route.page === "settings" && <SettingsPage />}
       {route.page === "stats" && <StatsPage onNavigate={navigate} />}
       {route.page === "duplicates" && <DuplicateFinderPage onNavigate={navigate} />}
+      {route.page === "file-health" && <FileHealthPage onNavigate={navigate} />}
       {route.page === "videoparser" && <VideoFilenameParserPage onNavigate={navigate} />}
     </>
   );

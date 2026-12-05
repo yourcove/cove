@@ -25,7 +25,7 @@ namespace Cove.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [RequiresPermission(Permissions.VideosRead)]
-public partial class VideosController(IVideoRepository videoRepo, Data.CoveContext db, MetadataServerService metadataServerService, IThumbnailService thumbnailService, IScanService scanService, IMemoryCache memoryCache, IBlobService blobService, IStreamService streamService, IUserEngagementService engagementService, CustomFieldService customFields, IEventBus eventBus, ITagProvenanceService? tagProvenanceService = null, ICurrentPrincipalAccessor? principalAccessor = null, IFieldProvenanceService? fieldProvenanceService = null, BulkDeletionJobService? bulkDeletionJobService = null, DuplicateSearchJobService? duplicateSearchJobService = null, BulkEntityDeletionService? bulkEntityDeletionService = null, PhysicalFileDeletionRecoverySignal? physicalFileDeletionRecoverySignal = null, IAuthorizationService? authorizationService = null, DuplicateResolutionService? duplicateResolutionService = null, ExtensionEntityFilterService? extensionFilters = null, VideoMergeService? videoMergeService = null, VideoCoverComparisonService? coverComparisonService = null, LibraryWriteSignal? libraryWriteSignal = null) : ControllerBase
+public partial class VideosController(IVideoRepository videoRepo, Data.CoveContext db, MetadataServerService metadataServerService, IThumbnailService thumbnailService, IScanService scanService, IMemoryCache memoryCache, IBlobService blobService, IStreamService streamService, IUserEngagementService engagementService, CustomFieldService customFields, IEventBus eventBus, ITagProvenanceService? tagProvenanceService = null, ICurrentPrincipalAccessor? principalAccessor = null, IFieldProvenanceService? fieldProvenanceService = null, BulkDeletionJobService? bulkDeletionJobService = null, DuplicateSearchJobService? duplicateSearchJobService = null, BulkEntityDeletionService? bulkEntityDeletionService = null, PhysicalFileDeletionRecoverySignal? physicalFileDeletionRecoverySignal = null, IAuthorizationService? authorizationService = null, DuplicateResolutionService? duplicateResolutionService = null, ExtensionEntityFilterService? extensionFilters = null, VideoMergeService? videoMergeService = null, VideoCoverComparisonService? coverComparisonService = null, LibraryWriteSignal? libraryWriteSignal = null, CoveConfiguration? coveConfiguration = null, Services.Health.HealthCheckRegistry? healthCheckRegistry = null) : ControllerBase
 {
     // The candidate pass projects ids only, so this just bounds how much of the library one
     // extension-filtered query walks; it is not a page size.
@@ -74,7 +74,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList();
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
         return Ok(new PaginatedResponse<VideoDto>(dtos, totalCount, page, perPage));
     }
 
@@ -315,7 +315,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList();
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
         var result = new PaginatedResponse<VideoDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage);
 
         if (canCache)
@@ -446,7 +446,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
         var engagement = (await engagementService.GetVideoSnapshotsAsync([id], ct)).GetValueOrDefault(id);
-        return Ok(await MapToDtoWithProvenanceAsync(video, engagement, HasUserScopedEngagement, ct));
+        return Ok((await AttachHealthAsync([await MapToDtoWithProvenanceAsync(video, engagement, HasUserScopedEngagement, ct)], ct))[0]);
     }
 
     [HttpPost]
@@ -1061,6 +1061,21 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
 
         PublishVideoEvent(EventType.VideoUpdated, id);
         return Ok(new { success = true });
+    }
+
+    /// <summary>Adds the open file health issue count to list and detail responses with one grouped query.</summary>
+    private async Task<List<VideoDto>> AttachHealthAsync(List<VideoDto> dtos, CancellationToken ct)
+    {
+        if (dtos.Count == 0) return dtos;
+        var ids = dtos.Select(dto => dto.Id).Distinct().ToArray();
+        // Checks that are turned off, or set not to show on videos, do not count here.
+        var hidden = Services.Health.FileHealthSettings.HiddenOnVideosCheckIds(coveConfiguration, healthCheckRegistry?.CheckIds ?? []);
+        var counts = await db.FileHealthIssues.AsNoTracking()
+            .Where(issue => issue.EntityKind == "video" && issue.Status == FileHealthIssueStatus.Open && ids.Contains(issue.EntityId) && !hidden.Contains(issue.CheckId))
+            .GroupBy(issue => issue.EntityId)
+            .Select(group => new { group.Key, Count = group.Count() })
+            .ToDictionaryAsync(group => group.Key, group => group.Count, ct);
+        return counts.Count == 0 ? dtos : dtos.Select(dto => counts.TryGetValue(dto.Id, out var count) ? dto with { OpenHealthIssueCount = count } : dto).ToList();
     }
 
     private async Task<VideoDto> MapToDtoWithProvenanceAsync(Video video, UserEngagementSnapshot? engagement = null, bool preferUserSnapshot = false, CancellationToken cancellationToken = default)

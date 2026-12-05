@@ -205,6 +205,34 @@ internal sealed class ScanDiscoveryService(
             dirtyCount);
     }
 
+    /// <summary>
+    /// Whether a scan of the library would still pick up <paramref name="path"/>: it lies under a configured library folder,
+    /// has a media extension, and neither that folder's media-type switches, the exclude patterns nor a folder ignore file
+    /// leave it out. Existence is not checked. File Health uses it to retire issues about files the scan no longer tries.
+    /// </summary>
+    internal static bool WouldScan(CoveConfiguration config, string path)
+    {
+        var native = FilesystemPaths.ToNativePath(path);
+        var root = config.CovePaths
+            .Where(candidate => !string.IsNullOrWhiteSpace(candidate.Path))
+            .Select(candidate => (Config: candidate, Path: FilesystemPaths.ToNativePath(candidate.Path.Trim())))
+            .Where(candidate => LibraryRootAvailability.IsUnder(native, candidate.Path))
+            .OrderByDescending(candidate => candidate.Path.Length)
+            .FirstOrDefault();
+        if (root.Config is null) return false;
+
+        var extensions = ScanExtensionCatalog.From(config);
+        var patterns = new ConfiguredScanPatternMatcher(config);
+        var relativePath = Path.GetRelativePath(root.Path, native);
+        var extension = Path.GetExtension(native);
+        return extensions.All.Contains(extension)
+            && !patterns.IsGloballyExcluded(native, relativePath)
+            && !IsMediaTypeExcludedByScanTarget(extension, root.Config.ExcludeVideo, root.Config.ExcludeImage, root.Config.ExcludeAudio, root.Config.ExcludeText,
+                extensions.Video, extensions.Image, extensions.Gallery, extensions.Audio, extensions.Text)
+            && !patterns.IsMediaTypeExcluded(native, relativePath, extension, extensions.Image, extensions.Gallery)
+            && !IsExcludedByFolderIgnore(native, root.Path, []);
+    }
+
     internal static bool IsMediaTypeExcludedByScanTarget(
         string extension,
         bool excludeVideo,
