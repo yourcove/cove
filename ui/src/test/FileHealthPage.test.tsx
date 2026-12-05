@@ -415,4 +415,40 @@ describe("FileHealthPage", () => {
     const [row] = await screen.findAllByTestId("health-issue");
     expect(within(row).getByText("Stale")).toBeInTheDocument();
   });
+  it("shows a file the scan did not import by its name, without a link", async () => {
+    mocks.listIssues.mockResolvedValue(
+      page([
+        issue({
+          id: 1,
+          checkId: "unreadable-media",
+          entityKind: "unimported",
+          entityId: 0,
+          fileId: 0,
+          entityTitle: null,
+          code: "container-truncated",
+          path: "/library/broken.mp4",
+          applicableFixes: ["re-probe", "ignore"],
+        }),
+      ]),
+    );
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    expect(within(row).getByText("Not imported")).toBeInTheDocument();
+    expect(within(row).getByText("broken.mp4")).toBeInTheDocument();
+    expect(within(row).queryByRole("link", { name: /broken\.mp4/ })).not.toBeInTheDocument();
+  });
+
+  it("offers Show on videos only for checks that report videos", async () => {
+    mocks.catalog.mockResolvedValue({
+      ...catalog,
+      checks: [catalog.checks[0], { ...catalog.checks[1], entityKinds: ["library-path"] }],
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Settings/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Settings/ }));
+    const dialog = await screen.findByRole("dialog");
+    const [filesCard, otherCard] = within(dialog).getAllByRole("listitem");
+    expect(within(filesCard).getByRole("checkbox", { name: /Show on videos/ })).toBeInTheDocument();
+    expect(within(otherCard).queryByRole("checkbox", { name: /Show on videos/ })).not.toBeInTheDocument();
+  });
 });

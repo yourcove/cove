@@ -72,11 +72,12 @@ public sealed class LibraryRootAvailabilityTests
     }
 
     [Fact]
-    public void StableIdsArePositiveAndIgnoreTrailingSeparators()
+    public void SubjectKeysAreFixedLengthAndIgnoreTrailingSeparators()
     {
-        Assert.Equal(LibraryRootAvailability.StableId("/media/drive"), LibraryRootAvailability.StableId("/media/drive/"));
-        Assert.NotEqual(LibraryRootAvailability.StableId("/media/drive"), LibraryRootAvailability.StableId("/media/drive2"));
-        Assert.True(LibraryRootAvailability.StableId("/media/drive") > 0);
+        Assert.Equal(LibraryRootAvailability.SubjectKey("/media/drive"), LibraryRootAvailability.SubjectKey("/media/drive/"));
+        Assert.Equal(LibraryRootAvailability.SubjectKey("/media/drive"), LibraryRootAvailability.SubjectKey(@"\media\drive"));
+        Assert.NotEqual(LibraryRootAvailability.SubjectKey("/media/drive"), LibraryRootAvailability.SubjectKey("/media/drive2"));
+        Assert.Equal(64, LibraryRootAvailability.SubjectKey("/media/drive").Length);
     }
 }
 

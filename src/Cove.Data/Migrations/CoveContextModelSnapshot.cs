@@ -2247,6 +2247,10 @@ namespace Cove.Data.Migrations
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
 
+                    b.Property<string>("SubjectKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("FileId");
@@ -2255,10 +2259,15 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("Status", "CheckId");
 
+                    b.HasIndex("CheckId", "EntityKind", "SubjectKey")
+                        .IsUnique()
+                        .HasFilter("\"SubjectKey\" IS NOT NULL");
+
                     b.HasIndex("EntityKind", "EntityId", "Status");
 
                     b.HasIndex("CheckId", "EntityKind", "EntityId", "FileId", "Code")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"SubjectKey\" IS NULL");
 
                     b.ToTable("file_health_issues", (string)null);
                 });

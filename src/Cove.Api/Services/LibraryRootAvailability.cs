@@ -86,14 +86,15 @@ internal sealed class LibraryRootAvailability
     /// <summary>Configured roots that cannot be reached now, most specific first.</summary>
     public IReadOnlyList<Root> UnreachableRoots() => roots.Where(root => !IsReachable(root)).ToList();
 
-    /// <summary>A stable positive id for a root, so its issue keeps its identity across runs.</summary>
-    public static int StableId(string rootPath)
+    /// <summary>
+    /// A stable key for a path that has no library row, such as a root or a file the scan refused, so its issue keeps
+    /// its identity across runs: 64 hex characters of the SHA-256 of the normalized path, case-folded where paths are.
+    /// </summary>
+    public static string SubjectKey(string path)
     {
-        var normalized = Normalize(rootPath);
+        var normalized = Normalize(path);
         if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase) normalized = normalized.ToUpperInvariant();
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
-        var id = BitConverter.ToInt32(hash, 0) & int.MaxValue;
-        return id == 0 ? 1 : id;
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
     }
 
     /// <summary>Forward slashes without a trailing separator, except for a bare filesystem root such as "/" or "C:/".</summary>

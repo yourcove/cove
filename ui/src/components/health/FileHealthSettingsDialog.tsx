@@ -93,23 +93,25 @@ export function FileHealthSettingsDialog({
                       <span className="block text-xs text-secondary">{check.description}</span>
                     </span>
                   </label>
-                  <label
-                    className={`ml-6 mt-2 flex items-start gap-2 text-xs ${draft.enabled ? "text-foreground" : "text-muted"}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draft.enabled && draft.showOnVideos}
-                      disabled={!draft.enabled}
-                      onChange={(event) => update(check.id, { showOnVideos: event.target.checked })}
-                      className="mt-0.5 h-3.5 w-3.5 accent-accent"
-                    />
-                    <span>
-                      Show on videos
-                      <span className="block text-muted">
-                        Count its issues on video cards and video pages. Off keeps them on this page only.
+                  {check.entityKinds.includes("video") ? (
+                    <label
+                      className={`ml-6 mt-2 flex items-start gap-2 text-xs ${draft.enabled ? "text-foreground" : "text-muted"}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.enabled && draft.showOnVideos}
+                        disabled={!draft.enabled}
+                        onChange={(event) => update(check.id, { showOnVideos: event.target.checked })}
+                        className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                      />
+                      <span>
+                        Show on videos
+                        <span className="block text-muted">
+                          Count its issues on video cards and video pages. Off keeps them on this page only.
+                        </span>
                       </span>
-                    </span>
-                  </label>
+                    </label>
+                  ) : null}
                 </li>
               );
             })}

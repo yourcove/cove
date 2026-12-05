@@ -72,11 +72,17 @@ public sealed class FileHealthIssue
 {
     public long Id { get; set; }
     public string CheckId { get; set; } = string.Empty;
-    /// <summary>video, image, audio, text, gallery, or file for rows without a parent entity.</summary>
+    /// <summary>video, image, audio, text, gallery, file for rows without a parent entity, or a non-row subject such as unimported or library-path.</summary>
     public string EntityKind { get; set; } = string.Empty;
     public int EntityId { get; set; }
     /// <summary>The file row the issue is about, or 0 when it concerns the entity as a whole.</summary>
     public int FileId { get; set; }
+    /// <summary>
+    /// Identity of a subject that is not a library row, such as a file the scan refused to import or a configured
+    /// library folder: a hash of its normalized path, with <see cref="Path"/> holding the path itself. Null for issues
+    /// about an entity or file row, which are identified by <see cref="EntityId"/> and <see cref="FileId"/>.
+    /// </summary>
+    public string? SubjectKey { get; set; }
     /// <summary>Check-specific sub-type such as missing-file, orphan or container-truncated.</summary>
     public string Code { get; set; } = string.Empty;
     /// <summary>Path at detection time; survives deletion of the file row.</summary>

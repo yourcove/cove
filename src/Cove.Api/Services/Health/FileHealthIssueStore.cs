@@ -32,17 +32,22 @@ internal static class FileHealthIssueStore
     {
         var created = 0;
         var refreshed = 0;
+        // A path issue needs its key to be told apart from the others at entity 0; a row issue must not have one.
+        if (findings.FirstOrDefault(finding => HealthEntityKinds.IsPathSubject(finding.EntityKind) != (finding.SubjectKey is not null)) is { } unkeyed)
+            throw new ArgumentException($"A {unkeyed.EntityKind} finding needs a subject key exactly when its kind is a path.", nameof(findings));
         foreach (var batch in findings.Chunk(BatchSize))
         {
-            var entityIds = batch.Select(finding => finding.EntityId).Distinct().ToArray();
+            var entityIds = batch.Where(finding => finding.SubjectKey is null).Select(finding => finding.EntityId).Distinct().ToArray();
+            var subjectKeys = batch.Select(finding => finding.SubjectKey).OfType<string>().Distinct().ToArray();
             var existing = await db.FileHealthIssues
-                .Where(issue => issue.CheckId == checkId && entityIds.Contains(issue.EntityId))
+                .Where(issue => issue.CheckId == checkId
+                    && ((issue.SubjectKey == null && entityIds.Contains(issue.EntityId)) || (issue.SubjectKey != null && subjectKeys.Contains(issue.SubjectKey))))
                 .ToListAsync(ct);
-            var index = existing.ToDictionary(issue => (issue.EntityKind, issue.EntityId, issue.FileId, issue.Code));
-            foreach (var finding in batch.DistinctBy(finding => (finding.EntityKind, finding.EntityId, finding.FileId, finding.Code)))
+            var index = existing.ToDictionary(issue => Key(issue));
+            foreach (var finding in batch.DistinctBy(finding => Key(finding)))
             {
                 var fixes = finding.ApplicableFixes.ToArray();
-                if (index.TryGetValue((finding.EntityKind, finding.EntityId, finding.FileId, finding.Code), out var issue))
+                if (index.TryGetValue(Key(finding), out var issue))
                 {
                     if (issue.Status == FileHealthIssueStatus.Resolved)
                     {
@@ -62,6 +67,7 @@ internal static class FileHealthIssueStore
                     {
                         refreshed++;
                     }
+                    issue.Code = finding.Code;
                     issue.LastSeenAt = now;
                     issue.LastSeenRunId = runId ?? issue.LastSeenRunId;
                     issue.Path = Truncate(finding.Path, 4_096) ?? issue.Path;
@@ -76,6 +82,7 @@ internal static class FileHealthIssueStore
                     EntityKind = finding.EntityKind,
                     EntityId = finding.EntityId,
                     FileId = finding.FileId,
+                    SubjectKey = finding.SubjectKey,
                     Code = finding.Code,
                     Path = Truncate(finding.Path, 4_096),
                     Detail = Truncate(finding.Detail, 2_000),
@@ -94,6 +101,14 @@ internal static class FileHealthIssueStore
         }
         return new UpsertCounts(created, refreshed);
     }
+
+    // Mirrors the two unique indexes. A path issue is one issue per path whatever its code, so a file whose verdict changes
+    // between scans keeps a single issue; row issues are distinct per code.
+    private static (string Kind, int EntityId, int FileId, string? Code, string? SubjectKey) Key(FileHealthIssue issue)
+        => issue.SubjectKey is null ? (issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, null) : (issue.EntityKind, 0, 0, null, issue.SubjectKey);
+
+    private static (string Kind, int EntityId, int FileId, string? Code, string? SubjectKey) Key(HealthFinding finding)
+        => finding.SubjectKey is null ? (finding.EntityKind, finding.EntityId, finding.FileId, finding.Code, null) : (finding.EntityKind, 0, 0, null, finding.SubjectKey);
 
     /// <summary>
     /// Closes open issues of a check that a completed run did not report again, within the run's scope. Issues under

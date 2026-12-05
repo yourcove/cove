@@ -104,8 +104,9 @@ internal sealed class ScanJobRunner(
             var failedCount = 0;
             var assetGenerationFailureCount = 0;
             // Health state noticed in passing; flushed once at the end so the parallel loop stays free of extra writes.
-            var unreadableFiles = new ConcurrentBag<(string Path, ScanFileValidationResult Validation)>();
+            var unreadableFiles = new ConcurrentBag<(string Path, ScanMediaKind Kind, ScanFileValidationResult Validation)>();
             var validatedKnownPaths = new ConcurrentBag<string>();
+            var validatedNewPaths = new ConcurrentBag<string>();
             var relinkedEntities = new ConcurrentBag<(string Kind, int EntityId)>();
 
             if (files.Count > 0)
@@ -366,7 +367,7 @@ internal sealed class ScanJobRunner(
                                     file.ObservedModTime,
                                     ScanExistingFileIndex.ToMediaKind(kind),
                                     ct);
-                                if (!RecordValidationOutcome(file, validation, isKnownFile))
+                                if (!RecordValidationOutcome(file, ScanExistingFileIndex.ToMediaKind(kind), validation, isKnownFile))
                                     return false;
 
                                 if (videoExts.Contains(file.Extension))
@@ -453,7 +454,7 @@ internal sealed class ScanJobRunner(
                                             file.ObservedModTime,
                                             ScanMediaKind.Gallery,
                                             ct);
-                                        if (!RecordValidationOutcome(file, validation, isKnownFile))
+                                        if (!RecordValidationOutcome(file, ScanMediaKind.Gallery, validation, isKnownFile))
                                             return;
 
                                         var gallery = await galleryProcessor.ProcessAsync(workerDb, file.Path, null, ct, file.Stat, null, parentFolderId: ResolveFolderId(file), prevalidatedEntries: validation.GalleryEntries, contentChanged: work.ContentChanged);
@@ -654,7 +655,7 @@ internal sealed class ScanJobRunner(
             await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
             {
                 await recorder.RecordUnreadablePathsAsync(unreadableFiles.ToArray(), ct);
-                await recorder.RecordValidatedPathsAsync(validatedKnownPaths.ToArray(), ct);
+                await recorder.RecordValidatedPathsAsync(validatedKnownPaths.ToArray(), ct, validatedNewPaths.ToArray());
                 await recorder.RecordRelinkedEntitiesAsync(relinkedEntities.ToArray(), ct);
             });
 
@@ -672,12 +673,13 @@ internal sealed class ScanJobRunner(
                     Interlocked.Increment(ref importedCount);
             }
 
-            bool RecordValidationOutcome(DiscoveredFile file, ScanFileValidationResult validation, bool isKnownFile = false)
+            bool RecordValidationOutcome(DiscoveredFile file, ScanMediaKind mediaKind, ScanFileValidationResult validation, bool isKnownFile = false)
             {
                 switch (validation.Status)
                 {
                     case ScanFileValidationStatus.Ready:
                         if (isKnownFile) validatedKnownPaths.Add(file.StoredPath);
+                        else validatedNewPaths.Add(file.StoredPath);
                         return true;
                     case ScanFileValidationStatus.Deferred:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
@@ -687,14 +689,14 @@ internal sealed class ScanJobRunner(
                         return false;
                     case ScanFileValidationStatus.Invalid:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
-                        unreadableFiles.Add((file.StoredPath, validation));
+                        unreadableFiles.Add((file.StoredPath, mediaKind, validation));
                         Interlocked.Increment(ref invalidMediaSkippedCount);
                         logger.LogWarning("Skipping invalid media file; it will be retried on the next scan. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
                         progress.Report(0.85, $"Skipped invalid media file {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                     default:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
-                        unreadableFiles.Add((file.StoredPath, validation));
+                        unreadableFiles.Add((file.StoredPath, mediaKind, validation));
                         Interlocked.Increment(ref failedCount);
                         logger.LogError("Unable to validate scan file. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
                         progress.Report(0.85, $"Failed to validate {Path.GetFileName(file.Path)}: {validation.Reason}");

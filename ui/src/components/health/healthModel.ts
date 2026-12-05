@@ -44,6 +44,7 @@ export const ENTITY_KIND_LABELS: Record<string, string> = {
   gallery: "Gallery",
   file: "File row",
   "library-path": "Library folder",
+  unimported: "Not imported",
 };
 
 export function entityRoute(kind: string, id: number): { url: string; state: { page: string; id: number } } | null {
