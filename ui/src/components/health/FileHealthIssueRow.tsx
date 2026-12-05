@@ -19,6 +19,7 @@ export function FileHealthIssueRow({
   onRestore,
   canApply,
   canRestore,
+  onDiagnose,
 }: {
   issue: FileHealthIssue;
   fixes: Map<string, FileHealthFixInfo>;
@@ -28,9 +29,21 @@ export function FileHealthIssueRow({
   onRestore: (issue: FileHealthIssue) => void;
   canApply: (fixId: string) => boolean;
   canRestore: boolean;
+  /** Opens the diagnostic report; left out when the issue cannot be diagnosed or the user may not read files. */
+  onDiagnose?: (issue: FileHealthIssue) => void;
 }) {
   const route = entityRoute(issue.entityKind, issue.entityId);
   const automatic = automaticFixes(issue);
+  const diagnose = onDiagnose ? (
+    <button
+      type="button"
+      onClick={() => onDiagnose(issue)}
+      title="See why Cove cannot read this file and copy a report to send to the developers"
+      className="rounded-md border border-border px-2 py-1 text-xs text-secondary hover:bg-black/20 hover:text-foreground"
+    >
+      Diagnose
+    </button>
+  ) : null;
   const busy = issue.lastFix?.status === "queued" || issue.lastFix?.status === "processing";
   const failed = issue.lastFix?.status === "failed";
   const title =
@@ -118,7 +131,8 @@ export function FileHealthIssueRow({
         ) : null}
       </div>
       {issue.status === "ignored" ? (
-        <div className="flex shrink-0 items-start">
+        <div className="flex shrink-0 items-start gap-1">
+          {diagnose}
           <button
             type="button"
             disabled={!canRestore}
@@ -131,6 +145,7 @@ export function FileHealthIssueRow({
         </div>
       ) : issue.status !== "resolved" ? (
         <div className="flex shrink-0 flex-wrap items-start justify-end gap-1">
+          {diagnose}
           {automatic.length === 0 ? (
             <span
               className="rounded-full border border-dashed border-border px-2 py-0.5 text-[11px] text-muted"

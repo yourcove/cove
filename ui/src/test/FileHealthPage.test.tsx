@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   startRun: vi.fn(),
   settings: vi.fn(),
   saveSettings: vi.fn(),
+  diagnostics: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
@@ -37,6 +38,7 @@ vi.mock("../api/client", () => ({
     startRun: mocks.startRun,
     settings: mocks.settings,
     saveSettings: mocks.saveSettings,
+    diagnostics: mocks.diagnostics,
     deleteRun: vi.fn(),
     ignoreIssue: vi.fn(),
     relinkIssue: vi.fn(),
@@ -450,5 +452,72 @@ describe("FileHealthPage", () => {
     const [filesCard, otherCard] = within(dialog).getAllByRole("listitem");
     expect(within(filesCard).getByRole("checkbox", { name: /Show on videos/ })).toBeInTheDocument();
     expect(within(otherCard).queryByRole("checkbox", { name: /Show on videos/ })).not.toBeInTheDocument();
+  });
+  it("diagnoses an unreadable file and copies a report without names by default", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mocks.listIssues.mockResolvedValue(
+      page([
+        issue({ id: 7, checkId: "unreadable-media", code: "container-truncated", applicableFixes: ["re-probe"] }),
+        issue({ id: 8 }),
+      ]),
+    );
+    mocks.diagnostics.mockImplementation(async (_id: number, includeNames: boolean) => ({
+      report: {
+        generatedAt: "2026-11-13T00:00:00Z",
+        coveVersion: "1.0.0",
+        operatingSystem: "Linux",
+        includesNames: includeNames,
+        issue: { checkId: "unreadable-media", code: "container-truncated", entityKind: "video", imported: true },
+        file: { name: includeNames ? "holiday.mp4" : "file.mp4", extension: ".mp4", mediaKind: "video", exists: true },
+        verdict: {
+          status: "invalid",
+          reason: "the ISO media container is shorter than a declared box",
+          rejectedBy: "container structure",
+        },
+        container: null,
+        ffprobe: null,
+      },
+      markdown: includeNames ? "### report holiday.mp4" : "### report file.mp4",
+    }));
+    renderPage();
+    const rows = await screen.findAllByTestId("health-issue");
+    expect(within(rows[1]).queryByRole("button", { name: "Diagnose" })).not.toBeInTheDocument();
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Diagnose" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/invalid: the ISO media container/)).toBeInTheDocument();
+    expect(mocks.diagnostics).toHaveBeenLastCalledWith(7, false);
+    fireEvent.click(within(dialog).getByRole("button", { name: /Copy report/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("### report file.mp4"));
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Include file and folder names/ }));
+    await waitFor(() => expect(mocks.diagnostics).toHaveBeenLastCalledWith(7, true));
+    expect(await within(dialog).findByText("### report holiday.mp4")).toBeInTheDocument();
+  });
+  it("says so when the clipboard is unavailable", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    mocks.listIssues.mockResolvedValue(
+      page([issue({ id: 7, checkId: "unreadable-media", applicableFixes: ["re-probe"] })]),
+    );
+    mocks.diagnostics.mockResolvedValue({
+      report: {
+        generatedAt: "2026-11-13T00:00:00Z",
+        coveVersion: "1.0.0",
+        operatingSystem: "Linux",
+        includesNames: false,
+        issue: { checkId: "unreadable-media", code: "probe-invalid", entityKind: "video", imported: true },
+        file: { name: "file.mp4", extension: ".mp4", mediaKind: "video", exists: false },
+      },
+      markdown: "### report",
+    });
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    fireEvent.click(within(row).getByRole("button", { name: "Diagnose" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("The file could not be found.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Include file and folder names/ })).toHaveFocus();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Copy report/ }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not reach the clipboard");
   });
 });

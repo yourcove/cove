@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { fileHealth, jobs as jobsApi } from "../api/client";
 import type {
+  FileHealthIssue,
   FileHealthFixInfo,
   FileHealthIssueFilter,
   FileHealthIssueStatus,
@@ -28,6 +29,7 @@ import { PaginationControls } from "../components/PaginationControls";
 import { AnchoredPopover } from "../components/duplicates/AnchoredPopover";
 import { FileHealthFixDialog, type FixTarget } from "../components/health/FileHealthFixDialog";
 import { FileHealthIssueRow } from "../components/health/FileHealthIssueRow";
+import { FileHealthDiagnoseDialog } from "../components/health/FileHealthDiagnoseDialog";
 import { FileHealthRunSetup } from "../components/health/FileHealthRunSetup";
 import { FileHealthSettingsDialog } from "../components/health/FileHealthSettingsDialog";
 import {
@@ -36,6 +38,7 @@ import {
   PAGE_SIZES,
   RELINK_FIX,
   REMOVE_RECORD_FIX,
+  UNREADABLE_MEDIA_CHECK,
   STATUS_FILTERS,
   describeCode,
   fixIntersection,
@@ -128,6 +131,7 @@ export function FileHealthPage({ onNavigate }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [diagnosing, setDiagnosing] = useState<FileHealthIssue | null>(null);
   const [fixTarget, setFixTarget] = useState<
     (FixTarget & { issueIds?: number[]; filter?: FileHealthIssueFilter }) | null
   >(null);
@@ -671,6 +675,7 @@ export function FileHealthPage({ onNavigate }: Props) {
               onFix={(fixId, target) => requestFix(fixId, [target.id])}
               onRestore={(target) => restoreMutation.mutate(target.id)}
               canRestore={hasPermission("library.clean")}
+              onDiagnose={canReadFiles && issue.checkId === UNREADABLE_MEDIA_CHECK ? setDiagnosing : undefined}
             />
           ))}
         </ul>
@@ -705,6 +710,7 @@ export function FileHealthPage({ onNavigate }: Props) {
           onClose={() => setSetupOpen(false)}
         />
       ) : null}
+      {diagnosing ? <FileHealthDiagnoseDialog issue={diagnosing} onClose={() => setDiagnosing(null)} /> : null}
       {settingsOpen && settings ? (
         <FileHealthSettingsDialog
           checks={checks}

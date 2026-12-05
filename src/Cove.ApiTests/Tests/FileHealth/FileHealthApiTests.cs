@@ -204,4 +204,43 @@ public sealed class FileHealthApiTests(
         await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/ignore", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
         await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/nope", HttpStatusCode.NotFound, new FileHealthFixRequest([1]), ct);
     }
+    [Fact]
+    [CoversEndpoint("GET", "/api/file-health/issues/{issueId:long}/diagnostics")]
+    public async Task GivenATruncatedVideo_WhenDiagnosed_ThenTheReportShowsTheMissingBytesWithoutItsName()
+    {
+        var owner = AsUser();
+        var ct = TestContext.Current.CancellationToken;
+        var suffix = Guid.NewGuid().ToString("N");
+        var ffmpeg = await owner.GetFfmpegCapabilitiesAsync(ct);
+        ffmpeg.FfmpegFound.Should().BeTrue();
+        var fileSystem = AsTestFileSystem();
+        var path = await fileSystem.CreateSyntheticVideoAsync(ffmpeg.FfmpegPath!, $"health-diagnose-{suffix}.mp4", 64, 64, 2, "red", ct);
+        await owner.CreateVideoFromFileAsync(path, ct);
+        // Cut the copy short, as an interrupted transfer would, and date it so it is not still being written.
+        var bytes = await File.ReadAllBytesAsync(path, ct);
+        await File.WriteAllBytesAsync(path, bytes[..(bytes.Length * 6 / 10)], ct);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-5));
+
+        await owner.RunFileHealthChecksAsync(new FileHealthRunRequest(["unreadable-media"], Options: new Dictionary<string, string> { ["probeMode"] = "full" }), ct);
+        var issue = (await owner.GetFileHealthIssuesAsync("?checkId=unreadable-media", ct)).Items.Should().ContainSingle(item => item.Path == path).Subject;
+
+        var diagnostics = await owner.GetFileHealthDiagnosticsAsync(issue.Id, cancellationToken: ct);
+        diagnostics.Report.File.Name.Should().Be("file.mp4");
+        diagnostics.Report.Verdict!.Status.Should().Be("invalid");
+        diagnostics.Report.Verdict.RejectedBy.Should().Be("container structure");
+        diagnostics.Report.Container!.Boxes.Should().Contain(box => box.MissingBytes > 0);
+        diagnostics.Report.FfprobeVersion.Should().StartWith("ffprobe version");
+        diagnostics.Markdown.Should().NotContain(suffix);
+
+        var named = await owner.GetFileHealthDiagnosticsAsync(issue.Id, includeNames: true, cancellationToken: ct);
+        named.Report.File.Path.Should().Be(path);
+
+        // The report reads the file, so it needs file access; an unknown issue is not found.
+        var token = await owner.CreateApiTokenAsync($"File health without files {suffix}", [Permissions.SystemRead], cancellationToken: ct);
+        await AsUser(token).AssertResponseAsync(HttpMethod.Get, $"/api/file-health/issues/{issue.Id}/diagnostics", HttpStatusCode.Forbidden, cancellationToken: ct);
+        // File access alone is not enough either: the method-level requirement must keep the controller's system.read.
+        var filesOnly = await owner.CreateApiTokenAsync($"Files without system read {suffix}", [Permissions.FilesRead], cancellationToken: ct);
+        await AsUser(filesOnly).AssertResponseAsync(HttpMethod.Get, $"/api/file-health/issues/{issue.Id}/diagnostics", HttpStatusCode.Forbidden, cancellationToken: ct);
+        await owner.AssertResponseAsync(HttpMethod.Get, "/api/file-health/issues/999999999/diagnostics", HttpStatusCode.NotFound, cancellationToken: ct);
+    }
 }

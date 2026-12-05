@@ -209,6 +209,19 @@ public sealed class FileHealthController(
         return Ok(items.Select(issue => MapIssue(issue, titles)).ToList());
     }
 
+    /// <summary>
+    /// A report on one problem file for the user to send to the developers: the verdict now, the container layout and
+    /// ffprobe's reading. Names are left out unless asked for; the report reads the file, so it needs file access.
+    /// </summary>
+    [HttpGet("issues/{issueId:long}/diagnostics")]
+    // A method-level requirement replaces the controller's, so system.read is repeated here.
+    [RequiresPermission(Permissions.SystemRead, Permissions.FilesRead)]
+    public async Task<ActionResult<FileHealthDiagnosticsResponse>> GetDiagnostics(long issueId, [FromQuery] bool includeNames = false, CancellationToken ct = default)
+    {
+        var response = await HttpContext.RequestServices.GetRequiredService<FileHealthDiagnostics>().BuildAsync(issueId, includeNames, ct);
+        return response is null ? NotFound() : Ok(response);
+    }
+
     [HttpPost("issues/{issueId:long}/ignore")]
     [RequiresPermission(Permissions.LibraryClean)]
     public async Task<IActionResult> IgnoreIssue(long issueId, CancellationToken ct)

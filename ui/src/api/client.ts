@@ -238,6 +238,7 @@ import type {
   EntityResearchPreview,
   EntityResearchQueued,
   FileHealthCatalog,
+  FileHealthDiagnostics,
   FileHealthRunRequest,
   FileHealthRunStarted,
   FileHealthRunInfo,
@@ -906,6 +907,12 @@ export const fileHealth = {
     request<FileHealthIssue[]>(`/file-health/entities/${encodeURIComponent(entityKind)}/${entityId}/issues`),
   ignoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "POST" }),
   restoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "DELETE" }),
+  diagnostics: (issueId: number, includeNames: boolean) =>
+    request<FileHealthDiagnostics>(
+      `/file-health/issues/${issueId}/diagnostics${buildQuery(undefined, { includeNames: includeNames || undefined })}`,
+      // The server validates the file and runs ffprobe, which can take most of a minute on a slow share.
+      { timeoutMs: LONG_API_REQUEST_TIMEOUT_MS },
+    ),
   relinkIssue: (issueId: number, newPath: string) =>
     request<FileHealthFixResult>(`/file-health/issues/${issueId}/relink`, {
       method: "POST",
