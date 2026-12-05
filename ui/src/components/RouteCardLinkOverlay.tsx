@@ -51,10 +51,13 @@ export function CardSelectionToggle({
   selected = false,
   selecting = false,
   onToggle,
+  label = "item",
 }: {
   selected?: boolean;
   selecting?: boolean;
   onToggle?: (options?: MultiSelectToggleOptions) => void;
+  /** What the toggle selects, named in its accessible name. */
+  label?: string;
 }) {
   const cornerAction = useContext(CardCornerActionContext);
   if (!onToggle) {
@@ -65,7 +68,7 @@ export function CardSelectionToggle({
     <>
       <button
         type="button"
-        aria-label={selected ? "Deselect item" : "Select item"}
+        aria-label={selected ? `Deselect ${label}` : `Select ${label}`}
         aria-pressed={selected}
         onClick={(event) => {
           event.preventDefault();
