@@ -56,7 +56,12 @@ public sealed class FileHealthIssueConfiguration : IEntityTypeConfiguration<File
         builder.Property(issue => issue.LastFixStatus).HasConversion<string>().HasMaxLength(24);
         builder.Property(issue => issue.LastFixError).HasMaxLength(2_000);
         builder.Property(issue => issue.FixJobId).HasMaxLength(32);
-        builder.HasIndex(issue => new { issue.CheckId, issue.EntityKind, issue.EntityId, issue.FileId, issue.Code }).IsUnique();
+        builder.Property(issue => issue.SubjectKey).HasMaxLength(64);
+        // Row issues are unique per entity, file and code; an issue about a path that has no row is unique per path.
+        builder.HasIndex(issue => new { issue.CheckId, issue.EntityKind, issue.EntityId, issue.FileId, issue.Code }).IsUnique()
+            .HasFilter("\"SubjectKey\" IS NULL");
+        builder.HasIndex(issue => new { issue.CheckId, issue.EntityKind, issue.SubjectKey }).IsUnique()
+            .HasFilter("\"SubjectKey\" IS NOT NULL");
         builder.HasIndex(issue => new { issue.EntityKind, issue.EntityId, issue.Status });
         builder.HasIndex(issue => new { issue.Status, issue.CheckId });
         builder.HasIndex(issue => issue.FileId);

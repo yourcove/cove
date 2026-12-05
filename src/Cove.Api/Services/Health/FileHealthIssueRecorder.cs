@@ -29,18 +29,44 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
     }
 
-    public async Task RecordUnreadableAsync(IReadOnlyList<UnreadableFile> files, CancellationToken ct)
+    public Task RecordUnreadableAsync(IReadOnlyList<UnreadableFile> files, CancellationToken ct)
+        => RecordFindingsAsync(HealthCheckIds.UnreadableMedia,
+            files.Select(file => UnreadableMediaHealthCheck.Describe(file.EntityKind, file.EntityId, file.FileId, file.Path, file.Validation)).ToList(), ct);
+
+    private async Task RecordFindingsAsync(string checkId, IReadOnlyList<HealthFinding> findings, CancellationToken ct)
     {
         // A disabled check records nothing new. Resolving issues that stopped applying is not gated, so its issues stay accurate.
-        if (files.Count == 0 || !FileHealthSettings.IsEnabled(config, HealthCheckIds.UnreadableMedia)) return;
+        if (findings.Count == 0 || !FileHealthSettings.IsEnabled(config, checkId)) return;
         try
         {
-            var findings = files.Select(file => UnreadableMediaHealthCheck.Describe(file.EntityKind, file.EntityId, file.FileId, file.Path, file.Validation)).ToList();
-            await FileHealthIssueStore.UpsertAsync(db, HealthCheckIds.UnreadableMedia, findings, null, DateTime.UtcNow, ct);
+            await FileHealthIssueStore.UpsertAsync(db, checkId, findings, null, DateTime.UtcNow, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger?.LogWarning(ex, "Failed to record unreadable media issues.");
+            logger?.LogWarning(ex, "Failed to record {CheckId} issues.", checkId);
+        }
+    }
+
+    /// <summary>Closes issues about files the scan refused to import, now that these paths validated.</summary>
+    private async Task ResolveUnimportedAsync(IReadOnlyList<string> paths, string reason, CancellationToken ct)
+    {
+        if (paths.Count == 0) return;
+        try
+        {
+            // Refused files are few and a scan validates many paths, so look the open issues up once and match in memory.
+            var open = await db.FileHealthIssues.AsNoTracking()
+                .Where(issue => issue.CheckId == HealthCheckIds.UnreadableMedia && issue.EntityKind == HealthEntityKinds.Unimported
+                    && issue.SubjectKey != null && issue.Status != FileHealthIssueStatus.Resolved)
+                .Select(issue => new { issue.Id, issue.SubjectKey })
+                .ToDictionaryAsync(issue => issue.SubjectKey!, issue => issue.Id, StringComparer.Ordinal, ct);
+            if (open.Count == 0) return;
+            var ids = paths.Select(path => open.GetValueOrDefault(LibraryRootAvailability.SubjectKey(path))).Where(id => id != 0).Distinct().ToArray();
+            foreach (var chunk in ids.Chunk(FileHealthIssueStore.BatchSize))
+                await FileHealthIssueStore.ResolveAsync(db, db.FileHealthIssues.Where(issue => chunk.Contains(issue.Id)), reason, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Failed to resolve issues of files the scan has now imported.");
         }
     }
 
@@ -133,13 +159,18 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
     }
 
-    /// <summary>Scan validation verdicts keyed by stored path; rows are resolved here so the scan loop never queries for them.</summary>
-    public async Task RecordUnreadablePathsAsync(IReadOnlyList<(string Path, ScanFileValidationResult Validation)> files, CancellationToken ct)
+    /// <summary>
+    /// Scan validation verdicts keyed by stored path; rows are resolved here so the scan loop never queries for them. A path
+    /// with no row at all is a file the scan refused to import, recorded as a <see cref="HealthEntityKinds.Unimported"/> issue.
+    /// </summary>
+    public async Task RecordUnreadablePathsAsync(IReadOnlyList<(string Path, ScanMediaKind Kind, ScanFileValidationResult Validation)> files, CancellationToken ct)
     {
         if (files.Count == 0) return;
         try
         {
-            var byPath = files.GroupBy(file => file.Path, Cove.Core.Common.FilesystemPaths.PathComparer).ToDictionary(group => group.Key, group => group.Last().Validation, Cove.Core.Common.FilesystemPaths.PathComparer);
+            var latest = files.GroupBy(file => file.Path, Cove.Core.Common.FilesystemPaths.PathComparer).ToDictionary(group => group.Key, group => group.Last(), Cove.Core.Common.FilesystemPaths.PathComparer);
+            var byPath = latest.ToDictionary(pair => pair.Key, pair => pair.Value.Validation, Cove.Core.Common.FilesystemPaths.PathComparer);
+            var unimported = new List<HealthFinding>();
             var unreadable = new List<UnreadableFile>();
             foreach (var chunk in byPath.Keys.Chunk(FileHealthIssueStore.BatchSize))
             {
@@ -152,8 +183,17 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
                 foreach (var file in await db.ImageFiles.AsNoTracking().Where(file => chunk.Contains(file.Path) && file.ImageId != null)
                     .Select(file => new { file.Id, EntityId = file.ImageId!.Value, file.Path }).ToListAsync(ct))
                     unreadable.Add(new UnreadableFile(HealthEntityKinds.Image, file.EntityId, file.Id, file.Path, byPath[file.Path]));
+                // Any row, including an archive the library already knows, means the path was imported before.
+                var known = (await db.Set<BaseFileEntity>().AsNoTracking().Where(file => chunk.Contains(file.Path)).Select(file => file.Path).ToListAsync(ct))
+                    .ToHashSet(Cove.Core.Common.FilesystemPaths.PathComparer);
+                // Only a file the validator rejected outright. A probe that failed (ffprobe missing or timed out, a read error)
+                // says nothing about the file, and the scan retries it anyway.
+                unimported.AddRange(chunk.Where(path => !known.Contains(path) && latest[path].Validation.Status == ScanFileValidationStatus.Invalid)
+                    .Select(path => UnreadableMediaHealthCheck.DescribeUnimported(path, latest[path].Kind, latest[path].Validation)));
             }
-            await RecordUnreadableAsync(unreadable, ct);
+            // A failed probe says nothing about an imported file either: with ffprobe missing it would mark every file the scan touches.
+            await RecordUnreadableAsync(unreadable.Where(file => file.Validation.Status == ScanFileValidationStatus.Invalid).ToList(), ct);
+            await RecordFindingsAsync(HealthCheckIds.UnreadableMedia, unimported, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -161,8 +201,13 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
     }
 
-    public async Task RecordValidatedPathsAsync(IReadOnlyList<string> storedPaths, CancellationToken ct)
+    /// <summary>
+    /// Known paths the scan validated close their file issues; every validated path, known or newly imported, closes the
+    /// issue recorded when an earlier scan refused it.
+    /// </summary>
+    public async Task RecordValidatedPathsAsync(IReadOnlyList<string> storedPaths, CancellationToken ct, IReadOnlyList<string>? importedPaths = null)
     {
+        await ResolveUnimportedAsync([.. storedPaths, .. importedPaths ?? []], FileHealthIssueStore.ValidatedReason, ct);
         if (storedPaths.Count == 0) return;
         try
         {

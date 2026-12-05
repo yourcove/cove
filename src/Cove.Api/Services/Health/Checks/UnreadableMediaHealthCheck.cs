@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Cove.Api.Services.Health.Fixes;
 using Cove.Core.Common;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
@@ -23,12 +25,14 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
 
     // Remove record is deliberately absent: it only removes records whose files are gone, and these files exist.
     internal static readonly string[] Fixes = [HealthFixIds.Reprobe, HealthFixIds.Ignore];
+    // No rescan: once a repaired file reads, the next scan imports it, and a whole-library scan is a heavy way to get there.
+    internal static readonly string[] UnimportedFixes = [HealthFixIds.Reprobe, HealthFixIds.Ignore];
 
     public HealthCheckDescriptor Descriptor { get; } = new(
         HealthCheckIds.UnreadableMedia,
         "Unreadable media",
-        "Video, audio and image files that exist on disk but cannot be read: ffprobe rejects them or their container is truncated.",
-        [HealthEntityKinds.Video, HealthEntityKinds.Audio, HealthEntityKinds.Image],
+        "Media files that exist on disk but cannot be read: ffprobe rejects them or their container is truncated. Includes files the scan refused to import, which are not in the library.",
+        [HealthEntityKinds.Video, HealthEntityKinds.Audio, HealthEntityKinds.Image, HealthEntityKinds.Unimported],
         Fixes);
 
     // Member-initialized (not a positional record) so EF can compose the paging filter over the projection.
@@ -64,16 +68,21 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             ct.ThrowIfCancellationRequested();
             progress.Report(0.4 * index++ / Math.Max(openCount, 1), $"Re-probing {openCount} unreadable files");
             if (issue.Path is not null && (!context.InScope(issue.Path) || context.Roots.UnreachableRootFor(issue.Path) is not null)) continue;
+            if (issue.EntityKind == HealthEntityKinds.Unimported)
+            {
+                if (await ProbeUnimportedAsync(context, issue, ct) is { } unimported) yield return unimported;
+                continue;
+            }
             var candidate = await LoadCandidateAsync(context.Db, issue.FileId, ct);
             if (candidate is null)
             {
                 // Archive entries cannot be probed; keep their issue as recorded rather than closing it.
                 if (issue.FileId > 0 && await context.Db.Set<BaseFileEntity>().AsNoTracking().AnyAsync(file => file.Id == issue.FileId, ct))
-                    yield return new HealthFinding(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes);
+                    yield return new HealthFinding(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
                 continue;
             }
             probed.Add(candidate.FileId);
-            var finding = await ProbeAsync(candidate, ct);
+            var finding = await ProbeAsync(candidate, ct, issue);
             if (finding is not null) yield return finding;
         }
         }
@@ -143,7 +152,11 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             .Select(file => new Candidate { EntityKind = HealthEntityKinds.Image, EntityId = file.ImageId!.Value, FileId = file.Id, Path = file.Path }).FirstOrDefaultAsync(ct);
     }
 
-    private async Task<HealthFinding?> ProbeAsync(Candidate candidate, CancellationToken ct)
+    /// <summary>
+    /// Validates a library file now. A validator that fails (no ffprobe, a timeout, a read error) says nothing about the
+    /// file, so it never opens an issue, and an issue being re-probed stays as recorded rather than changing or closing.
+    /// </summary>
+    private async Task<HealthFinding?> ProbeAsync(Candidate candidate, CancellationToken ct, FileHealthIssue? existing = null)
     {
         var nativePath = FilesystemPaths.ToNativePath(candidate.Path);
         var info = new FileInfo(nativePath);
@@ -158,8 +171,13 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var validation = await validator.ValidateAsync(nativePath, info.Length, ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc), kind, ct);
         if (validation.Status is ScanFileValidationStatus.Ready or ScanFileValidationStatus.Deferred)
             return null;
+        if (validation.Status != ScanFileValidationStatus.Invalid)
+            return existing is null ? null : Keep(existing);
         return Describe(candidate.EntityKind, candidate.EntityId, candidate.FileId, candidate.Path, validation);
     }
+
+    private static HealthFinding Keep(FileHealthIssue issue)
+        => new(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
 
     /// <summary>Turns a validator verdict into a finding; shared with the scan's passive recording.</summary>
     internal static HealthFinding Describe(string entityKind, int entityId, int fileId, string path, ScanFileValidationResult validation)
@@ -171,13 +189,72 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         return new HealthFinding(entityKind, entityId, fileId, code, path, reason, null, Fixes);
     }
 
+    private sealed record UnimportedData(string? MediaKind);
+
+    /// <summary>A file the scan refused to import. It has no row, so it is keyed by its path and links to nothing.</summary>
+    internal static HealthFinding DescribeUnimported(string path, ScanMediaKind mediaKind, ScanFileValidationResult validation)
+    {
+        var finding = Describe(HealthEntityKinds.Unimported, 0, 0, path, validation);
+        var reason = (finding.Detail ?? string.Empty).TrimEnd('.');
+        if (reason.Length > 0) reason = char.ToUpperInvariant(reason[0]) + reason[1..];
+        return finding with
+        {
+            Detail = $"{reason}. The scan skipped this file, so it is not in the library; it is tried again on every scan.",
+            DataJson = JsonSerializer.Serialize(new UnimportedData(mediaKind.ToString()), JsonOptions.Web),
+            ApplicableFixes = UnimportedFixes,
+            SubjectKey = LibraryRootAvailability.SubjectKey(path),
+        };
+    }
+
+    /// <summary>
+    /// Re-validates a file the scan refused. The issue closes once the file is readable, gone, imported (its row is then
+    /// probed like any other), or no longer something a scan would try: outside every library folder, or left out by the
+    /// folder's media types, the exclude patterns or an ignore file. It stays as recorded while its folder is unreachable
+    /// or when the validator itself fails, which says nothing about the file.
+    /// </summary>
+    private async Task<HealthFinding?> ProbeUnimportedAsync(HealthCheckContext context, FileHealthIssue issue, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(issue.Path) || context.Roots.RootFor(issue.Path) is not { } root) return null;
+        if (!context.Roots.IsReachable(root))
+            return new HealthFinding(issue.EntityKind, 0, 0, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
+        var config = context.Services.GetService<CoveConfiguration>() ?? new CoveConfiguration();
+        if (!ScanDiscoveryService.WouldScan(config, issue.Path)) return null;
+        if (await context.Db.Set<BaseFileEntity>().AsNoTracking().AnyAsync(file => file.Path == issue.Path, ct)) return null;
+        var nativePath = FilesystemPaths.ToNativePath(issue.Path);
+        var info = new FileInfo(nativePath);
+        if (!info.Exists) return null;
+        var kind = ReadMediaKind(issue.DataJson) ?? ScanMediaKind.Video;
+        var validation = await validator.ValidateAsync(nativePath, info.Length, ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc), kind, ct);
+        return validation.Status switch
+        {
+            ScanFileValidationStatus.Ready or ScanFileValidationStatus.Deferred => null,
+            ScanFileValidationStatus.Invalid => DescribeUnimported(issue.Path, kind, validation),
+            _ => new HealthFinding(issue.EntityKind, 0, 0, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey),
+        };
+    }
+
+    internal static ScanMediaKind? ReadMediaKind(string? dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson)) return null;
+        try
+        {
+            var data = JsonSerializer.Deserialize<UnimportedData>(dataJson, JsonOptions.Web);
+            return Enum.TryParse<ScanMediaKind>(data?.MediaKind, ignoreCase: true, out var kind) ? kind : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     public async Task<HealthFinding?> ReprobeAsync(HealthCheckContext context, FileHealthIssue issue, CancellationToken ct)
     {
+        if (issue.EntityKind == HealthEntityKinds.Unimported) return await ProbeUnimportedAsync(context, issue, ct);
         var candidate = await LoadCandidateAsync(context.Db, issue.FileId, ct);
         if (candidate is null) return null;
         // The file cannot be probed while its library folder is unreachable, so the issue stays as recorded.
         if (context.Roots.UnreachableRootFor(candidate.Path) is not null)
-            return new HealthFinding(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes);
-        return await ProbeAsync(candidate, ct);
+            return Keep(issue);
+        return await ProbeAsync(candidate, ct, issue);
     }
 }

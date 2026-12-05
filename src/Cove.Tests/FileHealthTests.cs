@@ -492,6 +492,39 @@ public sealed class FileHealthTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AFailedProbeNeverOpensAnIssueForALibraryFileAndKeepsAnOpenOneAsRecorded()
+    {
+        int truncatedFileId;
+        await using (var db = NewDb())
+        {
+            var (_, truncatedFile) = await AddVideoAsync(db, "truncated.mp4");
+            await AddVideoAsync(db, "unprobed.mp4");
+            truncatedFileId = truncatedFile.Id;
+        }
+        var truncatedPath = Path.Combine(root, "library", "truncated.mp4");
+        var unprobedPath = Path.Combine(root, "library", "unprobed.mp4");
+        validator.Verdicts[truncatedPath] = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+        var fullSweep = new FileHealthRunRequest([HealthCheckIds.UnreadableMedia],
+            Options: new Dictionary<string, string> { [UnreadableMediaHealthCheck.ProbeModeOption] = UnreadableMediaHealthCheck.FullMode });
+        await StartAndRunAsync(provider, jobs, fullSweep);
+
+        // ffprobe stops working: the sweep and the scan's own verdicts must not mark the other file, and the truncated
+        // file's issue keeps its code and stays open rather than turning into a "probe failed" issue.
+        validator.Verdicts[truncatedPath] = ScanFileValidationResult.Failed("ffprobe was not found");
+        validator.Verdicts[unprobedPath] = ScanFileValidationResult.Failed("ffprobe was not found");
+        await StartAndRunAsync(provider, jobs, fullSweep);
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>().RecordUnreadablePathsAsync(
+                [(unprobedPath.Replace('\\', '/'), ScanMediaKind.Video, ScanFileValidationResult.Failed("ffprobe was not found"))], CancellationToken.None);
+
+        await using var verify = NewDb();
+        var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+        Assert.Equal(truncatedFileId, issue.FileId);
+        Assert.Equal(UnreadableMediaHealthCheck.ContainerTruncatedCode, issue.Code);
+        Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+    }
+
+    [Fact]
     public async Task UnreadableMediaCheckRecordsValidatorVerdictsAndReprobeClearsThem()
     {
         int badId;
@@ -1099,7 +1132,8 @@ public sealed class FileHealthTests : IAsyncLifetime
             {
                 var rootIssue = Assert.Single(rootIssues);
                 Assert.Equal(HealthEntityKinds.LibraryPath, rootIssue.EntityKind);
-                Assert.Equal(LibraryRootAvailability.StableId(offline), rootIssue.EntityId);
+                Assert.Equal(LibraryRootAvailability.SubjectKey(offline), rootIssue.SubjectKey);
+                Assert.Equal(0, rootIssue.EntityId);
                 Assert.Contains("2 records", rootIssue.Detail);
             }
         }
@@ -1168,6 +1202,179 @@ public sealed class FileHealthTests : IAsyncLifetime
         await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
         await using var verify = NewDb();
         Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(issue => issue.Id == issueId)).Status);
+    }
+
+    private async Task RecordRejectedAsync(params (string Path, ScanFileValidationResult Validation)[] files)
+    {
+        using var scope = provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>()
+            .RecordUnreadablePathsAsync(files.Select(file => (file.Path, ScanMediaKind.Video, file.Validation)).ToArray(), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task AFileTheScanRefusedToImportIsRecordedByPathAndClosesOnceAScanImportsIt()
+    {
+        var rejected = Path.Combine(root, "library", "rejected.mp4");
+        await File.WriteAllBytesAsync(rejected, new byte[16]);
+        int knownFileId;
+        await using (var db = NewDb())
+            knownFileId = (await AddVideoAsync(db, "known.mp4")).File.Id;
+        var truncated = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+
+        await RecordRejectedAsync((rejected, truncated), (Path.Combine(root, "library", "known.mp4"), truncated));
+        // A second scan refreshes the same issue instead of adding another.
+        await RecordRejectedAsync((rejected, truncated));
+        await using (var verify = NewDb())
+        {
+            var issues = await verify.FileHealthIssues.ToListAsync();
+            Assert.Equal(2, issues.Count);
+            Assert.Contains(issues, issue => issue.EntityKind == HealthEntityKinds.Video && issue.FileId == knownFileId && issue.SubjectKey == null);
+            var unimported = Assert.Single(issues, issue => issue.EntityKind == HealthEntityKinds.Unimported);
+            Assert.Equal((0, 0), (unimported.EntityId, unimported.FileId));
+            Assert.Equal(LibraryRootAvailability.SubjectKey(rejected), unimported.SubjectKey);
+            Assert.Equal(UnreadableMediaHealthCheck.ContainerTruncatedCode, unimported.Code);
+            Assert.Equal(rejected, unimported.Path);
+            Assert.StartsWith("The ISO media container is shorter than a declared box. The scan skipped this file", unimported.Detail);
+            Assert.Equal(UnreadableMediaHealthCheck.UnimportedFixes, unimported.ApplicableFixes);
+        }
+
+        // Still unreadable: a run keeps it open.
+        validator.Verdicts[rejected] = truncated;
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(issue => issue.EntityKind == HealthEntityKinds.Unimported)).Status);
+
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>().RecordValidatedPathsAsync([], CancellationToken.None, [rejected]);
+        await using (var verify = NewDb())
+        {
+            var issue = await verify.FileHealthIssues.SingleAsync(item => item.EntityKind == HealthEntityKinds.Unimported);
+            Assert.Equal(FileHealthIssueStatus.Resolved, issue.Status);
+            Assert.Equal(FileHealthIssueStore.ValidatedReason, issue.ResolvedReason);
+        }
+
+        // Refused again later, the same issue reopens.
+        await RecordRejectedAsync((rejected, truncated));
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(issue => issue.EntityKind == HealthEntityKinds.Unimported)).Status);
+    }
+
+    [Fact]
+    public async Task ANotImportedFileClosesWhenGoneReadableImportedOrOutsideTheLibraryAndStaysOpenWhileItsFolderIsOffline()
+    {
+        var library = Path.Combine(root, "library");
+        var offline = Path.Combine(root, "external");
+        Directory.CreateDirectory(offline);
+        config.CovePaths.Add(new CovePath { Path = offline });
+        var invalid = ScanFileValidationResult.Invalid("ffprobe could not read the file");
+        string File(string folder, string name) { var path = Path.Combine(folder, name); System.IO.File.WriteAllBytes(path, new byte[16]); return path; }
+        var gone = File(library, "gone.mp4");
+        var fixedNow = File(library, "fixed.mp4");
+        var stillBad = File(library, "still-bad.mp4");
+        var unplugged = File(offline, "unplugged.mp4");
+        var imported = File(library, "imported.mp4");
+        var outside = Path.Combine(root, "elsewhere.mp4");
+        await RecordRejectedAsync((gone, invalid), (fixedNow, invalid), (stillBad, invalid), (unplugged, invalid), (imported, invalid), (outside, invalid));
+        await using (var db = NewDb())
+            Assert.Equal(6, await db.FileHealthIssues.CountAsync());
+        // A later scan imported this one; its row is probed on its own from now on.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "imported.mp4");
+
+        System.IO.File.Delete(gone);
+        validator.Verdicts[stillBad] = invalid;
+        Directory.Delete(offline, recursive: true);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+
+        await using var verify = NewDb();
+        var byPath = (await verify.FileHealthIssues.Where(issue => issue.EntityKind == HealthEntityKinds.Unimported).ToListAsync())
+            .ToDictionary(issue => issue.Path!, issue => issue.Status);
+        Assert.Equal(FileHealthIssueStatus.Resolved, byPath[gone]);
+        Assert.Equal(FileHealthIssueStatus.Resolved, byPath[fixedNow]);
+        Assert.Equal(FileHealthIssueStatus.Resolved, byPath[imported]);
+        Assert.Equal(FileHealthIssueStatus.Resolved, byPath[outside]);
+        Assert.Equal(FileHealthIssueStatus.Open, byPath[stillBad]);
+        Assert.Equal(FileHealthIssueStatus.Open, byPath[unplugged]);
+    }
+
+    [Fact]
+    public async Task ATurnedOffUnreadableMediaCheckRecordsNoNotImportedFiles()
+    {
+        var rejected = Path.Combine(root, "library", "rejected.mp4");
+        await File.WriteAllBytesAsync(rejected, new byte[16]);
+        await SetCheckAsync(HealthCheckIds.UnreadableMedia, enabled: false);
+        await RecordRejectedAsync((rejected, ScanFileValidationResult.Invalid("ffprobe could not read the file")));
+        await using var verify = NewDb();
+        Assert.Empty(await verify.FileHealthIssues.ToListAsync());
+    }
+
+    [Fact]
+    public async Task AFailedProbeIsNotRecordedAsNotImportedAndAChangedVerdictKeepsOneIssue()
+    {
+        var path = Path.Combine(root, "library", "flaky.mp4");
+        await File.WriteAllBytesAsync(path, new byte[16]);
+        // ffprobe timing out says nothing about the file.
+        await RecordRejectedAsync((path, ScanFileValidationResult.Failed("ffprobe timed out")));
+        await using (var verify = NewDb())
+            Assert.Empty(await verify.FileHealthIssues.ToListAsync());
+
+        await RecordRejectedAsync((path, ScanFileValidationResult.Invalid("ffprobe could not read the file")));
+        await RecordRejectedAsync((path, ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box")));
+        await using (var verify = NewDb())
+        {
+            var issue = Assert.Single(await verify.FileHealthIssues.ToListAsync());
+            Assert.Equal(UnreadableMediaHealthCheck.ContainerTruncatedCode, issue.Code);
+            Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+        }
+    }
+
+    [Fact]
+    public async Task ANotImportedFileTheScanNoLongerTriesCloses()
+    {
+        var library = Path.Combine(root, "library");
+        var invalid = ScanFileValidationResult.Invalid("ffprobe could not read the file");
+        var byType = Path.Combine(library, "by-type.mp4");
+        var byPattern = Path.Combine(library, "samples", "by-pattern.mp4");
+        var byIgnoreFile = Path.Combine(library, "ignored", "by-ignore-file.mp4");
+        var kept = Path.Combine(library, "kept.mkv");
+        foreach (var path in new[] { byType, byPattern, byIgnoreFile, kept })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllBytesAsync(path, new byte[16]);
+            validator.Verdicts[path] = invalid;
+        }
+        await RecordRejectedAsync((byType, invalid), (byPattern, invalid), (byIgnoreFile, invalid), (kept, invalid));
+
+        // First an exclude pattern and a folder ignore file; the other two are still scanned.
+        config.ExcludePatterns = ["samples/"];
+        await File.WriteAllTextAsync(Path.Combine(library, "ignored", ".coveignore"), "*.mp4\n");
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using (var verify = NewDb())
+        {
+            var byPath = (await verify.FileHealthIssues.ToListAsync()).ToDictionary(issue => issue.Path!, issue => issue.Status);
+            Assert.Equal(FileHealthIssueStatus.Resolved, byPath[byPattern]);
+            Assert.Equal(FileHealthIssueStatus.Resolved, byPath[byIgnoreFile]);
+            Assert.Equal(FileHealthIssueStatus.Open, byPath[byType]);
+            Assert.Equal(FileHealthIssueStatus.Open, byPath[kept]);
+        }
+
+        // Then the library folder stops importing videos.
+        config.CovePaths[0].ExcludeVideo = true;
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync(issue => issue.Path == byType)).Status);
+    }
+
+    [Fact]
+    public async Task TheMigrationsPathKeyMatchesTheAppsSubjectKey()
+    {
+        // The SubjectKey migration rekeys library-folder issues in SQL; it must produce the key the app computes.
+        const string folder = "/media/external drive/videos";
+        await using var db = NewDb();
+        var key = Cove.Core.Common.FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase
+            ? await db.Database.SqlQuery<string>($"SELECT encode(sha256(convert_to(upper({folder}), 'UTF8')), 'hex') AS \"Value\"").SingleAsync()
+            : await db.Database.SqlQuery<string>($"SELECT encode(sha256(convert_to({folder}, 'UTF8')), 'hex') AS \"Value\"").SingleAsync();
+        Assert.Equal(LibraryRootAvailability.SubjectKey(folder), key);
     }
 
     private sealed class FakeScanService : IScanService

@@ -33,17 +33,25 @@ internal static class HealthEntityKinds
     public const string Gallery = "gallery";
     /// <summary>A file row without a parent entity.</summary>
     public const string File = "file";
-    /// <summary>A configured library folder. Its entity id is <see cref="LibraryRootAvailability.StableId"/> of the folder path.</summary>
+    /// <summary>A configured library folder. Its subject key is <see cref="LibraryRootAvailability.SubjectKey"/> of the folder path.</summary>
     public const string LibraryPath = "library-path";
+    /// <summary>A file under a library folder that the scan refused to import, so it has no row. Keyed like a library folder.</summary>
+    public const string Unimported = "unimported";
+
+    /// <summary>Kinds whose issues are about a path rather than a row: entity and file ids are 0 and the subject key identifies them.</summary>
+    public static bool IsPathSubject(string kind) => kind is LibraryPath or Unimported;
 }
 
 internal static class FileHealthMigration
 {
-    /// <summary>The migration that introduces file health runs and issues.</summary>
-    public const string Id = "20261112132916_AddFileHealth";
+    /// <summary>The latest migration the file health tables need, so recovery never queries columns that do not exist yet.</summary>
+    public const string Id = "20261113111757_AddFileHealthSubjectKey";
 }
 
-/// <summary>One problem a check found. <paramref name="FileId"/> is 0 when the finding concerns the entity as a whole.</summary>
+/// <summary>
+/// One problem a check found. <paramref name="FileId"/> is 0 when the finding concerns the entity as a whole. A finding about a
+/// path without a row (<see cref="HealthEntityKinds.IsPathSubject"/>) has entity and file id 0 and a <paramref name="SubjectKey"/>.
+/// </summary>
 internal sealed record HealthFinding(
     string EntityKind,
     int EntityId,
@@ -52,7 +60,8 @@ internal sealed record HealthFinding(
     string? Path,
     string? Detail,
     string? DataJson,
-    IReadOnlyList<string> ApplicableFixes);
+    IReadOnlyList<string> ApplicableFixes,
+    string? SubjectKey = null);
 
 public sealed record HealthFixDescriptor(
     string Id,

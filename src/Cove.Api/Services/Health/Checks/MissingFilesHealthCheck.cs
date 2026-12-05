@@ -105,10 +105,10 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
             1 => "Cove cannot read this library folder: it is missing, empty or not readable, so the 1 record under it was not checked.",
             _ => $"Cove cannot read this library folder: it is missing, empty or not readable, so the {records:N0} records under it were not checked.",
         };
-        return new HealthFinding(HealthEntityKinds.LibraryPath, LibraryRootAvailability.StableId(rootPath), 0, LibraryPathOfflineCode, rootPath,
+        return new HealthFinding(HealthEntityKinds.LibraryPath, 0, 0, LibraryPathOfflineCode, rootPath,
             subject + " Nothing under it is reported missing or removed until it can be read again. Reconnect the drive or share and check again."
                 + " If it is disconnected on purpose, turn on \"May be offline\" for the folder under Settings → Library → Paths & Storage; if you no longer use it, remove it there.",
-            $"{{\"records\":{records}}}", OfflineRootFixes);
+            $"{{\"records\":{records}}}", OfflineRootFixes, LibraryRootAvailability.SubjectKey(rootPath));
     }
 
     /// <summary>Ids of leftover files for which their archive already has a linked row for the same entry.</summary>
@@ -336,7 +336,7 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
     }
 
     private static HealthFinding Refresh(FileHealthIssue issue)
-        => new(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes);
+        => new(issue.EntityKind, issue.EntityId, issue.FileId, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
 }
 
 internal sealed class NullProgress : IJobProgress
