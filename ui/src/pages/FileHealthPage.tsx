@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { fileHealth, jobs as jobsApi } from "../api/client";
 import type {
+  FileHealthIssue,
   FileHealthFixInfo,
   FileHealthIssueFilter,
   FileHealthIssueStatus,
@@ -28,6 +29,7 @@ import { PaginationControls } from "../components/PaginationControls";
 import { AnchoredPopover } from "../components/duplicates/AnchoredPopover";
 import { FileHealthFixDialog, type FixTarget } from "../components/health/FileHealthFixDialog";
 import { FileHealthIssueRow } from "../components/health/FileHealthIssueRow";
+import { FileHealthDiagnoseDialog } from "../components/health/FileHealthDiagnoseDialog";
 import { FileHealthRunSetup } from "../components/health/FileHealthRunSetup";
 import { FileHealthSettingsDialog } from "../components/health/FileHealthSettingsDialog";
 import {
@@ -36,6 +38,7 @@ import {
   PAGE_SIZES,
   RELINK_FIX,
   REMOVE_RECORD_FIX,
+  UNREADABLE_MEDIA_CHECK,
   STATUS_FILTERS,
   describeCode,
   fixIntersection,
@@ -128,6 +131,7 @@ export function FileHealthPage({ onNavigate }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [diagnosing, setDiagnosing] = useState<FileHealthIssue | null>(null);
   const [fixTarget, setFixTarget] = useState<
     (FixTarget & { issueIds?: number[]; filter?: FileHealthIssueFilter }) | null
   >(null);
@@ -518,17 +522,20 @@ export function FileHealthPage({ onNavigate }: Props) {
             );
           })}
         </div>
-        <label className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            aria-label="Search path or detail"
-            value={queryDraft}
-            onChange={(event) => setQueryDraft(event.target.value)}
-            placeholder="Search path or detail"
-            className="rounded-md border border-border bg-background py-1.5 pl-7 pr-2 text-xs text-foreground"
-          />
-        </label>
+        {/* Paths and details name files, so searching them needs file access, as the server enforces. */}
+        {canReadFiles ? (
+          <label className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+            <input
+              type="search"
+              aria-label="Search path or detail"
+              value={queryDraft}
+              onChange={(event) => setQueryDraft(event.target.value)}
+              placeholder="Search path or detail"
+              className="rounded-md border border-border bg-background py-1.5 pl-7 pr-2 text-xs text-foreground"
+            />
+          </label>
+        ) : null}
         {codeOptions.length > 0 ? (
           <select
             aria-label="Issue type"
@@ -671,6 +678,7 @@ export function FileHealthPage({ onNavigate }: Props) {
               onFix={(fixId, target) => requestFix(fixId, [target.id])}
               onRestore={(target) => restoreMutation.mutate(target.id)}
               canRestore={hasPermission("library.clean")}
+              onDiagnose={canReadFiles && issue.checkId === UNREADABLE_MEDIA_CHECK ? setDiagnosing : undefined}
             />
           ))}
         </ul>
@@ -705,6 +713,7 @@ export function FileHealthPage({ onNavigate }: Props) {
           onClose={() => setSetupOpen(false)}
         />
       ) : null}
+      {diagnosing ? <FileHealthDiagnoseDialog issue={diagnosing} onClose={() => setDiagnosing(null)} /> : null}
       {settingsOpen && settings ? (
         <FileHealthSettingsDialog
           checks={checks}

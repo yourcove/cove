@@ -547,7 +547,7 @@ public sealed class ScanFileValidator(
 
     // Box types an ISO media file (MP4/QuickTime) can begin with. Anything else at offset 4 means the
     // bytes are not a box stream, so their "sizes" are meaningless.
-    private static readonly string[] IsoBmffLeadingBoxTypes =
+    internal static readonly string[] IsoBmffLeadingBoxTypes =
         ["ftyp", "styp", "moov", "mdat", "moof", "free", "skip", "wide", "pnot", "pdin", "uuid", "sidx"];
 
     private static async Task<string?> ValidateIsoBmffLengthAsync(string path, CancellationToken ct)

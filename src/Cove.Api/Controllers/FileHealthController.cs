@@ -209,6 +209,19 @@ public sealed class FileHealthController(
         return Ok(items.Select(issue => MapIssue(issue, titles)).ToList());
     }
 
+    /// <summary>
+    /// A report on one problem file for the user to send to the developers: the verdict now, the container layout and
+    /// ffprobe's reading. Names are left out unless asked for; the report reads the file, so it needs file access.
+    /// </summary>
+    [HttpGet("issues/{issueId:long}/diagnostics")]
+    // A method-level requirement replaces the controller's, so system.read is repeated here.
+    [RequiresPermission(Permissions.SystemRead, Permissions.FilesRead)]
+    public async Task<ActionResult<FileHealthDiagnosticsResponse>> GetDiagnostics(long issueId, [FromQuery] bool includeNames = false, CancellationToken ct = default)
+    {
+        var response = await HttpContext.RequestServices.GetRequiredService<FileHealthDiagnostics>().BuildAsync(issueId, includeNames, ct);
+        return response is null ? NotFound() : Ok(response);
+    }
+
     [HttpPost("issues/{issueId:long}/ignore")]
     [RequiresPermission(Permissions.LibraryClean)]
     public async Task<IActionResult> IgnoreIssue(long issueId, CancellationToken ct)
@@ -319,6 +332,8 @@ public sealed class FileHealthController(
     {
         var title = titles.TryGetValue((issue.EntityKind, issue.EntityId), out var found) ? found : null;
         var fileName = issue.Path is null ? null : System.IO.Path.GetFileName(issue.Path);
+        // Detail and errors quote ffprobe, IO errors and fix outcomes, which name full paths.
+        var redactor = CanReadFiles ? PathRedactor.None : new PathRedactor([issue.Path], fileName ?? "[file]", LibraryFolders);
         return new FileHealthIssueView(
             issue.Id,
             issue.CheckId,
@@ -328,7 +343,7 @@ public sealed class FileHealthController(
             string.IsNullOrWhiteSpace(title) ? fileName : title,
             issue.Code,
             CanReadFiles ? issue.Path : fileName,
-            issue.Detail,
+            redactor.Text(issue.Detail),
             issue.DataJson,
             issue.ApplicableFixes,
             issue.Status,
@@ -338,17 +353,25 @@ public sealed class FileHealthController(
             issue.ResolvedAt,
             issue.IgnoredAt,
             issue.LastFixId is null || issue.LastFixStatus is null ? null
-                : new FileHealthLastFix(issue.LastFixId, issue.LastFixStatus.Value, issue.LastFixError, issue.LastFixAt, issue.FixJobId),
+                : new FileHealthLastFix(issue.LastFixId, issue.LastFixStatus.Value, redactor.Text(issue.LastFixError), issue.LastFixAt, issue.FixJobId),
             // Generation failures are not re-checked by runs, so they would never stop looking stale.
             issue.Status == FileHealthIssueStatus.Open && issue.Code != Services.Health.Checks.MissingAssetsHealthCheck.GenerationFailedCode
                 && FileHealthSettings.For(config, issue.CheckId).EnabledAt is { } enabledAt && issue.LastSeenAt < enabledAt);
     }
 
-    private FileHealthRunInfo MapRun(FileHealthRun run) => new(
+    private IEnumerable<string?> LibraryFolders => config.CovePaths.Select(path => path.Path);
+
+    private FileHealthRunInfo MapRun(FileHealthRun run)
+    {
+        var redactor = CanReadFiles ? PathRedactor.None : new PathRedactor([], "[file]", [.. run.IncludePaths, .. LibraryFolders]);
+        return MapRun(run, redactor);
+    }
+
+    private FileHealthRunInfo MapRun(FileHealthRun run, PathRedactor redactor) => new(
         run.Id,
         run.JobId,
         run.Status,
-        run.Error,
+        redactor.Text(run.Error),
         run.CheckIds,
         // Scope folders reveal library layout, so they are only shown to callers who may read paths.
         CanReadFiles ? run.IncludePaths : run.IncludePaths.Select(_ => "…").ToArray(),
@@ -357,5 +380,5 @@ public sealed class FileHealthController(
         run.StartedAt,
         run.CompletedAt,
         run.Checks.OrderBy(check => check.Id).Select(check => new FileHealthRunCheckInfo(
-            check.CheckId, check.Status, check.Error, check.Scanned, check.NewCount, check.StillPresentCount, check.ResolvedCount, check.StartedAt, check.CompletedAt)).ToList());
+            check.CheckId, check.Status, redactor.Text(check.Error), check.Scanned, check.NewCount, check.StillPresentCount, check.ResolvedCount, check.StartedAt, check.CompletedAt)).ToList());
 }

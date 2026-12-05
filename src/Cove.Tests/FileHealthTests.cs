@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Cove.Api.Controllers;
 using Cove.Api.Services;
 using Cove.Api.Services.Health;
@@ -901,11 +902,20 @@ public sealed class FileHealthTests : IAsyncLifetime
     public async Task ControllerListsIssuesWithTitlesAndHidesPathsWithoutFileRead()
     {
         int videoId;
+        string libraryFolder = config.CovePaths[0].Path;
         await using (var db = NewDb())
         {
             var (video, file) = await AddVideoAsync(db, "titled.mp4", createFile: false);
             videoId = video.Id;
-            db.FileHealthIssues.Add(new FileHealthIssue { CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = video.Id, FileId = file.Id, Code = "missing-file", Path = file.Path, ApplicableFixes = [HealthFixIds.Ignore] });
+            // Details and fix errors quote ffprobe, IO errors and fix outcomes, which name full paths.
+            db.FileHealthIssues.Add(new FileHealthIssue
+            {
+                CheckId = HealthCheckIds.MissingFiles, EntityKind = "video", EntityId = video.Id, FileId = file.Id, Code = "missing-file", Path = file.Path,
+                Detail = $"{file.Path}: Invalid data found when processing input",
+                LastFixId = HealthFixIds.RemoveRecord, LastFixStatus = FileHealthFixStatus.Failed, LastFixAt = DateTime.UtcNow,
+                LastFixError = $"The library folder {libraryFolder} is missing, empty or cannot be read; nothing was removed.",
+                ApplicableFixes = [HealthFixIds.Ignore],
+            });
             await db.SaveChangesAsync();
         }
         using var scope = provider.CreateScope();
@@ -925,8 +935,17 @@ public sealed class FileHealthTests : IAsyncLifetime
         var view = Assert.Single(page.Items);
         Assert.Equal("titled.mp4", view.EntityTitle);
         Assert.Equal("titled.mp4", view.Path);
+        Assert.Equal("titled.mp4: Invalid data found when processing input", view.Detail);
+        Assert.Equal("The library folder [library folder] is missing, empty or cannot be read; nothing was removed.", view.LastFix!.Error);
         Assert.Equal(videoId, view.EntityId);
         Assert.Equal(1, page.Counts.Open);
+        // Searching would probe for paths through the details, so it finds nothing without file access.
+        var searched = await controller.ListIssues(q: libraryFolder, ct: CancellationToken.None);
+        Assert.Empty(Assert.IsType<FileHealthIssuePage>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(searched.Result).Value).Items);
+        // With file access the same text is shown and searchable as recorded.
+        var reader = NewController(scope);
+        var full = Assert.Single(Ok(await reader.ListIssues(q: libraryFolder, ct: CancellationToken.None)).Items);
+        Assert.StartsWith(libraryFolder, full.Detail);
         var catalog = Assert.IsType<FileHealthCatalog>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(controller.GetCatalog().Result).Value);
         Assert.Equal(3, catalog.Checks.Count);
         Assert.Contains(catalog.Fixes, fix => fix.Id == HealthFixIds.RemoveRecord && fix.Destructive);
@@ -1375,6 +1394,161 @@ public sealed class FileHealthTests : IAsyncLifetime
             ? await db.Database.SqlQuery<string>($"SELECT encode(sha256(convert_to(upper({folder}), 'UTF8')), 'hex') AS \"Value\"").SingleAsync()
             : await db.Database.SqlQuery<string>($"SELECT encode(sha256(convert_to({folder}, 'UTF8')), 'hex') AS \"Value\"").SingleAsync();
         Assert.Equal(LibraryRootAvailability.SubjectKey(folder), key);
+    }
+
+    private static byte[] Box(string type, int declaredSize, int presentBytes, byte[]? payloadStart = null)
+    {
+        var bytes = new byte[presentBytes];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes, (uint)declaredSize);
+        System.Text.Encoding.ASCII.GetBytes(type).CopyTo(bytes, 4);
+        payloadStart?.CopyTo(bytes, 8);
+        return bytes;
+    }
+
+    [Fact]
+    public async Task TheDiagnosticLayoutShowsWhichBoxRunsPastTheEndOfTheFile()
+    {
+        var path = Path.Combine(root, "library", "cut.mp4");
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("moov", 24, 24), .. Box("mdat", 1_000, 100)]);
+        var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.NotNull(layout);
+        Assert.Equal("isom", layout.MajorBrand);
+        Assert.Equal(["ftyp", "moov", "mdat"], layout.Boxes.Select(box => box.Type));
+        Assert.Equal(900, layout.Boxes[^1].MissingBytes);
+        Assert.Contains("900 bytes are missing", layout.Summary);
+
+        // A complete movie followed by bytes that are not a box reads differently: nothing is missing from the movie.
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("moov", 24, 24), .. Box("mdat", 40, 40), 0x7f, 0xff, 0xff, 0xff, 0x01, 0x02, 0x03, 0x04, 0x05]);
+        layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.NotNull(layout);
+        Assert.StartsWith("The movie is complete", layout.Summary);
+        Assert.Contains("which Cove accepts", layout.Summary);
+        Assert.Equal(["ftyp", "moov", "mdat"], layout.Boxes.Select(box => box.Type));
+        Assert.Equal(9, layout.TrailingBytes);
+
+        await File.WriteAllTextAsync(path, "not an mp4 at all");
+        Assert.Null(await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TheDiagnosticReportLeavesNamesAndDescriptiveTagsOutUnlessAskedFor()
+    {
+        var folder = Path.Combine(root, "library", "Family Trip");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "Grandmas Birthday.mp4");
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("mdat", 500, 64)]);
+        var invalid = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+        validator.Verdicts[path] = invalid;
+        await RecordRejectedAsync((path, invalid));
+        long issueId;
+        await using (var db = NewDb())
+            issueId = (await db.FileHealthIssues.SingleAsync()).Id;
+
+        var ffprobeJson = JsonSerializer.Serialize(new
+        {
+            format = new { filename = path, format_name = "mov,mp4,m4a,3gp,3g2,mj2", duration = "12.5", tags = new { title = "Grandmas Birthday", encoder = "Lavf60.16.100" } },
+            streams = new object[] { new { index = 0, codec_type = "video", codec_name = "h264", width = 1920, height = 1080 } },
+        });
+        Task<FfmpegProcessResult> FakeFfprobe(IReadOnlyList<string> arguments, CancellationToken ct) => Task.FromResult(arguments[0] == "-version"
+            ? new FfmpegProcessResult(0, "ffprobe version 7.1 Copyright\nmore", "", false)
+            : new FfmpegProcessResult(1, ffprobeJson, $"[mov,mp4 @ 0x1] stream 0, offset 0x30: partial file\n{path}: Invalid data found when processing input", false));
+
+        FileHealthDiagnosticsResponse Build(bool includeNames)
+        {
+            var diagnostics = new FileHealthDiagnostics(NewDb(), validator, config) { RunFfprobe = FakeFfprobe };
+            return diagnostics.BuildAsync(issueId, includeNames, CancellationToken.None).GetAwaiter().GetResult()!;
+        }
+
+        var hidden = Build(includeNames: false);
+        Assert.Equal("file.mp4", hidden.Report.File.Name);
+        Assert.Null(hidden.Report.File.Path);
+        Assert.Equal("invalid", hidden.Report.Verdict!.Status);
+        Assert.Equal("container structure", hidden.Report.Verdict.RejectedBy);
+        Assert.Equal("ffprobe version 7.1 Copyright", hidden.Report.FfprobeVersion);
+        Assert.Equal("rejected", hidden.Report.Ffprobe!.Status);
+        Assert.Equal(new Dictionary<string, string> { ["encoder"] = "Lavf60.16.100" }, hidden.Report.Ffprobe.FormatTags);
+        Assert.Contains("file.mp4: Invalid data found when processing input", hidden.Report.Ffprobe.Errors);
+        Assert.Contains("| 1 | `mdat` |", hidden.Markdown);
+        foreach (var text in new[] { hidden.Markdown, JsonSerializer.Serialize(hidden.Report) })
+        {
+            Assert.DoesNotContain("Grandma", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Family Trip", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(root, text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var named = Build(includeNames: true);
+        Assert.Equal("Grandmas Birthday.mp4", named.Report.File.Name);
+        Assert.Equal(path, named.Report.File.Path);
+        // Names do not bring descriptive tags with them: those stay out whatever the setting.
+        Assert.DoesNotContain("title", named.Report.Ffprobe!.FormatTags.Keys);
+    }
+
+    [Fact]
+    public async Task TheDiagnosticLayoutCallsAcceptedTailsHarmlessAndNeverPrintsUnsafeBoxTypes()
+    {
+        var path = Path.Combine(root, "library", "tails.mp4");
+        // Zero padding after the last box is what the scan's check accepts.
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("mdat", 16, 16), 0, 0, 0]);
+        var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.Contains("padding", layout!.Summary);
+
+        // A 64-bit size: size field 1, then the real size after the type.
+        var extended = new byte[24];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(extended, 1);
+        "mdat"u8.CopyTo(extended.AsSpan(4));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(extended.AsSpan(8), 5_000_000_000);
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. extended]);
+        layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.Equal(16, layout!.Boxes[^1].HeaderSize);
+        Assert.Equal(5_000_000_000 - 24, layout.Boxes[^1].MissingBytes);
+
+        // A box type with table or code-span syntax is shown as hex.
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("a|`b", 400, 16)]);
+        layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.Equal("0x617C6062", layout!.Boxes[^1].Type);
+    }
+
+    [Fact]
+    public async Task TheDiagnosticReportRedactsTheRecordedPathAndStillReportsAFileItCannotRead()
+    {
+        var oldPath = Path.Combine(root, "library", "Old Holiday Folder", "beach day.mp4");
+        long issueId;
+        string currentPath;
+        await using (var db = NewDb())
+        {
+            var (video, file) = await AddVideoAsync(db, "renamed.mp4");
+            currentPath = file.Path;
+            var issue = new FileHealthIssue
+            {
+                CheckId = HealthCheckIds.UnreadableMedia, EntityKind = HealthEntityKinds.Video, EntityId = video.Id, FileId = file.Id,
+                Code = UnreadableMediaHealthCheck.ProbeInvalidCode, Path = oldPath, Detail = $"{oldPath}: Invalid data found when processing input",
+                ApplicableFixes = UnreadableMediaHealthCheck.Fixes,
+            };
+            db.FileHealthIssues.Add(issue);
+            await db.SaveChangesAsync();
+            issueId = issue.Id;
+        }
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(currentPath, UnixFileMode.None);
+        try
+        {
+            var diagnostics = new FileHealthDiagnostics(NewDb(), validator, config)
+            {
+                RunFfprobe = (_, _) => Task.FromResult(new FfmpegProcessResult(1, "", "", false)),
+            };
+            var response = (await diagnostics.BuildAsync(issueId, includeNames: false, CancellationToken.None))!;
+            Assert.DoesNotContain("Holiday", response.Markdown, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("beach", response.Markdown, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("renamed", response.Markdown, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("file.mp4: Invalid data found", response.Report.Issue.Detail);
+            if (!OperatingSystem.IsWindows() && Environment.UserName != "root")
+                Assert.NotNull(response.Report.File.ReadError);
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(currentPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     private sealed class FakeScanService : IScanService

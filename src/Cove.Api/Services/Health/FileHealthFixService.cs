@@ -376,11 +376,12 @@ internal static class FileHealthIssueQuery
         {
             var escaped = filter.Query.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
             var pattern = $"%{escaped}%";
-            // Callers without file read access must not be able to probe paths through the search.
+            // Path and detail both hold paths (detail quotes ffprobe and IO errors), so callers without file read
+            // access get no search at all rather than a way to probe for paths.
             query = searchPaths
                 ? query.Where(issue => (issue.Path != null && EF.Functions.Like(issue.Path, pattern, "\\"))
                     || (issue.Detail != null && EF.Functions.Like(issue.Detail, pattern, "\\")))
-                : query.Where(issue => issue.Detail != null && EF.Functions.Like(issue.Detail, pattern, "\\"));
+                : query.Where(_ => false);
         }
         if (!string.IsNullOrWhiteSpace(filter.FixId))
         {

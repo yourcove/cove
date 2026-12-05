@@ -4,6 +4,7 @@ import { formatDateTime } from "../../utils/dateFormat";
 export const IGNORE_FIX = "ignore";
 export const RELINK_FIX = "relink-manually";
 export const REMOVE_RECORD_FIX = "remove-record";
+export const UNREADABLE_MEDIA_CHECK = "unreadable-media";
 
 export const STATUS_FILTERS: { value: FileHealthIssueStatus; label: string }[] = [
   { value: "open", label: "Open" },

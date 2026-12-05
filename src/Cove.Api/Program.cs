@@ -443,6 +443,7 @@ try
     builder.Services.AddScoped<FileHealthRunService>();
     builder.Services.AddScoped<FileHealthExecutionService>();
     builder.Services.AddScoped<FileHealthFixService>();
+    builder.Services.AddScoped<FileHealthDiagnostics>();
     builder.Services.AddScoped<FileHealthIssueRecorder>();
     builder.Services.AddSingleton<VideoAlignmentExtractor>();
     builder.Services.AddScoped<IFieldProvenanceService, FieldProvenanceService>();

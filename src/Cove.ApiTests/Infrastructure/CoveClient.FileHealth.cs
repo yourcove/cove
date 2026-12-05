@@ -64,6 +64,9 @@ public sealed partial class CoveClient
     public Task<FileHealthFixResult> RelinkFileHealthIssueAsync(long issueId, string newPath, CancellationToken cancellationToken = default)
         => SendAsync<FileHealthFixResult>(HttpMethod.Post, $"/api/file-health/issues/{issueId}/relink", new FileHealthRelinkRequest(newPath), cancellationToken);
 
+    public Task<FileHealthDiagnosticsResponse> GetFileHealthDiagnosticsAsync(long issueId, bool includeNames = false, CancellationToken cancellationToken = default)
+        => SendAsync<FileHealthDiagnosticsResponse>(HttpMethod.Get, $"/api/file-health/issues/{issueId}/diagnostics{(includeNames ? "?includeNames=true" : string.Empty)}", null, cancellationToken);
+
     public Task<FileHealthSettingsView> GetFileHealthSettingsAsync(CancellationToken cancellationToken = default)
         => SendAsync<FileHealthSettingsView>(HttpMethod.Get, "/api/file-health/settings", null, cancellationToken);
 

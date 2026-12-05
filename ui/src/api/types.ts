@@ -4872,3 +4872,67 @@ export interface FileHealthSettingsUpdate {
 export interface FileHealthConfig {
   checks: Record<string, { enabled: boolean; showOnVideos: boolean; enabledAt?: string | null }>;
 }
+
+export interface FileHealthContainerBox {
+  index: number;
+  type: string;
+  offset: number;
+  declaredSize: number;
+  headerSize: number;
+  end: number;
+  missingBytes: number;
+  note?: string | null;
+}
+
+export interface FileHealthDiagnosticsReport {
+  generatedAt: string;
+  coveVersion: string;
+  operatingSystem: string;
+  ffprobeVersion?: string | null;
+  includesNames: boolean;
+  issue: { checkId: string; code: string; entityKind: string; imported: boolean; detail?: string | null };
+  file: {
+    name: string;
+    path?: string | null;
+    extension: string;
+    mediaKind: string;
+    exists: boolean;
+    sizeBytes?: number | null;
+    modifiedAt?: string | null;
+  };
+  verdict?: {
+    status: string;
+    reason?: string | null;
+    rejectedBy?: string | null;
+    containerCheck?: string | null;
+  } | null;
+  container?: {
+    format: string;
+    fileSize: number;
+    majorBrand?: string | null;
+    boxes: FileHealthContainerBox[];
+    totalBoxes: number;
+    hasMovie: boolean;
+    hasMediaData: boolean;
+    isFragmented: boolean;
+    trailingBytes: number;
+    summary: string;
+  } | null;
+  ffprobe?: {
+    status: string;
+    exitCode?: number | null;
+    formatName?: string | null;
+    formatLongName?: string | null;
+    durationSeconds?: number | null;
+    bitRate?: number | null;
+    streamCount?: number | null;
+    streams: unknown[];
+    formatTags: Record<string, string>;
+    errors: string[];
+  } | null;
+}
+
+export interface FileHealthDiagnostics {
+  report: FileHealthDiagnosticsReport;
+  markdown: string;
+}
