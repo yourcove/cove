@@ -1,3 +1,5 @@
+using Cove.Api.Services.Health;
+using Cove.Api.Services.Health.Checks;
 using Cove.Core.Common;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
@@ -79,6 +81,9 @@ internal sealed class ScanAssetGenerationService(
                 var completed = 0;
                 var failed = 0;
 
+                // Health state is collected here and written once after the loop; the loop itself must stay free of extra DB round trips.
+                var assetFailures = new System.Collections.Concurrent.ConcurrentBag<FileHealthIssueRecorder.AssetFailure>();
+                var assetSuccesses = new System.Collections.Concurrent.ConcurrentBag<int>();
                 await Parallel.ForEachAsync(videoFiles, new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = ct }, async (videoFile, token) =>
                 {
                     var done = Interlocked.Increment(ref completed);
@@ -223,7 +228,26 @@ internal sealed class ScanAssetGenerationService(
 
                     if (failedThisVideo)
                         Interlocked.Increment(ref failed);
+
+                    var requestedAssetKinds = new List<string>(4);
+                    if (needsCover) requestedAssetKinds.Add(MissingAssetsHealthCheck.Cover);
+                    if (needsPreview) requestedAssetKinds.Add(MissingAssetsHealthCheck.Preview);
+                    if (needsSprite) requestedAssetKinds.Add(MissingAssetsHealthCheck.Sprite);
+                    if (needsVrCard || needsVrPreview) requestedAssetKinds.Add(MissingAssetsHealthCheck.VrStereo);
+                    if (requestedAssetKinds.Count > 0)
+                    {
+                        if (failedThisVideo) assetFailures.Add(new FileHealthIssueRecorder.AssetFailure(videoId, videoFile.Path, requestedAssetKinds, null));
+                        else assetSuccesses.Add(videoId);
+                    }
                 });
+                if (!assetFailures.IsEmpty || !assetSuccesses.IsEmpty)
+                {
+                    await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
+                    {
+                        await recorder.RecordAssetFailuresAsync(assetFailures.ToArray(), ct);
+                        await recorder.RecordAssetsGeneratedAsync(assetSuccesses.ToArray(), ct);
+                    });
+                }
 
                 if (failed > 0)
                     logger.LogWarning("Video asset generation completed with {Failed} failed of {Total} video files", failed, videoFiles.Count);

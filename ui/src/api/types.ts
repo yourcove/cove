@@ -6,6 +6,8 @@ export type { VrDescriptor };
 
 export interface Video {
   id: number;
+  /** Open file health issues recorded for the video. */
+  openHealthIssueCount?: number;
   title?: string;
   code?: string;
   details?: string;
@@ -2640,6 +2642,8 @@ export interface CoveConfig {
   security: SecurityConfig;
   scraping: ScrapingConfig;
   customFieldDefinitions: CustomFieldDefinition[];
+  /** File Health settings; changed only through the File Health settings endpoint. */
+  fileHealth?: FileHealthConfig | null;
 }
 
 /** Verified ffmpeg hardware capabilities reported by the server (GET /system/ffmpeg-capabilities). */
@@ -2659,6 +2663,8 @@ export interface CovePathConfig {
   excludeImage: boolean;
   excludeAudio: boolean;
   excludeText: boolean;
+  /** On a drive that is often disconnected; File Health does not report it while it cannot be reached. */
+  mayBeOffline?: boolean;
 }
 
 export interface DownloaderPathOverrideConfig {
@@ -4676,4 +4682,257 @@ export interface HttpsStatus {
   port?: number | null;
   hostNames: string[];
   certificateAuthorityUrl?: string | null;
+}
+
+// ===== File health =====
+export type FileHealthRunStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+export type FileHealthIssueStatus = "open" | "ignored" | "resolved";
+export type FileHealthFixStatus = "queued" | "processing" | "succeeded" | "failed";
+
+export interface FileHealthCheckInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  entityKinds: string[];
+  supportedFixes: string[];
+}
+
+export interface FileHealthFixInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  destructive: boolean;
+  runsInBackground: boolean;
+  requiredPermission: string;
+  requiresInput: boolean;
+}
+
+export interface FileHealthCatalog {
+  checks: FileHealthCheckInfo[];
+  fixes: FileHealthFixInfo[];
+}
+
+export interface FileHealthRunRequest {
+  checkIds?: string[];
+  includePaths?: string[];
+  options?: Record<string, string>;
+}
+
+export interface FileHealthRunStarted {
+  runId: string;
+  jobId: string;
+}
+
+export interface FileHealthRunCheckInfo {
+  checkId: string;
+  status: FileHealthRunStatus;
+  error?: string | null;
+  scanned: number;
+  newCount: number;
+  stillPresentCount: number;
+  resolvedCount: number;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface FileHealthRunInfo {
+  id: string;
+  jobId?: string | null;
+  status: FileHealthRunStatus;
+  error?: string | null;
+  checkIds: string[];
+  includePaths: string[];
+  options: Record<string, string>;
+  createdAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  checks: FileHealthRunCheckInfo[];
+}
+
+export interface FileHealthLastFix {
+  fixId: string;
+  status: FileHealthFixStatus;
+  error?: string | null;
+  at?: string | null;
+  jobId?: string | null;
+}
+
+export interface FileHealthIssue {
+  id: number;
+  checkId: string;
+  entityKind: string;
+  entityId: number;
+  fileId?: number | null;
+  entityTitle?: string | null;
+  code: string;
+  path?: string | null;
+  detail?: string | null;
+  data?: string | null;
+  applicableFixes: string[];
+  status: FileHealthIssueStatus;
+  resolvedReason?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt?: string | null;
+  ignoredAt?: string | null;
+  lastFix?: FileHealthLastFix | null;
+  /** The check was turned back on after this issue was last seen; it may no longer apply until the check runs again. */
+  stale?: boolean;
+}
+
+export interface FileHealthStatusCounts {
+  open: number;
+  ignored: number;
+  resolved: number;
+  fixFailed: number;
+}
+
+export interface FileHealthIssuePage {
+  items: FileHealthIssue[];
+  totalCount: number;
+  page: number;
+  perPage: number;
+  counts: FileHealthStatusCounts;
+}
+
+export interface FileHealthCheckSummary {
+  checkId: string;
+  open: number;
+  ignored: number;
+  fixFailed: number;
+  openByCode: Record<string, number>;
+  enabled?: boolean;
+  showOnVideos?: boolean;
+}
+
+export interface FileHealthSummary {
+  open: number;
+  ignored: number;
+  fixFailed: number;
+  checks: FileHealthCheckSummary[];
+  lastRun?: FileHealthRunInfo | null;
+  activeRun?: FileHealthRunInfo | null;
+}
+
+export interface FileHealthIssueFilter {
+  checkId?: string;
+  status?: FileHealthIssueStatus;
+  code?: string;
+  entityKind?: string;
+  entityId?: number;
+  query?: string;
+  fixable?: boolean;
+  fixId?: string;
+  fixFailed?: boolean;
+  /** Also list issues of checks turned off in the settings. */
+  includeDisabledChecks?: boolean;
+}
+
+export interface FileHealthIssueQuery extends FileHealthIssueFilter {
+  page?: number;
+  perPage?: number;
+  sort?: "lastSeen" | "firstSeen" | "path" | "code";
+}
+
+export interface FileHealthFixRequest {
+  issueIds?: number[];
+  all?: boolean;
+  filter?: FileHealthIssueFilter;
+  input?: string;
+}
+
+export interface FileHealthSkippedIssue {
+  issueId: number;
+  reason: string;
+}
+
+export interface FileHealthFixResult {
+  queued: number;
+  applied: number;
+  skipped: FileHealthSkippedIssue[];
+  jobId?: string | null;
+}
+
+export interface FileHealthCheckSettings {
+  checkId: string;
+  enabled: boolean;
+  showOnVideos: boolean;
+  enabledAt?: string | null;
+}
+
+export interface FileHealthSettings {
+  checks: FileHealthCheckSettings[];
+}
+
+export interface FileHealthSettingsUpdate {
+  checks?: { checkId: string; enabled?: boolean; showOnVideos?: boolean }[];
+}
+
+/** The File Health section of the server configuration (read-only here; saved through the File Health settings). */
+export interface FileHealthConfig {
+  checks: Record<string, { enabled: boolean; showOnVideos: boolean; enabledAt?: string | null }>;
+}
+
+export interface FileHealthContainerBox {
+  index: number;
+  type: string;
+  offset: number;
+  declaredSize: number;
+  headerSize: number;
+  end: number;
+  missingBytes: number;
+  note?: string | null;
+}
+
+export interface FileHealthDiagnosticsReport {
+  generatedAt: string;
+  coveVersion: string;
+  operatingSystem: string;
+  ffprobeVersion?: string | null;
+  includesNames: boolean;
+  issue: { checkId: string; code: string; entityKind: string; imported: boolean; detail?: string | null };
+  file: {
+    name: string;
+    path?: string | null;
+    extension: string;
+    mediaKind: string;
+    exists: boolean;
+    sizeBytes?: number | null;
+    modifiedAt?: string | null;
+  };
+  verdict?: {
+    status: string;
+    reason?: string | null;
+    rejectedBy?: string | null;
+    containerCheck?: string | null;
+  } | null;
+  container?: {
+    format: string;
+    fileSize: number;
+    majorBrand?: string | null;
+    boxes: FileHealthContainerBox[];
+    totalBoxes: number;
+    hasMovie: boolean;
+    hasMediaData: boolean;
+    isFragmented: boolean;
+    trailingBytes: number;
+    summary: string;
+  } | null;
+  ffprobe?: {
+    status: string;
+    exitCode?: number | null;
+    formatName?: string | null;
+    formatLongName?: string | null;
+    durationSeconds?: number | null;
+    bitRate?: number | null;
+    streamCount?: number | null;
+    streams: unknown[];
+    formatTags: Record<string, string>;
+    errors: string[];
+  } | null;
+}
+
+export interface FileHealthDiagnostics {
+  report: FileHealthDiagnosticsReport;
+  markdown: string;
 }

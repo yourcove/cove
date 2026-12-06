@@ -237,6 +237,19 @@ import type {
   EntityMatchResult,
   EntityResearchPreview,
   EntityResearchQueued,
+  FileHealthCatalog,
+  FileHealthDiagnostics,
+  FileHealthRunRequest,
+  FileHealthRunStarted,
+  FileHealthRunInfo,
+  FileHealthIssue,
+  FileHealthIssuePage,
+  FileHealthIssueQuery,
+  FileHealthSummary,
+  FileHealthFixRequest,
+  FileHealthFixResult,
+  FileHealthSettings,
+  FileHealthSettingsUpdate,
 } from "./types";
 
 const API_BASE = "/api";
@@ -858,6 +871,57 @@ export const videos = {
   restoreDuplicateGroup: (searchId: string, groupId: number) =>
     request<void>(`/videos/duplicate-searches/${encodeURIComponent(searchId)}/groups/${groupId}/ignore`, {
       method: "DELETE",
+    }),
+};
+
+export const fileHealth = {
+  catalog: () => request<FileHealthCatalog>("/file-health/checks"),
+  startRun: (body: FileHealthRunRequest) =>
+    request<FileHealthRunStarted>("/file-health/runs", { method: "POST", body: JSON.stringify(body) }),
+  listRuns: (limit = 10) => request<FileHealthRunInfo[]>(`/file-health/runs${buildQuery(undefined, { limit })}`),
+  getRun: (runId: string) => request<FileHealthRunInfo>(`/file-health/runs/${encodeURIComponent(runId)}`),
+  deleteRun: (runId: string) => request<void>(`/file-health/runs/${encodeURIComponent(runId)}`, { method: "DELETE" }),
+  listIssues: (query: FileHealthIssueQuery) =>
+    request<FileHealthIssuePage>(
+      `/file-health/issues${buildQuery(undefined, {
+        checkId: query.checkId,
+        status: query.status,
+        code: query.code,
+        entityKind: query.entityKind,
+        entityId: query.entityId,
+        q: query.query?.trim() || undefined,
+        fixable: query.fixable,
+        fixId: query.fixId,
+        fixFailed: query.fixFailed,
+        includeDisabled: query.includeDisabledChecks || undefined,
+        sort: query.sort,
+        page: query.page,
+        perPage: query.perPage,
+      })}`,
+    ),
+  summary: () => request<FileHealthSummary>("/file-health/issues/summary"),
+  settings: () => request<FileHealthSettings>("/file-health/settings"),
+  saveSettings: (body: FileHealthSettingsUpdate) =>
+    request<FileHealthSettings>("/file-health/settings", { method: "PUT", body: JSON.stringify(body) }),
+  entityIssues: (entityKind: string, entityId: number) =>
+    request<FileHealthIssue[]>(`/file-health/entities/${encodeURIComponent(entityKind)}/${entityId}/issues`),
+  ignoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "POST" }),
+  restoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "DELETE" }),
+  diagnostics: (issueId: number, includeNames: boolean) =>
+    request<FileHealthDiagnostics>(
+      `/file-health/issues/${issueId}/diagnostics${buildQuery(undefined, { includeNames: includeNames || undefined })}`,
+      // The server validates the file and runs ffprobe, which can take most of a minute on a slow share.
+      { timeoutMs: LONG_API_REQUEST_TIMEOUT_MS },
+    ),
+  relinkIssue: (issueId: number, newPath: string) =>
+    request<FileHealthFixResult>(`/file-health/issues/${issueId}/relink`, {
+      method: "POST",
+      body: JSON.stringify({ newPath }),
+    }),
+  applyFix: (fixId: string, body: FileHealthFixRequest) =>
+    request<FileHealthFixResult>(`/file-health/fixes/${encodeURIComponent(fixId)}`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };
 
