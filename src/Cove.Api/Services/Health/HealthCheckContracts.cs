@@ -131,6 +131,12 @@ internal interface IHealthCheck
     /// code of the check; an empty set means the run's options narrowed it so nothing closes automatically.
     /// </summary>
     IReadOnlyCollection<string>? ClosableCodes(HealthCheckContext context) => null;
+
+    /// <summary>
+    /// Whether a completed run over the whole library with these options looked at the whole library, so that finding
+    /// nothing means there is nothing to find. A mode that only re-checks known issues does not.
+    /// </summary>
+    bool CoversLibrary(IReadOnlyDictionary<string, string> options) => true;
 }
 
 internal sealed class HealthFixContext(

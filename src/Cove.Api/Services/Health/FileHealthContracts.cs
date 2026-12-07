@@ -84,7 +84,13 @@ public sealed record FileHealthIssuePage(
     int PerPage,
     FileHealthStatusCounts Counts);
 
-public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignored, int FixFailed, IReadOnlyDictionary<string, int> OpenByCode, bool Enabled = true, bool ShowOnVideos = true);
+/// <param name="LastCheckedAt">
+/// When the check last finished a run over the whole library since it was last turned on, or null when it has not, so
+/// that zero open issues can be told apart from a check that never looked. Runs limited to some folders, and runs whose
+/// options only re-check known issues (Unreadable media without a full probe), do not count,
+/// and neither do issues that scans and generation jobs record outside a run.
+/// </param>
+public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignored, int FixFailed, IReadOnlyDictionary<string, int> OpenByCode, bool Enabled = true, bool ShowOnVideos = true, DateTime? LastCheckedAt = null);
 
 public sealed record FileHealthSummary(int Open, int Ignored, int FixFailed, IReadOnlyList<FileHealthCheckSummary> Checks, FileHealthRunInfo? LastRun, FileHealthRunInfo? ActiveRun);
 

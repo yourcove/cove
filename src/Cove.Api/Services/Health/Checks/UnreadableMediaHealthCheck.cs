@@ -44,6 +44,10 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         public required string Path { get; init; }
     }
 
+    // Only a full sweep probes files that have no issue yet; the default mode re-probes the known ones.
+    public bool CoversLibrary(IReadOnlyDictionary<string, string> options)
+        => options.GetValueOrDefault(ProbeModeOption) == FullMode;
+
     public async IAsyncEnumerable<HealthFinding> ExecuteAsync(HealthCheckContext context, IJobProgress progress, [EnumeratorCancellation] CancellationToken ct)
     {
         var mode = context.Option(ProbeModeOption) ?? OpenIssuesOnlyMode;

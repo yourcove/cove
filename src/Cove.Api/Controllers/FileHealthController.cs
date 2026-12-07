@@ -169,10 +169,29 @@ public sealed class FileHealthController(
             .GroupBy(issue => new { issue.CheckId, issue.Code, issue.Status, FixFailed = issue.LastFixStatus == FileHealthFixStatus.Failed })
             .Select(group => new { group.Key.CheckId, group.Key.Code, group.Key.Status, group.Key.FixFailed, Count = group.Count() })
             .ToListAsync(ct);
+        // Only a finished run over the whole library shows a check found nothing; a run limited to folders does not, and
+        // neither does one whose options made the check look only at known issues. Runs are kept for 30 days, so this
+        // reads one row per check and set of options; options are JSON, so the check judges them here rather than in SQL.
+        var finished = await db.FileHealthRunChecks.AsNoTracking()
+            .Where(check => check.Status == FileHealthRunStatus.Completed && check.CompletedAt != null && check.Run!.IncludePaths.Length == 0)
+            .GroupBy(check => new { check.CheckId, check.Run!.OptionsJson })
+            .Select(group => new { group.Key.CheckId, CompletedAt = group.Max(check => check.CompletedAt), group.Key.OptionsJson })
+            .OrderByDescending(item => item.CompletedAt)
+            .ToListAsync(ct);
+        var lastChecked = new Dictionary<string, DateTime?>(StringComparer.Ordinal);
+        foreach (var item in finished)
+        {
+            if (lastChecked.ContainsKey(item.CheckId)) continue;
+            if (registry.GetCheck(item.CheckId)?.CoversLibrary(FileHealthRunService.ParseOptions(item.OptionsJson)) == true)
+                lastChecked[item.CheckId] = item.CompletedAt;
+        }
         var checks = registry.Checks.Select(check =>
         {
             var mine = rows.Where(row => row.CheckId == check.Id).ToList();
             var settings = FileHealthSettings.For(config, check.Id);
+            var checkedAt = lastChecked.GetValueOrDefault(check.Id);
+            // A run from before the check was last turned back on says nothing about the time it was off.
+            if (settings.EnabledAt is { } enabledAt && checkedAt < enabledAt) checkedAt = null;
             return new FileHealthCheckSummary(
                 check.Id,
                 mine.Where(row => row.Status == FileHealthIssueStatus.Open).Sum(row => row.Count),
@@ -180,7 +199,8 @@ public sealed class FileHealthController(
                 mine.Where(row => row.Status == FileHealthIssueStatus.Open && row.FixFailed).Sum(row => row.Count),
                 mine.Where(row => row.Status == FileHealthIssueStatus.Open).GroupBy(row => row.Code).ToDictionary(group => group.Key, group => group.Sum(row => row.Count)),
                 settings.Enabled,
-                settings.ShowOnVideos);
+                settings.ShowOnVideos,
+                checkedAt);
         }).ToList();
         var runs = await db.FileHealthRuns.AsNoTracking().Include(run => run.Checks).OrderByDescending(run => run.CreatedAt).Take(5).ToListAsync(ct);
         var active = runs.FirstOrDefault(run => run.Status is FileHealthRunStatus.Pending or FileHealthRunStatus.Running);
