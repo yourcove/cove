@@ -90,9 +90,14 @@ export function reduceMediaRecovery(state: MediaRecoveryState, event: MediaRecov
     case "recovery-timeout":
       return state.phase === "recovering" ? retryOrWait(state, event.serverAvailable) : transition(state);
     case "network-error": {
+      // During recovery only user-seek moves resumeAt. A failed recovery load reports the reset
+      // element's position (0, or the transcode start), so it must not overwrite resumeAt.
       const failed = {
         ...state,
-        resumeAt: meaningfulPosition(event.position, state.resumeAt),
+        resumeAt:
+          state.phase === "healthy" || state.resumeAt == null
+            ? meaningfulPosition(event.position, state.resumeAt)
+            : state.resumeAt,
         playIntent: state.phase === "healthy" ? event.playIntent : state.playIntent,
       };
       return retryOrWait(failed, event.serverAvailable);
