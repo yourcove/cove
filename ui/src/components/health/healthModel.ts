@@ -1,4 +1,9 @@
-import type { FileHealthIssue, FileHealthIssueStatus, FileHealthSettings } from "../../api/types";
+import type {
+  FileHealthCheckSummary,
+  FileHealthIssue,
+  FileHealthIssueStatus,
+  FileHealthSettings,
+} from "../../api/types";
 import { formatDateTime } from "../../utils/dateFormat";
 
 export const IGNORE_FIX = "ignore";
@@ -89,4 +94,26 @@ export function describeResolution(reason: string | null | undefined): string {
 /** ISO-style UTC timestamps, as elsewhere in Cove. */
 export function formatWhen(value: string | null | undefined): string {
   return value ? formatDateTime(value) : "";
+}
+
+/**
+ * How far an empty list can be trusted: whether the checks in view have finished a run over the whole library.
+ * Issues that scans record outside a run do not count, so a check with open issues can still be unchecked.
+ */
+export interface CheckCoverage {
+  checked: FileHealthCheckSummary[];
+  unchecked: FileHealthCheckSummary[];
+  /** The oldest of the checked checks' last runs: everything in view was looked at no earlier than this. */
+  checkedSince: string | null;
+}
+
+export function checkCoverage(checks: FileHealthCheckSummary[]): CheckCoverage {
+  const checked = checks.filter((check) => check.lastCheckedAt);
+  const unchecked = checks.filter((check) => !check.lastCheckedAt);
+  const checkedSince = checked.reduce<string | null>(
+    (oldest, check) =>
+      oldest === null || Date.parse(check.lastCheckedAt!) < Date.parse(oldest) ? check.lastCheckedAt! : oldest,
+    null,
+  );
+  return { checked, unchecked, checkedSince };
 }

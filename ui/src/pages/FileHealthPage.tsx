@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   AlertTriangle,
   CheckCircle2,
+  CircleDashed,
   ChevronDown,
   History,
   Loader2,
@@ -40,6 +41,8 @@ import {
   REMOVE_RECORD_FIX,
   UNREADABLE_MEDIA_CHECK,
   STATUS_FILTERS,
+  checkCoverage,
+  type CheckCoverage,
   describeCode,
   fixIntersection,
   formatWhen,
@@ -128,6 +131,7 @@ export function FileHealthPage({ onNavigate }: Props) {
   const [pageSize, setPageSize] = useState<number>(50);
   const [queryDraft, setQueryDraft] = useState(url.q);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [setupProbeMode, setSetupProbeMode] = useState<string | undefined>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -353,6 +357,24 @@ export function FileHealthPage({ onNavigate }: Props) {
     for (const [code, count] of counts) merged.set(code, (merged.get(code) ?? 0) + count);
     return [...merged.entries()].sort((a, b) => b[1] - a[1]);
   }, [summary, url.check]);
+  // What an empty list speaks for: the open tab's check, or on All every check. A turned-off check does not run, so
+  // it never counts, here or in the tab badges.
+  const coverage = useMemo(
+    () =>
+      summary
+        ? checkCoverage(
+            summary.checks.filter((check) => check.enabled !== false && (!url.check || check.checkId === url.check)),
+          )
+        : null,
+    [summary, url.check],
+  );
+  const checkNames = (items: { checkId: string }[]) =>
+    items.map((item) => checks.find((check) => check.id === item.checkId)?.displayName ?? item.checkId).join(", ");
+  const openRunSetup = (probeMode?: string) => {
+    startMutation.reset();
+    setSetupProbeMode(probeMode);
+    setSetupOpen(true);
+  };
 
   const pageCheckbox = (
     <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-secondary hover:text-foreground">
@@ -406,10 +428,7 @@ export function FileHealthPage({ onNavigate }: Props) {
           <button
             type="button"
             disabled={!canRun || Boolean(activeRun)}
-            onClick={() => {
-              startMutation.reset();
-              setSetupOpen(true);
-            }}
+            onClick={() => openRunSetup()}
             title={
               !canRun
                 ? "Needs the library.clean and jobs.run permissions"
@@ -471,6 +490,7 @@ export function FileHealthPage({ onNavigate }: Props) {
         <CheckTab
           label="All"
           count={summary?.open}
+          unchecked={summary?.checks.some((check) => check.enabled !== false && !check.lastCheckedAt)}
           active={!url.check}
           onClick={() => updateUrl({ check: undefined, code: undefined, page: 1 })}
         />
@@ -482,6 +502,7 @@ export function FileHealthPage({ onNavigate }: Props) {
               label={check.displayName}
               count={stats?.open}
               failed={stats?.fixFailed}
+              unchecked={stats != null && stats.enabled !== false && !stats.lastCheckedAt}
               off={!isCheckEnabled(settings, check.id)}
               active={url.check === check.id}
               onClick={() => updateUrl({ check: check.id, code: undefined, page: 1 })}
@@ -659,12 +680,21 @@ export function FileHealthPage({ onNavigate }: Props) {
           {issuesQuery.error instanceof Error ? issuesQuery.error.message : "Issues could not be loaded."}
         </p>
       ) : issues.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
-          <CheckCircle2 className="mx-auto mb-2 h-6 w-6 text-green-400" />
-          {url.status === "open"
-            ? "No open issues match. Run the checks to look for new ones."
-            : `No ${url.status} issues match.`}
-        </div>
+        <EmptyIssues
+          status={url.status}
+          coverage={coverage}
+          checkNames={checkNames}
+          filtered={Boolean(url.q || url.code || url.fixable || url.entityKind || url.entityId != null)}
+          checkOff={Boolean(activeCheck && !isCheckEnabled(settings, activeCheck.id))}
+          canRun={canRun}
+          running={Boolean(activeRun)}
+          // Unreadable media counts as checked only after a full probe, so that is what running it from here offers.
+          onRun={() =>
+            openRunSetup(
+              coverage?.unchecked.some((check) => check.checkId === UNREADABLE_MEDIA_CHECK) ? "full" : undefined,
+            )
+          }
+        />
       ) : (
         <ul className="space-y-2">
           {issues.map((issue) => (
@@ -709,6 +739,7 @@ export function FileHealthPage({ onNavigate }: Props) {
           settings={settings}
           isPending={startMutation.isPending}
           error={startMutation.error instanceof Error ? startMutation.error.message : null}
+          initialProbeMode={setupProbeMode}
           onStart={(request) => startMutation.mutate(request)}
           onClose={() => setSetupOpen(false)}
         />
@@ -754,10 +785,95 @@ export function FileHealthPage({ onNavigate }: Props) {
   );
 }
 
+/**
+ * An empty open list only means "healthy" once the checks in view have looked; issues that scans record do not
+ * count as looking. A check without a finished run over the whole library is named so it can be run.
+ */
+function EmptyIssues({
+  status,
+  coverage,
+  checkNames,
+  filtered,
+  checkOff,
+  canRun,
+  running,
+  onRun,
+}: {
+  status: FileHealthIssueStatus;
+  /** Null while the summary loads or when it could not be read. */
+  coverage: CheckCoverage | null;
+  checkNames: (items: { checkId: string }[]) => string;
+  /** A search, type, fixable or entity filter narrows the list, so "no issues" is about the filter. */
+  filtered: boolean;
+  checkOff: boolean;
+  canRun: boolean;
+  running: boolean;
+  onRun: () => void;
+}) {
+  const frame = "rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-secondary";
+  if (status !== "open") return <div className={frame}>No {status} issues match.</div>;
+  if (checkOff) return <div className={frame}>No open issues match. This check is turned off, so it does not run.</div>;
+  // Without the summary nothing is known about coverage, so neither "clean" nor "not checked" may be claimed.
+  if (!coverage || coverage.checked.length + coverage.unchecked.length === 0)
+    return <div className={frame}>No open issues match.</div>;
+
+  if (coverage.unchecked.length === 0) {
+    return (
+      <div className={frame}>
+        <CheckCircle2 className="mx-auto mb-2 h-6 w-6 text-green-400" />
+        <p>No open issues match.</p>
+        <p className="mt-1 text-xs text-muted">
+          Checked {formatWhen(coverage.checkedSince)}. Run the checks to look for new ones.
+        </p>
+      </div>
+    );
+  }
+
+  const unchecked = checkNames(coverage.unchecked);
+  const verb = coverage.unchecked.length > 1 ? "have" : "has";
+  const needsFullProbe = coverage.unchecked.some((check) => check.checkId === UNREADABLE_MEDIA_CHECK);
+  const neverChecked = coverage.checked.length === 0;
+  return (
+    <div className={frame}>
+      <CircleDashed className="mx-auto mb-2 h-6 w-6 text-muted" />
+      {filtered ? (
+        <p>No open issues match.</p>
+      ) : neverChecked ? (
+        <p className="font-medium text-foreground">No full check on record</p>
+      ) : (
+        <p>
+          No open issues from {checkNames(coverage.checked)}, checked {formatWhen(coverage.checkedSince)}.
+        </p>
+      )}
+      <p className="mt-1">
+        {unchecked} {verb} no finished run over the whole library on record
+        {neverChecked && !filtered ? ", so problems may not be listed here yet." : "."}
+      </p>
+      {needsFullProbe ? (
+        <p className="mt-1 text-xs text-muted">
+          Unreadable media counts as checked after a run that probes every media file.
+        </p>
+      ) : null}
+      {canRun ? (
+        <button
+          type="button"
+          onClick={onRun}
+          disabled={running}
+          title={running ? "A run is already in progress" : undefined}
+          className="mt-3 inline-flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+        >
+          {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Run checks now
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function CheckTab({
   label,
   count,
   failed,
+  unchecked,
   off,
   active,
   onClick,
@@ -765,6 +881,8 @@ function CheckTab({
   label: string;
   count?: number;
   failed?: number;
+  /** The check, or one of the checks in the tab, has not finished a run over the whole library. */
+  unchecked?: boolean;
   off?: boolean;
   active: boolean;
   onClick: () => void;
@@ -780,7 +898,13 @@ function CheckTab({
       {off ? (
         <span className="rounded-full bg-black/20 px-1.5 text-[11px] uppercase tracking-wide text-muted">Off</span>
       ) : null}
-      {count != null ? (
+      {count === 0 && unchecked ? (
+        // Zero from a check that never looked is not a clean result; issues recorded by scans still show as a count.
+        <span className="rounded-full bg-black/20 px-1.5 text-[11px] text-muted" title="No full check on record">
+          <span aria-hidden="true">–</span>
+          <span className="sr-only">no full check on record</span>
+        </span>
+      ) : count != null ? (
         <span
           className={`rounded-full px-1.5 text-[11px] ${count > 0 ? "bg-accent/15 text-accent" : "bg-black/20 text-muted"}`}
         >

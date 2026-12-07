@@ -26,6 +26,7 @@ export function FileHealthRunSetup({
   settings,
   isPending,
   error,
+  initialProbeMode = "openIssuesOnly",
   onStart,
   onClose,
 }: {
@@ -34,6 +35,8 @@ export function FileHealthRunSetup({
   settings?: FileHealthSettings | null;
   isPending: boolean;
   error?: string | null;
+  /** Unreadable media probe mode to start from; the page asks for a full probe when that check has never covered the library. */
+  initialProbeMode?: string;
   onStart: (request: FileHealthRunRequest) => void;
   onClose: () => void;
 }) {
@@ -47,7 +50,7 @@ export function FileHealthRunSetup({
     if (runnableKey && !touched.current) setSelected(runnableKey.split(","));
   }, [runnableKey]);
   const [includePaths, setIncludePaths] = useState<string[]>([]);
-  const [probeMode, setProbeMode] = useState("openIssuesOnly");
+  const [probeMode, setProbeMode] = useState(initialProbeMode);
   const [folderDialog, setFolderDialog] = useState(false);
   const enabled = runnable.filter((check) => selected.includes(check.id));
   const toggle = (id: string) => {

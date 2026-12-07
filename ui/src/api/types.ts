@@ -4803,6 +4803,8 @@ export interface FileHealthCheckSummary {
   openByCode: Record<string, number>;
   enabled?: boolean;
   showOnVideos?: boolean;
+  /** When the check last finished a run over the whole library since it was last turned on; absent when it has not. */
+  lastCheckedAt?: string | null;
 }
 
 export interface FileHealthSummary {
