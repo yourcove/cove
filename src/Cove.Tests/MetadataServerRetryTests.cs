@@ -55,6 +55,20 @@ public class MetadataServerRetryTests
     }
 
     [Fact]
+    public async Task ARateLimitPageInHtml_IsRetriedLikeAnyOtherBusyAnswer()
+    {
+        var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = new StringContent("<!DOCTYPE html><html><title>Error 1015</title></html>", Encoding.UTF8, "text/html"),
+        };
+
+        var run = await ValidateAsync(limited, Json(Ok));
+
+        Assert.True(run.Result.Valid);
+        Assert.Equal(2, run.Requests);
+    }
+
+    [Fact]
     public async Task AServerThatAsksForALongWait_IsReportedInstead()
     {
         var limited = Status(HttpStatusCode.TooManyRequests);
