@@ -2429,3 +2429,159 @@ describe("VideoPlayer seek-bar preview", () => {
     expect(screen.queryByTestId("seek-preview")).not.toBeInTheDocument();
   });
 });
+
+describe("VideoPlayer idle controls", () => {
+  // jsdom does no layout, so each test says what sits under the pointer.
+  let underPointer: Element | null = null;
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    underPointer = null;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: vi.fn(() => underPointer),
+    });
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  function renderPlaying() {
+    const result = render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />,
+    );
+    const video = result.container.querySelector("video")!;
+    const seekBar = result.container.querySelector(".group\\/seek")!;
+    const controls = seekBar.closest(".transition-opacity")!;
+    const speedButton = screen.getByRole("button", { name: "1x" });
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    fireEvent.play(video);
+    // A browser sends both events for every mouse move over the player.
+    const movePointer = (target: Element, pointerType = "mouse") => {
+      underPointer = target;
+      fireEvent.pointerMove(target, { pointerType, clientX: 300, clientY: 500 });
+      fireEvent.mouseMove(target);
+    };
+    return { ...result, video, seekBar, controls, speedButton, movePointer };
+  }
+
+  it("keeps playing controls visible while the pointer rests on the timeline or the buttons", () => {
+    const { video, seekBar, controls, speedButton, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+    expect(document.elementFromPoint).toHaveBeenLastCalledWith(300, 500);
+
+    movePointer(speedButton);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+
+    movePointer(video);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("does not hold the controls over the shaded area above them", () => {
+    const { controls, movePointer } = renderPlaying();
+
+    movePointer(controls);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("hides the controls after a menu pick leaves a still pointer over the picture", () => {
+    const { video, controls, speedButton, movePointer } = renderPlaying();
+
+    fireEvent.click(speedButton);
+    const faster = screen.getByRole("button", { name: "1.5x" });
+    movePointer(faster);
+    fireEvent.click(faster);
+    expect(faster).not.toBeInTheDocument();
+
+    // The menu closed under the pointer, which sends no leave and no move.
+    underPointer = video;
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("hides the controls once the layout moves them away from a still pointer", () => {
+    const { video, seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-100");
+
+    underPointer = video;
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it.each(["touch", "pen"])("does not hold the controls for a %s that lands on them", (pointerType) => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar, pointerType);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("holds the controls beside the ends of the timeline", () => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar.parentElement!);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+  });
+
+  it("keeps the controls of a paused video visible wherever the pointer is", () => {
+    const { video, controls, movePointer } = renderPlaying();
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+
+    movePointer(video);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+  });
+
+  it("forgets the pointer once it leaves the player", () => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    fireEvent.mouseLeave(seekBar.closest(".group")!);
+    // A keyboard shortcut shows the controls again without a pointer over them.
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(controls).toHaveClass("opacity-100");
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("forgets the pointer position when fullscreen moves the player under it", () => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => document.dispatchEvent(new Event("fullscreenchange")));
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("stops checking for a resting pointer once the player unmounts", () => {
+    const { seekBar, movePointer, unmount } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => vi.advanceTimersByTime(3000));
+    unmount();
+    const elementFromPoint = vi.mocked(document.elementFromPoint);
+    elementFromPoint.mockClear();
+    act(() => vi.advanceTimersByTime(30000));
+    expect(elementFromPoint).not.toHaveBeenCalled();
+  });
+});

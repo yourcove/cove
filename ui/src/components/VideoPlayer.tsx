@@ -360,6 +360,10 @@ export function VideoPlayer({
   const playbackTracker = useRef(createPlaybackTracker());
   const sourceRef = useRef<HTMLSourceElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(null);
+  // A mouse resting on the timeline or the button row keeps the controls up: hiding them there
+  // would turn the viewer's next click into a pause instead of the seek or button they aimed at.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const playTriggered = useRef(false);
   const sourceRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const lastLoadedSourceRef = useRef<string | null>(null);
@@ -1371,6 +1375,8 @@ export function VideoPlayer({
 
   useEffect(() => {
     const handler = () => {
+      // Fullscreen moves the viewport under a pointer that has not moved, so its last position is stale.
+      lastPointerRef.current = null;
       const target = fullscreenTargetRef?.current ?? containerRef.current;
       const ownsFullscreen = target != null && document.fullscreenElement === target;
       if (ownsFullscreen) playerWasFullscreenRef.current = true;
@@ -1391,24 +1397,51 @@ export function VideoPlayer({
     return () => document.removeEventListener("fullscreenchange", handler);
   }, [fullscreenTargetRef, resetInteractionModes]);
 
+  // Asked of the page when the idle timeout ends rather than tracked from enter/leave events: a
+  // menu pick removes the item under the pointer and a resize moves the bar away from it, and
+  // neither reliably sends a leave.
+  const pointerRestsOnControls = useCallback(() => {
+    const pointer = lastPointerRef.current;
+    if (!pointer) return false;
+    const element = document.elementFromPoint?.(pointer.x, pointer.y);
+    if (!element) return false;
+    // The bar's own box is the shaded padding above the timeline, which does not hold it.
+    const controls = controlsRef.current;
+    if (controls && element !== controls && controls.contains(element)) return true;
+    return mobileOptionsMenuRef.current?.contains(element) === true;
+  }, []);
+
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
     setShowCursor(true);
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (interactionSnapshotRef.current.active) return;
-    hideTimer.current = setTimeout(() => {
-      if (interactionSnapshotRef.current.active) {
-        setShowControls(true);
-        setShowCursor(true);
-        return;
-      }
-      const video = videoRef.current;
-      if (video && !video.paused) {
+    const scheduleHide = () => {
+      hideTimer.current = setTimeout(() => {
+        if (interactionSnapshotRef.current.active) {
+          setShowControls(true);
+          setShowCursor(true);
+          return;
+        }
+        const video = videoRef.current;
+        if (!video || video.paused) return;
+        // Still resting on the controls: look again later, since the pointer can leave them
+        // without moving (a click that closes a menu or resizes the player).
+        if (pointerRestsOnControls()) {
+          scheduleHide();
+          return;
+        }
         setShowControls(false);
         // Only hide the cursor in fullscreen; windowed mode keeps the pointer visible.
         if (document.fullscreenElement) setShowCursor(false);
-      }
-    }, 3000);
+      }, 3000);
+    };
+    scheduleHide();
+  }, [pointerRestsOnControls]);
+
+  const trackPointer = useCallback((e: React.PointerEvent) => {
+    // Only a mouse rests on the controls; a touch or pen can leave without telling the player.
+    lastPointerRef.current = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null;
   }, []);
 
   useEffect(() => {
@@ -2134,8 +2167,12 @@ export function VideoPlayer({
       ref={containerRef}
       className="relative group w-full h-full flex items-center justify-center bg-black"
       style={{ cursor: showCursor ? undefined : "none" }}
+      onPointerMoveCapture={trackPointer}
       onMouseMove={resetHideTimer}
-      onMouseLeave={() => playing && !interactionSnapshotRef.current.active && setShowControls(false)}
+      onMouseLeave={() => {
+        lastPointerRef.current = null;
+        if (playing && !interactionSnapshotRef.current.active) setShowControls(false);
+      }}
     >
       <video
         ref={videoRef}
@@ -2381,6 +2418,7 @@ export function VideoPlayer({
       ) : null}
 
       <div
+        ref={controlsRef}
         className={`absolute bottom-0 left-0 right-0 z-[5] bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity ${
           showControls && !interactionSnapshot.hideNativeControls ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
