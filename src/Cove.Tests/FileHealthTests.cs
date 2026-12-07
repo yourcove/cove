@@ -1581,7 +1581,12 @@ public sealed class FileHealthTests : IAsyncLifetime
         public Dictionary<string, ScanFileValidationResult> Verdicts { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public Task<ScanFileValidationResult> ValidateAsync(string path, long discoveredSize, DateTime discoveredModTime, ScanMediaKind kind, CancellationToken ct = default)
-            => Task.FromResult(Verdicts.TryGetValue(path, out var verdict) ? verdict : ScanFileValidationResult.Ready());
+        {
+            // As the real validator does, a file whose time differs from the one it was given changed while it was read.
+            if (File.Exists(path) && File.GetLastWriteTimeUtc(path) != discoveredModTime)
+                return Task.FromResult(ScanFileValidationResult.Deferred("the file changed while it was being validated"));
+            return Task.FromResult(Verdicts.TryGetValue(path, out var verdict) ? verdict : ScanFileValidationResult.Ready());
+        }
 
         public Task<ScanFileValidationResult> ValidateImageContentAsync(string path, CancellationToken ct = default)
             => Task.FromResult(ScanFileValidationResult.Ready());

@@ -172,7 +172,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             HealthEntityKinds.Audio => ScanMediaKind.Audio,
             _ => ScanMediaKind.Image,
         };
-        var validation = await validator.ValidateAsync(nativePath, info.Length, ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc), kind, ct);
+        var validation = await validator.ValidateAsync(nativePath, info.Length, info.LastWriteTimeUtc, kind, ct);
         if (validation.Status is ScanFileValidationStatus.Ready or ScanFileValidationStatus.Deferred)
             return null;
         if (validation.Status != ScanFileValidationStatus.Invalid)
@@ -228,7 +228,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var info = new FileInfo(nativePath);
         if (!info.Exists) return null;
         var kind = ReadMediaKind(issue.DataJson) ?? ScanMediaKind.Video;
-        var validation = await validator.ValidateAsync(nativePath, info.Length, ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc), kind, ct);
+        var validation = await validator.ValidateAsync(nativePath, info.Length, info.LastWriteTimeUtc, kind, ct);
         return validation.Status switch
         {
             ScanFileValidationStatus.Ready or ScanFileValidationStatus.Deferred => null,
