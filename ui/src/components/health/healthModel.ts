@@ -1,4 +1,5 @@
 import type {
+  FileHealthCheckCoverage,
   FileHealthCheckSummary,
   FileHealthIssue,
   FileHealthIssueStatus,
@@ -116,4 +117,13 @@ export function checkCoverage(checks: FileHealthCheckSummary[]): CheckCoverage {
     null,
   );
   return { checked, unchecked, checkedSince };
+}
+
+/**
+ * How far Unreadable media's full probe has got: a full probe skips the files counted here unless they change, so this
+ * says how much work the next one has left. Null when nothing is known yet or every file is done.
+ */
+export function describeProbeProgress(coverage: FileHealthCheckCoverage | null | undefined): string | null {
+  if (!coverage || coverage.total === 0 || coverage.checked === 0 || coverage.checked >= coverage.total) return null;
+  return `${coverage.checked.toLocaleString()} of ${coverage.total.toLocaleString()} media files are probed so far; the next full probe skips those that read fine unless they change.`;
 }

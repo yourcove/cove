@@ -4795,6 +4795,11 @@ export interface FileHealthIssuePage {
   counts: FileHealthStatusCounts;
 }
 
+export interface FileHealthCheckCoverage {
+  checked: number;
+  total: number;
+}
+
 export interface FileHealthCheckSummary {
   checkId: string;
   open: number;
@@ -4805,6 +4810,8 @@ export interface FileHealthCheckSummary {
   showOnVideos?: boolean;
   /** When the check last finished a run over the whole library since it was last turned on; absent when it has not. */
   lastCheckedAt?: string | null;
+  /** How many of the files the check covers it has checked since they last changed, for a check that keeps track. */
+  coverage?: FileHealthCheckCoverage | null;
 }
 
 export interface FileHealthSummary {

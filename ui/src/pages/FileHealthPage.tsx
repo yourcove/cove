@@ -42,6 +42,7 @@ import {
   UNREADABLE_MEDIA_CHECK,
   STATUS_FILTERS,
   checkCoverage,
+  describeProbeProgress,
   type CheckCoverage,
   describeCode,
   fixIntersection,
@@ -740,6 +741,7 @@ export function FileHealthPage({ onNavigate }: Props) {
           isPending={startMutation.isPending}
           error={startMutation.error instanceof Error ? startMutation.error.message : null}
           initialProbeMode={setupProbeMode}
+          probeCoverage={summary?.checks.find((check) => check.checkId === UNREADABLE_MEDIA_CHECK)?.coverage}
           onStart={(request) => startMutation.mutate(request)}
           onClose={() => setSetupOpen(false)}
         />
@@ -831,7 +833,9 @@ function EmptyIssues({
 
   const unchecked = checkNames(coverage.unchecked);
   const verb = coverage.unchecked.length > 1 ? "have" : "has";
-  const needsFullProbe = coverage.unchecked.some((check) => check.checkId === UNREADABLE_MEDIA_CHECK);
+  const unprobed = coverage.unchecked.find((check) => check.checkId === UNREADABLE_MEDIA_CHECK);
+  const needsFullProbe = unprobed !== undefined;
+  const probeProgress = describeProbeProgress(unprobed?.coverage);
   const neverChecked = coverage.checked.length === 0;
   return (
     <div className={frame}>
@@ -852,6 +856,7 @@ function EmptyIssues({
       {needsFullProbe ? (
         <p className="mt-1 text-xs text-muted">
           Unreadable media counts as checked after a run that probes every media file.
+          {probeProgress ? ` ${probeProgress}` : null}
         </p>
       ) : null}
       {canRun ? (

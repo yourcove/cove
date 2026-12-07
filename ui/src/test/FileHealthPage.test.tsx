@@ -634,7 +634,15 @@ describe("FileHealthPage", () => {
         ...emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": "2026-11-13T10:00:00Z" }),
         checks: [
           ...emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": "2026-11-13T10:00:00Z" }).checks,
-          { checkId: "unreadable-media", open: 0, ignored: 0, fixFailed: 0, openByCode: {}, lastCheckedAt: null },
+          {
+            checkId: "unreadable-media",
+            open: 0,
+            ignored: 0,
+            fixFailed: 0,
+            openByCode: {},
+            lastCheckedAt: null,
+            coverage: { checked: 1000, total: 3000 },
+          },
         ],
       });
       mocks.catalog.mockResolvedValue({
@@ -654,12 +662,30 @@ describe("FileHealthPage", () => {
       expect(
         await screen.findByText("Unreadable media has no finished run over the whole library on record."),
       ).toBeInTheDocument();
-      expect(screen.getByText(/counts as checked after a run that probes every media file/)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /counts as checked after a run that probes every media file\. 1,000 of 3,000 media files are probed so far; the next full probe skips those that read fine/,
+        ),
+      ).toBeInTheDocument();
 
       // Running it from here starts from the full probe, the only mode that counts.
       fireEvent.click(screen.getByRole("button", { name: "Run checks now" }));
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).getByRole("radio", { name: /Every media file/ })).toBeChecked();
+
+      // A stopped or earlier full probe is not lost: the files it probed are skipped unless asked to probe them again.
+      expect(
+        within(dialog).getByText(
+          /1,000 of 3,000 media files are probed so far; the next full probe skips those that read fine/,
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /Also re-probe files that have not changed/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+      await waitFor(() =>
+        expect(mocks.startRun).toHaveBeenCalledWith(
+          expect.objectContaining({ options: { probeMode: "full", reprobeUnchanged: "true" } }),
+        ),
+      );
     });
 
     it("disables running from the empty state while a run is in progress", async () => {

@@ -2,10 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, Loader2, X } from "lucide-react";
 import { metadata } from "../../api/client";
-import type { FileHealthCheckInfo, FileHealthRunRequest, FileHealthSettings } from "../../api/types";
+import type {
+  FileHealthCheckCoverage,
+  FileHealthCheckInfo,
+  FileHealthRunRequest,
+  FileHealthSettings,
+} from "../../api/types";
 import { DuplicateDialog } from "../duplicates/DuplicateDialog";
 import { LibraryFolderTree } from "../LibraryFolderTree";
-import { isCheckEnabled } from "./healthModel";
+import { describeProbeProgress, isCheckEnabled } from "./healthModel";
 
 const PROBE_MODES = [
   {
@@ -16,7 +21,7 @@ const PROBE_MODES = [
   {
     value: "full",
     label: "Every media file",
-    hint: "Slow on large libraries: runs ffprobe on every video, audio and image file.",
+    hint: "Runs ffprobe on every video, audio and image file, as many at a time as the Max parallel tasks setting allows. Slow the first time on a large library; after that only new and changed files are probed, and a run that stops continues where it left off.",
   },
 ];
 
@@ -27,6 +32,7 @@ export function FileHealthRunSetup({
   isPending,
   error,
   initialProbeMode = "openIssuesOnly",
+  probeCoverage,
   onStart,
   onClose,
 }: {
@@ -37,6 +43,8 @@ export function FileHealthRunSetup({
   error?: string | null;
   /** Unreadable media probe mode to start from; the page asks for a full probe when that check has never covered the library. */
   initialProbeMode?: string;
+  /** How many media files Unreadable media has probed since they last changed, so the dialog can say how much a full probe has left. */
+  probeCoverage?: FileHealthCheckCoverage | null;
   onStart: (request: FileHealthRunRequest) => void;
   onClose: () => void;
 }) {
@@ -51,6 +59,7 @@ export function FileHealthRunSetup({
   }, [runnableKey]);
   const [includePaths, setIncludePaths] = useState<string[]>([]);
   const [probeMode, setProbeMode] = useState(initialProbeMode);
+  const [reprobeUnchanged, setReprobeUnchanged] = useState(false);
   const [folderDialog, setFolderDialog] = useState(false);
   const enabled = runnable.filter((check) => selected.includes(check.id));
   const toggle = (id: string) => {
@@ -83,7 +92,8 @@ export function FileHealthRunSetup({
               onStart({
                 checkIds: enabled.map((check) => check.id),
                 includePaths,
-                options: { probeMode },
+                options:
+                  probeMode === "full" && reprobeUnchanged ? { probeMode, reprobeUnchanged: "true" } : { probeMode },
               })
             }
             className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
@@ -134,6 +144,27 @@ export function FileHealthRunSetup({
                           </span>
                         </label>
                       ))}
+                      {probeMode === "full" ? (
+                        <div className="ml-5 space-y-1">
+                          {probeCoverage && probeCoverage.total > 0 ? (
+                            <p className="text-xs text-muted">{describeFullProbe(probeCoverage)}</p>
+                          ) : null}
+                          <label className="flex items-start gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={reprobeUnchanged}
+                              onChange={(event) => setReprobeUnchanged(event.target.checked)}
+                              className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                            />
+                            <span>
+                              <span className="text-foreground">Also re-probe files that have not changed</span>
+                              <span className="block text-muted">
+                                Probes every file again, as slow as the first full probe.
+                              </span>
+                            </span>
+                          </label>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </li>
@@ -242,4 +273,12 @@ function FolderScopeDialog({
       )}
     </DuplicateDialog>
   );
+}
+
+/** What a full probe has left: files probed since they last changed are skipped. */
+function describeFullProbe({ checked, total }: FileHealthCheckCoverage): string {
+  if (checked === 0) return `None of the ${total.toLocaleString()} media files has been probed yet.`;
+  if (checked >= total)
+    return `All ${total.toLocaleString()} media files have been probed; only new and changed ones will be.`;
+  return describeProbeProgress({ checked, total }) ?? "";
 }
