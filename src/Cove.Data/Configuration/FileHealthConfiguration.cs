@@ -68,3 +68,14 @@ public sealed class FileHealthIssueConfiguration : IEntityTypeConfiguration<File
         builder.HasIndex(issue => issue.LastSeenRunId);
     }
 }
+
+public sealed class FileHealthProbeConfiguration : IEntityTypeConfiguration<FileHealthProbe>
+{
+    public void Configure(EntityTypeBuilder<FileHealthProbe> builder)
+    {
+        builder.ToTable("file_health_probes");
+        builder.HasKey(probe => probe.FileId);
+        builder.Property(probe => probe.FileId).ValueGeneratedNever();
+        builder.HasOne<BaseFileEntity>().WithMany().HasForeignKey(probe => probe.FileId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

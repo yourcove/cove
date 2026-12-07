@@ -107,3 +107,18 @@ public sealed class FileHealthIssue
     /// <summary>Durable claim held by the fix worker processing this issue.</summary>
     public string? FixJobId { get; set; }
 }
+
+/// <summary>
+/// The last verdict the Unreadable media check got for a library file, with the size and modified time the file had then.
+/// A full probe skips a file that read fine and has not changed since, so a sweep that stopped continues where it left
+/// off and a repeated sweep only probes what changed. The row goes with its file.
+/// </summary>
+public sealed class FileHealthProbe
+{
+    public int FileId { get; set; }
+    public long Size { get; set; }
+    /// <summary>Normalized like <see cref="BaseFileEntity.ModTime"/>: UTC, whole seconds.</summary>
+    public DateTime ModTime { get; set; }
+    public bool Readable { get; set; }
+    public DateTime ProbedAt { get; set; } = DateTime.UtcNow;
+}

@@ -137,6 +137,9 @@ internal interface IHealthCheck
     /// nothing means there is nothing to find. A mode that only re-checks known issues does not.
     /// </summary>
     bool CoversLibrary(IReadOnlyDictionary<string, string> options) => true;
+
+    /// <summary>How many of the files the check covers it has checked since they last changed, for a check that keeps track.</summary>
+    Task<FileHealthCheckCoverage?> GetCoverageAsync(CoveContext db, CancellationToken ct) => Task.FromResult<FileHealthCheckCoverage?>(null);
 }
 
 internal sealed class HealthFixContext(

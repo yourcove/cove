@@ -2272,6 +2272,28 @@ namespace Cove.Data.Migrations
                     b.ToTable("file_health_issues", (string)null);
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthProbe", b =>
+                {
+                    b.Property<int>("FileId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ModTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ProbedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Readable")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("FileId");
+
+                    b.ToTable("file_health_probes", (string)null);
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.FileHealthRun", b =>
                 {
                     b.Property<Guid>("Id")
@@ -6393,6 +6415,15 @@ namespace Cove.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("File");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthProbe", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.BaseFileEntity", null)
+                        .WithMany()
+                        .HasForeignKey("FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.FileHealthRunCheck", b =>

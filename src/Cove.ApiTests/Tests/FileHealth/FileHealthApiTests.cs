@@ -133,7 +133,13 @@ public sealed class FileHealthApiTests(
         await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([UnreadableMedia]), ct);
         LastChecked(await owner.GetFileHealthSummaryAsync(ct), UnreadableMedia).Should().BeNull();
         await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([UnreadableMedia], Options: new Dictionary<string, string> { ["probeMode"] = "full" }), ct);
-        LastChecked(await owner.GetFileHealthSummaryAsync(ct), UnreadableMedia).Should().NotBeNull();
+        var probed = (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == UnreadableMedia);
+        probed.LastCheckedAt.Should().NotBeNull();
+        // Every media file was probed, and the verdicts are kept so the next full probe skips unchanged files.
+        probed.Coverage.Should().NotBeNull();
+        probed.Coverage!.Checked.Should().Be(probed.Coverage.Total);
+        // Checks that keep no count of what they looked at report none.
+        (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == MissingFiles).Coverage.Should().BeNull();
 
         try
         {

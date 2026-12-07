@@ -185,6 +185,11 @@ public sealed class FileHealthController(
             if (registry.GetCheck(item.CheckId)?.CoversLibrary(FileHealthRunService.ParseOptions(item.OptionsJson)) == true)
                 lastChecked[item.CheckId] = item.CompletedAt;
         }
+        // Coverage is counted only for checks that are on; a check that keeps no track reports none.
+        var coverage = new Dictionary<string, FileHealthCheckCoverage?>(StringComparer.Ordinal);
+        foreach (var info in registry.Checks)
+            if (FileHealthSettings.For(config, info.Id).Enabled && registry.GetCheck(info.Id) is { } check)
+                coverage[info.Id] = await check.GetCoverageAsync(db, ct);
         var checks = registry.Checks.Select(check =>
         {
             var mine = rows.Where(row => row.CheckId == check.Id).ToList();
@@ -200,7 +205,8 @@ public sealed class FileHealthController(
                 mine.Where(row => row.Status == FileHealthIssueStatus.Open).GroupBy(row => row.Code).ToDictionary(group => group.Key, group => group.Sum(row => row.Count)),
                 settings.Enabled,
                 settings.ShowOnVideos,
-                checkedAt);
+                checkedAt,
+                coverage.GetValueOrDefault(check.Id));
         }).ToList();
         var runs = await db.FileHealthRuns.AsNoTracking().Include(run => run.Checks).OrderByDescending(run => run.CreatedAt).Take(5).ToListAsync(ct);
         var active = runs.FirstOrDefault(run => run.Status is FileHealthRunStatus.Pending or FileHealthRunStatus.Running);

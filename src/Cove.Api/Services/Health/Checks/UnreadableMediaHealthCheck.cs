@@ -6,6 +6,7 @@ using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 using Cove.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Cove.Api.Services.Health.Checks;
 
@@ -13,6 +14,8 @@ namespace Cove.Api.Services.Health.Checks;
 /// Probes media files with the same validator the scan uses, so a file the scan would refuse to
 /// import (ffprobe rejects it, or its container is shorter than it declares) surfaces as an issue.
 /// Probing a whole library is slow, so by default only open issues are re-probed; the scan validates new and changed files itself, and the <c>probeMode</c> option <c>full</c> probes every media file.
+/// A full probe probes several files at once and remembers each verdict (<see cref="FileHealthProbe"/>), so it skips a file that read fine and
+/// has not changed since, unless <c>reprobeUnchanged</c> is <c>true</c>. A full probe that stops therefore continues where it left off.
 /// </summary>
 internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) : IHealthCheck
 {
@@ -22,6 +25,8 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     public const string ProbeModeOption = "probeMode";
     public const string OpenIssuesOnlyMode = "openIssuesOnly";
     public const string FullMode = "full";
+    /// <summary>With <c>true</c>, a full probe also probes files that read fine and have not changed since their last probe.</summary>
+    public const string ReprobeUnchangedOption = "reprobeUnchanged";
 
     // Remove record is deliberately absent: it only removes records whose files are gone, and these files exist.
     internal static readonly string[] Fixes = [HealthFixIds.Reprobe, HealthFixIds.Ignore];
@@ -44,6 +49,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         public required string Path { get; init; }
     }
 
+    /// <summary>
+    /// What probing one file found. <paramref name="Probe"/> is the verdict to remember, set only when the validator could
+    /// tell whether the file reads; <paramref name="Skipped"/> means the file read fine before and has not changed since.
+    /// </summary>
+    private readonly record struct ProbeOutcome(HealthFinding? Finding, FileHealthProbe? Probe = null, bool Skipped = false);
+
     // Only a full sweep probes files that have no issue yet; the default mode re-probes the known ones.
     public bool CoversLibrary(IReadOnlyDictionary<string, string> options)
         => options.GetValueOrDefault(ProbeModeOption) == FullMode;
@@ -52,6 +63,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     {
         var mode = context.Option(ProbeModeOption) ?? OpenIssuesOnlyMode;
         var probed = new HashSet<int>();
+        var reprobed = new List<FileHealthProbe>();
         // A file on an unreachable library folder cannot be probed. Its issues stay as recorded and it is not swept.
         context.PreservedPaths.AddRange(context.Roots.UnreachableRoots().Select(root => root.Path));
 
@@ -86,10 +98,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
                 continue;
             }
             probed.Add(candidate.FileId);
-            var finding = await ProbeAsync(candidate, ct, issue);
-            if (finding is not null) yield return finding;
+            var outcome = await ProbeAsync(candidate, ct, issue);
+            if (outcome.Probe is not null) reprobed.Add(outcome.Probe);
+            if (outcome.Finding is not null) yield return outcome.Finding;
         }
         }
+        await RememberAsync(context.Db, reprobed, ct);
 
         // Anything but an explicit full sweep only re-probes open issues, so an unknown or retired mode never turns into a slow library-wide probe.
         if (mode != FullMode)
@@ -98,35 +112,155 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             yield break;
         }
 
-        var total = 0;
-        var checkedCount = 0;
-        await foreach (var candidate in EnumerateCandidatesAsync(context, ct))
+        // Probing waits on storage far more than on the CPU, so files are probed several at a time, as many as the scan
+        // validates at once. A file that read fine and has not changed since is skipped unless the run asks otherwise;
+        // every verdict is saved page by page, so a sweep that stops continues where it left off.
+        var reprobeUnchanged = string.Equals(context.Option(ReprobeUnchangedOption), "true", StringComparison.OrdinalIgnoreCase);
+        var parallelism = MaxParallelism(context);
+        // A run limited to folders does not count what is in them up front, so its progress has no total.
+        var total = context.IncludePaths.Count == 0 ? await CountCandidatesAsync(context.Db, ct) : 0;
+        var finished = 0;
+        var probedCount = 0;
+        var skipped = 0;
+        // A rolling window rather than page by page: one slow file (a cold disk, a 30-second ffprobe timeout) holds up only
+        // its own slot. Probes touch no database; every query and save stays on this loop, one at a time, as the context needs.
+        var inFlight = new List<Task<ProbeOutcome>>(parallelism);
+        var done = new List<ProbeOutcome>();
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            total++;
-            if (context.Roots.UnreachableRootFor(candidate.Path) is not null || !probed.Add(candidate.FileId)) continue;
-            checkedCount++;
-            if (checkedCount % 25 == 0)
-                progress.Report(0.7, $"Probed {checkedCount} media files ({total} inspected)");
-            var finding = await ProbeAsync(candidate, ct);
-            if (finding is not null) yield return finding;
+            await foreach (var page in EnumerateCandidatePagesAsync(context, ct))
+            {
+                var work = page.Where(candidate => context.Roots.UnreachableRootFor(candidate.Path) is null && probed.Add(candidate.FileId)).ToList();
+                if (work.Count == 0) continue;
+                var ids = work.Select(candidate => candidate.FileId).ToList();
+                var known = reprobeUnchanged
+                    ? new Dictionary<int, FileHealthProbe>()
+                    : await context.Db.FileHealthProbes.AsNoTracking().Where(probe => ids.Contains(probe.FileId) && probe.Readable).ToDictionaryAsync(probe => probe.FileId, ct);
+                foreach (var candidate in work)
+                {
+                    while (inFlight.Count >= parallelism)
+                        await CollectAsync(inFlight, done);
+                    var readBefore = known.GetValueOrDefault(candidate.FileId);
+                    // Off this loop: even the file's stat can block for a while on slow storage.
+                    inFlight.Add(Task.Run(() => ProbeAsync(candidate, ct, readBefore: readBefore), ct));
+                    if (done.Count < LibraryFileInspector.BatchSize) continue;
+                    foreach (var finding in await SettleAsync()) yield return finding;
+                }
+            }
+            while (inFlight.Count > 0)
+                await CollectAsync(inFlight, done);
+            foreach (var finding in await SettleAsync()) yield return finding;
         }
-        progress.Report(1, $"Probed {checkedCount} media files");
+        finally
+        {
+            // Stopped early: let the probes still running finish before the context goes away.
+            if (inFlight.Count > 0)
+                await Task.WhenAll(inFlight).ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+        progress.Report(1, $"Checked {probedCount:N0} media files, skipped {skipped:N0} unchanged");
+
+        // Saves the finished verdicts, reports progress and hands back what they found.
+        async Task<List<HealthFinding>> SettleAsync()
+        {
+            await RememberAsync(context.Db, done.Where(outcome => outcome.Probe is not null).Select(outcome => outcome.Probe!).ToList(), ct);
+            finished += done.Count;
+            skipped += done.Count(outcome => outcome.Skipped);
+            probedCount += done.Count(outcome => !outcome.Skipped);
+            progress.Report(total > 0 ? 0.4 + 0.6 * Math.Min(1, (double)finished / total) : 0.7,
+                total > 0
+                    ? $"Checked {probedCount:N0} media files, skipped {skipped:N0} unchanged ({finished:N0} of {total:N0})"
+                    : $"Checked {probedCount:N0} media files, skipped {skipped:N0} unchanged");
+            var findings = done.Where(outcome => outcome.Finding is not null).Select(outcome => outcome.Finding!).ToList();
+            done.Clear();
+            return findings;
+        }
     }
 
-    private static async IAsyncEnumerable<Candidate> EnumerateCandidatesAsync(HealthCheckContext context, [EnumeratorCancellation] CancellationToken ct)
+    /// <summary>Waits for a probe in <paramref name="inFlight"/> to finish and moves every finished one to <paramref name="done"/>.</summary>
+    private static async Task CollectAsync(List<Task<ProbeOutcome>> inFlight, List<ProbeOutcome> done)
     {
-        var db = context.Db;
-        var sources = new (string Kind, IQueryable<Candidate> Query)[]
+        await Task.WhenAny(inFlight);
+        for (var index = inFlight.Count - 1; index >= 0; index--)
         {
-            (HealthEntityKinds.Video, db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
-                .Select(file => new Candidate { EntityKind = HealthEntityKinds.Video, EntityId = file.VideoId!.Value, FileId = file.Id, Path = file.Path })),
-            (HealthEntityKinds.Audio, db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
-                .Select(file => new Candidate { EntityKind = HealthEntityKinds.Audio, EntityId = file.AudioId!.Value, FileId = file.Id, Path = file.Path })),
-            (HealthEntityKinds.Image, db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
-                .Select(file => new Candidate { EntityKind = HealthEntityKinds.Image, EntityId = file.ImageId!.Value, FileId = file.Id, Path = file.Path })),
-        };
-        foreach (var (_, query) in sources)
+            if (!inFlight[index].IsCompleted) continue;
+            done.Add(await inFlight[index]);
+            inFlight.RemoveAt(index);
+        }
+    }
+
+    private static int MaxParallelism(HealthCheckContext context)
+    {
+        var configured = (context.Services.GetService<CoveConfiguration>() ?? new CoveConfiguration()).MaxParallelTasks;
+        return configured == -1 ? Environment.ProcessorCount : Math.Max(1, configured);
+    }
+
+    /// <summary>Saves verdicts for later sweeps. They only spare work, so one that cannot be saved (its file was just removed, say) is dropped.</summary>
+    private static async Task RememberAsync(CoveContext db, IReadOnlyList<FileHealthProbe> probes, CancellationToken ct)
+    {
+        if (probes.Count == 0) return;
+        var ids = probes.Select(probe => probe.FileId).ToArray();
+        var sizes = probes.Select(probe => probe.Size).ToArray();
+        var modTimes = probes.Select(probe => probe.ModTime).ToArray();
+        var readable = probes.Select(probe => probe.Readable).ToArray();
+        var probedAt = probes.Select(probe => probe.ProbedAt).ToArray();
+        try
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO file_health_probes ("FileId", "Size", "ModTime", "Readable", "ProbedAt")
+                SELECT item.file_id, item.size, item.mod_time, item.readable, item.probed_at
+                FROM unnest({ids}, {sizes}, {modTimes}, {readable}, {probedAt}) AS item(file_id, size, mod_time, readable, probed_at)
+                WHERE EXISTS (SELECT 1 FROM files WHERE files."Id" = item.file_id)
+                ON CONFLICT ("FileId") DO UPDATE SET "Size" = excluded."Size", "ModTime" = excluded."ModTime",
+                    "Readable" = excluded."Readable", "ProbedAt" = excluded."ProbedAt"
+                """, ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // A file removed between the check and the insert; the batch is dropped and the next sweep probes again.
+        }
+    }
+
+    private static (IQueryable<Candidate> Video, IQueryable<Candidate> Audio, IQueryable<Candidate> Image) CandidateQueries(CoveContext db) => (
+        db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
+            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Video, EntityId = file.VideoId!.Value, FileId = file.Id, Path = file.Path }),
+        db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
+            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Audio, EntityId = file.AudioId!.Value, FileId = file.Id, Path = file.Path }),
+        db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
+            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Image, EntityId = file.ImageId!.Value, FileId = file.Id, Path = file.Path }));
+
+    private static async Task<int> CountCandidatesAsync(CoveContext db, CancellationToken ct)
+    {
+        var (video, audio, image) = CandidateQueries(db);
+        return await video.CountAsync(ct) + await audio.CountAsync(ct) + await image.CountAsync(ct);
+    }
+
+    /// <summary>
+    /// Media files a full probe covers, and how many of them were probed since they last changed: the stored verdict
+    /// matches the size and modified time the library has for the file. Files without a verdict yet count as unprobed.
+    /// A file Missing files has found gone is left out: there is nothing on disk to probe.
+    /// </summary>
+    public async Task<FileHealthCheckCoverage?> GetCoverageAsync(CoveContext db, CancellationToken ct)
+    {
+        var files = db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
+                .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Video, OwnerId = file.VideoId!.Value })
+            .Concat(db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
+                .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Audio, OwnerId = file.AudioId!.Value }))
+            .Concat(db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
+                .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Image, OwnerId = file.ImageId!.Value }));
+        // Missing files reports a lost file by its id, and an entity that lost every file as a whole (file id 0).
+        var gone = db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles && issue.Status == FileHealthIssueStatus.Open
+            && (issue.Code == MissingFilesHealthCheck.MissingFileCode || issue.Code == MissingFilesHealthCheck.OrphanCode));
+        files = files.Where(file => !gone.Any(issue => issue.FileId == file.Id
+            || (issue.Code == MissingFilesHealthCheck.OrphanCode && issue.EntityKind == file.Kind && issue.EntityId == file.OwnerId)));
+        var total = await files.CountAsync(ct);
+        var probed = await files.CountAsync(file => db.FileHealthProbes.Any(probe => probe.FileId == file.Id && probe.Size == file.Size && probe.ModTime == file.ModTime), ct);
+        return new FileHealthCheckCoverage(probed, total);
+    }
+
+    private static async IAsyncEnumerable<List<Candidate>> EnumerateCandidatePagesAsync(HealthCheckContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var (video, audio, image) = CandidateQueries(context.Db);
+        foreach (var query in new[] { video, audio, image })
         {
             int? afterId = null;
             while (true)
@@ -136,9 +270,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
                     .OrderBy(file => file.FileId).Take(LibraryFileInspector.BatchSize).ToListAsync(ct);
                 if (page.Count == 0) break;
                 afterId = page[^1].FileId;
-                foreach (var candidate in page)
-                    if (context.InScope(candidate.Path))
-                        yield return candidate;
+                yield return page.Where(candidate => context.InScope(candidate.Path)).ToList();
             }
         }
     }
@@ -160,24 +292,38 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// Validates a library file now. A validator that fails (no ffprobe, a timeout, a read error) says nothing about the
     /// file, so it never opens an issue, and an issue being re-probed stays as recorded rather than changing or closing.
     /// </summary>
-    private async Task<HealthFinding?> ProbeAsync(Candidate candidate, CancellationToken ct, FileHealthIssue? existing = null)
+    /// <remarks>
+    /// With <paramref name="readBefore"/>, a file that still has the size and modified time it had when it last read fine
+    /// is not probed again. The returned <see cref="ProbeOutcome.Probe"/> carries the verdict only when the validator
+    /// could tell: a file that is still being written, or a validator that failed, leaves no verdict to remember.
+    /// </remarks>
+    private async Task<ProbeOutcome> ProbeAsync(Candidate candidate, CancellationToken ct, FileHealthIssue? existing = null, FileHealthProbe? readBefore = null)
     {
         var nativePath = FilesystemPaths.ToNativePath(candidate.Path);
         var info = new FileInfo(nativePath);
         // Missing files belong to the missing-files check.
-        if (!info.Exists) return null;
+        if (!info.Exists) return default;
+        // The validator compares this time with the file once more to catch a file that changed while it was read, so it
+        // gets the time exactly as the filesystem reports it; the stored verdict uses the library's whole-second form.
+        var observedModTime = info.LastWriteTimeUtc;
+        var modTime = ScanPath.NormalizeFileModTime(observedModTime);
+        if (readBefore is not null && readBefore.Size == info.Length && readBefore.ModTime == modTime)
+            return new ProbeOutcome(null, Skipped: true);
         var kind = candidate.EntityKind switch
         {
             HealthEntityKinds.Video => ScanMediaKind.Video,
             HealthEntityKinds.Audio => ScanMediaKind.Audio,
             _ => ScanMediaKind.Image,
         };
-        var validation = await validator.ValidateAsync(nativePath, info.Length, info.LastWriteTimeUtc, kind, ct);
+        var validation = await validator.ValidateAsync(nativePath, info.Length, observedModTime, kind, ct);
+        var verdict = validation.Status is ScanFileValidationStatus.Ready or ScanFileValidationStatus.Invalid
+            ? new FileHealthProbe { FileId = candidate.FileId, Size = info.Length, ModTime = modTime, Readable = validation.Status == ScanFileValidationStatus.Ready, ProbedAt = DateTime.UtcNow }
+            : null;
         if (validation.Status is ScanFileValidationStatus.Ready or ScanFileValidationStatus.Deferred)
-            return null;
+            return new ProbeOutcome(null, verdict);
         if (validation.Status != ScanFileValidationStatus.Invalid)
-            return existing is null ? null : Keep(existing);
-        return Describe(candidate.EntityKind, candidate.EntityId, candidate.FileId, candidate.Path, validation);
+            return new ProbeOutcome(existing is null ? null : Keep(existing));
+        return new ProbeOutcome(Describe(candidate.EntityKind, candidate.EntityId, candidate.FileId, candidate.Path, validation), verdict);
     }
 
     private static HealthFinding Keep(FileHealthIssue issue)
@@ -259,6 +405,8 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         // The file cannot be probed while its library folder is unreachable, so the issue stays as recorded.
         if (context.Roots.UnreachableRootFor(candidate.Path) is not null)
             return Keep(issue);
-        return await ProbeAsync(candidate, ct, issue);
+        var outcome = await ProbeAsync(candidate, ct, issue);
+        if (outcome.Probe is not null) await RememberAsync(context.Db, [outcome.Probe], ct);
+        return outcome.Finding;
     }
 }

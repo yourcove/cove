@@ -90,7 +90,11 @@ public sealed record FileHealthIssuePage(
 /// options only re-check known issues (Unreadable media without a full probe), do not count,
 /// and neither do issues that scans and generation jobs record outside a run.
 /// </param>
-public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignored, int FixFailed, IReadOnlyDictionary<string, int> OpenByCode, bool Enabled = true, bool ShowOnVideos = true, DateTime? LastCheckedAt = null);
+/// <param name="Coverage">How much of the library the check has looked at since it last changed, for a check that keeps track; null otherwise.</param>
+public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignored, int FixFailed, IReadOnlyDictionary<string, int> OpenByCode, bool Enabled = true, bool ShowOnVideos = true, DateTime? LastCheckedAt = null, FileHealthCheckCoverage? Coverage = null);
+
+/// <summary>Of <paramref name="Total"/> files a check covers, <paramref name="Checked"/> were checked since they last changed.</summary>
+public sealed record FileHealthCheckCoverage(int Checked, int Total);
 
 public sealed record FileHealthSummary(int Open, int Ignored, int FixFailed, IReadOnlyList<FileHealthCheckSummary> Checks, FileHealthRunInfo? LastRun, FileHealthRunInfo? ActiveRun);
 
