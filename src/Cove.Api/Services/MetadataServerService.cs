@@ -3117,8 +3117,8 @@ query Me {
         // Fall back to comparing the registrable (base) domain so a reference pack's source endpoint
         // matches a configured server on the same site even when the host or path differs — e.g. a pack
         // sourced from "https://api.theporndb.net/" matches the configured "https://theporndb.net/graphql".
-        var domainA = GetRegistrableDomain(a);
-        return domainA.Length > 0 && string.Equals(domainA, GetRegistrableDomain(b), StringComparison.OrdinalIgnoreCase);
+        var domainA = MetadataServerRequestPolicy.RegistrableDomain(a);
+        return domainA.Length > 0 && string.Equals(domainA, MetadataServerRequestPolicy.RegistrableDomain(b), StringComparison.OrdinalIgnoreCase);
     }
 
     // ThePornDB (theporndb.net) runs a non-Stash GraphQL schema without a searchStudio field; studio
@@ -3126,28 +3126,7 @@ query Me {
     private const string ThePornDbDomain = "theporndb.net";
 
     private static bool IsThePornDbEndpoint(string? endpoint)
-        => string.Equals(GetRegistrableDomain(endpoint), ThePornDbDomain, StringComparison.Ordinal);
-
-    // Reduces an endpoint to its registrable domain: the last two DNS labels of the host, with any
-    // leading "www." dropped (api.theporndb.net -> theporndb.net, www.fansdb.cc -> fansdb.cc). This is a
-    // deliberate simplification that treats multi-label public suffixes (e.g. ".co.uk") as two labels,
-    // which is sufficient for the single-site metadata servers in use here.
-    private static string GetRegistrableDomain(string? endpoint)
-    {
-        if (string.IsNullOrWhiteSpace(endpoint))
-            return string.Empty;
-
-        var trimmed = endpoint.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
-            Uri.TryCreate("https://" + trimmed, UriKind.Absolute, out uri);
-
-        var host = uri?.Host;
-        if (string.IsNullOrEmpty(host))
-            return string.Empty;
-
-        var labels = host.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        return labels.Length <= 2 ? host : $"{labels[^2]}.{labels[^1]}";
-    }
+        => string.Equals(MetadataServerRequestPolicy.RegistrableDomain(endpoint), ThePornDbDomain, StringComparison.Ordinal);
 
     /// <summary>
     /// Maps each owner to its remote ID on <paramref name="endpoint"/>, preferring an exact endpoint match
@@ -3300,6 +3279,8 @@ query Me {
                 && (ex.RetryAfter ?? TimeSpan.Zero) <= MetadataServerRequestPolicy.LongestRetryAfter)
             {
                 (reason, retries, retryAfter) = (ex.Message, ex.Retries, ex.RetryAfter);
+                if (ex.RateLimited)
+                    retryAfter ??= MetadataServerRequestPolicy.ShortestWindow(box.Endpoint);
             }
             catch (HttpRequestException ex) when (isRead && attempt < MetadataServerRequestPolicy.RetriesForUnavailable)
             {
@@ -3350,17 +3331,35 @@ query Me {
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         var payload = await response.Content.ReadAsStringAsync(ct);
 
-        if (payload.Contains("<!doctype", StringComparison.OrdinalIgnoreCase) || payload.Contains("<html", StringComparison.OrdinalIgnoreCase))
+        var isHtml = payload.Contains("<!doctype", StringComparison.OrdinalIgnoreCase) || payload.Contains("<html", StringComparison.OrdinalIgnoreCase);
+        var transient = MetadataServerRequestPolicy.IsTransient(response.StatusCode);
+
+        // A busy server's error page is HTML too (Cloudflare's rate limit is one), and is retried like any
+        // other busy answer; HTML in any other answer means the endpoint is not a GraphQL server.
+        if (isHtml && !(transient && !response.IsSuccessStatusCode))
             throw new InvalidOperationException(
                 $"Invalid endpoint: {box.Endpoint} returned an HTML page (HTTP {(int)response.StatusCode} {response.ReasonPhrase}) instead of a GraphQL response");
 
         if (!response.IsSuccessStatusCode)
         {
+            var retryAfter = MetadataServerRequestPolicy.RetryAfter(response);
+            var rateLimited = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests;
+            if (rateLimited)
+            {
+                // Requests already queued for the server would otherwise keep arriving while it refuses
+                // them. Without a Retry-After, a server with published limits is left alone for its
+                // shortest window, which is how long its limiter takes to forget the burst.
+                if ((retryAfter ?? MetadataServerRequestPolicy.ShortestWindow(box.Endpoint)) is TimeSpan pause)
+                    MetadataServerRequestPolicy.Pause(box.Endpoint, pause);
+            }
+
             throw new MetadataServerRequestException(
-                string.IsNullOrWhiteSpace(payload) ? response.ReasonPhrase ?? "Request failed" : payload,
-                MetadataServerRequestPolicy.IsTransient(response.StatusCode),
+                isHtml ? $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}"
+                    : string.IsNullOrWhiteSpace(payload) ? response.ReasonPhrase ?? "Request failed" : payload,
+                transient,
                 MetadataServerRequestPolicy.RetriesForUnavailable,
-                MetadataServerRequestPolicy.RetryAfter(response));
+                retryAfter,
+                rateLimited);
         }
 
         var graphQl = JsonSerializer.Deserialize<MetadataServerGraphQlResponse<T>>(payload, _jsonOptions)
