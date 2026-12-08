@@ -591,7 +591,7 @@ public sealed class FileHealthTests : IAsyncLifetime
         async Task<FileHealthCheckCoverage?> CoverageAsync()
         {
             await using var db = NewDb();
-            return await check.GetCoverageAsync(db, CancellationToken.None);
+            return await check.CountCoverageAsync(db, CancellationToken.None);
         }
 
         Assert.Equal(new FileHealthCheckCoverage(0, 4), await CoverageAsync());
@@ -616,6 +616,60 @@ public sealed class FileHealthTests : IAsyncLifetime
             await db.Set<BaseFileEntity>().Where(file => file.Id == changedFileId).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
         await using (var verify = NewDb())
             Assert.Equal(2, await verify.FileHealthProbes.CountAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task AFullProbeStoresItsCoverageForTheSummaryEvenWhenItIsStopped()
+    {
+        await using (var db = NewDb())
+        {
+            await AddVideoAsync(db, "one.mp4");
+            await AddVideoAsync(db, "two.mp4");
+        }
+        async Task<FileHealthCheckCoverage?> StoredAsync()
+        {
+            await using var db = NewDb();
+            var state = await db.FileHealthCheckStates.AsNoTracking().SingleOrDefaultAsync(item => item.CheckId == HealthCheckIds.UnreadableMedia, TestContext.Current.CancellationToken);
+            return FileHealthExecutionService.ParseCoverage(state?.CoverageJson);
+        }
+
+        // With nothing stored yet, any run counts, so a new or upgraded library shows its numbers before a full probe.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        Assert.Equal((0, 2), ((await StoredAsync())!.Checked, (await StoredAsync())!.Total));
+
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        var stored = await StoredAsync();
+        Assert.NotNull(stored);
+        Assert.Equal((2, 2), (stored.Checked, stored.Total));
+        Assert.NotNull(stored.CountedAt);
+
+        // The summary reads what the run stored rather than counting: a file added since is not in it until the next run.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "three.mp4");
+        stored = await StoredAsync();
+        Assert.Equal((2, 2), (stored!.Checked, stored.Total));
+        // Re-checking known issues adds no verdicts worth counting, so it leaves the stored count alone.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        stored = await StoredAsync();
+        Assert.Equal((2, 2), (stored!.Checked, stored.Total));
+
+        // A full probe that is stopped part way still counts what it got through.
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthRunService>().StartAsync(null, null, FullProbe(reprobeUnchanged: true), CancellationToken.None);
+        using var stop = new CancellationTokenSource();
+        validator.OnProbe = _ => stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => jobs.Work!(new SilentProgress(), stop.Token));
+        validator.OnProbe = null;
+        Assert.Equal(3, (await StoredAsync())!.Total);
+    }
+
+    [Fact]
+    public void StoredCoverageThatCannotBeReadCountsAsNeverCounted()
+    {
+        var older = FileHealthExecutionService.ParseCoverage("""{"checked":1,"total":2}""");
+        Assert.Equal((1, 2), (older!.Checked, older.Total));
+        Assert.Null(FileHealthExecutionService.ParseCoverage("not json"));
+        Assert.Null(FileHealthExecutionService.ParseCoverage(null));
     }
 
     [Fact]
@@ -1694,9 +1748,13 @@ public sealed class FileHealthTests : IAsyncLifetime
         private int inFlight;
         private int maxInFlight;
 
+        /// <summary>Called with each path as it is probed, for tests that act part way through a run.</summary>
+        public Action<string>? OnProbe { get; set; }
+
         public async Task<ScanFileValidationResult> ValidateAsync(string path, long discoveredSize, DateTime discoveredModTime, ScanMediaKind kind, CancellationToken ct = default)
         {
             Probed.Enqueue(path);
+            OnProbe?.Invoke(path);
             var now = Interlocked.Increment(ref inFlight);
             int seen;
             while (now > (seen = Volatile.Read(ref maxInFlight)) && Interlocked.CompareExchange(ref maxInFlight, now, seen) != seen) { }

@@ -79,3 +79,14 @@ public sealed class FileHealthProbeConfiguration : IEntityTypeConfiguration<File
         builder.HasOne<BaseFileEntity>().WithMany().HasForeignKey(probe => probe.FileId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public sealed class FileHealthCheckStateConfiguration : IEntityTypeConfiguration<FileHealthCheckState>
+{
+    public void Configure(EntityTypeBuilder<FileHealthCheckState> builder)
+    {
+        builder.ToTable("file_health_check_states");
+        builder.HasKey(state => state.CheckId);
+        builder.Property(state => state.CheckId).HasMaxLength(64);
+        builder.Property(state => state.CoverageJson).HasMaxLength(4_000);
+    }
+}

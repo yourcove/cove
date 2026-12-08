@@ -138,8 +138,17 @@ internal interface IHealthCheck
     /// </summary>
     bool CoversLibrary(IReadOnlyDictionary<string, string> options) => true;
 
-    /// <summary>How many of the files the check covers it has checked since they last changed, for a check that keeps track.</summary>
-    Task<FileHealthCheckCoverage?> GetCoverageAsync(CoveContext db, CancellationToken ct) => Task.FromResult<FileHealthCheckCoverage?>(null);
+    /// <summary>
+    /// Whether a run with these options changes how much of the library the check has covered, so that the run should
+    /// count it again with <see cref="CountCoverageAsync"/> when it ends.
+    /// </summary>
+    bool RecountsCoverage(IReadOnlyDictionary<string, string> options) => false;
+
+    /// <summary>
+    /// How many of the files the check covers it has checked since they last changed, for a check that keeps track. This
+    /// can take a pass over the whole library, so runs call it when they end and the summary reads what they stored.
+    /// </summary>
+    Task<FileHealthCheckCoverage?> CountCoverageAsync(CoveContext db, CancellationToken ct) => Task.FromResult<FileHealthCheckCoverage?>(null);
 }
 
 internal sealed class HealthFixContext(

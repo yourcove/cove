@@ -4798,6 +4798,8 @@ export interface FileHealthIssuePage {
 export interface FileHealthCheckCoverage {
   checked: number;
   total: number;
+  /** When a run last counted these; files added or changed since are not in them. */
+  countedAt?: string | null;
 }
 
 export interface FileHealthCheckSummary {

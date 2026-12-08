@@ -234,12 +234,15 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         return await video.CountAsync(ct) + await audio.CountAsync(ct) + await image.CountAsync(ct);
     }
 
+    // Only a full probe adds verdicts that count; the default mode re-probes files that are already unreadable.
+    public bool RecountsCoverage(IReadOnlyDictionary<string, string> options) => CoversLibrary(options);
+
     /// <summary>
     /// Media files a full probe covers, and how many of them were probed since they last changed: the stored verdict
     /// matches the size and modified time the library has for the file. Files without a verdict yet count as unprobed.
     /// A file Missing files has found gone is left out: there is nothing on disk to probe.
     /// </summary>
-    public async Task<FileHealthCheckCoverage?> GetCoverageAsync(CoveContext db, CancellationToken ct)
+    public async Task<FileHealthCheckCoverage?> CountCoverageAsync(CoveContext db, CancellationToken ct)
     {
         var files = db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
                 .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Video, OwnerId = file.VideoId!.Value })
@@ -247,11 +250,14 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
                 .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Audio, OwnerId = file.AudioId!.Value }))
             .Concat(db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
                 .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Image, OwnerId = file.ImageId!.Value }));
-        // Missing files reports a lost file by its id, and an entity that lost every file as a whole (file id 0).
-        var gone = db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles && issue.Status == FileHealthIssueStatus.Open
-            && (issue.Code == MissingFilesHealthCheck.MissingFileCode || issue.Code == MissingFilesHealthCheck.OrphanCode));
-        files = files.Where(file => !gone.Any(issue => issue.FileId == file.Id
-            || (issue.Code == MissingFilesHealthCheck.OrphanCode && issue.EntityKind == file.Kind && issue.EntityId == file.OwnerId)));
+        // Missing files reports a lost file by its id, and an entity that lost every file as a whole (file id 0). Two
+        // separate conditions rather than one with OR, so the database can match each with an anti-join on a large library.
+        var missing = db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles && issue.Status == FileHealthIssueStatus.Open
+            && issue.Code == MissingFilesHealthCheck.MissingFileCode);
+        var orphaned = db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles && issue.Status == FileHealthIssueStatus.Open
+            && issue.Code == MissingFilesHealthCheck.OrphanCode);
+        files = files.Where(file => !missing.Any(issue => issue.FileId == file.Id)
+            && !orphaned.Any(issue => issue.EntityKind == file.Kind && issue.EntityId == file.OwnerId));
         var total = await files.CountAsync(ct);
         var probed = await files.CountAsync(file => db.FileHealthProbes.Any(probe => probe.FileId == file.Id && probe.Size == file.Size && probe.ModTime == file.ModTime), ct);
         return new FileHealthCheckCoverage(probed, total);

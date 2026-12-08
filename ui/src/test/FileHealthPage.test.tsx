@@ -641,7 +641,7 @@ describe("FileHealthPage", () => {
             fixFailed: 0,
             openByCode: {},
             lastCheckedAt: null,
-            coverage: { checked: 1000, total: 3000 },
+            coverage: { checked: 1000, total: 3000, countedAt: "2026-11-14T09:00:00Z" },
           },
         ],
       });
@@ -664,7 +664,7 @@ describe("FileHealthPage", () => {
       ).toBeInTheDocument();
       expect(
         screen.getByText(
-          /counts as checked after a run that probes every media file\. 1,000 of 3,000 media files are probed so far; the next full probe skips those that read fine/,
+          /counts as checked after a run that probes every media file\. 1,000 of 3,000 media files were probed as of .+; the next full probe skips those that read fine/,
         ),
       ).toBeInTheDocument();
 
@@ -676,7 +676,7 @@ describe("FileHealthPage", () => {
       // A stopped or earlier full probe is not lost: the files it probed are skipped unless asked to probe them again.
       expect(
         within(dialog).getByText(
-          /1,000 of 3,000 media files are probed so far; the next full probe skips those that read fine/,
+          /1,000 of 3,000 media files were probed as of .+; the next full probe skips those that read fine/,
         ),
       ).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole("checkbox", { name: /Also re-probe files that have not changed/ }));

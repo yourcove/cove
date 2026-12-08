@@ -95,6 +95,7 @@ public partial class CoveContext : DbContext
     public DbSet<FileHealthRunCheck> FileHealthRunChecks => Set<FileHealthRunCheck>();
     public DbSet<FileHealthIssue> FileHealthIssues => Set<FileHealthIssue>();
     public DbSet<FileHealthProbe> FileHealthProbes => Set<FileHealthProbe>();
+    public DbSet<FileHealthCheckState> FileHealthCheckStates => Set<FileHealthCheckState>();
     public DbSet<PendingPhysicalFileDeletion> PendingPhysicalFileDeletions => Set<PendingPhysicalFileDeletion>();
     public DbSet<VideoDeletionCommitMarker> VideoDeletionCommitMarkers => Set<VideoDeletionCommitMarker>();
     public DbSet<CustomFieldDefinition> CustomFieldDefinitions => Set<CustomFieldDefinition>();

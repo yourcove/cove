@@ -185,11 +185,13 @@ public sealed class FileHealthController(
             if (registry.GetCheck(item.CheckId)?.CoversLibrary(FileHealthRunService.ParseOptions(item.OptionsJson)) == true)
                 lastChecked[item.CheckId] = item.CompletedAt;
         }
-        // Coverage is counted only for checks that are on; a check that keeps no track reports none.
-        var coverage = new Dictionary<string, FileHealthCheckCoverage?>(StringComparer.Ordinal);
-        foreach (var info in registry.Checks)
-            if (FileHealthSettings.For(config, info.Id).Enabled && registry.GetCheck(info.Id) is { } check)
-                coverage[info.Id] = await check.GetCoverageAsync(db, ct);
+        // Coverage is what the last run that changed it counted; counting it here would read every media file on each
+        // request. Only checks that are on report it.
+        var states = await db.FileHealthCheckStates.AsNoTracking().Where(state => state.CoverageJson != null).ToListAsync(ct);
+        var coverage = states
+            .Where(state => FileHealthSettings.For(config, state.CheckId).Enabled)
+            .Select(state => (state.CheckId, Coverage: FileHealthExecutionService.ParseCoverage(state.CoverageJson)))
+            .ToDictionary(item => item.CheckId, item => item.Coverage, StringComparer.Ordinal);
         var checks = registry.Checks.Select(check =>
         {
             var mine = rows.Where(row => row.CheckId == check.Id).ToList();

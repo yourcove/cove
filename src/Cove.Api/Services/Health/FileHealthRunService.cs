@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cove.Api.Services.Health.Fixes;
 using Cove.Core.Auth;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
@@ -250,25 +251,105 @@ public sealed class FileHealthExecutionService(
         var created = 0;
         var refreshed = 0;
         var scanned = 0;
-        await foreach (var finding in check.ExecuteAsync(context, progress, ct))
+        // A run that changes the check's coverage counts it again when it ends, even when it was stopped: a long full probe
+        // is often stopped on purpose, and what it got through is still covered.
+        try
         {
-            scanned++;
-            buffer.Add(finding);
-            if (buffer.Count < FileHealthIssueStore.BatchSize) continue;
-            var counts = await FileHealthIssueStore.UpsertAsync(db, check.Descriptor.Id, buffer, runId, DateTime.UtcNow, ct);
-            created += counts.New;
-            refreshed += counts.StillPresent;
-            buffer.Clear();
+            await foreach (var finding in check.ExecuteAsync(context, progress, ct))
+            {
+                scanned++;
+                buffer.Add(finding);
+                if (buffer.Count < FileHealthIssueStore.BatchSize) continue;
+                var counts = await FileHealthIssueStore.UpsertAsync(db, check.Descriptor.Id, buffer, runId, DateTime.UtcNow, ct);
+                created += counts.New;
+                refreshed += counts.StillPresent;
+                buffer.Clear();
+            }
+            if (buffer.Count > 0)
+            {
+                var counts = await FileHealthIssueStore.UpsertAsync(db, check.Descriptor.Id, buffer, runId, DateTime.UtcNow, ct);
+                created += counts.New;
+                refreshed += counts.StillPresent;
+            }
+            ct.ThrowIfCancellationRequested();
+            var resolved = await FileHealthIssueStore.ResolveUnseenAsync(db, check.Descriptor.Id, runId, includePaths, check.ClosableCodes(context), DateTime.UtcNow, ct, startedAt, context.PreservedPaths);
+            return new CheckCounts(created, refreshed, resolved, scanned);
         }
-        if (buffer.Count > 0)
+        finally
         {
-            var counts = await FileHealthIssueStore.UpsertAsync(db, check.Descriptor.Id, buffer, runId, DateTime.UtcNow, ct);
-            created += counts.New;
-            refreshed += counts.StillPresent;
+            await RecountAfterRunAsync(check, options, progress, ct);
         }
-        ct.ThrowIfCancellationRequested();
-        var resolved = await FileHealthIssueStore.ResolveUnseenAsync(db, check.Descriptor.Id, runId, includePaths, check.ClosableCodes(context), DateTime.UtcNow, ct, startedAt, context.PreservedPaths);
-        return new CheckCounts(created, refreshed, resolved, scanned);
+    }
+
+    /// <summary>How long a run that is stopped may keep counting coverage before it gives up, so stopping never waits on a long count.</summary>
+    internal static readonly TimeSpan StoppedRecountLimit = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Counts coverage after a run that changed it, including a stopped run, since a long full probe is often stopped on
+    /// purpose and what it got through is still covered. A check with no readable count stored is counted after any run, so a
+    /// new or upgraded library shows its numbers without waiting for a full probe; for a check that keeps no count that costs
+    /// nothing. Never throws: it runs while the run ends.
+    /// </summary>
+    private async Task RecountAfterRunAsync(IHealthCheck check, IReadOnlyDictionary<string, string> options, IJobProgress progress, CancellationToken runToken)
+    {
+        // The count may take long on a large library. Stopping the run, before or during the count, leaves it
+        // StoppedRecountLimit to finish, so a stop is never held up for long.
+        using var limit = new CancellationTokenSource();
+        using var stop = runToken.Register(() => limit.CancelAfter(StoppedRecountLimit));
+        try
+        {
+            if (!check.RecountsCoverage(options))
+            {
+                var stored = await db.FileHealthCheckStates.AsNoTracking().Where(state => state.CheckId == check.Descriptor.Id)
+                    .Select(state => state.CoverageJson).FirstOrDefaultAsync(limit.Token);
+                if (ParseCoverage(stored) is not null) return;
+            }
+            progress.Report(1, "Counting the files checked so far");
+            await RecordCoverageAsync(check, limit.Token);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Could not count what file health check {CheckId} has covered.", check.Descriptor.Id);
+        }
+    }
+
+    /// <summary>Counts how far the check has got and stores it for the summary. Only the summary's numbers depend on it, so callers log a failure rather than fail the run.</summary>
+    internal async Task RecordCoverageAsync(IHealthCheck check, CancellationToken ct)
+    {
+        // No command timeout: the count reads every media file, which on a library of tens of millions of files takes far longer
+        // than an ordinary query may, and a query that timed out would be retried from the start. Stopping the run bounds it.
+        var previousTimeout = db.Database.GetCommandTimeout();
+        db.Database.SetCommandTimeout(0);
+        try
+        {
+            // Stamped before counting: a file that changes during a long count is not claimed as covered after it changed.
+            var countedAt = DateTime.UtcNow;
+            var coverage = await check.CountCoverageAsync(db, ct);
+            var json = coverage is null ? null : JsonSerializer.Serialize(coverage with { CountedAt = countedAt }, JsonOptions.Web);
+            var now = DateTime.UtcNow;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO file_health_check_states ("CheckId", "CoverageJson", "UpdatedAt") VALUES ({check.Descriptor.Id}, {json}, {now})
+                ON CONFLICT ("CheckId") DO UPDATE SET "CoverageJson" = excluded."CoverageJson", "UpdatedAt" = excluded."UpdatedAt"
+                """, ct);
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(previousTimeout);
+        }
+    }
+
+    /// <summary>Reads coverage stored by <see cref="RecordCoverageAsync"/>; anything unreadable counts as never counted.</summary>
+    internal static FileHealthCheckCoverage? ParseCoverage(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<FileHealthCheckCoverage>(json, JsonOptions.Web);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private Task<int> MarkCheckAsync(int runCheckId, FileHealthRunStatus status, string? error, CancellationToken ct)

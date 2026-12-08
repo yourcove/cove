@@ -122,3 +122,16 @@ public sealed class FileHealthProbe
     public bool Readable { get; set; }
     public DateTime ProbedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// What a file health check last counted of its progress through the library, such as how many media files Unreadable
+/// media has probed since they last changed. Counting that takes a pass over every media file, so it happens after a run
+/// and the summary reads the result here.
+/// </summary>
+public sealed class FileHealthCheckState
+{
+    public string CheckId { get; set; } = string.Empty;
+    /// <summary>The check's own JSON; the API reads it as its coverage record.</summary>
+    public string? CoverageJson { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}

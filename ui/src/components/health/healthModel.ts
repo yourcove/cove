@@ -119,11 +119,16 @@ export function checkCoverage(checks: FileHealthCheckSummary[]): CheckCoverage {
   return { checked, unchecked, checkedSince };
 }
 
+/** When the probed count was taken, as " as of <time>", or "" when unknown. The count is taken after a full probe, not live. */
+export function describeCountedAt(coverage: FileHealthCheckCoverage): string {
+  return coverage.countedAt ? ` as of ${formatWhen(coverage.countedAt)}` : "";
+}
+
 /**
  * How far Unreadable media's full probe has got: a full probe skips the files counted here unless they change, so this
  * says how much work the next one has left. Null when nothing is known yet or every file is done.
  */
 export function describeProbeProgress(coverage: FileHealthCheckCoverage | null | undefined): string | null {
   if (!coverage || coverage.total === 0 || coverage.checked === 0 || coverage.checked >= coverage.total) return null;
-  return `${coverage.checked.toLocaleString()} of ${coverage.total.toLocaleString()} media files are probed so far; the next full probe skips those that read fine unless they change.`;
+  return `${coverage.checked.toLocaleString()} of ${coverage.total.toLocaleString()} media files were probed${describeCountedAt(coverage)}; the next full probe skips those that read fine unless they change.`;
 }

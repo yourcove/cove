@@ -138,6 +138,7 @@ public sealed class FileHealthApiTests(
         // Every media file was probed, and the verdicts are kept so the next full probe skips unchanged files.
         probed.Coverage.Should().NotBeNull();
         probed.Coverage!.Checked.Should().Be(probed.Coverage.Total);
+        probed.Coverage.CountedAt.Should().NotBeNull();
         // Checks that keep no count of what they looked at report none.
         (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == MissingFiles).Coverage.Should().BeNull();
 
@@ -147,6 +148,12 @@ public sealed class FileHealthApiTests(
             await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, false, true)]), ct);
             await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, true, true)]), ct);
             LastChecked(await owner.GetFileHealthSummaryAsync(ct), MissingFiles).Should().BeNull();
+
+            // A check that is off reports no coverage; turned back on, it reports what was stored, without counting again.
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(UnreadableMedia, false, true)]), ct);
+            (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == UnreadableMedia).Coverage.Should().BeNull();
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(UnreadableMedia, true, true)]), ct);
+            (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == UnreadableMedia).Coverage.Should().BeEquivalentTo(probed.Coverage);
         }
         finally
         {

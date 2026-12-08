@@ -2156,6 +2156,24 @@ namespace Cove.Data.Migrations
                     b.ToTable("file_fingerprints", (string)null);
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthCheckState", b =>
+                {
+                    b.Property<string>("CheckId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("CoverageJson")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("CheckId");
+
+                    b.ToTable("file_health_check_states", (string)null);
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.FileHealthIssue", b =>
                 {
                     b.Property<long>("Id")

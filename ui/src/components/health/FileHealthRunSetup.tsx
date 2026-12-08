@@ -10,7 +10,7 @@ import type {
 } from "../../api/types";
 import { DuplicateDialog } from "../duplicates/DuplicateDialog";
 import { LibraryFolderTree } from "../LibraryFolderTree";
-import { describeProbeProgress, isCheckEnabled } from "./healthModel";
+import { describeCountedAt, describeProbeProgress, isCheckEnabled } from "./healthModel";
 
 const PROBE_MODES = [
   {
@@ -276,9 +276,11 @@ function FolderScopeDialog({
 }
 
 /** What a full probe has left: files probed since they last changed are skipped. */
-function describeFullProbe({ checked, total }: FileHealthCheckCoverage): string {
-  if (checked === 0) return `None of the ${total.toLocaleString()} media files has been probed yet.`;
+function describeFullProbe(coverage: FileHealthCheckCoverage): string {
+  const { checked, total } = coverage;
+  const asOf = describeCountedAt(coverage);
+  if (checked === 0) return `None of the ${total.toLocaleString()} media files had been probed${asOf}.`;
   if (checked >= total)
-    return `All ${total.toLocaleString()} media files have been probed; only new and changed ones will be.`;
-  return describeProbeProgress({ checked, total }) ?? "";
+    return `All ${total.toLocaleString()} media files had been probed${asOf}; only new and changed ones will be.`;
+  return describeProbeProgress(coverage) ?? "";
 }
