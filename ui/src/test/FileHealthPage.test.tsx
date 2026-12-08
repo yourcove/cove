@@ -9,7 +9,7 @@ import type {
   FileHealthSettings,
   FileHealthSummary,
 } from "../api/types";
-import { fixIntersection, automaticFixes } from "../components/health/healthModel";
+import { fixIntersection, automaticFixes, describeProbeEstimate } from "../components/health/healthModel";
 import { FileHealthPage } from "../pages/FileHealthPage";
 
 const mocks = vi.hoisted(() => ({
@@ -646,9 +646,21 @@ describe("FileHealthPage", () => {
               total: 3000,
               countedAt: "2026-11-14T09:00:00Z",
               kinds: [
-                { kind: "video", checked: 900, total: 1000 },
+                {
+                  kind: "video",
+                  checked: 900,
+                  total: 1000,
+                  probePace: { secondsPerFile: 0.5, files: 900 },
+                  skipPace: { secondsPerFile: 0.01, files: 900 },
+                },
                 { kind: "audio", checked: 0, total: 0 },
-                { kind: "image", checked: 100, total: 2000 },
+                {
+                  kind: "image",
+                  checked: 100,
+                  total: 2000,
+                  probePace: { secondsPerFile: 0.1, files: 100 },
+                  skipPace: { secondsPerFile: 0.01, files: 100 },
+                },
               ],
             },
           },
@@ -688,7 +700,16 @@ describe("FileHealthPage", () => {
           /1,000 of 3,000 media files were probed as of .+; the next full probe skips those that read fine/,
         ),
       ).toBeInTheDocument();
+      // The estimate counts the files left at the pace the last full probe measured for each type.
+      expect(
+        within(dialog).getByText(
+          "2,000 files to probe and 1,000 unchanged files to check: about 4 minutes at the pace measured by earlier full probes.",
+        ),
+      ).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole("checkbox", { name: /Also re-probe files that have not changed/ }));
+      expect(
+        within(dialog).getByText("3,000 files to probe: about 12 minutes at the pace measured by earlier full probes."),
+      ).toBeInTheDocument();
 
       // Each media type shows how far it has got, and a probe can leave some out.
       expect(within(dialog).getByRole("checkbox", { name: /Images.*100 of 2,000 probed/ })).toBeChecked();
@@ -729,5 +750,49 @@ describe("FileHealthPage", () => {
       renderPage();
       expect(await screen.findByRole("button", { name: "Run checks now" })).toBeDisabled();
     });
+  });
+});
+
+describe("describeProbeEstimate", () => {
+  const coverage = {
+    checked: 10,
+    total: 1_000_010,
+    kinds: [
+      {
+        kind: "video",
+        checked: 10,
+        total: 10,
+        probePace: { secondsPerFile: 0.2, files: 10 },
+        skipPace: { secondsPerFile: 0.01, files: 10 },
+      },
+      { kind: "image", checked: 0, total: 1_000_000, probePace: { secondsPerFile: 0.25, files: 500 } },
+    ],
+  };
+
+  it("estimates probing the files left and checking the unchanged ones", () => {
+    expect(describeProbeEstimate(coverage, ["video", "audio", "image"], false)).toBe(
+      "1,000,000 files to probe and 10 unchanged files to check: about 3 days at the pace measured by earlier full probes.",
+    );
+    expect(describeProbeEstimate(coverage, ["video"], false)).toBe(
+      "No unprobed files. A full probe still checks the size and modified time of the 10 unchanged files (under a minute at the pace measured by earlier full probes) and probes again the files that did not read.",
+    );
+    expect(describeProbeEstimate(coverage, ["video"], true)).toBe(
+      "10 files to probe: under a minute at the pace measured by earlier full probes.",
+    );
+  });
+
+  it("says what it cannot estimate until a full probe has measured it", () => {
+    const unmeasured = { ...coverage, kinds: [{ kind: "image", checked: 0, total: 300 }] };
+    expect(describeProbeEstimate(unmeasured, ["image"], false)).toBe(
+      "300 files to probe. An estimate appears here once a full probe has measured how fast the files read.",
+    );
+    const neverSkipped = {
+      ...coverage,
+      kinds: [{ kind: "image", checked: 100, total: 300, probePace: { secondsPerFile: 1, files: 100 } }],
+    };
+    expect(describeProbeEstimate(neverSkipped, ["image"], false)).toBe(
+      "200 files to probe: about 3 minutes at the pace measured by earlier full probes, plus the time to check the size and modified time of the 100 unchanged files.",
+    );
+    expect(describeProbeEstimate(null, ["image"], false)).toBeNull();
   });
 });

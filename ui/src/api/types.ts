@@ -4808,6 +4808,16 @@ export interface FileHealthCoverageCount {
   kind: string;
   checked: number;
   total: number;
+  /** What each probed file of this kind adds to a full probe; null until one has measured it. */
+  probePace?: FileHealthPace | null;
+  /** What each file skipped as unchanged adds: skipping still reads its size and modified time. */
+  skipPace?: FileHealthPace | null;
+}
+
+export interface FileHealthPace {
+  secondsPerFile: number;
+  /** How many files the pace was measured over. */
+  files: number;
 }
 
 export interface FileHealthCheckSummary {

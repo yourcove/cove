@@ -748,6 +748,55 @@ public sealed class FileHealthTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AFullProbeMeasuresItsPaceByKindAndKeepsItWhenALaterProbeHasTooFewFiles()
+    {
+        await using (var db = NewDb())
+            for (var index = 0; index < UnreadableMediaHealthCheck.MinimumPaceSample; index++)
+                await AddVideoAsync(db, $"video-{index}.mp4");
+        config.MaxParallelTasks = 4;
+        validator.Delay = TimeSpan.FromMilliseconds(40);
+        async Task<FileHealthCoverageCount> VideosAsync()
+        {
+            await using var db = NewDb();
+            var state = await db.FileHealthCheckStates.AsNoTracking().SingleAsync(item => item.CheckId == HealthCheckIds.UnreadableMedia, TestContext.Current.CancellationToken);
+            return FileHealthExecutionService.ParseCoverage(state.CoverageJson)!.Kinds!.Single(count => count.Kind == "video");
+        }
+
+        // Each probe takes 40 ms and four run at once, so each file adds about 10 ms to the probe.
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        var measured = (await VideosAsync()).ProbePace;
+        Assert.NotNull(measured);
+        Assert.InRange(measured.SecondsPerFile, 0.008, 0.05);
+        Assert.Equal(UnreadableMediaHealthCheck.MinimumPaceSample, measured.Files);
+
+        // One new file is too few to measure, so the stored probe pace stays; the unchanged files skipped give a skip pace.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "new.mp4");
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["new.mp4"], TakeProbed().Where(name => name == "new.mp4"));
+        var kept = await VideosAsync();
+        Assert.Equal(measured, kept.ProbePace);
+        Assert.NotNull(kept.SkipPace);
+        Assert.Equal(UnreadableMediaHealthCheck.MinimumPaceSample, kept.SkipPace.Files);
+        Assert.Equal((UnreadableMediaHealthCheck.MinimumPaceSample + 1, UnreadableMediaHealthCheck.MinimumPaceSample + 1), (kept.Checked, kept.Total));
+    }
+
+    [Fact]
+    public void AFewNewFilesBarelyMoveAPaceMeasuredOverManyAndALargeSweepOutweighsIt()
+    {
+        var stored = new FileHealthPace(0.01, 10_000);
+        var few = new FileHealthPace(0.001, 25).BlendInto(stored);
+        Assert.InRange(few.SecondsPerFile, 0.0099, 0.01);
+        Assert.Equal(FileHealthPace.MaximumWeight, few.Files);
+
+        var many = new FileHealthPace(0.001, 1_000_000).BlendInto(stored);
+        Assert.InRange(many.SecondsPerFile, 0.001, 0.0011);
+
+        // Nothing stored yet: the new sample is the pace.
+        Assert.Equal(new FileHealthPace(0.5, 30), new FileHealthPace(0.5, 30).BlendInto(null));
+    }
+
+    [Fact]
     public async Task UnreadableMediaCheckRecordsValidatorVerdictsAndReprobeClearsThem()
     {
         int badId;

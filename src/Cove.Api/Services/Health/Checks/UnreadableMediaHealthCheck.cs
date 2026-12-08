@@ -58,8 +58,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// <summary>
     /// What probing one file found. <paramref name="Probe"/> is the verdict to remember, set only when the validator could
     /// tell whether the file reads; <paramref name="Skipped"/> means the file read fine before and has not changed since.
+    /// <paramref name="Kind"/> and <paramref name="Elapsed"/> say what kind of file it was and how long probing it took.
     /// </summary>
-    private readonly record struct ProbeOutcome(HealthFinding? Finding, FileHealthProbe? Probe = null, bool Skipped = false);
+    private readonly record struct ProbeOutcome(HealthFinding? Finding, FileHealthProbe? Probe = null, bool Skipped = false, string? Kind = null, TimeSpan Elapsed = default);
+
+    /// <summary>A full probe only measures its pace for a kind once it has probed this many files of it; a pace from a handful of files says little.</summary>
+    internal const int MinimumPaceSample = 20;
 
     // Only a full sweep of every media kind probes all the files that have no issue yet; the default mode re-probes the known ones.
     public bool CoversLibrary(IReadOnlyDictionary<string, string> options)
@@ -137,6 +141,8 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var finished = 0;
         var probedCount = 0;
         var skipped = 0;
+        var probeTime = new Dictionary<string, (int Files, double Seconds)>(StringComparer.Ordinal);
+        var skipTime = new Dictionary<string, (int Files, double Seconds)>(StringComparer.Ordinal);
         // A rolling window rather than page by page: one slow file (a cold disk, a 30-second ffprobe timeout) holds up only
         // its own slot. Probes touch no database; every query and save stays on this loop, one at a time, as the context needs.
         var inFlight = new List<Task<ProbeOutcome>>(parallelism);
@@ -157,7 +163,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
                         await CollectAsync(inFlight, done);
                     var readBefore = known.GetValueOrDefault(candidate.FileId);
                     // Off this loop: even the file's stat can block for a while on slow storage.
-                    inFlight.Add(Task.Run(() => ProbeAsync(candidate, ct, readBefore: readBefore), ct));
+                    inFlight.Add(Task.Run(() => TimedProbeAsync(candidate, readBefore, ct), ct));
                     if (done.Count < LibraryFileInspector.BatchSize) continue;
                     foreach (var finding in await SettleAsync()) yield return finding;
                 }
@@ -181,6 +187,10 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             finished += done.Count;
             skipped += done.Count(outcome => outcome.Skipped);
             probedCount += done.Count(outcome => !outcome.Skipped);
+            // The time a probe or a skip takes, shared among those that run at once, is how long each file adds to a full
+            // probe. Probes count only files the validator gave a verdict on; skips still read each file's size and date.
+            Measure(done.Where(outcome => outcome.Probe is not null), probeTime, context.ProbePace);
+            Measure(done.Where(outcome => outcome.Skipped), skipTime, context.SkipPace);
             progress.Report(total > 0 ? 0.4 + 0.6 * Math.Min(1, (double)finished / total) : 0.7,
                 total > 0
                     ? $"Checked {probedCount:N0} media files, skipped {skipped:N0} unchanged ({finished:N0} of {total:N0})"
@@ -188,6 +198,17 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             var findings = done.Where(outcome => outcome.Finding is not null).Select(outcome => outcome.Finding!).ToList();
             done.Clear();
             return findings;
+        }
+
+        void Measure(IEnumerable<ProbeOutcome> outcomes, Dictionary<string, (int Files, double Seconds)> time, Dictionary<string, FileHealthPace> measured)
+        {
+            foreach (var outcome in outcomes.Where(outcome => outcome.Kind is not null))
+            {
+                var (files, seconds) = time.GetValueOrDefault(outcome.Kind!);
+                time[outcome.Kind!] = (files + 1, seconds + outcome.Elapsed.TotalSeconds);
+            }
+            foreach (var (kind, (files, seconds)) in time)
+                if (files >= MinimumPaceSample) measured[kind] = new FileHealthPace(seconds / files / parallelism, files);
         }
     }
 
@@ -342,6 +363,14 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         if (audio is not null) return audio;
         return await db.ImageFiles.AsNoTracking().Where(file => file.Id == fileId && file.ImageId != null && file.ZipFileId == null)
             .Select(file => new Candidate { EntityKind = HealthEntityKinds.Image, EntityId = file.ImageId!.Value, FileId = file.Id, Path = file.Path }).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>Probes a file for a full probe and notes its kind and how long it took, for the pace the run measures.</summary>
+    private async Task<ProbeOutcome> TimedProbeAsync(Candidate candidate, FileHealthProbe? readBefore, CancellationToken ct)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var outcome = await ProbeAsync(candidate, ct, readBefore: readBefore);
+        return outcome with { Kind = candidate.EntityKind, Elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started) };
     }
 
     /// <summary>

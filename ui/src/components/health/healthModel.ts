@@ -132,3 +132,51 @@ export function describeProbeProgress(coverage: FileHealthCheckCoverage | null |
   if (!coverage || coverage.total === 0 || coverage.checked === 0 || coverage.checked >= coverage.total) return null;
   return `${coverage.checked.toLocaleString()} of ${coverage.total.toLocaleString()} media files were probed${describeCountedAt(coverage)}; the next full probe skips those that read fine unless they change.`;
 }
+
+/** A rough length of time: "under a minute", "about 40 minutes", "about 5 hours", "about 3 days". */
+export function formatRoughDuration(seconds: number): string {
+  if (seconds < 60) return "under a minute";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `about ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const hours = Math.round(seconds / 3600);
+  if (hours < 36) return `about ${hours} hours`;
+  return `about ${Math.round(seconds / 86_400)} days`;
+}
+
+/**
+ * How long a full probe of these media kinds would take at the pace the last full probes measured. It probes the files not
+ * probed since they last changed, or every file when unchanged ones are probed again, and still reads the size and
+ * modified time of each file it skips, which on a large library takes long too. Null when there is nothing to go on.
+ */
+export function describeProbeEstimate(
+  coverage: FileHealthCheckCoverage | null | undefined,
+  kinds: string[],
+  reprobeUnchanged: boolean,
+): string | null {
+  const counts = coverage?.kinds?.filter((count) => kinds.includes(count.kind));
+  if (!counts?.length) return null;
+  const work = counts.map((count) => ({
+    ...count,
+    left: Math.max(0, reprobeUnchanged ? count.total : count.total - count.checked),
+    unchanged: reprobeUnchanged ? 0 : Math.max(0, count.checked),
+  }));
+  const left = work.reduce((sum, count) => sum + count.left, 0);
+  const unchanged = work.reduce((sum, count) => sum + count.unchanged, 0);
+  const probeKnown = work.every((count) => count.left === 0 || count.probePace);
+  const skipKnown = work.every((count) => count.unchanged === 0 || count.skipPace);
+  const probeSeconds = work.reduce((sum, count) => sum + count.left * (count.probePace?.secondsPerFile ?? 0), 0);
+  const skipSeconds = work.reduce((sum, count) => sum + count.unchanged * (count.skipPace?.secondsPerFile ?? 0), 0);
+  const files = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
+  const pace = "at the pace measured by earlier full probes";
+  if (left === 0 && unchanged === 0) return null;
+  if (left === 0) {
+    const time = skipKnown ? ` (${formatRoughDuration(skipSeconds)} ${pace})` : "";
+    return `No unprobed files. A full probe still checks the size and modified time of the ${files(unchanged, "unchanged file")}${time} and probes again the files that did not read.`;
+  }
+  if (!probeKnown)
+    return `${files(left, "file")} to probe. An estimate appears here once a full probe has measured how fast the files read.`;
+  if (unchanged === 0) return `${files(left, "file")} to probe: ${formatRoughDuration(probeSeconds)} ${pace}.`;
+  if (!skipKnown)
+    return `${files(left, "file")} to probe: ${formatRoughDuration(probeSeconds)} ${pace}, plus the time to check the size and modified time of the ${files(unchanged, "unchanged file")}.`;
+  return `${files(left, "file")} to probe and ${files(unchanged, "unchanged file")} to check: ${formatRoughDuration(probeSeconds + skipSeconds)} ${pace}.`;
+}

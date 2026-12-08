@@ -10,7 +10,7 @@ import type {
 } from "../../api/types";
 import { DuplicateDialog } from "../duplicates/DuplicateDialog";
 import { LibraryFolderTree } from "../LibraryFolderTree";
-import { describeCountedAt, describeProbeProgress, isCheckEnabled } from "./healthModel";
+import { describeCountedAt, describeProbeEstimate, describeProbeProgress, isCheckEnabled } from "./healthModel";
 
 const PROBE_MODES = [
   {
@@ -21,7 +21,7 @@ const PROBE_MODES = [
   {
     value: "full",
     label: "Every media file",
-    hint: "Runs ffprobe on every video, audio and image file, as many at a time as the Max parallel tasks setting allows. Slow the first time on a large library; after that only new and changed files are probed, and a run that stops continues where it left off.",
+    hint: "Runs ffprobe on every video, audio and image file you choose, as many at a time as the Max parallel tasks setting allows. On a large library the first probe can take days; Cove remembers the files that read fine, so later probes only probe new and changed files, and a probe that stops continues where it left off.",
   },
 ];
 
@@ -80,6 +80,13 @@ export function FileHealthRunSetup({
   const [folderDialog, setFolderDialog] = useState(false);
   const enabled = runnable.filter((check) => selected.includes(check.id));
   const fullProbe = probeMode === "full" && enabled.some((check) => check.id === "unreadable-media");
+  // The counts and pace cover the whole library, so a probe limited to folders gets no estimate rather than a wrong one.
+  const probeEstimate =
+    includePaths.length > 0
+      ? probeCoverage
+        ? "No estimate for a probe limited to folders; the numbers above are for the whole library."
+        : null
+      : describeProbeEstimate(probeCoverage, probeKinds, reprobeUnchanged);
   const toggle = (id: string) => {
     touched.current = true;
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
@@ -218,10 +225,11 @@ export function FileHealthRunSetup({
                             <span>
                               <span className="text-foreground">Also re-probe files that have not changed</span>
                               <span className="block text-muted">
-                                Probes every file again, as slow as the first full probe.
+                                Probes every file again, as long as a first full probe takes.
                               </span>
                             </span>
                           </label>
+                          {probeEstimate ? <p className="text-xs text-foreground">{probeEstimate}</p> : null}
                         </div>
                       ) : null}
                     </div>

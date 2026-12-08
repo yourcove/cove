@@ -111,6 +111,17 @@ internal sealed class HealthCheckContext(
     /// reached. A completed run leaves unseen issues under them open instead of closing them.
     /// </summary>
     public List<string> PreservedPaths { get; } = [];
+
+    /// <summary>
+    /// What each file the run probed added to it, by kind of file (<c>video</c>, <c>image</c>), with the files probed at once
+    /// sharing the time. Set by checks that measure their pace.
+    /// </summary>
+    public Dictionary<string, FileHealthPace> ProbePace { get; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// The same for files the run skipped because they had not changed since they were last checked: skipping still reads
+    /// each file's size and modified time, which on a large library or slow storage takes long too.
+    /// </summary>
+    public Dictionary<string, FileHealthPace> SkipPace { get; } = new(StringComparer.Ordinal);
 }
 
 internal interface IHealthCheck

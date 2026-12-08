@@ -103,8 +103,6 @@ public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignore
 /// </summary>
 public sealed record FileHealthCheckCoverage(int Checked, int Total, DateTime? CountedAt = null, IReadOnlyList<FileHealthCoverageCount>? Kinds = null);
 
-/// <summary>The part of a check's coverage that is one kind of file, such as <c>video</c> or <c>image</c>.</summary>
-public sealed record FileHealthCoverageCount(string Kind, int Checked, int Total);
 
 public sealed record FileHealthSummary(int Open, int Ignored, int FixFailed, IReadOnlyList<FileHealthCheckSummary> Checks, FileHealthRunInfo? LastRun, FileHealthRunInfo? ActiveRun);
 
@@ -144,3 +142,33 @@ public sealed record FileHealthCheckSettingsUpdate(string CheckId, bool? Enabled
 
 /// <summary>A partial update: checks left out keep their settings.</summary>
 public sealed record FileHealthSettingsUpdate(IReadOnlyList<FileHealthCheckSettingsUpdate>? Checks = null);
+
+/// <summary>
+/// The part of a check's coverage that is one kind of file, such as <c>video</c> or <c>image</c>, with the pace the check's
+/// runs measured for it: <paramref name="ProbePace"/> for files a run checks and <paramref name="SkipPace"/> for files it skips
+/// as unchanged. Either is null until a run has measured it.
+/// </summary>
+public sealed record FileHealthCoverageCount(string Kind, int Checked, int Total, FileHealthPace? ProbePace = null, FileHealthPace? SkipPace = null);
+
+/// <summary>
+/// What each file adds to a run, with the files a run handles at once sharing the time, so a number of files times
+/// <paramref name="SecondsPerFile"/> estimates how long a run over them takes. <paramref name="Files"/> is how many files it
+/// was measured over, which weighs it against later measurements.
+/// </summary>
+public sealed record FileHealthPace(double SecondsPerFile, int Files)
+{
+    /// <summary>
+    /// The most files a stored pace counts as when a new one is blended in. A measurement over a few new files barely moves
+    /// a pace measured over thousands, while a later sweep over many files soon outweighs it, so the pace follows changes in
+    /// the storage or the number of parallel tasks.
+    /// </summary>
+    public const int MaximumWeight = 10_000;
+
+    /// <summary>Blends this measurement into a stored pace, weighting each by its number of files.</summary>
+    public FileHealthPace BlendInto(FileHealthPace? stored)
+    {
+        if (stored is null || stored.Files <= 0) return this;
+        var weight = Math.Min(stored.Files, MaximumWeight);
+        return new FileHealthPace((stored.SecondsPerFile * weight + SecondsPerFile * Files) / (weight + Files), Math.Min(weight + Files, MaximumWeight));
+    }
+}

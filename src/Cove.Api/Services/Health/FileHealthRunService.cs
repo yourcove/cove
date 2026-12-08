@@ -277,7 +277,7 @@ public sealed class FileHealthExecutionService(
         }
         finally
         {
-            await RecountAfterRunAsync(check, options, progress, ct);
+            await RecountAfterRunAsync(check, options, context, progress, ct);
         }
     }
 
@@ -290,7 +290,7 @@ public sealed class FileHealthExecutionService(
     /// new or upgraded library shows its numbers without waiting for a full probe; for a check that keeps no count that costs
     /// nothing. Never throws: it runs while the run ends.
     /// </summary>
-    private async Task RecountAfterRunAsync(IHealthCheck check, IReadOnlyDictionary<string, string> options, IJobProgress progress, CancellationToken runToken)
+    private async Task RecountAfterRunAsync(IHealthCheck check, IReadOnlyDictionary<string, string> options, HealthCheckContext context, IJobProgress progress, CancellationToken runToken)
     {
         // The count may take long on a large library. Stopping the run, before or during the count, leaves it
         // StoppedRecountLimit to finish, so a stop is never held up for long.
@@ -305,7 +305,7 @@ public sealed class FileHealthExecutionService(
                 if (ParseCoverage(stored) is not null) return;
             }
             progress.Report(1, "Counting the files checked so far");
-            await RecordCoverageAsync(check, limit.Token);
+            await RecordCoverageAsync(check, context, limit.Token);
         }
         catch (Exception ex)
         {
@@ -313,8 +313,12 @@ public sealed class FileHealthExecutionService(
         }
     }
 
-    /// <summary>Counts how far the check has got and stores it for the summary. Only the summary's numbers depend on it, so callers log a failure rather than fail the run.</summary>
-    internal async Task RecordCoverageAsync(IHealthCheck check, CancellationToken ct)
+    /// <summary>
+    /// Counts how far the check has got and stores it for the summary, with the paces <paramref name="context"/> measured for
+    /// each kind of file blended into the stored ones; a pace the run did not measure stays as stored. Only the summary's numbers depend
+    /// on this, so callers log a failure rather than fail the run.
+    /// </summary>
+    internal async Task RecordCoverageAsync(IHealthCheck check, HealthCheckContext? context, CancellationToken ct)
     {
         // No command timeout: the count reads every media file, which on a library of tens of millions of files takes far longer
         // than an ordinary query may, and a query that timed out would be retried from the start. Stopping the run bounds it.
@@ -325,6 +329,24 @@ public sealed class FileHealthExecutionService(
             // Stamped before counting: a file that changes during a long count is not claimed as covered after it changed.
             var countedAt = DateTime.UtcNow;
             var coverage = await check.CountCoverageAsync(db, ct);
+            if (coverage?.Kinds is { } kinds)
+            {
+                var storedJson = await db.FileHealthCheckStates.AsNoTracking().Where(state => state.CheckId == check.Descriptor.Id)
+                    .Select(state => state.CoverageJson).FirstOrDefaultAsync(ct);
+                var stored = ParseCoverage(storedJson)?.Kinds ?? [];
+                coverage = coverage with
+                {
+                    Kinds = kinds.Select(count =>
+                    {
+                        var before = stored.FirstOrDefault(item => item.Kind == count.Kind);
+                        return count with
+                        {
+                            ProbePace = Blend(context?.ProbePace, count.Kind, before?.ProbePace),
+                            SkipPace = Blend(context?.SkipPace, count.Kind, before?.SkipPace),
+                        };
+                    }).ToList(),
+                };
+            }
             var json = coverage is null ? null : JsonSerializer.Serialize(coverage with { CountedAt = countedAt }, JsonOptions.Web);
             var now = DateTime.UtcNow;
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -337,6 +359,9 @@ public sealed class FileHealthExecutionService(
             db.Database.SetCommandTimeout(previousTimeout);
         }
     }
+
+    private static FileHealthPace? Blend(IReadOnlyDictionary<string, FileHealthPace>? measured, string kind, FileHealthPace? stored)
+        => measured?.GetValueOrDefault(kind) is { } pace ? pace.BlendInto(stored) : stored;
 
     /// <summary>Reads coverage stored by <see cref="RecordCoverageAsync"/>; anything unreadable counts as never counted.</summary>
     internal static FileHealthCheckCoverage? ParseCoverage(string? json)
