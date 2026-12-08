@@ -112,6 +112,20 @@ public sealed class FileHealthTests : IAsyncLifetime
         return (video, file);
     }
 
+    private async Task<ImageFile> AddImageAsync(CoveContext db, string name)
+    {
+        var folderDir = Path.Combine(root, "library");
+        Directory.CreateDirectory(folderDir);
+        var storedFolder = folderDir.Replace('\\', '/');
+        var folder = await db.Folders.FirstOrDefaultAsync(item => item.Path == storedFolder) ?? new Folder { Path = storedFolder };
+        var path = Path.Combine(folderDir, name);
+        await File.WriteAllBytesAsync(path, new byte[1024]);
+        var file = new ImageFile { Basename = name, ParentFolder = folder, Size = 1024, ModTime = ScanPath.NormalizeFileModTime(File.GetLastWriteTimeUtc(path)) };
+        db.Images.Add(new Image { Title = name, Files = [file] });
+        await db.SaveChangesAsync();
+        return file;
+    }
+
     private static async Task<(Guid RunId, IJobProgress Progress)> StartAndRunAsync(ServiceProvider provider, DuplicateSearchJobTests.CapturingJobService jobs, FileHealthRunRequest? request = null)
     {
         Guid runId;
@@ -576,6 +590,50 @@ public sealed class FileHealthTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AFullProbeCanBeLimitedToSomeMediaKindsWithoutClosingIssuesOfTheOthers()
+    {
+        await using (var db = NewDb())
+        {
+            await AddVideoAsync(db, "clip.mp4");
+            await AddImageAsync(db, "broken.jpg");
+            await AddImageAsync(db, "photo.jpg");
+        }
+        validator.Verdicts[Path.Combine(root, "library", "broken.jpg")] = ScanFileValidationResult.Invalid("ffprobe could not read the file");
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["broken.jpg", "clip.mp4", "photo.jpg"], TakeProbed());
+
+        // A video added since is probed by a sweep of videos alone, and that sweep stores its count too.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "later.mp4");
+        // Only videos are swept; the image that does not read is still re-probed as an open issue and stays open.
+        var videosOnly = FullProbe();
+        var options = new Dictionary<string, string>(videosOnly.Options!) { [UnreadableMediaHealthCheck.ProbeKindsOption] = "video", [UnreadableMediaHealthCheck.ReprobeUnchangedOption] = "true" };
+        await StartAndRunAsync(provider, jobs, videosOnly with { Options = options });
+        Assert.Equal(["broken.jpg", "clip.mp4", "later.mp4"], TakeProbed());
+        await using (var verify = NewDb())
+        {
+            var state = await verify.FileHealthCheckStates.AsNoTracking().SingleAsync(item => item.CheckId == HealthCheckIds.UnreadableMedia, TestContext.Current.CancellationToken);
+            var videos = FileHealthExecutionService.ParseCoverage(state.CoverageJson)!.Kinds!.Single(count => count.Kind == "video");
+            Assert.Equal((2, 2), (videos.Checked, videos.Total));
+        }
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(TestContext.Current.CancellationToken)).Status);
+
+        // A sweep of some kinds does not count as covering the library, and its coverage is split by kind.
+        var check = provider.GetRequiredService<HealthCheckRegistry>().GetCheck(HealthCheckIds.UnreadableMedia)!;
+        Assert.False(check.CoversLibrary(options));
+        Assert.True(check.CoversLibrary(new Dictionary<string, string>(options) { [UnreadableMediaHealthCheck.ProbeKindsOption] = "image, audio,VIDEO" }));
+        Assert.True(check.CoversLibrary(new Dictionary<string, string>(options) { [UnreadableMediaHealthCheck.ProbeKindsOption] = "nothing-known" }));
+        await using (var db = NewDb())
+        {
+            var coverage = await check.CountCoverageAsync(db, CancellationToken.None);
+            Assert.Equal(
+                [new FileHealthCoverageCount("video", 2, 2), new FileHealthCoverageCount("audio", 0, 0), new FileHealthCoverageCount("image", 2, 2)],
+                coverage!.Kinds!);
+        }
+    }
+
+    [Fact]
     public async Task UnreadableMediaCoverageCountsFilesProbedSinceTheyLastChanged()
     {
         int changedFileId;
@@ -588,28 +646,30 @@ public sealed class FileHealthTests : IAsyncLifetime
         }
         validator.Verdicts[Path.Combine(root, "library", "bad.mp4")] = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
         var check = provider.GetRequiredService<HealthCheckRegistry>().GetCheck(HealthCheckIds.UnreadableMedia)!;
-        async Task<FileHealthCheckCoverage?> CoverageAsync()
+        async Task<(int Checked, int Total)> CoverageAsync()
         {
             await using var db = NewDb();
-            return await check.CountCoverageAsync(db, CancellationToken.None);
+            var coverage = await check.CountCoverageAsync(db, CancellationToken.None);
+            Assert.NotNull(coverage);
+            return (coverage.Checked, coverage.Total);
         }
 
-        Assert.Equal(new FileHealthCheckCoverage(0, 4), await CoverageAsync());
+        Assert.Equal((0, 4), await CoverageAsync());
         // The default mode probes no file that has no issue.
         await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
-        Assert.Equal(new FileHealthCheckCoverage(0, 4), await CoverageAsync());
+        Assert.Equal((0, 4), await CoverageAsync());
 
         // A file that does not read was probed too: its verdict is known.
         await StartAndRunAsync(provider, jobs, FullProbe());
-        Assert.Equal(new FileHealthCheckCoverage(3, 4), await CoverageAsync());
+        Assert.Equal((3, 4), await CoverageAsync());
         // A file that is gone has nothing to probe once Missing files has found it.
         await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
-        Assert.Equal(new FileHealthCheckCoverage(3, 3), await CoverageAsync());
+        Assert.Equal((3, 3), await CoverageAsync());
 
         // A scan that sees a file change makes its verdict stale.
         await using (var db = NewDb())
             await db.VideoFiles.Where(file => file.Id == changedFileId).ExecuteUpdateAsync(update => update.SetProperty(file => file.Size, 2048), TestContext.Current.CancellationToken);
-        Assert.Equal(new FileHealthCheckCoverage(2, 3), await CoverageAsync());
+        Assert.Equal((2, 3), await CoverageAsync());
 
         // Verdicts go with their files.
         await using (var db = NewDb())

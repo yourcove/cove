@@ -641,7 +641,16 @@ describe("FileHealthPage", () => {
             fixFailed: 0,
             openByCode: {},
             lastCheckedAt: null,
-            coverage: { checked: 1000, total: 3000, countedAt: "2026-11-14T09:00:00Z" },
+            coverage: {
+              checked: 1000,
+              total: 3000,
+              countedAt: "2026-11-14T09:00:00Z",
+              kinds: [
+                { kind: "video", checked: 900, total: 1000 },
+                { kind: "audio", checked: 0, total: 0 },
+                { kind: "image", checked: 100, total: 2000 },
+              ],
+            },
           },
         ],
       });
@@ -680,10 +689,25 @@ describe("FileHealthPage", () => {
         ),
       ).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole("checkbox", { name: /Also re-probe files that have not changed/ }));
+
+      // Each media type shows how far it has got, and a probe can leave some out.
+      expect(within(dialog).getByRole("checkbox", { name: /Images.*100 of 2,000 probed/ })).toBeChecked();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Videos/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Audio/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Images/ }));
+      expect(within(dialog).getByText("Choose at least one media type.")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Start" })).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Images/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Videos/ }));
+      expect(
+        within(dialog).getByText(/only counts as having covered the library after a probe of every type/),
+      ).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
       await waitFor(() =>
         expect(mocks.startRun).toHaveBeenCalledWith(
-          expect.objectContaining({ options: { probeMode: "full", reprobeUnchanged: "true" } }),
+          expect.objectContaining({
+            options: { probeMode: "full", reprobeUnchanged: "true", probeKinds: "video,image" },
+          }),
         ),
       );
     });

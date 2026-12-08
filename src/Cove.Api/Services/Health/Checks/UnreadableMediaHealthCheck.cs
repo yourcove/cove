@@ -27,6 +27,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     public const string FullMode = "full";
     /// <summary>With <c>true</c>, a full probe also probes files that read fine and have not changed since their last probe.</summary>
     public const string ReprobeUnchangedOption = "reprobeUnchanged";
+    /// <summary>
+    /// The media kinds a full probe sweeps, comma-separated from <c>video</c>, <c>audio</c> and <c>image</c>; absent means
+    /// all of them. Open issues are re-probed whatever their kind.
+    /// </summary>
+    public const string ProbeKindsOption = "probeKinds";
+    internal static readonly string[] MediaKinds = [HealthEntityKinds.Video, HealthEntityKinds.Audio, HealthEntityKinds.Image];
 
     // Remove record is deliberately absent: it only removes records whose files are gone, and these files exist.
     internal static readonly string[] Fixes = [HealthFixIds.Reprobe, HealthFixIds.Ignore];
@@ -55,9 +61,17 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// </summary>
     private readonly record struct ProbeOutcome(HealthFinding? Finding, FileHealthProbe? Probe = null, bool Skipped = false);
 
-    // Only a full sweep probes files that have no issue yet; the default mode re-probes the known ones.
+    // Only a full sweep of every media kind probes all the files that have no issue yet; the default mode re-probes the known ones.
     public bool CoversLibrary(IReadOnlyDictionary<string, string> options)
-        => options.GetValueOrDefault(ProbeModeOption) == FullMode;
+        => options.GetValueOrDefault(ProbeModeOption) == FullMode && ProbeKinds(options).Count == MediaKinds.Length;
+
+    /// <summary>The media kinds a full probe sweeps. An option naming no known kind sweeps them all rather than nothing.</summary>
+    internal static IReadOnlyList<string> ProbeKinds(IReadOnlyDictionary<string, string> options)
+    {
+        var requested = options.GetValueOrDefault(ProbeKindsOption)?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        var kinds = MediaKinds.Where(kind => requested.Contains(kind, StringComparer.OrdinalIgnoreCase)).ToList();
+        return kinds.Count == 0 ? MediaKinds : kinds;
+    }
 
     public async IAsyncEnumerable<HealthFinding> ExecuteAsync(HealthCheckContext context, IJobProgress progress, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -117,8 +131,9 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         // every verdict is saved page by page, so a sweep that stops continues where it left off.
         var reprobeUnchanged = string.Equals(context.Option(ReprobeUnchangedOption), "true", StringComparison.OrdinalIgnoreCase);
         var parallelism = MaxParallelism(context);
+        var kinds = ProbeKinds(context.Options);
         // A run limited to folders does not count what is in them up front, so its progress has no total.
-        var total = context.IncludePaths.Count == 0 ? await CountCandidatesAsync(context.Db, ct) : 0;
+        var total = context.IncludePaths.Count == 0 ? await CountCandidatesAsync(context.Db, kinds, ct) : 0;
         var finished = 0;
         var probedCount = 0;
         var skipped = 0;
@@ -128,7 +143,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var done = new List<ProbeOutcome>();
         try
         {
-            await foreach (var page in EnumerateCandidatePagesAsync(context, ct))
+            await foreach (var page in EnumerateCandidatePagesAsync(context, kinds, ct))
             {
                 var work = page.Where(candidate => context.Roots.UnreachableRootFor(candidate.Path) is null && probed.Add(candidate.FileId)).ToList();
                 if (work.Count == 0) continue;
@@ -220,22 +235,28 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         }
     }
 
-    private static (IQueryable<Candidate> Video, IQueryable<Candidate> Audio, IQueryable<Candidate> Image) CandidateQueries(CoveContext db) => (
-        db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
-            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Video, EntityId = file.VideoId!.Value, FileId = file.Id, Path = file.Path }),
-        db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
-            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Audio, EntityId = file.AudioId!.Value, FileId = file.Id, Path = file.Path }),
-        db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
-            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Image, EntityId = file.ImageId!.Value, FileId = file.Id, Path = file.Path }));
-
-    private static async Task<int> CountCandidatesAsync(CoveContext db, CancellationToken ct)
+    /// <summary>The library files of one media kind that a full probe covers: those that belong to an entity and are not inside an archive.</summary>
+    private static IQueryable<Candidate> CandidateQuery(CoveContext db, string kind) => kind switch
     {
-        var (video, audio, image) = CandidateQueries(db);
-        return await video.CountAsync(ct) + await audio.CountAsync(ct) + await image.CountAsync(ct);
+        HealthEntityKinds.Video => db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
+            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Video, EntityId = file.VideoId!.Value, FileId = file.Id, Path = file.Path }),
+        HealthEntityKinds.Audio => db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
+            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Audio, EntityId = file.AudioId!.Value, FileId = file.Id, Path = file.Path }),
+        HealthEntityKinds.Image => db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
+            .Select(file => new Candidate { EntityKind = HealthEntityKinds.Image, EntityId = file.ImageId!.Value, FileId = file.Id, Path = file.Path }),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a media kind."),
+    };
+
+    private static async Task<int> CountCandidatesAsync(CoveContext db, IReadOnlyList<string> kinds, CancellationToken ct)
+    {
+        var total = 0;
+        foreach (var kind in kinds)
+            total += await CandidateQuery(db, kind).CountAsync(ct);
+        return total;
     }
 
-    // Only a full probe adds verdicts that count; the default mode re-probes files that are already unreadable.
-    public bool RecountsCoverage(IReadOnlyDictionary<string, string> options) => CoversLibrary(options);
+    // Only a full probe adds verdicts that count, whatever kinds it sweeps; the default mode re-probes files that are already unreadable.
+    public bool RecountsCoverage(IReadOnlyDictionary<string, string> options) => options.GetValueOrDefault(ProbeModeOption) == FullMode;
 
     /// <summary>
     /// Media files a full probe covers, and how many of them were probed since they last changed: the stored verdict
@@ -244,30 +265,59 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// </summary>
     public async Task<FileHealthCheckCoverage?> CountCoverageAsync(CoveContext db, CancellationToken ct)
     {
-        var files = db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
-                .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Video, OwnerId = file.VideoId!.Value })
-            .Concat(db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
-                .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Audio, OwnerId = file.AudioId!.Value }))
-            .Concat(db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
-                .Select(file => new { file.Id, file.Size, file.ModTime, Kind = HealthEntityKinds.Image, OwnerId = file.ImageId!.Value }));
         // Missing files reports a lost file by its id, and an entity that lost every file as a whole (file id 0). Two
         // separate conditions rather than one with OR, so the database can match each with an anti-join on a large library.
         var missing = db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles && issue.Status == FileHealthIssueStatus.Open
             && issue.Code == MissingFilesHealthCheck.MissingFileCode);
         var orphaned = db.FileHealthIssues.Where(issue => issue.CheckId == HealthCheckIds.MissingFiles && issue.Status == FileHealthIssueStatus.Open
             && issue.Code == MissingFilesHealthCheck.OrphanCode);
-        files = files.Where(file => !missing.Any(issue => issue.FileId == file.Id)
-            && !orphaned.Any(issue => issue.EntityKind == file.Kind && issue.EntityId == file.OwnerId));
-        var total = await files.CountAsync(ct);
-        var probed = await files.CountAsync(file => db.FileHealthProbes.Any(probe => probe.FileId == file.Id && probe.Size == file.Size && probe.ModTime == file.ModTime), ct);
-        return new FileHealthCheckCoverage(probed, total);
+        // Counted kind by kind, so a person can see what a probe limited to some kinds has left.
+        var counts = new List<FileHealthCoverageCount>(MediaKinds.Length);
+        foreach (var kind in MediaKinds)
+        {
+            var files = CoverageQuery(db, kind).Where(file => !missing.Any(issue => issue.FileId == file.Id)
+                && !orphaned.Any(issue => issue.EntityKind == kind && issue.EntityId == file.OwnerId));
+            // Both numbers in one pass over the kind's files. A left join rather than EXISTS inside the count, which the database
+            // could only run as one index lookup per file; the join lets it match the verdicts in bulk.
+            var count = await (
+                    from file in files
+                    join probe in db.FileHealthProbes on file.Id equals probe.FileId into verdicts
+                    from probe in verdicts.DefaultIfEmpty()
+                    select new { Current = probe != null && probe.Size == file.Size && probe.ModTime == file.ModTime })
+                .GroupBy(_ => 1)
+                .Select(group => new { Total = group.Count(), Probed = group.Count(item => item.Current) })
+                .FirstOrDefaultAsync(ct);
+            counts.Add(new FileHealthCoverageCount(kind, count?.Probed ?? 0, count?.Total ?? 0));
+        }
+        return new FileHealthCheckCoverage(counts.Sum(count => count.Checked), counts.Sum(count => count.Total), Kinds: counts);
     }
 
-    private static async IAsyncEnumerable<List<Candidate>> EnumerateCandidatePagesAsync(HealthCheckContext context, [EnumeratorCancellation] CancellationToken ct)
+    // Member-initialized (not a positional record) so EF can compose the filters over the projection.
+    private sealed class CoverageFile
     {
-        var (video, audio, image) = CandidateQueries(context.Db);
-        foreach (var query in new[] { video, audio, image })
+        public int Id { get; init; }
+        public long Size { get; init; }
+        public DateTime ModTime { get; init; }
+        public int OwnerId { get; init; }
+    }
+
+    /// <summary>The same files as <see cref="CandidateQuery"/>, with what coverage compares against a stored verdict.</summary>
+    private static IQueryable<CoverageFile> CoverageQuery(CoveContext db, string kind) => kind switch
+    {
+        HealthEntityKinds.Video => db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null && file.ZipFileId == null)
+            .Select(file => new CoverageFile { Id = file.Id, Size = file.Size, ModTime = file.ModTime, OwnerId = file.VideoId!.Value }),
+        HealthEntityKinds.Audio => db.AudioFiles.AsNoTracking().Where(file => file.AudioId != null && file.ZipFileId == null)
+            .Select(file => new CoverageFile { Id = file.Id, Size = file.Size, ModTime = file.ModTime, OwnerId = file.AudioId!.Value }),
+        HealthEntityKinds.Image => db.ImageFiles.AsNoTracking().Where(file => file.ImageId != null && file.ZipFileId == null)
+            .Select(file => new CoverageFile { Id = file.Id, Size = file.Size, ModTime = file.ModTime, OwnerId = file.ImageId!.Value }),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a media kind."),
+    };
+
+    private static async IAsyncEnumerable<List<Candidate>> EnumerateCandidatePagesAsync(HealthCheckContext context, IReadOnlyList<string> kinds, [EnumeratorCancellation] CancellationToken ct)
+    {
+        foreach (var kind in kinds)
         {
+            var query = CandidateQuery(context.Db, kind);
             int? afterId = null;
             while (true)
             {

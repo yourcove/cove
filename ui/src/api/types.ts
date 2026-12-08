@@ -4800,6 +4800,14 @@ export interface FileHealthCheckCoverage {
   total: number;
   /** When a run last counted these; files added or changed since are not in them. */
   countedAt?: string | null;
+  /** The same numbers split by kind of file ("video", "audio", "image"). */
+  kinds?: FileHealthCoverageCount[] | null;
+}
+
+export interface FileHealthCoverageCount {
+  kind: string;
+  checked: number;
+  total: number;
 }
 
 export interface FileHealthCheckSummary {

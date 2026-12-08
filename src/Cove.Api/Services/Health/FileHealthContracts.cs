@@ -99,8 +99,12 @@ public sealed record FileHealthCheckSummary(string CheckId, int Open, int Ignore
 /// <summary>
 /// Of <paramref name="Total"/> files a check covers, <paramref name="Checked"/> were checked since they last changed, as
 /// counted at <paramref name="CountedAt"/>. Files the library gains or changes after that are not in these numbers.
+/// <paramref name="Kinds"/> splits the numbers by kind of file, for a check that covers several.
 /// </summary>
-public sealed record FileHealthCheckCoverage(int Checked, int Total, DateTime? CountedAt = null);
+public sealed record FileHealthCheckCoverage(int Checked, int Total, DateTime? CountedAt = null, IReadOnlyList<FileHealthCoverageCount>? Kinds = null);
+
+/// <summary>The part of a check's coverage that is one kind of file, such as <c>video</c> or <c>image</c>.</summary>
+public sealed record FileHealthCoverageCount(string Kind, int Checked, int Total);
 
 public sealed record FileHealthSummary(int Open, int Ignored, int FixFailed, IReadOnlyList<FileHealthCheckSummary> Checks, FileHealthRunInfo? LastRun, FileHealthRunInfo? ActiveRun);
 
