@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { VideoMergeEditor } from "../components/VideoMergeEditor";
 import { buildVideoMergeDiff, videoMergeMetadata } from "../components/VideoMergeReview";
 import { defaultDiffSelection } from "../components/MetadataDiff";
 import { MergeDialog } from "../components/MergeDialog";
+import { DetailMergeDialog } from "../components/DetailMergeDialog";
 import type { Video, VideoFile } from "../api/types";
 
 const api = vi.hoisted(() => ({
@@ -240,6 +241,7 @@ describe("VideoMergeEditor", () => {
       unmount();
       expect(document.body.style.overflow).toBe("clip");
     } finally {
+      cleanup();
       document.body.style.overflow = "";
     }
   });
@@ -371,6 +373,64 @@ describe("MergeDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Compare metadata" }));
     expect(renderReview).toHaveBeenCalledWith(6, [5, 7], expect.any(Function));
     expect(screen.getByText("review")).toBeInTheDocument();
+  });
+  it("is a modal dialog that keeps the page from scrolling, through the review and back, until it closes", () => {
+    const items = [
+      { id: 5, name: "Five" },
+      { id: 6, name: "Six" },
+    ];
+    const client = new QueryClient();
+    const dialog = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <MergeDialog
+          open={open}
+          onClose={vi.fn()}
+          entityType="video"
+          items={items}
+          onMerge={vi.fn()}
+          queryKey="videos"
+          renderReview={(_target, _sources, onBack) => (
+            <button type="button" onClick={onBack}>
+              Back
+            </button>
+          )}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(true));
+    // A named modal dialog is what keeps page and list shortcuts from opening other dialogs underneath.
+    expect(screen.getByRole("dialog", { name: "Merge Videos" })).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Compare metadata" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("dialog", { name: "Merge Videos" })).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("hidden");
+    rerender(dialog(false));
+    expect(document.body.style.overflow).toBe("");
+  });
+});
+
+describe("DetailMergeDialog", () => {
+  it("is a modal dialog that keeps the page from scrolling while it is open", async () => {
+    const client = new QueryClient();
+    const dialog = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <DetailMergeDialog
+          open={open}
+          onClose={vi.fn()}
+          entityType="tag"
+          targetItem={{ id: 1, name: "Current" }}
+          searchItems={async () => []}
+          onMerge={vi.fn()}
+          invalidateQueryKeys={["tags"]}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(true));
+    expect(await screen.findByRole("dialog", { name: "Merge Tags" })).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+    rerender(dialog(false));
+    expect(document.body.style.overflow).toBe("");
   });
 });
 
