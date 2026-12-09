@@ -65,6 +65,14 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// <summary>A full probe only measures its pace for a kind once it has probed this many files of it; a pace from a handful of files says little.</summary>
     internal const int MinimumPaceSample = 20;
 
+    /// <summary>
+    /// How much of a run's progress re-probing the open issues takes; the sweep, when the run has one, takes the rest. The
+    /// two share it by file, so a library with few open issues does not start its sweep part way along. A sweep that has no
+    /// total, as when it is limited to folders, gets a fixed share.
+    /// </summary>
+    internal static double ReprobeShare(bool sweeps, int openCount, int sweepTotal)
+        => !sweeps ? 1 : sweepTotal > 0 ? (double)openCount / (openCount + sweepTotal) : 0.4;
+
     // Only a full sweep of every media kind probes all the files that have no issue yet; the default mode re-probes the known ones.
     public bool CoversLibrary(IReadOnlyDictionary<string, string> options)
         => options.GetValueOrDefault(ProbeModeOption) == FullMode && ProbeKinds(options).Count == MediaKinds.Length;
@@ -90,6 +98,10 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var openQuery = context.Db.FileHealthIssues.AsNoTracking()
             .Where(issue => issue.CheckId == HealthCheckIds.UnreadableMedia && issue.Status == FileHealthIssueStatus.Open);
         var openCount = await openQuery.CountAsync(ct);
+        var kinds = ProbeKinds(context.Options);
+        // A run limited to folders does not count what is in them up front, so its sweep has no total.
+        var total = mode == FullMode && context.IncludePaths.Count == 0 ? await CountCandidatesAsync(context.Db, kinds, ct) : 0;
+        var reprobeShare = ReprobeShare(mode == FullMode, openCount, total);
         var index = 0;
         long? afterId = null;
         while (true)
@@ -100,7 +112,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         foreach (var issue in open)
         {
             ct.ThrowIfCancellationRequested();
-            progress.Report(0.4 * index++ / Math.Max(openCount, 1), $"Re-probing {openCount} unreadable files");
+            progress.Report(reprobeShare * index++ / Math.Max(openCount, 1),$"Re-probing {openCount} unreadable files");
             if (issue.Path is not null && (!context.InScope(issue.Path) || context.Roots.UnreachableRootFor(issue.Path) is not null)) continue;
             if (issue.EntityKind == HealthEntityKinds.Unimported)
             {
@@ -135,9 +147,6 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         // every verdict is saved page by page, so a sweep that stops continues where it left off.
         var reprobeUnchanged = string.Equals(context.Option(ReprobeUnchangedOption), "true", StringComparison.OrdinalIgnoreCase);
         var parallelism = MaxParallelism(context);
-        var kinds = ProbeKinds(context.Options);
-        // A run limited to folders does not count what is in them up front, so its progress has no total.
-        var total = context.IncludePaths.Count == 0 ? await CountCandidatesAsync(context.Db, kinds, ct) : 0;
         var finished = 0;
         var probedCount = 0;
         var skipped = 0;
@@ -191,7 +200,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
             // probe. Probes count only files the validator gave a verdict on; skips still read each file's size and date.
             Measure(done.Where(outcome => outcome.Probe is not null), probeTime, context.ProbePace);
             Measure(done.Where(outcome => outcome.Skipped), skipTime, context.SkipPace);
-            progress.Report(total > 0 ? 0.4 + 0.6 * Math.Min(1, (double)finished / total) : 0.7,
+            progress.Report(total > 0 ? reprobeShare + (1 - reprobeShare) * Math.Min(1, (double)finished / total) : 0.7,
                 total > 0
                     ? $"Checked {probedCount:N0} media files, skipped {skipped:N0} unchanged ({finished:N0} of {total:N0})"
                     : $"Checked {probedCount:N0} media files, skipped {skipped:N0} unchanged");

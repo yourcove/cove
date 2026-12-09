@@ -782,6 +782,18 @@ public sealed class FileHealthTests : IAsyncLifetime
     }
 
     [Fact]
+    public void ReprobingOpenIssuesAndTheSweepShareTheProgressByFile()
+    {
+        // No open issues: the sweep starts at the beginning of the bar rather than part way along it.
+        Assert.Equal(0, UnreadableMediaHealthCheck.ReprobeShare(true, 0, 30_000));
+        Assert.Equal(0.1, UnreadableMediaHealthCheck.ReprobeShare(true, 10, 90), 6);
+        // Re-checking known issues only: they take the whole bar.
+        Assert.Equal(1, UnreadableMediaHealthCheck.ReprobeShare(false, 10, 0));
+        // A sweep limited to folders has no total, so the open issues get a fixed share.
+        Assert.Equal(0.4, UnreadableMediaHealthCheck.ReprobeShare(true, 10, 0));
+    }
+
+    [Fact]
     public void AFewNewFilesBarelyMoveAPaceMeasuredOverManyAndALargeSweepOutweighsIt()
     {
         var stored = new FileHealthPace(0.01, 10_000);
