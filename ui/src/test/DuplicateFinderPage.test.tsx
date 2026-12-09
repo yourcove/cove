@@ -376,6 +376,18 @@ describe("DuplicateFinderPage", () => {
     );
   });
 
+  it("keeps the page behind the merge review from scrolling until the review closes", async () => {
+    window.history.replaceState({}, "", "/duplicates?search=saved-search");
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Merge & remove 1/ }));
+    await screen.findByRole("dialog", { name: "Merge videos" });
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Merge videos" })).not.toBeInTheDocument());
+    expect(document.body.style.overflow).toBe("");
+  });
+
   it("shows a failed reviewed merge in the review and leaves the group reviewable", async () => {
     window.history.replaceState({}, "", "/duplicates?search=saved-search");
     mocks.resolveDuplicateGroups.mockRejectedValue(new Error("The video to keep no longer exists."));
