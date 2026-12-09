@@ -3,6 +3,7 @@ import { GitMerge, Loader2, Search, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { MAX_REVIEWED_ITEMS } from "./MergeDialog";
 import { LoadedImage } from "./LoadedImage";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 export interface DetailMergeCandidate {
   id: number;
@@ -45,6 +46,7 @@ export function DetailMergeDialog({
   // "intoOther":   merge this entry into another one (the other one is kept, this is removed).
   const [direction, setDirection] = useState<"intoCurrent" | "intoOther">("intoCurrent");
 
+  useBodyScrollLock(open);
   // Clear the dialog when it closes so the next open starts fresh.
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {

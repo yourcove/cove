@@ -233,12 +233,15 @@ describe("VideoMergeEditor", () => {
   });
   it("keeps the page behind it from scrolling while open, and restores the page's own setting after", async () => {
     document.body.style.overflow = "clip";
-    const { unmount } = setup();
-    await screen.findByRole("dialog");
-    expect(document.body.style.overflow).toBe("hidden");
-    unmount();
-    expect(document.body.style.overflow).toBe("clip");
-    document.body.style.overflow = "";
+    try {
+      const { unmount } = setup();
+      await screen.findByRole("dialog");
+      expect(document.body.style.overflow).toBe("hidden");
+      unmount();
+      expect(document.body.style.overflow).toBe("clip");
+    } finally {
+      document.body.style.overflow = "";
+    }
   });
   it("lists the combined tags in tag-group order, as the video page does", async () => {
     const grouped = (id: number, name: string, groupId: number | null, sortOrder?: number) => ({

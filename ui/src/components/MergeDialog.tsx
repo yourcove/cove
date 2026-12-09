@@ -3,6 +3,7 @@ import { QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Merge, Loader2, X, ArrowRight } from "lucide-react";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
 import { LoadedImage } from "./LoadedImage";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 interface MergeItem {
   id: number;
@@ -30,6 +31,7 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
   const [targetId, setTargetId] = useState<number | null>(items[0]?.id ?? null);
   const qc = useQueryClient();
   const [review, setReview] = useState(false);
+  useBodyScrollLock(open && items.length >= 2);
 
   const mutation = useMutation({
     meta: { suppressGlobalError: true },
