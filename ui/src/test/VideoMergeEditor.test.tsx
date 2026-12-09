@@ -231,6 +231,28 @@ describe("VideoMergeEditor", () => {
       }),
     );
   });
+  it("lists the combined tags in tag-group order, as the video page does", async () => {
+    const grouped = (id: number, name: string, groupId: number | null, sortOrder?: number) => ({
+      id,
+      name,
+      tagGroupId: groupId ?? undefined,
+      tagGroupName: groupId == null ? undefined : `Group ${groupId}`,
+      tagGroupSortOrder: sortOrder,
+    });
+    api.get.mockImplementation(async (id: number) => ({
+      ...video(id),
+      tags:
+        id === 2
+          ? [grouped(21, "Alpha", 7, 20), grouped(22, "Aardvark", null)]
+          : [grouped(11, "Zulu", 5, 10), grouped(12, "Mike", 7, 20)],
+    }));
+    setup();
+    await screen.findByRole("button", { name: "Remove Zulu" });
+    const order = screen
+      .getAllByRole("button", { name: /^Remove (Alpha|Aardvark|Zulu|Mike)$/ })
+      .map((button) => button.getAttribute("aria-label"));
+    expect(order).toEqual(["Remove Zulu", "Remove Alpha", "Remove Mike", "Remove Aardvark"]);
+  });
   it("combines several merged videos into one incoming side with an origin badge where they disagree", async () => {
     api.get.mockImplementation(async (id: number) => ({
       ...video(id),
