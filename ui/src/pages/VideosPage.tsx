@@ -97,6 +97,7 @@ import { getDefaultFilter, resolveSavedDisplayMode } from "../components/SavedFi
 import { VIDEO_MULTI_SORT_KEYS } from "../components/entityMultiSortKeys";
 import { listKey, vrOnlyFilter, type VrListSource } from "../vr/vrListRegistry";
 import { LoadedImage } from "../components/LoadedImage";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 const VideoDownloadDialog = lazy(() =>
   import("../components/VideoDownloadDialog").then((module) => ({ default: module.VideoDownloadDialog })),
@@ -336,17 +337,7 @@ export function VideosPage({ onNavigate }: Props) {
     };
   }, [displayMode, verticalFullscreen]);
 
-  useEffect(() => {
-    if (!verticalFullscreen) {
-      return;
-    }
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [verticalFullscreen]);
+  useBodyScrollLock(verticalFullscreen);
 
   const wakeVerticalAutoScroll = useCallback(() => setVerticalAutoScrollAwake(true), []);
 

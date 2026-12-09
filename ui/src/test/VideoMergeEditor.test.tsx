@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { VideoMergeEditor } from "../components/VideoMergeEditor";
 import { buildVideoMergeDiff, videoMergeMetadata } from "../components/VideoMergeReview";
 import { defaultDiffSelection } from "../components/MetadataDiff";
 import { MergeDialog } from "../components/MergeDialog";
+import { DetailMergeDialog } from "../components/DetailMergeDialog";
 import type { Video, VideoFile } from "../api/types";
 
 const api = vi.hoisted(() => ({
@@ -231,6 +232,41 @@ describe("VideoMergeEditor", () => {
       }),
     );
   });
+  it("keeps the page behind it from scrolling while open, and restores the page's own setting after", async () => {
+    document.body.style.overflow = "clip";
+    try {
+      const { unmount } = setup();
+      await screen.findByRole("dialog");
+      expect(document.body.style.overflow).toBe("hidden");
+      unmount();
+      expect(document.body.style.overflow).toBe("clip");
+    } finally {
+      cleanup();
+      document.body.style.overflow = "";
+    }
+  });
+  it("lists the combined tags in tag-group order, as the video page does", async () => {
+    const grouped = (id: number, name: string, groupId: number | null, sortOrder?: number) => ({
+      id,
+      name,
+      tagGroupId: groupId ?? undefined,
+      tagGroupName: groupId == null ? undefined : `Group ${groupId}`,
+      tagGroupSortOrder: sortOrder,
+    });
+    api.get.mockImplementation(async (id: number) => ({
+      ...video(id),
+      tags:
+        id === 2
+          ? [grouped(21, "Alpha", 7, 20), grouped(22, "Aardvark", null)]
+          : [grouped(11, "Zulu", 5, 10), grouped(12, "Mike", 7, 20)],
+    }));
+    setup();
+    await screen.findByRole("button", { name: "Remove Zulu" });
+    const order = screen
+      .getAllByRole("button", { name: /^Remove (Alpha|Aardvark|Zulu|Mike)$/ })
+      .map((button) => button.getAttribute("aria-label"));
+    expect(order).toEqual(["Remove Zulu", "Remove Alpha", "Remove Mike", "Remove Aardvark"]);
+  });
   it("combines several merged videos into one incoming side with an origin badge where they disagree", async () => {
     api.get.mockImplementation(async (id: number) => ({
       ...video(id),
@@ -337,6 +373,64 @@ describe("MergeDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Compare metadata" }));
     expect(renderReview).toHaveBeenCalledWith(6, [5, 7], expect.any(Function));
     expect(screen.getByText("review")).toBeInTheDocument();
+  });
+  it("is a modal dialog that keeps the page from scrolling, through the review and back, until it closes", () => {
+    const items = [
+      { id: 5, name: "Five" },
+      { id: 6, name: "Six" },
+    ];
+    const client = new QueryClient();
+    const dialog = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <MergeDialog
+          open={open}
+          onClose={vi.fn()}
+          entityType="video"
+          items={items}
+          onMerge={vi.fn()}
+          queryKey="videos"
+          renderReview={(_target, _sources, onBack) => (
+            <button type="button" onClick={onBack}>
+              Back
+            </button>
+          )}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(true));
+    // A named modal dialog is what keeps page and list shortcuts from opening other dialogs underneath.
+    expect(screen.getByRole("dialog", { name: "Merge Videos" })).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Compare metadata" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("dialog", { name: "Merge Videos" })).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("hidden");
+    rerender(dialog(false));
+    expect(document.body.style.overflow).toBe("");
+  });
+});
+
+describe("DetailMergeDialog", () => {
+  it("is a modal dialog that keeps the page from scrolling while it is open", async () => {
+    const client = new QueryClient();
+    const dialog = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <DetailMergeDialog
+          open={open}
+          onClose={vi.fn()}
+          entityType="tag"
+          targetItem={{ id: 1, name: "Current" }}
+          searchItems={async () => []}
+          onMerge={vi.fn()}
+          invalidateQueryKeys={["tags"]}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(true));
+    expect(await screen.findByRole("dialog", { name: "Merge Tags" })).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+    rerender(dialog(false));
+    expect(document.body.style.overflow).toBe("");
   });
 });
 

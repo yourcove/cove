@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { videoAlignments, videos } from "../api/client";
 import type { Video, VideoMergeFileHandling } from "../api/types";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { VideoAlignmentDialog } from "./VideoAlignmentDialog";
 import { ATTACH_FILES, VideoMergeReview } from "./VideoMergeReview";
 
@@ -53,6 +54,8 @@ export function VideoMergeEditor({
   onMerged?: (targetId: number) => void;
   queryKeys?: QueryKey[];
 }) {
+  // Covers the review and the primary-file step after it, so the page behind never scrolls.
+  useBodyScrollLock();
   const [swapped, setSwapped] = useState(false);
   // Kept here so a swap, which remounts the review, does not forget the files decision.
   const [fileHandling, setFileHandling] = useState(initialFileHandling);

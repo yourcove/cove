@@ -1,8 +1,9 @@
 import { QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitMerge, Loader2, Search, X } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { MAX_REVIEWED_ITEMS } from "./MergeDialog";
 import { LoadedImage } from "./LoadedImage";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 export interface DetailMergeCandidate {
   id: number;
@@ -44,6 +45,9 @@ export function DetailMergeDialog({
   // "intoCurrent": merge other entries into this one (this one is kept).
   // "intoOther":   merge this entry into another one (the other one is kept, this is removed).
   const [direction, setDirection] = useState<"intoCurrent" | "intoOther">("intoCurrent");
+
+  useBodyScrollLock(open);
+  const titleId = useId();
 
   // Clear the dialog when it closes so the next open starts fresh.
   const [prevOpen, setPrevOpen] = useState(open);
@@ -101,10 +105,15 @@ export function DetailMergeDialog({
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center px-4">
       <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div className="relative flex w-full max-w-2xl max-h-[85vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative flex w-full max-w-2xl max-h-[85vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
-            <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
+            <h2 id={titleId} className="flex items-center gap-2 text-lg font-semibold text-foreground">
               <GitMerge className="h-5 w-5" /> Merge {entityType.charAt(0).toUpperCase() + entityType.slice(1)}s
             </h2>
             <p className="mt-1 text-sm text-secondary">

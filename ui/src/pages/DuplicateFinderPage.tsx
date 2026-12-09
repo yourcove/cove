@@ -64,6 +64,7 @@ import {
   type KeyboardActionRegistration,
 } from "../keyboard/KeyboardShortcutProvider";
 import { COVE_KEYBOARD_ACTIONS } from "../keyboard/catalog";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 interface Props {
   onNavigate: (route: any) => void;
@@ -607,6 +608,8 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
     reviewGroup?.videos.filter(
       (video) => !reviewKeepers.has(video.id) && !reviewGroup.keptElsewhereVideoIds?.includes(video.id),
     ) ?? [];
+  const mergeReviewOpen = reviewGroup != null && reviewKept != null && reviewRemoved.length > 0;
+  useBodyScrollLock(mergeReviewOpen);
   const confirmReviewedMerge = async (group: DuplicateSearchGroup, choices: VideoMergeChoices) => {
     pin(group, "resolve");
     // The files decision made here is the one "resolve straight away" and "resolve all" then repeat. It is
