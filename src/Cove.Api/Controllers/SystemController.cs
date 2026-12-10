@@ -139,6 +139,51 @@ public class SystemController(
         return Ok(new { message = "Shutdown requested." });
     }
 
+    /// <summary>Tables with at least this many estimated rows report the estimate instead of an exact count.</summary>
+    internal const long StatsEstimateMinRows = 1_000_000;
+
+    private Task<int> CountLargeTableAsync<TEntity>(IQueryable<TEntity> exactQuery, bool allowEstimate, CancellationToken ct)
+        where TEntity : class
+        => CountLargeTableAsync(db, exactQuery, allowEstimate, StatsEstimateMinRows, ct);
+
+    internal static async Task<int> CountLargeTableAsync<TEntity>(
+        CoveContext db, IQueryable<TEntity> exactQuery, bool allowEstimate, long estimateMinRows, CancellationToken ct)
+        where TEntity : class
+    {
+        if (allowEstimate)
+        {
+            var estimate = await EstimateRowCountAsync<TEntity>(db, ct);
+            if (estimate >= estimateMinRows)
+                return (int)Math.Min(estimate, int.MaxValue);
+        }
+
+        return await exactQuery.CountAsync(ct);
+    }
+
+    /// <summary>
+    /// PostgreSQL's row estimate for the entity's table (<c>pg_class.reltuples</c>, refreshed by VACUUM and
+    /// ANALYZE), or -1 when the table has never been analysed or is not a plain table.
+    /// </summary>
+    internal static async Task<long> EstimateRowCountAsync<TEntity>(CoveContext db, CancellationToken ct)
+        where TEntity : class
+    {
+        var entityType = db.Model.FindEntityType(typeof(TEntity));
+        var table = entityType?.GetTableName();
+        if (table is null)
+            return -1;
+
+        var schema = entityType!.GetSchema();
+        var estimates = await db.Database.SqlQuery<long>($"""
+            SELECT relation.reltuples::bigint AS "Value"
+            FROM pg_catalog.pg_class relation
+            JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+            WHERE relation.relname = {table}
+              AND namespace.nspname = COALESCE(CAST({schema} AS text), current_schema())
+              AND relation.relkind = 'r'
+            """).ToListAsync(ct);
+        return estimates.Count == 1 ? estimates[0] : -1;
+    }
+
     [HttpGet("stats")]
     [RequiresPermission(Permissions.SystemRead)]
     [RequiresUnscopedEntityAccess("read")]
@@ -154,12 +199,18 @@ public class SystemController(
         var audioCt = await db.Audios.CountAsync(ct);
         var textCt = await db.TextDocuments.CountAsync(ct);
 
-        var segmentCt = await db.Segments.CountAsync(ct);
+        // AI analysis fills these tables with tens of millions of rows, where an exact count takes
+        // seconds. A principal whose read filters are bypassed would get an unfiltered count(*) anyway,
+        // so it gets PostgreSQL's row estimate for large tables instead. Everyone else keeps the exact,
+        // filtered count: the estimate ignores authorization.
+        var estimateLargeTables = db.AuthorizationBypassedForReadOptimization
+            && db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
+        var segmentCt = await CountLargeTableAsync(db.Segments, estimateLargeTables, ct);
         var faceCt = await db.Faces.CountAsync(ct);
-        var faceAppearanceCt = await db.FaceAppearances.CountAsync(ct);
-        var embeddingCt = await db.Embeddings.CountAsync(ct);
-        var detectionCt = await db.Detections.CountAsync(ct);
-        var tagApplicationCt = await db.TagApplications.CountAsync(ct);
+        var faceAppearanceCt = await CountLargeTableAsync(db.FaceAppearances, estimateLargeTables, ct);
+        var embeddingCt = await CountLargeTableAsync(db.Embeddings, estimateLargeTables, ct);
+        var detectionCt = await CountLargeTableAsync(db.Detections, estimateLargeTables, ct);
+        var tagApplicationCt = await CountLargeTableAsync(db.TagApplications, estimateLargeTables, ct);
         var aiRunCt = await db.AiRuns.CountAsync(ct);
 
         var videoFileSize = await db.VideoFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
