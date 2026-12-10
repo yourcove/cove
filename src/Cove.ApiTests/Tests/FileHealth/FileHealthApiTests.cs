@@ -13,6 +13,7 @@ public sealed class FileHealthApiTests(
     CoveApiTestFixture fixture) : ApiTest(output, fixture)
 {
     private const string MissingFiles = "missing-files";
+    private const string UnreadableMedia = "unreadable-media";
 
     [Fact]
     [CoversEndpoint("GET", "/api/file-health/checks")]
@@ -104,6 +105,61 @@ public sealed class FileHealthApiTests(
 
         await owner.DeleteFileHealthRunAsync(run.Id, ct);
         await owner.AssertResponseAsync($"/api/file-health/runs/{run.Id:D}", HttpStatusCode.NotFound, ct);
+    }
+
+    [Fact]
+    public async Task GivenChecksThatHaveNotRunOverTheWholeLibrary_WhenSummarized_ThenOnlyFinishedFullRunsSinceTurnedOnCount()
+    {
+        var owner = AsUser();
+        var ct = TestContext.Current.CancellationToken;
+        DateTime? LastChecked(FileHealthSummary summary, string checkId) => summary.Checks.Single(check => check.CheckId == checkId).LastCheckedAt;
+        var initial = await owner.GetFileHealthSettingsAsync(ct);
+
+        // Never run: no open issues must not read as checked.
+        LastChecked(await owner.GetFileHealthSummaryAsync(ct), MissingFiles).Should().BeNull();
+
+        // A run limited to one folder does not cover the library.
+        var folder = AsTestFileSystem().CreateLibraryDirectory($"health-scope-{Guid.NewGuid():N}");
+        await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([MissingFiles], [folder]), ct);
+        LastChecked(await owner.GetFileHealthSummaryAsync(ct), MissingFiles).Should().BeNull();
+
+        // A full run covers the check it ran, and only that one.
+        var full = await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([MissingFiles]), ct);
+        var summary = await owner.GetFileHealthSummaryAsync(ct);
+        LastChecked(summary, MissingFiles).Should().Be(full.Checks.Single().CompletedAt);
+        LastChecked(summary, UnreadableMedia).Should().BeNull();
+
+        // Unreadable media looks at the whole library only when it probes every file, not when it re-checks known issues.
+        await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([UnreadableMedia]), ct);
+        LastChecked(await owner.GetFileHealthSummaryAsync(ct), UnreadableMedia).Should().BeNull();
+        await owner.RunFileHealthChecksAsync(new FileHealthRunRequest([UnreadableMedia], Options: new Dictionary<string, string> { ["probeMode"] = "full" }), ct);
+        var probed = (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == UnreadableMedia);
+        probed.LastCheckedAt.Should().NotBeNull();
+        // Every media file was probed, and the verdicts are kept so the next full probe skips unchanged files.
+        probed.Coverage.Should().NotBeNull();
+        probed.Coverage!.Checked.Should().Be(probed.Coverage.Total);
+        probed.Coverage.CountedAt.Should().NotBeNull();
+        // Checks that keep no count of what they looked at report none.
+        (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == MissingFiles).Coverage.Should().BeNull();
+
+        try
+        {
+            // Turning the check off and on again drops the coverage until it runs again.
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, false, true)]), ct);
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(MissingFiles, true, true)]), ct);
+            LastChecked(await owner.GetFileHealthSummaryAsync(ct), MissingFiles).Should().BeNull();
+
+            // A check that is off reports no coverage; turned back on, it reports what was stored, without counting again.
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(UnreadableMedia, false, true)]), ct);
+            (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == UnreadableMedia).Coverage.Should().BeNull();
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate([new(UnreadableMedia, true, true)]), ct);
+            (await owner.GetFileHealthSummaryAsync(ct)).Checks.Single(check => check.CheckId == UnreadableMedia).Coverage.Should().BeEquivalentTo(probed.Coverage);
+        }
+        finally
+        {
+            await owner.SaveFileHealthSettingsAsync(new FileHealthSettingsUpdate(
+                initial.Checks.Select(check => new FileHealthCheckSettingsUpdate(check.CheckId, check.Enabled, check.ShowOnVideos)).ToList()), CancellationToken.None);
+        }
     }
 
     [Fact]

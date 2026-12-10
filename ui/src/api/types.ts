@@ -4795,6 +4795,31 @@ export interface FileHealthIssuePage {
   counts: FileHealthStatusCounts;
 }
 
+export interface FileHealthCheckCoverage {
+  checked: number;
+  total: number;
+  /** When a run last counted these; files added or changed since are not in them. */
+  countedAt?: string | null;
+  /** The same numbers split by kind of file ("video", "audio", "image"). */
+  kinds?: FileHealthCoverageCount[] | null;
+}
+
+export interface FileHealthCoverageCount {
+  kind: string;
+  checked: number;
+  total: number;
+  /** What each probed file of this kind adds to a full probe; null until one has measured it. */
+  probePace?: FileHealthPace | null;
+  /** What each file skipped as unchanged adds: skipping still reads its size and modified time. */
+  skipPace?: FileHealthPace | null;
+}
+
+export interface FileHealthPace {
+  secondsPerFile: number;
+  /** How many files the pace was measured over. */
+  files: number;
+}
+
 export interface FileHealthCheckSummary {
   checkId: string;
   open: number;
@@ -4803,6 +4828,10 @@ export interface FileHealthCheckSummary {
   openByCode: Record<string, number>;
   enabled?: boolean;
   showOnVideos?: boolean;
+  /** When the check last finished a run over the whole library since it was last turned on; absent when it has not. */
+  lastCheckedAt?: string | null;
+  /** How many of the files the check covers it has checked since they last changed, for a check that keeps track. */
+  coverage?: FileHealthCheckCoverage | null;
 }
 
 export interface FileHealthSummary {

@@ -2,10 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, Loader2, X } from "lucide-react";
 import { metadata } from "../../api/client";
-import type { FileHealthCheckInfo, FileHealthRunRequest, FileHealthSettings } from "../../api/types";
+import type {
+  FileHealthCheckCoverage,
+  FileHealthCheckInfo,
+  FileHealthRunRequest,
+  FileHealthSettings,
+} from "../../api/types";
 import { DuplicateDialog } from "../duplicates/DuplicateDialog";
 import { LibraryFolderTree } from "../LibraryFolderTree";
-import { isCheckEnabled } from "./healthModel";
+import { describeCountedAt, describeProbeEstimate, describeProbeProgress, isCheckEnabled } from "./healthModel";
 
 const PROBE_MODES = [
   {
@@ -16,9 +21,25 @@ const PROBE_MODES = [
   {
     value: "full",
     label: "Every media file",
-    hint: "Slow on large libraries: runs ffprobe on every video, audio and image file.",
+    hint: "Runs ffprobe on every video, audio and image file you choose, as many at a time as the Max parallel tasks setting allows. On a large library the first probe can take days; Cove remembers the files that read fine, so later probes only probe new and changed files, and a probe that stops continues where it left off.",
   },
 ];
+
+/** Media kinds a full probe can be limited to, as the probeKinds option names them. */
+const PROBE_KINDS = [
+  { value: "video", label: "Videos" },
+  { value: "audio", label: "Audio" },
+  { value: "image", label: "Images" },
+];
+
+/** The run options for Unreadable media: a full probe names its media kinds only when some are left out. */
+function probeOptions(probeMode: string, reprobeUnchanged: boolean, probeKinds: string[]): Record<string, string> {
+  if (probeMode !== "full") return { probeMode };
+  const options: Record<string, string> = { probeMode };
+  if (reprobeUnchanged) options.reprobeUnchanged = "true";
+  if (probeKinds.length < PROBE_KINDS.length) options.probeKinds = probeKinds.join(",");
+  return options;
+}
 
 export function FileHealthRunSetup({
   open,
@@ -26,6 +47,8 @@ export function FileHealthRunSetup({
   settings,
   isPending,
   error,
+  initialProbeMode = "openIssuesOnly",
+  probeCoverage,
   onStart,
   onClose,
 }: {
@@ -34,6 +57,10 @@ export function FileHealthRunSetup({
   settings?: FileHealthSettings | null;
   isPending: boolean;
   error?: string | null;
+  /** Unreadable media probe mode to start from; the page asks for a full probe when that check has never covered the library. */
+  initialProbeMode?: string;
+  /** How many media files Unreadable media has probed since they last changed, so the dialog can say how much a full probe has left. */
+  probeCoverage?: FileHealthCheckCoverage | null;
   onStart: (request: FileHealthRunRequest) => void;
   onClose: () => void;
 }) {
@@ -47,9 +74,19 @@ export function FileHealthRunSetup({
     if (runnableKey && !touched.current) setSelected(runnableKey.split(","));
   }, [runnableKey]);
   const [includePaths, setIncludePaths] = useState<string[]>([]);
-  const [probeMode, setProbeMode] = useState("openIssuesOnly");
+  const [probeMode, setProbeMode] = useState(initialProbeMode);
+  const [reprobeUnchanged, setReprobeUnchanged] = useState(false);
+  const [probeKinds, setProbeKinds] = useState<string[]>(() => PROBE_KINDS.map((kind) => kind.value));
   const [folderDialog, setFolderDialog] = useState(false);
   const enabled = runnable.filter((check) => selected.includes(check.id));
+  const fullProbe = probeMode === "full" && enabled.some((check) => check.id === "unreadable-media");
+  // The counts and pace cover the whole library, so a probe limited to folders gets no estimate rather than a wrong one.
+  const probeEstimate =
+    includePaths.length > 0
+      ? probeCoverage
+        ? "No estimate for a probe limited to folders; the numbers above are for the whole library."
+        : null
+      : describeProbeEstimate(probeCoverage, probeKinds, reprobeUnchanged);
   const toggle = (id: string) => {
     touched.current = true;
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
@@ -75,12 +112,12 @@ export function FileHealthRunSetup({
           <button
             type="button"
             data-autofocus
-            disabled={isPending || enabled.length === 0}
+            disabled={isPending || enabled.length === 0 || (fullProbe && probeKinds.length === 0)}
             onClick={() =>
               onStart({
                 checkIds: enabled.map((check) => check.id),
                 includePaths,
-                options: { probeMode },
+                options: probeOptions(probeMode, reprobeUnchanged, probeKinds),
               })
             }
             className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
@@ -131,6 +168,70 @@ export function FileHealthRunSetup({
                           </span>
                         </label>
                       ))}
+                      {probeMode === "full" ? (
+                        <div className="ml-5 space-y-1">
+                          {probeCoverage && probeCoverage.total > 0 ? (
+                            <p className="text-xs text-muted">{describeFullProbe(probeCoverage)}</p>
+                          ) : null}
+                          <fieldset>
+                            <legend className="text-xs text-foreground">Media types</legend>
+                            <div className="mt-0.5 flex flex-wrap gap-x-4 gap-y-1">
+                              {PROBE_KINDS.map((kind) => {
+                                const count = probeCoverage?.kinds?.find((item) => item.kind === kind.value);
+                                return (
+                                  <label key={kind.value} className="flex items-center gap-1.5 text-xs">
+                                    <input
+                                      type="checkbox"
+                                      checked={probeKinds.includes(kind.value)}
+                                      onChange={(event) =>
+                                        setProbeKinds((current) =>
+                                          event.target.checked
+                                            ? PROBE_KINDS.map((item) => item.value).filter(
+                                                (value) => value === kind.value || current.includes(value),
+                                              )
+                                            : current.filter((value) => value !== kind.value),
+                                        )
+                                      }
+                                      className="h-3.5 w-3.5 accent-accent"
+                                    />
+                                    <span className="text-foreground">{kind.label}</span>
+                                    {count ? (
+                                      <span className="text-muted">
+                                        {count.checked.toLocaleString()} of {count.total.toLocaleString()} probed
+                                      </span>
+                                    ) : null}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            {probeKinds.length === 0 ? (
+                              <p role="alert" className="mt-0.5 text-xs text-red-300">
+                                Choose at least one media type.
+                              </p>
+                            ) : probeKinds.length < PROBE_KINDS.length ? (
+                              <p className="mt-0.5 text-xs text-muted">
+                                Open issues of every type are still re-probed, but the check only counts as having
+                                covered the library after a probe of every type.
+                              </p>
+                            ) : null}
+                          </fieldset>
+                          <label className="flex items-start gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={reprobeUnchanged}
+                              onChange={(event) => setReprobeUnchanged(event.target.checked)}
+                              className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                            />
+                            <span>
+                              <span className="text-foreground">Also re-probe files that have not changed</span>
+                              <span className="block text-muted">
+                                Probes every file again, as long as a first full probe takes.
+                              </span>
+                            </span>
+                          </label>
+                          {probeEstimate ? <p className="text-xs text-foreground">{probeEstimate}</p> : null}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </li>
@@ -239,4 +340,14 @@ function FolderScopeDialog({
       )}
     </DuplicateDialog>
   );
+}
+
+/** What a full probe has left: files probed since they last changed are skipped. */
+function describeFullProbe(coverage: FileHealthCheckCoverage): string {
+  const { checked, total } = coverage;
+  const asOf = describeCountedAt(coverage);
+  if (checked === 0) return `None of the ${total.toLocaleString()} media files had been probed${asOf}.`;
+  if (checked >= total)
+    return `All ${total.toLocaleString()} media files had been probed${asOf}; only new and changed ones will be.`;
+  return describeProbeProgress(coverage) ?? "";
 }

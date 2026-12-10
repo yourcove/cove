@@ -131,7 +131,7 @@ public sealed class FileHealthDiagnostics(CoveContext db, IScanFileValidator val
                 {
                     readError = redactor.Text(ex.Message);
                 }
-                var validation = await validator.ValidateAsync(nativePath!, info!.Length, ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc), kind, ct);
+                var validation = await validator.ValidateAsync(nativePath!, info!.Length, info.LastWriteTimeUtc, kind, ct);
                 verdict = new FileHealthDiagnosticsVerdict(
                     validation.Status.ToString().ToLowerInvariant(),
                     redactor.Text(validation.Reason),

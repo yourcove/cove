@@ -112,6 +112,20 @@ public sealed class FileHealthTests : IAsyncLifetime
         return (video, file);
     }
 
+    private async Task<ImageFile> AddImageAsync(CoveContext db, string name)
+    {
+        var folderDir = Path.Combine(root, "library");
+        Directory.CreateDirectory(folderDir);
+        var storedFolder = folderDir.Replace('\\', '/');
+        var folder = await db.Folders.FirstOrDefaultAsync(item => item.Path == storedFolder) ?? new Folder { Path = storedFolder };
+        var path = Path.Combine(folderDir, name);
+        await File.WriteAllBytesAsync(path, new byte[1024]);
+        var file = new ImageFile { Basename = name, ParentFolder = folder, Size = 1024, ModTime = ScanPath.NormalizeFileModTime(File.GetLastWriteTimeUtc(path)) };
+        db.Images.Add(new Image { Title = name, Files = [file] });
+        await db.SaveChangesAsync();
+        return file;
+    }
+
     private static async Task<(Guid RunId, IJobProgress Progress)> StartAndRunAsync(ServiceProvider provider, DuplicateSearchJobTests.CapturingJobService jobs, FileHealthRunRequest? request = null)
     {
         Guid runId;
@@ -523,6 +537,275 @@ public sealed class FileHealthTests : IAsyncLifetime
         Assert.Equal(truncatedFileId, issue.FileId);
         Assert.Equal(UnreadableMediaHealthCheck.ContainerTruncatedCode, issue.Code);
         Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+    }
+
+    private static FileHealthRunRequest FullProbe(bool reprobeUnchanged = false)
+    {
+        var options = new Dictionary<string, string> { [UnreadableMediaHealthCheck.ProbeModeOption] = UnreadableMediaHealthCheck.FullMode };
+        if (reprobeUnchanged) options[UnreadableMediaHealthCheck.ReprobeUnchangedOption] = "true";
+        return new FileHealthRunRequest([HealthCheckIds.UnreadableMedia], Options: options);
+    }
+
+    private List<string> TakeProbed()
+    {
+        var paths = new List<string>();
+        while (validator.Probed.TryDequeue(out var path)) paths.Add(Path.GetFileName(path));
+        paths.Sort(StringComparer.Ordinal);
+        return paths;
+    }
+
+    [Fact]
+    public async Task AFullProbeSkipsFilesThatReadFineAndHaveNotChangedSinceTheirLastProbe()
+    {
+        await using (var db = NewDb())
+        {
+            await AddVideoAsync(db, "bad.mp4");
+            await AddVideoAsync(db, "changed.mp4");
+            await AddVideoAsync(db, "good.mp4");
+        }
+        var badPath = Path.Combine(root, "library", "bad.mp4");
+        validator.Verdicts[badPath] = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["bad.mp4", "changed.mp4", "good.mp4"], TakeProbed());
+
+        // Only the file that did not read is probed again, and its issue stays open rather than closing unseen.
+        await File.WriteAllBytesAsync(Path.Combine(root, "library", "changed.mp4"), new byte[2048], TestContext.Current.CancellationToken);
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["bad.mp4", "changed.mp4"], TakeProbed());
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(TestContext.Current.CancellationToken)).Status);
+
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["bad.mp4"], TakeProbed());
+
+        // A file rewritten with the same size is told apart by its modified time.
+        File.SetLastWriteTimeUtc(Path.Combine(root, "library", "good.mp4"), DateTime.UtcNow.AddMinutes(-5));
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["bad.mp4", "good.mp4"], TakeProbed());
+
+        // Asking to re-probe unchanged files probes every file again.
+        await StartAndRunAsync(provider, jobs, FullProbe(reprobeUnchanged: true));
+        Assert.Equal(["bad.mp4", "changed.mp4", "good.mp4"], TakeProbed());
+    }
+
+    [Fact]
+    public async Task AFullProbeCanBeLimitedToSomeMediaKindsWithoutClosingIssuesOfTheOthers()
+    {
+        await using (var db = NewDb())
+        {
+            await AddVideoAsync(db, "clip.mp4");
+            await AddImageAsync(db, "broken.jpg");
+            await AddImageAsync(db, "photo.jpg");
+        }
+        validator.Verdicts[Path.Combine(root, "library", "broken.jpg")] = ScanFileValidationResult.Invalid("ffprobe could not read the file");
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["broken.jpg", "clip.mp4", "photo.jpg"], TakeProbed());
+
+        // A video added since is probed by a sweep of videos alone, and that sweep stores its count too.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "later.mp4");
+        // Only videos are swept; the image that does not read is still re-probed as an open issue and stays open.
+        var videosOnly = FullProbe();
+        var options = new Dictionary<string, string>(videosOnly.Options!) { [UnreadableMediaHealthCheck.ProbeKindsOption] = "video", [UnreadableMediaHealthCheck.ReprobeUnchangedOption] = "true" };
+        await StartAndRunAsync(provider, jobs, videosOnly with { Options = options });
+        Assert.Equal(["broken.jpg", "clip.mp4", "later.mp4"], TakeProbed());
+        await using (var verify = NewDb())
+        {
+            var state = await verify.FileHealthCheckStates.AsNoTracking().SingleAsync(item => item.CheckId == HealthCheckIds.UnreadableMedia, TestContext.Current.CancellationToken);
+            var videos = FileHealthExecutionService.ParseCoverage(state.CoverageJson)!.Kinds!.Single(count => count.Kind == "video");
+            Assert.Equal((2, 2), (videos.Checked, videos.Total));
+        }
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync(TestContext.Current.CancellationToken)).Status);
+
+        // A sweep of some kinds does not count as covering the library, and its coverage is split by kind.
+        var check = provider.GetRequiredService<HealthCheckRegistry>().GetCheck(HealthCheckIds.UnreadableMedia)!;
+        Assert.False(check.CoversLibrary(options));
+        Assert.True(check.CoversLibrary(new Dictionary<string, string>(options) { [UnreadableMediaHealthCheck.ProbeKindsOption] = "image, audio,VIDEO" }));
+        Assert.True(check.CoversLibrary(new Dictionary<string, string>(options) { [UnreadableMediaHealthCheck.ProbeKindsOption] = "nothing-known" }));
+        await using (var db = NewDb())
+        {
+            var coverage = await check.CountCoverageAsync(db, CancellationToken.None);
+            Assert.Equal(
+                [new FileHealthCoverageCount("video", 2, 2), new FileHealthCoverageCount("audio", 0, 0), new FileHealthCoverageCount("image", 2, 2)],
+                coverage!.Kinds!);
+        }
+    }
+
+    [Fact]
+    public async Task UnreadableMediaCoverageCountsFilesProbedSinceTheyLastChanged()
+    {
+        int changedFileId;
+        await using (var db = NewDb())
+        {
+            await AddVideoAsync(db, "bad.mp4");
+            changedFileId = (await AddVideoAsync(db, "changed.mp4")).File.Id;
+            await AddVideoAsync(db, "good.mp4");
+            await AddVideoAsync(db, "gone.mp4", createFile: false);
+        }
+        validator.Verdicts[Path.Combine(root, "library", "bad.mp4")] = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+        var check = provider.GetRequiredService<HealthCheckRegistry>().GetCheck(HealthCheckIds.UnreadableMedia)!;
+        async Task<(int Checked, int Total)> CoverageAsync()
+        {
+            await using var db = NewDb();
+            var coverage = await check.CountCoverageAsync(db, CancellationToken.None);
+            Assert.NotNull(coverage);
+            return (coverage.Checked, coverage.Total);
+        }
+
+        Assert.Equal((0, 4), await CoverageAsync());
+        // The default mode probes no file that has no issue.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        Assert.Equal((0, 4), await CoverageAsync());
+
+        // A file that does not read was probed too: its verdict is known.
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal((3, 4), await CoverageAsync());
+        // A file that is gone has nothing to probe once Missing files has found it.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        Assert.Equal((3, 3), await CoverageAsync());
+
+        // A scan that sees a file change makes its verdict stale.
+        await using (var db = NewDb())
+            await db.VideoFiles.Where(file => file.Id == changedFileId).ExecuteUpdateAsync(update => update.SetProperty(file => file.Size, 2048), TestContext.Current.CancellationToken);
+        Assert.Equal((2, 3), await CoverageAsync());
+
+        // Verdicts go with their files.
+        await using (var db = NewDb())
+            await db.Set<BaseFileEntity>().Where(file => file.Id == changedFileId).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        await using (var verify = NewDb())
+            Assert.Equal(2, await verify.FileHealthProbes.CountAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task AFullProbeStoresItsCoverageForTheSummaryEvenWhenItIsStopped()
+    {
+        await using (var db = NewDb())
+        {
+            await AddVideoAsync(db, "one.mp4");
+            await AddVideoAsync(db, "two.mp4");
+        }
+        async Task<FileHealthCheckCoverage?> StoredAsync()
+        {
+            await using var db = NewDb();
+            var state = await db.FileHealthCheckStates.AsNoTracking().SingleOrDefaultAsync(item => item.CheckId == HealthCheckIds.UnreadableMedia, TestContext.Current.CancellationToken);
+            return FileHealthExecutionService.ParseCoverage(state?.CoverageJson);
+        }
+
+        // With nothing stored yet, any run counts, so a new or upgraded library shows its numbers before a full probe.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        Assert.Equal((0, 2), ((await StoredAsync())!.Checked, (await StoredAsync())!.Total));
+
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        var stored = await StoredAsync();
+        Assert.NotNull(stored);
+        Assert.Equal((2, 2), (stored.Checked, stored.Total));
+        Assert.NotNull(stored.CountedAt);
+
+        // The summary reads what the run stored rather than counting: a file added since is not in it until the next run.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "three.mp4");
+        stored = await StoredAsync();
+        Assert.Equal((2, 2), (stored!.Checked, stored.Total));
+        // Re-checking known issues adds no verdicts worth counting, so it leaves the stored count alone.
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        stored = await StoredAsync();
+        Assert.Equal((2, 2), (stored!.Checked, stored.Total));
+
+        // A full probe that is stopped part way still counts what it got through.
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthRunService>().StartAsync(null, null, FullProbe(reprobeUnchanged: true), CancellationToken.None);
+        using var stop = new CancellationTokenSource();
+        validator.OnProbe = _ => stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => jobs.Work!(new SilentProgress(), stop.Token));
+        validator.OnProbe = null;
+        Assert.Equal(3, (await StoredAsync())!.Total);
+    }
+
+    [Fact]
+    public void StoredCoverageThatCannotBeReadCountsAsNeverCounted()
+    {
+        var older = FileHealthExecutionService.ParseCoverage("""{"checked":1,"total":2}""");
+        Assert.Equal((1, 2), (older!.Checked, older.Total));
+        Assert.Null(FileHealthExecutionService.ParseCoverage("not json"));
+        Assert.Null(FileHealthExecutionService.ParseCoverage(null));
+    }
+
+    [Fact]
+    public async Task AFullProbeProbesAsManyFilesAtOnceAsTheScanValidates()
+    {
+        await using (var db = NewDb())
+            for (var index = 0; index < 8; index++)
+                await AddVideoAsync(db, $"video-{index}.mp4");
+        config.MaxParallelTasks = 4;
+        validator.Delay = TimeSpan.FromMilliseconds(150);
+
+        await StartAndRunAsync(provider, jobs, FullProbe());
+
+        Assert.Equal(8, TakeProbed().Count);
+        Assert.InRange(validator.MaxInFlight, 2, 4);
+    }
+
+    [Fact]
+    public async Task AFullProbeMeasuresItsPaceByKindAndKeepsItWhenALaterProbeHasTooFewFiles()
+    {
+        await using (var db = NewDb())
+            for (var index = 0; index < UnreadableMediaHealthCheck.MinimumPaceSample; index++)
+                await AddVideoAsync(db, $"video-{index}.mp4");
+        config.MaxParallelTasks = 4;
+        validator.Delay = TimeSpan.FromMilliseconds(40);
+        async Task<FileHealthCoverageCount> VideosAsync()
+        {
+            await using var db = NewDb();
+            var state = await db.FileHealthCheckStates.AsNoTracking().SingleAsync(item => item.CheckId == HealthCheckIds.UnreadableMedia, TestContext.Current.CancellationToken);
+            return FileHealthExecutionService.ParseCoverage(state.CoverageJson)!.Kinds!.Single(count => count.Kind == "video");
+        }
+
+        // Each probe takes 40 ms and four run at once, so each file adds about 10 ms to the probe.
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        var measured = (await VideosAsync()).ProbePace;
+        Assert.NotNull(measured);
+        Assert.InRange(measured.SecondsPerFile, 0.008, 0.05);
+        Assert.Equal(UnreadableMediaHealthCheck.MinimumPaceSample, measured.Files);
+
+        // One new file is too few to measure, so the stored probe pace stays; the unchanged files skipped give a skip pace.
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "new.mp4");
+        await StartAndRunAsync(provider, jobs, FullProbe());
+        Assert.Equal(["new.mp4"], TakeProbed().Where(name => name == "new.mp4"));
+        var kept = await VideosAsync();
+        Assert.Equal(measured, kept.ProbePace);
+        Assert.NotNull(kept.SkipPace);
+        Assert.Equal(UnreadableMediaHealthCheck.MinimumPaceSample, kept.SkipPace.Files);
+        Assert.Equal((UnreadableMediaHealthCheck.MinimumPaceSample + 1, UnreadableMediaHealthCheck.MinimumPaceSample + 1), (kept.Checked, kept.Total));
+    }
+
+    [Fact]
+    public void ReprobingOpenIssuesAndTheSweepShareTheProgressByFile()
+    {
+        // No open issues: the sweep starts at the beginning of the bar rather than part way along it.
+        Assert.Equal(0, UnreadableMediaHealthCheck.ReprobeShare(true, 0, 30_000));
+        Assert.Equal(0.1, UnreadableMediaHealthCheck.ReprobeShare(true, 10, 90), 6);
+        // Re-checking known issues only: they take the whole bar.
+        Assert.Equal(1, UnreadableMediaHealthCheck.ReprobeShare(false, 10, 0));
+        // A sweep limited to folders has no total, so the open issues get a fixed share.
+        Assert.Equal(0.4, UnreadableMediaHealthCheck.ReprobeShare(true, 10, 0));
+    }
+
+    [Fact]
+    public void AFewNewFilesBarelyMoveAPaceMeasuredOverManyAndALargeSweepOutweighsIt()
+    {
+        var stored = new FileHealthPace(0.01, 10_000);
+        var few = new FileHealthPace(0.001, 25).BlendInto(stored);
+        Assert.InRange(few.SecondsPerFile, 0.0099, 0.01);
+        Assert.Equal(FileHealthPace.MaximumWeight, few.Files);
+
+        var many = new FileHealthPace(0.001, 1_000_000).BlendInto(stored);
+        Assert.InRange(many.SecondsPerFile, 0.001, 0.0011);
+
+        // Nothing stored yet: the new sample is the pace.
+        Assert.Equal(new FileHealthPace(0.5, 30), new FileHealthPace(0.5, 30).BlendInto(null));
     }
 
     [Fact]
@@ -1579,9 +1862,36 @@ public sealed class FileHealthTests : IAsyncLifetime
     private sealed class FakeValidator : IScanFileValidator
     {
         public Dictionary<string, ScanFileValidationResult> Verdicts { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public System.Collections.Concurrent.ConcurrentQueue<string> Probed { get; } = new();
+        /// <summary>How long each validation takes, so tests can see probes overlap.</summary>
+        public TimeSpan Delay { get; set; }
+        public int MaxInFlight => maxInFlight;
+        private int inFlight;
+        private int maxInFlight;
 
-        public Task<ScanFileValidationResult> ValidateAsync(string path, long discoveredSize, DateTime discoveredModTime, ScanMediaKind kind, CancellationToken ct = default)
-            => Task.FromResult(Verdicts.TryGetValue(path, out var verdict) ? verdict : ScanFileValidationResult.Ready());
+        /// <summary>Called with each path as it is probed, for tests that act part way through a run.</summary>
+        public Action<string>? OnProbe { get; set; }
+
+        public async Task<ScanFileValidationResult> ValidateAsync(string path, long discoveredSize, DateTime discoveredModTime, ScanMediaKind kind, CancellationToken ct = default)
+        {
+            Probed.Enqueue(path);
+            OnProbe?.Invoke(path);
+            var now = Interlocked.Increment(ref inFlight);
+            int seen;
+            while (now > (seen = Volatile.Read(ref maxInFlight)) && Interlocked.CompareExchange(ref maxInFlight, now, seen) != seen) { }
+            try
+            {
+                if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ct);
+                // As the real validator does, a file whose time differs from the one it was given changed while it was read.
+                if (File.Exists(path) && File.GetLastWriteTimeUtc(path) != discoveredModTime)
+                    return ScanFileValidationResult.Deferred("the file changed while it was being validated");
+                return Verdicts.TryGetValue(path, out var verdict) ? verdict : ScanFileValidationResult.Ready();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref inFlight);
+            }
+        }
 
         public Task<ScanFileValidationResult> ValidateImageContentAsync(string path, CancellationToken ct = default)
             => Task.FromResult(ScanFileValidationResult.Ready());

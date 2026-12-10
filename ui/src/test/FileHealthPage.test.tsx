@@ -9,7 +9,7 @@ import type {
   FileHealthSettings,
   FileHealthSummary,
 } from "../api/types";
-import { fixIntersection, automaticFixes } from "../components/health/healthModel";
+import { fixIntersection, automaticFixes, describeProbeEstimate } from "../components/health/healthModel";
 import { FileHealthPage } from "../pages/FileHealthPage";
 
 const mocks = vi.hoisted(() => ({
@@ -529,5 +529,270 @@ describe("FileHealthPage", () => {
     renderPage();
     await screen.findAllByTestId("health-issue");
     expect(screen.queryByRole("searchbox", { name: "Search path or detail" })).not.toBeInTheDocument();
+  });
+
+  describe("with no open issues", () => {
+    function emptySummary(lastCheckedAt: Record<string, string | null>): FileHealthSummary {
+      return {
+        ...summary,
+        open: 0,
+        checks: summary.checks.map((check) => ({
+          ...check,
+          open: 0,
+          openByCode: {},
+          lastCheckedAt: lastCheckedAt[check.checkId],
+        })),
+      };
+    }
+
+    beforeEach(() => mocks.listIssues.mockResolvedValue(page([])));
+
+    it("says the checks have not run instead of reporting a clean library", async () => {
+      mocks.summary.mockResolvedValue(emptySummary({ "missing-files": null, "missing-assets": null }));
+      renderPage();
+      expect(await screen.findByText("No full check on record")).toBeInTheDocument();
+      expect(screen.queryByText(/No open issues match/)).not.toBeInTheDocument();
+      const nav = screen.getByRole("navigation", { name: "Checks" });
+      expect(within(nav).getByRole("button", { name: /^All/ })).toHaveTextContent("–");
+      expect(within(nav).getByRole("button", { name: /Missing files/ })).toHaveTextContent("–");
+      fireEvent.click(screen.getByRole("button", { name: "Run checks now" }));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("names the checks that have not run when only some have", async () => {
+      mocks.summary.mockResolvedValue(
+        emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": null }),
+      );
+      renderPage();
+      expect(
+        await screen.findByText("Missing generated assets has no finished run over the whole library on record."),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/No open issues from Missing files, checked/)).toBeInTheDocument();
+      const nav = screen.getByRole("navigation", { name: "Checks" });
+      expect(within(nav).getByRole("button", { name: /^All/ })).toHaveTextContent("–");
+      expect(within(nav).getByRole("button", { name: /Missing files/ })).toHaveTextContent("0");
+    });
+
+    it("reports a clean library with the oldest check time once every check has run", async () => {
+      mocks.summary.mockResolvedValue(
+        emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": "2026-11-12T09:00:00Z" }),
+      );
+      renderPage();
+      expect(await screen.findByText("No open issues match.")).toBeInTheDocument();
+      expect(screen.getByText(/^Checked .*2026-11-12/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Run checks now" })).not.toBeInTheDocument();
+      expect(
+        within(screen.getByRole("navigation", { name: "Checks" })).getByRole("button", { name: /^All/ }),
+      ).toHaveTextContent("0");
+    });
+
+    it("leaves a turned-off check out of what needs to have run", async () => {
+      mocks.settings.mockResolvedValue({
+        checks: [settings.checks[0], { checkId: "missing-assets", enabled: false, showOnVideos: true }],
+      });
+      const base = emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": null });
+      mocks.summary.mockResolvedValue({
+        ...base,
+        checks: base.checks.map((check) => (check.checkId === "missing-assets" ? { ...check, enabled: false } : check)),
+      });
+      renderPage();
+      expect(await screen.findByText("No open issues match.")).toBeInTheDocument();
+      const nav = screen.getByRole("navigation", { name: "Checks" });
+      expect(within(nav).getByRole("button", { name: /^All/ })).toHaveTextContent("0");
+      const off = within(nav).getByRole("button", { name: /Missing generated assets/ });
+      await waitFor(() => expect(off).toHaveTextContent("Off"));
+      expect(off).not.toHaveTextContent("–");
+
+      fireEvent.click(off);
+      expect(await screen.findByText(/This check is turned off, so it does not run/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Run checks now" })).not.toBeInTheDocument();
+    });
+
+    it("keeps the filter's wording and adds what has not run when a filter matches nothing", async () => {
+      window.history.replaceState(null, "", "/file-health?code=orphan");
+      mocks.summary.mockResolvedValue(
+        emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": null }),
+      );
+      renderPage();
+      expect(
+        await screen.findByText("Missing generated assets has no finished run over the whole library on record."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("No open issues match.")).toBeInTheDocument();
+      expect(screen.queryByText(/No open issues from/)).not.toBeInTheDocument();
+    });
+
+    it("claims neither a clean library nor a missing run before the summary arrives", async () => {
+      mocks.summary.mockReturnValue(new Promise(() => {}));
+      renderPage();
+      expect(await screen.findByText("No open issues match.")).toBeInTheDocument();
+      expect(screen.queryByText("No full check on record")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Checked /)).not.toBeInTheDocument();
+    });
+
+    it("asks for a full probe before Unreadable media counts as checked", async () => {
+      mocks.summary.mockResolvedValue({
+        ...emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": "2026-11-13T10:00:00Z" }),
+        checks: [
+          ...emptySummary({ "missing-files": "2026-11-13T10:00:00Z", "missing-assets": "2026-11-13T10:00:00Z" }).checks,
+          {
+            checkId: "unreadable-media",
+            open: 0,
+            ignored: 0,
+            fixFailed: 0,
+            openByCode: {},
+            lastCheckedAt: null,
+            coverage: {
+              checked: 1000,
+              total: 3000,
+              countedAt: "2026-11-14T09:00:00Z",
+              kinds: [
+                {
+                  kind: "video",
+                  checked: 900,
+                  total: 1000,
+                  probePace: { secondsPerFile: 0.5, files: 900 },
+                  skipPace: { secondsPerFile: 0.01, files: 900 },
+                },
+                { kind: "audio", checked: 0, total: 0 },
+                {
+                  kind: "image",
+                  checked: 100,
+                  total: 2000,
+                  probePace: { secondsPerFile: 0.1, files: 100 },
+                  skipPace: { secondsPerFile: 0.01, files: 100 },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      mocks.catalog.mockResolvedValue({
+        ...catalog,
+        checks: [
+          ...catalog.checks,
+          {
+            id: "unreadable-media",
+            displayName: "Unreadable media",
+            description: "Files ffprobe cannot read.",
+            entityKinds: ["video"],
+            supportedFixes: ["re-probe", "ignore"],
+          },
+        ],
+      });
+      renderPage();
+      expect(
+        await screen.findByText("Unreadable media has no finished run over the whole library on record."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /counts as checked after a run that probes every media file\. 1,000 of 3,000 media files were probed as of .+; the next full probe skips those that read fine/,
+        ),
+      ).toBeInTheDocument();
+
+      // Running it from here starts from the full probe, the only mode that counts.
+      fireEvent.click(screen.getByRole("button", { name: "Run checks now" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("radio", { name: /Every media file/ })).toBeChecked();
+
+      // A stopped or earlier full probe is not lost: the files it probed are skipped unless asked to probe them again.
+      expect(
+        within(dialog).getByText(
+          /1,000 of 3,000 media files were probed as of .+; the next full probe skips those that read fine/,
+        ),
+      ).toBeInTheDocument();
+      // The estimate counts the files left at the pace the last full probe measured for each type.
+      expect(
+        within(dialog).getByText(
+          "2,000 files to probe and 1,000 unchanged files to check: about 4 minutes at the pace measured by earlier full probes.",
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /Also re-probe files that have not changed/ }));
+      expect(
+        within(dialog).getByText("3,000 files to probe: about 12 minutes at the pace measured by earlier full probes."),
+      ).toBeInTheDocument();
+
+      // Each media type shows how far it has got, and a probe can leave some out.
+      expect(within(dialog).getByRole("checkbox", { name: /Images.*100 of 2,000 probed/ })).toBeChecked();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Videos/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Audio/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Images/ }));
+      expect(within(dialog).getByText("Choose at least one media type.")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Start" })).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Images/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Videos/ }));
+      expect(
+        within(dialog).getByText(/only counts as having covered the library after a probe of every type/),
+      ).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+      await waitFor(() =>
+        expect(mocks.startRun).toHaveBeenCalledWith(
+          expect.objectContaining({
+            options: { probeMode: "full", reprobeUnchanged: "true", probeKinds: "video,image" },
+          }),
+        ),
+      );
+    });
+
+    it("disables running from the empty state while a run is in progress", async () => {
+      mocks.summary.mockResolvedValue({
+        ...emptySummary({ "missing-files": null, "missing-assets": null }),
+        activeRun: {
+          id: "run-2",
+          jobId: "job-2",
+          status: "running",
+          checkIds: ["missing-files"],
+          includePaths: [],
+          options: {},
+          createdAt: "2026-11-13T00:00:00Z",
+          checks: [],
+        },
+      });
+      renderPage();
+      expect(await screen.findByRole("button", { name: "Run checks now" })).toBeDisabled();
+    });
+  });
+});
+
+describe("describeProbeEstimate", () => {
+  const coverage = {
+    checked: 10,
+    total: 1_000_010,
+    kinds: [
+      {
+        kind: "video",
+        checked: 10,
+        total: 10,
+        probePace: { secondsPerFile: 0.2, files: 10 },
+        skipPace: { secondsPerFile: 0.01, files: 10 },
+      },
+      { kind: "image", checked: 0, total: 1_000_000, probePace: { secondsPerFile: 0.25, files: 500 } },
+    ],
+  };
+
+  it("estimates probing the files left and checking the unchanged ones", () => {
+    expect(describeProbeEstimate(coverage, ["video", "audio", "image"], false)).toBe(
+      "1,000,000 files to probe and 10 unchanged files to check: about 3 days at the pace measured by earlier full probes.",
+    );
+    expect(describeProbeEstimate(coverage, ["video"], false)).toBe(
+      "No unprobed files. A full probe still checks the size and modified time of the 10 unchanged files (under a minute at the pace measured by earlier full probes) and probes again the files that did not read.",
+    );
+    expect(describeProbeEstimate(coverage, ["video"], true)).toBe(
+      "10 files to probe: under a minute at the pace measured by earlier full probes.",
+    );
+  });
+
+  it("says what it cannot estimate until a full probe has measured it", () => {
+    const unmeasured = { ...coverage, kinds: [{ kind: "image", checked: 0, total: 300 }] };
+    expect(describeProbeEstimate(unmeasured, ["image"], false)).toBe(
+      "300 files to probe. An estimate appears here once a full probe has measured how fast the files read.",
+    );
+    const neverSkipped = {
+      ...coverage,
+      kinds: [{ kind: "image", checked: 100, total: 300, probePace: { secondsPerFile: 1, files: 100 } }],
+    };
+    expect(describeProbeEstimate(neverSkipped, ["image"], false)).toBe(
+      "200 files to probe: about 3 minutes at the pace measured by earlier full probes, plus the time to check the size and modified time of the 100 unchanged files.",
+    );
+    expect(describeProbeEstimate(null, ["image"], false)).toBeNull();
   });
 });

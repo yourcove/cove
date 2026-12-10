@@ -111,6 +111,17 @@ internal sealed class HealthCheckContext(
     /// reached. A completed run leaves unseen issues under them open instead of closing them.
     /// </summary>
     public List<string> PreservedPaths { get; } = [];
+
+    /// <summary>
+    /// What each file the run probed added to it, by kind of file (<c>video</c>, <c>image</c>), with the files probed at once
+    /// sharing the time. Set by checks that measure their pace.
+    /// </summary>
+    public Dictionary<string, FileHealthPace> ProbePace { get; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// The same for files the run skipped because they had not changed since they were last checked: skipping still reads
+    /// each file's size and modified time, which on a large library or slow storage takes long too.
+    /// </summary>
+    public Dictionary<string, FileHealthPace> SkipPace { get; } = new(StringComparer.Ordinal);
 }
 
 internal interface IHealthCheck
@@ -131,6 +142,24 @@ internal interface IHealthCheck
     /// code of the check; an empty set means the run's options narrowed it so nothing closes automatically.
     /// </summary>
     IReadOnlyCollection<string>? ClosableCodes(HealthCheckContext context) => null;
+
+    /// <summary>
+    /// Whether a completed run over the whole library with these options looked at the whole library, so that finding
+    /// nothing means there is nothing to find. A mode that only re-checks known issues does not.
+    /// </summary>
+    bool CoversLibrary(IReadOnlyDictionary<string, string> options) => true;
+
+    /// <summary>
+    /// Whether a run with these options changes how much of the library the check has covered, so that the run should
+    /// count it again with <see cref="CountCoverageAsync"/> when it ends.
+    /// </summary>
+    bool RecountsCoverage(IReadOnlyDictionary<string, string> options) => false;
+
+    /// <summary>
+    /// How many of the files the check covers it has checked since they last changed, for a check that keeps track. This
+    /// can take a pass over the whole library, so runs call it when they end and the summary reads what they stored.
+    /// </summary>
+    Task<FileHealthCheckCoverage?> CountCoverageAsync(CoveContext db, CancellationToken ct) => Task.FromResult<FileHealthCheckCoverage?>(null);
 }
 
 internal sealed class HealthFixContext(
