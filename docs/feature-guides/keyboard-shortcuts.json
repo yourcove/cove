@@ -8,35 +8,35 @@
   "sections": [
     {
       "id": "open-reference",
-      "title": "Press ? to open the shortcut reference",
+      "title": "Open the shortcut reference",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Press ? from any page when you are not typing in a field to open the shortcut reference. It shows the actions available in your current context and the bindings from your active preset."
+          "text": "Press ? on any page when you are not typing in a field. The reference shows the actions available in your current context and the bindings from your active preset."
         },
         {
           "type": "image",
           "src": "assets/keyboard-shortcuts-reference.webp",
           "alt": "Keyboard Shortcuts reference showing global actions and multi-key navigation sequences",
-          "caption": "The reference groups available actions by context and displays each key in the order it should be pressed."
+          "caption": "Actions are grouped by context. Keys appear in the order you press them."
         }
       ]
     },
     {
       "id": "read-bindings",
-      "title": "Read single keys, combinations, and chords",
+      "title": "Read a binding",
       "blocks": [
         {
           "type": "list",
           "items": [
             "A single key runs the action immediately, such as ? for the shortcut reference.",
             "Keys joined as one combination are pressed together, such as a modifier plus another key.",
-            "A chord uses keys separated by then: press the first key, release it, and press the next key before the chord times out."
+            "A chord shows keys separated by then. Press the first key, release it, and press the next before the chord times out."
           ]
         },
         {
           "type": "paragraph",
-          "text": "Chords make many actions available without consuming every single-key shortcut. For example, navigation bindings can share the same first key and use the second key to choose a destination."
+          "text": "Chords let many actions share a first key. Navigation bindings, for example, can use the second key to choose a destination."
         },
         {
           "type": "note",
@@ -50,7 +50,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open the reference in the part of Cove where you want to work. The list reflects that context, so player, list, and global actions appear where they are useful. Use the reference search when the list is long."
+          "text": "Open the reference in the part of Cove where you want to work. It lists the player, list, and global actions that apply there. Search the reference when the list is long."
         },
         {
           "type": "links",

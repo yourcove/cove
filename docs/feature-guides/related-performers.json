@@ -14,11 +14,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Related Performers lets a video search use details stored on performer records. Every nested condition in one Related Performers block must match the same performer, so Country Spain and Gender Female together mean a Spanish female performer—not one Spanish performer and a different female performer."
+          "text": "Related Performers lets a video search use details stored on performer records. Every nested condition in one Related Performers block must match the same performer. Country Spain and Gender Female together mean a Spanish female performer, not one Spanish performer and a different female performer."
         },
         {
           "type": "paragraph",
-          "text": "Add another Related Performers condition when the search has another performer role. Separate conditions can reuse the same performer when their criteria overlap; choose Use a different performer for each in Combine Filters when each role must belong to a distinct performer. Mutually exclusive values, such as Female and Male, already force different performers. The recipes below show how to build separate roles and how to search through the relationship in reverse."
+          "text": "Add another Related Performers condition for each additional performer role. Separate conditions can reuse the same performer when their criteria overlap. If each role must belong to a distinct performer, choose Use a different performer for each in Combine Filters. Mutually exclusive values, such as Female and Male, already force different performers."
         },
         {
           "type": "note",
@@ -42,7 +42,7 @@
         },
         {
           "type": "paragraph",
-          "text": "When a block contains several nested conditions, Match all conditions keeps them joined with AND for the same performer. Match any condition uses OR inside that performer block. These controls are separate from the surrounding Combine Filters group that joins whole Related Performers conditions."
+          "text": "When a block has several nested conditions, Match all conditions joins them with AND for the same performer. Match any condition uses OR inside that performer block. These controls are separate from the surrounding Combine Filters group, which joins whole Related Performers conditions."
         },
         {
           "type": "links",
@@ -62,7 +62,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open a recipe for a practical walkthrough, then replace the example values with the ones that matter in your library."
+          "text": "Replace the example values with the ones that matter in your library."
         },
         {
           "type": "recipes",
@@ -70,7 +70,7 @@
             {
               "id": "spanish-female-and-male-age-brackets",
               "title": "Require a Spanish woman and a man in different age ranges",
-              "description": "Build a broad country search into two precise performer roles in three stages.",
+              "description": "Turn a country search into two performer roles in three stages.",
               "blocks": [
                 {
                   "type": "heading",
@@ -98,12 +98,12 @@
                     "Select Gender and choose Female. Country Spain and Gender Female now describe the same performer.",
                     "Choose Add another performer condition in the bottom-left corner.",
                     "In the new Related Performers condition, select Gender and choose Male.",
-                    "Choose Apply. Cove now requires both relationship conditions."
+                    "Choose Apply. Both conditions must now match."
                   ]
                 },
                 {
                   "type": "note",
-                  "text": "The two gender requirements cannot be satisfied by the same single-valued Gender field, so this example inherently requires two performers. For overlapping conditions that one performer could satisfy twice, use Combine Filters → Use a different performer for each."
+                  "text": "Gender holds a single value, so this example already requires two performers. For overlapping conditions that one performer could satisfy twice, use Combine Filters → Use a different performer for each."
                 },
                 {
                   "type": "heading",
@@ -117,7 +117,7 @@
                     "Select Age (then), choose Between, enter 20 and 25, and save the condition.",
                     "Edit the condition containing Gender Male.",
                     "Select Age (then), choose Between, enter 25 and 30, and save the condition.",
-                    "Choose Apply to run the completed video search."
+                    "Choose Apply."
                   ]
                 },
                 {
@@ -128,7 +128,7 @@
                 },
                 {
                   "type": "note",
-                  "text": "Age (then) compares the performer's birthdate with the video's date. A performer needs a birthdate and the video needs a date for this condition to match. Use Age (now) only when the performer's current age is the question."
+                  "text": "Age (then) compares the performer's birthdate with the video's date, so both must be set for it to match. Use Age (now) only when you mean the performer's current age."
                 },
                 {
                   "type": "links",
@@ -144,12 +144,12 @@
             },
             {
               "id": "find-performers-by-related-videos",
-              "title": "Reverse the search: find performers by related videos",
+              "title": "Find performers by their related videos",
               "description": "Use video properties to filter the performers who appear in them.",
               "blocks": [
                 {
                   "type": "paragraph",
-                  "text": "The relationship works in the other direction too. On the Performers page, Related Videos filters performer results using facts about videos in which they appear. Every nested condition in one Related Videos block must match the same video."
+                  "text": "On the Performers page, Related Videos filters performers by facts about the videos they appear in. Every nested condition in one Related Videos block must match the same video."
                 },
                 {
                   "type": "steps",
@@ -165,11 +165,11 @@
                   "type": "image",
                   "src": "assets/related-videos-reverse.png",
                   "alt": "Related Videos filter requiring one video dated from 2020 through 2025 with 1080p resolution",
-                  "caption": "Date and Resolution belong to one Related Videos block, so the same video must satisfy both."
+                  "caption": "Both conditions are in one block, so the same video must satisfy both."
                 },
                 {
                   "type": "note",
-                  "text": "You can choose a saved video filter instead of rebuilding its conditions. Add nested conditions as well when the saved filter is only part of the question; both must match the same related video."
+                  "text": "You can choose a saved video filter instead of rebuilding its conditions. If you add nested conditions as well, both must match the same related video."
                 },
                 {
                   "type": "links",

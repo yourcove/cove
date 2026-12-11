@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings, expand My Settings, and choose Theme. These preferences belong to your account, so changing them does not alter another user's view of the same Cove server."
+          "text": "Open Settings, expand My Settings, and choose Theme. These preferences belong to your account. Other users of the same Cove server keep their own."
         }
       ]
     },
@@ -24,7 +24,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A palette sets the core background, surface, accent, text, border, and navigation colors. Select a built-in palette for a coordinated result or choose Custom when you want to control the colors yourself."
+          "text": "A palette sets the background, surface, accent, text, border, and navigation colors. Select a built-in palette, or choose Custom to set the colors yourself."
         },
         {
           "type": "image",
@@ -39,7 +39,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Style changes the treatment of surfaces and controls. Layout changes how navigation and page content are arranged. Additional effect controls appear when the selected style supports them."
+          "text": "Style changes how surfaces and controls are drawn. Layout changes where navigation and page content sit. Effect controls appear when the selected style supports them."
         },
         {
           "type": "image",
@@ -48,7 +48,7 @@
         },
         {
           "type": "note",
-          "text": "Changes apply immediately. Test important list and detail pages before settling on a high-contrast or effect-heavy combination."
+          "text": "Changes apply immediately. Check a list page and a detail page before you settle on a high-contrast or effect-heavy combination."
         }
       ]
     }

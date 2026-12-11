@@ -10,11 +10,11 @@
   "sections": [
     {
       "id": "collection-boundary",
-      "title": "Give an image set a collection identity",
+      "title": "What a gallery is",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A gallery presents related images as one browsable library item. It owns its title and shared metadata; it is not merely the directory that contains image files. The images remain their own records inside that collection."
+          "text": "A gallery presents related images as one library item with its own title and shared metadata. It is not the directory that contains the image files. The images stay separate records inside it."
         },
         {
           "type": "image",
@@ -25,11 +25,11 @@
     },
     {
       "id": "browse-gallery-images",
-      "title": "Browse the set without losing context",
+      "title": "Browse a gallery's images",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open a gallery's Images tab to see the complete set as a grid. Open any image in the viewer and continue through the gallery from there. Use gallery metadata for facts about the set and image metadata for facts about one still."
+          "text": "Open a gallery's Images tab to see the set as a grid. Open any image in the viewer and continue through the gallery from there. Put facts about the set in gallery metadata and facts about one still in image metadata."
         },
         {
           "type": "links",

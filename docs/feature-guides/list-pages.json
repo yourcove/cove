@@ -10,32 +10,32 @@
   "sections": [
     {
       "id": "shared-toolbar",
-      "title": "Learn one toolbar for every media list",
+      "title": "Use the list toolbar",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The media lists use the same core toolbar. Search the current type, choose a sort and direction, open filters, switch layouts, set the page size, and adjust card size without learning a different workflow for each page."
+          "text": "The media lists share one core toolbar. Search the current type, choose a sort and direction, open filters, switch layouts, set the page size, and adjust card size."
         },
         {
           "type": "image",
           "src": "assets/list-page-anatomy.webp",
           "alt": "Video list with view, sort, filter, page-size, card-size, and create controls identified",
-          "caption": "The exact view choices vary by media type, but the toolbar positions and behavior stay consistent."
+          "caption": "The view choices vary by media type. The toolbar positions and behavior do not."
         }
       ]
     },
     {
       "id": "shape-results",
-      "title": "Shape the result set before browsing",
+      "title": "Narrow and arrange the results",
       "blocks": [
         {
           "type": "list",
           "items": [
-            "Search narrows the current media type; global search in the navigation searches across types.",
-            "Sort controls choose both the field and direction.",
+            "Search narrows the current media type. Global search in the navigation searches across types.",
+            "Sort controls set the field and the direction.",
             "Filters can be combined and saved for reuse.",
-            "Page size controls how many items load. Infinite removes page-by-page navigation for a continuous list.",
-            "Card size trades detail for density without changing the result set."
+            "Page size sets how many items load. Infinite replaces page-by-page navigation with a continuous list.",
+            "Card size trades detail for density. The results stay the same."
           ]
         },
         {
@@ -49,11 +49,11 @@
     },
     {
       "id": "card-actions",
-      "title": "Use the actions attached to each card",
+      "title": "Use card actions",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A card is also a launch point. Its menu exposes actions such as Save for Later and Quick View, while linked chips open related performers, tags, studios, or groups without first opening the item."
+          "text": "A card's menu has actions such as Save for Later and Quick View. Linked chips open related performers, tags, studios, or groups without opening the item first."
         },
         {
           "type": "image",

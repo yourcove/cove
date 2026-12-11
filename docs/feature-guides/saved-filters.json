@@ -10,17 +10,17 @@
   "sections": [
     {
       "id": "save-a-view",
-      "title": "Save a result set you use again",
+      "title": "Save a filter",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A saved filter stores the current search, filter conditions, and supported view options for one type of list. It reevaluates those rules against the current library each time you apply it. Relative date offsets such as -1y3m remain relative, so the saved result window moves forward with time."
+          "text": "A saved filter belongs to one type of list and runs against the current library each time you apply it. Relative date offsets such as -1y3m stay relative, so the result window moves forward with time."
         },
         {
           "type": "image",
           "src": "assets/saved-filters.webp",
           "alt": "Saved Filters menu with actions to set a default or save the current filter",
-          "caption": "Open the bookmark menu on a list page to reuse, update, delete, or create saved filters."
+          "caption": "Saved filters are in the bookmark menu on a list page."
         },
         {
           "type": "steps",
@@ -38,11 +38,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Saved filters and select a name to apply it. To change an existing saved filter, first arrange the current page exactly as you want, then use Update with current filter beside its name. Delete removes the named filter but does not delete any matching library items."
+          "text": "Open Saved filters and select a name to apply it. To change a saved filter, set up the page the way you want it, then use Update with current filter beside its name. Delete removes the saved filter, not the library items it matches."
         },
         {
           "type": "note",
-          "text": "Named saved filters belong to their content type. A video filter appears on video lists, while an image filter appears on image lists."
+          "text": "A video filter appears on video lists, and an image filter appears on image lists."
         }
       ]
     },
@@ -52,11 +52,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The first row of the Saved filters menu is a search box. Start typing to narrow the list to names containing what you typed; the match count appears on the right. Use the arrow keys to move between matches and Enter to apply the highlighted one. Escape clears the search, and a second Escape closes the menu."
+          "text": "The first row of the Saved filters menu is a search box. Type to narrow the list to names containing your text. The match count appears on the right. Use the arrow keys to move between matches and Enter to apply the highlighted one. Escape clears the search, and a second Escape closes the menu."
         },
         {
           "type": "paragraph",
-          "text": "To group saved filters, name them Group / Name, with a space on each side of the slash. Filters that share a group name are listed together under a header you can collapse, and groups appear above the filters without one. A slash without spaces, as in 1080p/4K, does not start a group. Use the pencil beside a name to rename a filter in place; renaming does not change what it filters."
+          "text": "To group saved filters, name them Group / Name, with a space on each side of the slash. Filters that share a group name are listed together under a header you can collapse, and groups appear above the filters without one. A slash without spaces, as in 1080p/4K, does not start a group. Use the pencil beside a name to rename a filter in place. Renaming does not change what it filters."
         },
         {
           "type": "note",
@@ -70,7 +70,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Choose Set current as default when a page should automatically open with its current filter and view state. Use Clear default filter to return that page to its ordinary starting state. Defaults are personal preferences and can be different for pages that otherwise share the same saved-filter type."
+          "text": "Choose Set current as default to make a page open with its current filter and view state. Clear default filter returns the page to its ordinary starting state. Defaults are personal, and pages that share a saved-filter type can each have a different one."
         },
         {
           "type": "links",

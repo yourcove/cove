@@ -10,11 +10,11 @@
   "sections": [
     {
       "id": "understand-extensions",
-      "title": "Add only the capabilities you need",
+      "title": "What an extension can add",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Extensions add optional behavior without making it part of Cove's core. An extension can provide a downloader, scraper, metadata or automation capability, settings panel, interface panel, or its own User Guide topics."
+          "text": "Extensions add optional behavior that is not part of Cove's core. An extension can provide a downloader, scraper, metadata or automation capability, settings panel, interface panel, or its own User Guide topics."
         }
       ]
     },
@@ -28,7 +28,7 @@
             "Open Settings and expand Extensions.",
             "Choose Discover.",
             "Search the registry or narrow it by type and category.",
-            "Review the extension's description and capabilities, then choose Install.",
+            "Read the extension's description and capabilities, then choose Install.",
             "Open Installed Extensions to configure, update, disable, or remove it."
           ]
         },
@@ -39,13 +39,13 @@
         },
         {
           "type": "note",
-          "text": "Install extensions only from sources you trust. Extensions can contribute server or interface behavior according to the capabilities they declare."
+          "text": "Install extensions only from sources you trust. An extension can add server or interface behavior, according to the capabilities it declares."
         }
       ]
     },
     {
       "id": "continue",
-      "title": "Continue with the capability you installed",
+      "title": "Next steps",
       "blocks": [
         {
           "type": "links",

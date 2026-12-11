@@ -1,0 +1,364 @@
+---
+import MarketingLayout from '../layouts/MarketingLayout.astro';
+import { withBase } from '../lib/paths';
+import data from '../data/compare.json';
+
+type Level = 'full' | 'addon' | 'basic' | 'none';
+interface Cell {
+  level: Level;
+  summary?: string;
+  planned?: boolean;
+}
+
+const products = Object.entries(data.products) as [string, string][];
+const cell = (value: unknown): Cell => (typeof value === 'string' ? { level: value as Level } : (value as Cell));
+const featureCount = data.sections.reduce((count, section) => count + section.rows.length, 0);
+---
+
+<MarketingLayout
+  title="Cove vs other media organizers"
+  description="Cove next to two other self-hosted media organizers: the same library in each app, a feature-by-feature table, and measured speed."
+  imagePath="/images/compare/cove-videos.webp"
+>
+  <section class="marketing-section">
+    <div class="marketing-section-inner">
+      <h1 class="page-heading">Cove vs other media organizers</h1>
+    </div>
+  </section>
+
+  <section class="marketing-section">
+    <div class="marketing-section-inner">
+      <div class="cmp-shots">
+        {products.map(([key, name]) => (
+          <figure class={`media-shot cmp-shot cmp-shot-${key}`}>
+            <a class="media-shot-link" href={withBase(`images/compare/${key}-videos.webp`)} aria-label={`Open full-size image: ${name} videos page`}>
+              <img src={withBase(`images/compare/${key}-videos.webp`)} alt={`${name} videos page`} loading="lazy" decoding="async" width="2400" height="1500" />
+            </a>
+            <figcaption>{name} {data.versions[key as keyof typeof data.versions]}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="marketing-section">
+    <div class="marketing-section-inner">
+      <h2 class="section-heading">Features</h2>
+      <div class="panel cmp-table cmp-table-big">
+        <table>
+          <thead>
+            <tr><th></th>{products.map(([key, name]) => <th class={`cmp-${key}`}>{name}</th>)}</tr>
+          </thead>
+          <tbody>
+            {data.headline.map((row) => (
+              <tr>
+                <th scope="row">{row.label}</th>
+                {products.map(([key]) => <td data-level={cell(row[key as keyof typeof row]).level}><span class="cmp-mark" /><span class="sr-only">{cell(row[key as keyof typeof row]).level}</span></td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div class="cmp-key">
+        <span data-level="full"><span class="cmp-mark" /> Yes</span>
+        <span data-level="basic"><span class="cmp-mark" /> Partial</span>
+        <span data-level="none"><span class="cmp-mark cmp-mark-empty" /> No</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="marketing-section">
+    <div class="marketing-section-inner">
+      <h2 class="section-heading">Speed</h2>
+      <div class="cmp-speeds">
+        {data.speed.map((card) => (
+          <div class="panel cmp-speed">
+            <h3>{card.title}</h3>
+            <p class="cmp-x">{card.x}<small>{card.xNote}</small></p>
+            {card.bars.map((bar) => (
+              <div class="cmp-bar">
+                <span>{bar.name}</span>
+                {bar.width === null ? <em>{bar.label}</em> : <i class={bar.key === 'cove' ? 'cmp-bar-cove' : ''} style={`width:${bar.width}%`} />}
+                {bar.width === null ? null : <b>{bar.label}</b>}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="marketing-section">
+    <div class="marketing-section-inner">
+      <h2 class="section-heading">All {featureCount} features</h2>
+      {data.sections.map((section) => (
+        <details class="cmp-group" open>
+          <summary>{section.title} <span>{section.rows.length}</span></summary>
+          <div class="panel cmp-table">
+            <table>
+              <thead>
+                <tr><th></th>{products.map(([key, name]) => <th class={`cmp-${key}`}>{name}</th>)}</tr>
+              </thead>
+              <tbody>
+                {section.rows.map((row) => (
+                  <tr>
+                    <th scope="row">{row.label}</th>
+                    {products.map(([key]) => {
+                      const value = cell(row[key as keyof typeof row]);
+                      return (
+                        <td data-level={value.level} title={value.summary}>
+                          <span class="cmp-mark" />
+                          {value.level === 'addon' ? <span class="cmp-tag">extension</span> : null}
+                          {value.planned ? <span class="cmp-tag">planned</span> : null}
+                          <span class="sr-only">{value.level}</span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ))}
+      <div class="cmp-notes">
+        {data.notes.map((note) => <p>{note}</p>)}
+      </div>
+    </div>
+  </section>
+</MarketingLayout>
+
+<style>
+  .cmp-shots {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
+
+  .cmp-shot-cove {
+    grid-column: 1 / 3;
+  }
+
+  .cmp-shot img {
+    aspect-ratio: auto;
+    object-fit: contain;
+  }
+
+  .cmp-table {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .cmp-table table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .cmp-table th,
+  .cmp-table td {
+    padding: 0.72rem 1.2rem;
+    border-bottom: 1px solid var(--cove-border);
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .cmp-table tr:last-child > * {
+    border-bottom: 0;
+  }
+
+  .cmp-table thead th {
+    width: 8.5rem;
+    font-weight: 800;
+    text-align: center;
+  }
+
+  .cmp-table thead th:first-child {
+    width: auto;
+  }
+
+  .cmp-table thead .cmp-cove {
+    color: var(--cove-teal);
+  }
+
+  .cmp-table-big tbody th {
+    font-weight: 700;
+  }
+
+  .cmp-table td {
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  /* One mark per cell: a green check, an amber dash, or nothing. */
+  .cmp-mark {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    vertical-align: middle;
+    background: center / 12px 12px no-repeat;
+  }
+
+  [data-level='full'] .cmp-mark,
+  [data-level='addon'] .cmp-mark {
+    border: 2px solid #3ecf8e;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%233ecf8e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.4l2.6 2.6L10 3.4'/%3E%3C/svg%3E");
+  }
+
+  [data-level='basic'] .cmp-mark {
+    border: 2px solid #f2b63c;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23f2b63c' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M2.5 6h7'/%3E%3C/svg%3E");
+  }
+
+  .cmp-mark-empty {
+    border: 1px dashed var(--cove-border);
+  }
+
+  .cmp-tag {
+    display: block;
+    margin-top: 2px;
+    color: var(--cove-muted);
+    font-size: 0.68rem;
+  }
+
+  .cmp-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.4rem;
+    margin: 0.9rem 0.2rem 0;
+    color: var(--cove-muted);
+    font-size: 0.88rem;
+  }
+
+  .cmp-key > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .cmp-key .cmp-mark {
+    width: 18px;
+    height: 18px;
+    background-size: 10px 10px;
+  }
+
+  .cmp-speeds {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .cmp-speed {
+    position: relative;
+  }
+
+  .cmp-speed h3 {
+    margin: 0 7rem 0.9rem 0;
+    font-size: 1rem;
+  }
+
+  .cmp-x {
+    position: absolute;
+    top: 0.9rem;
+    right: 1.2rem;
+    margin: 0;
+    color: var(--cove-teal);
+    font-size: 1.7rem;
+    font-weight: 800;
+    line-height: 1.1;
+    text-align: right;
+  }
+
+  .cmp-x small {
+    display: block;
+    color: var(--cove-muted);
+    font-size: 0.72rem;
+    font-weight: 500;
+  }
+
+  .cmp-bar {
+    display: grid;
+    grid-template-columns: 5.4rem 1fr 4.6rem;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.4rem 0;
+    font-size: 0.9rem;
+  }
+
+  .cmp-bar span,
+  .cmp-bar em {
+    color: var(--cove-muted);
+  }
+
+  .cmp-bar em {
+    grid-column: 2 / 4;
+    font-style: normal;
+    font-size: 0.82rem;
+  }
+
+  .cmp-bar i {
+    display: block;
+    height: 0.8rem;
+    border-radius: 0 4px 4px 0;
+    background: rgba(164, 185, 212, 0.38);
+  }
+
+  .cmp-bar .cmp-bar-cove {
+    background: var(--cove-teal);
+  }
+
+  .cmp-bar b {
+    font-weight: 700;
+    text-align: right;
+  }
+
+  .cmp-group {
+    margin-top: 1rem;
+  }
+
+  .cmp-group > summary {
+    padding: 0.5rem 0.2rem;
+    font-size: 1.05rem;
+    font-weight: 800;
+    cursor: pointer;
+  }
+
+  .cmp-group > summary span {
+    margin-left: 0.4rem;
+    color: var(--cove-muted);
+    font-size: 0.85rem;
+    font-weight: 500;
+  }
+
+  .cmp-notes {
+    margin-top: 2.5rem;
+    color: var(--cove-muted);
+    font-size: 0.8rem;
+    line-height: 1.6;
+  }
+
+  .cmp-notes p {
+    margin: 0.3rem 0;
+  }
+
+  @media (max-width: 760px) {
+    .cmp-shots,
+    .cmp-speeds {
+      grid-template-columns: 1fr;
+    }
+
+    .cmp-shot-cove {
+      grid-column: auto;
+    }
+
+    .cmp-table th,
+    .cmp-table td {
+      padding: 0.6rem 0.5rem;
+    }
+
+    .cmp-table thead th {
+      width: 4.2rem;
+      font-size: 0.78rem;
+    }
+  }
+</style>

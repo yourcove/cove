@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Reproduce the narrowest failing action once, note the time, and inspect the matching job and log entries. Avoid repeatedly queueing full scans or imports while diagnosing a failure."
+          "text": "Reproduce the narrowest failing action once, note the time, and check the matching job and log entries. Do not keep queueing full scans or imports while you diagnose."
         },
         {
           "type": "image",
@@ -24,11 +24,11 @@
         },
         {
           "type": "paragraph",
-          "text": "Use Filter and Component to narrow the rows shown in the browser. Server log level changes what Cove records. Trace is a temporary 15-minute diagnostic session and then returns to the saved level automatically; other levels remain selected until changed."
+          "text": "Filter and Component narrow the rows shown in the browser. Server log level changes what Cove records. Trace runs for 15 minutes, then returns to the saved level automatically. Other levels stay selected until you change them."
         },
         {
           "type": "note",
-          "text": "Trace may include local paths, URLs, and library metadata. Enable it only long enough to reproduce the problem once, then review and sanitize any excerpt before sharing it."
+          "text": "Trace may include local paths, URLs, and library metadata. Enable it only long enough to reproduce the problem once, and sanitize any excerpt before sharing it."
         },
         {
           "type": "heading",
@@ -38,7 +38,7 @@
         {
           "type": "list",
           "items": [
-            "Provided Docker setup: container path /config/logs; default host path ${COVE_DATA_DIR}/config/logs.",
+            "Provided Docker setup: container path /config/logs, default host path ${COVE_DATA_DIR}/config/logs.",
             "Native app: the logs directory under the current Cove Instance Manager instance home.",
             "Source run: $COVE_HOME/logs when COVE_HOME is set, or logs under the platform-local Cove data directory."
           ]
@@ -111,11 +111,11 @@
         },
         {
           "type": "paragraph",
-          "text": "The ls command reports mode and numeric ownership, but those values alone do not prove effective access. Each test command checks access as the Cove user without creating or deleting a file: -r reads /media, -w writes the requested path, and -x traverses it. No output with status 0 means access is available; a nonzero status identifies the failed path."
+          "text": "The ls command reports mode and numeric ownership, which alone do not prove effective access. Each test command checks access as the Cove user without creating or deleting a file: -r reads /media, -w writes the requested path, and -x traverses it. No output with status 0 means access is available. A nonzero status identifies the failed path."
         },
         {
           "type": "note",
-          "text": "A deliberately read-only media mount is expected to fail test -w /media. Do not apply recursive ownership changes blindly; compare the Cove user, mount mode, and affected host directory first, then correct only that directory."
+          "text": "A deliberately read-only media mount is expected to fail test -w /media. Do not apply recursive ownership changes blindly. Compare the Cove user, mount mode, and affected host directory first, then correct only that directory."
         }
       ]
     },
@@ -130,7 +130,7 @@
             "If Cove cannot write its config/data directory, inspect ownership of the host directory mounted at /config.",
             "If the separate database is unhealthy, check the db logs and confirm Cove and PostgreSQL use matching credentials.",
             "If Cove runs but http://localhost:5073 does not open on the host, confirm the compose file publishes 5073:5073. From another computer, use the server address and check the host firewall or reverse proxy.",
-            "If an upgrade is applying migrations, wait for completion. Do not start another migration or restore concurrently."
+            "If an upgrade is applying migrations, wait for it to finish. Do not start another migration or restore concurrently."
           ]
         }
       ]
@@ -192,7 +192,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings → Extensions → Installed Extensions and confirm the extension is enabled and compatible. Check Settings → System Info → Logs for its identifier near the failure. Disable one suspected extension at a time, reproduce once, and re-enable unrelated extensions after isolation."
+          "text": "Open Settings → Extensions → Installed Extensions and confirm the extension is enabled and compatible. Check Settings → System Info → Logs for its identifier near the failure. Disable one suspected extension at a time, reproduce once, and re-enable unrelated extensions afterwards."
         }
       ]
     },

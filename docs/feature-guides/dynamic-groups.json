@@ -14,19 +14,19 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Groups give a collection its own library identity, metadata, and relationships. Choose the lightest option that preserves the behavior you need:"
+          "text": "A group gives a collection its own identity, metadata, and relationships in the library."
         },
         {
           "type": "list",
           "items": [
-            "use a saved filter when you only need to revisit a search or filter view",
-            "use a static group when you want to choose and order members directly",
-            "use a dynamic group when the collection needs its own identity but membership should continue to follow a query"
+            "Use a saved filter when you only need to reopen a search or filter view.",
+            "Use a static group when you want to choose and order members yourself.",
+            "Use a dynamic group when the collection needs its own identity but its members should keep following a query."
           ]
         },
         {
           "type": "paragraph",
-          "text": "A static group can contain videos, images, audio, text, segments, and other groups, so it also works for deliberately curated or nested collections."
+          "text": "A static group can contain videos, images, audio, text, segments, and other groups, so it also works for nested collections."
         },
         {
           "type": "links",
@@ -55,15 +55,15 @@
           "type": "image",
           "src": "assets/dynamic-groups.png",
           "alt": "Blank Create Group form configured as a dynamic group",
-          "caption": "A dynamic group resolves its members from the selected source, entity types, search, sort order, and filters."
+          "caption": "A dynamic group takes its members from the selected source, entity types, search, sort order, and filters."
         },
         {
           "type": "steps",
           "items": [
-            "Open Groups, select + New, and give the collection a name.",
+            "Open Groups, select + New, and name the collection.",
             "Choose Dynamic, then select the source and the entity types the group may contain.",
-            "Set the search, sort order, and filters that define the changing result.",
-            "Add any useful group metadata or parent groups, then save."
+            "Set the search, sort order, and filters that define the result.",
+            "Add any group metadata or parent groups, then save."
           ]
         },
         {
@@ -80,15 +80,15 @@
     },
     {
       "id": "treat-membership-as-current-state",
-      "title": "Treat membership as current state",
+      "title": "Members change with the library",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A dynamic result is not a historical snapshot. New matches can enter, old matches can leave, and changes to the resolver or stored query can alter the result. Cove resolves membership again as the library changes."
+          "text": "A dynamic group is not a snapshot. Cove resolves its members again as the library changes, so new matches enter and old ones leave. Changing the resolver or the stored query also changes the result."
         },
         {
           "type": "note",
-          "text": "If an exact set must remain stable, curate a static group or materialize the result through a workflow designed for snapshots."
+          "text": "If an exact set must stay fixed, curate a static group or materialize the result through a workflow designed for snapshots."
         }
       ]
     },
@@ -98,11 +98,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove includes Watch History, Continue Watching, and Save for Later. These dynamic groups follow your activity automatically, are managed by Cove, and cannot be deleted."
+          "text": "Cove includes Watch History, Continue Watching, and Save for Later. These dynamic groups follow your activity automatically. Cove manages them and they cannot be deleted."
         },
         {
           "type": "paragraph",
-          "text": "Groups can also become playable compilations. This is especially useful when the membership is made from precise video segments, although compilations can contain other supported content types too."
+          "text": "A group can also be played as a compilation. This works best when its members are video segments, though compilations can contain other supported content types too."
         },
         {
           "type": "links",

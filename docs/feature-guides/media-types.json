@@ -8,11 +8,11 @@
   "sections": [
     {
       "id": "choose-a-media-type",
-      "title": "Choose the record that matches the content",
+      "title": "Pick a media type",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove keeps several kinds of primary media records in one library. They share search, organization, permissions, and metadata patterns, while each type provides a surface suited to the content it represents."
+          "text": "Cove keeps several kinds of primary media records in one library. They share search, organization, permissions, and metadata patterns."
         },
         {
           "type": "image",
@@ -22,18 +22,18 @@
         {
           "type": "list",
           "items": [
-            "Videos provide moving-image playback and timeline-aware organization.",
-            "Images keep each still independently searchable and reusable.",
-            "Galleries give a related image set its own collection identity and metadata.",
-            "Audio provides sound-first playback, tracks, and timeline annotations.",
-            "Text keeps written material searchable and readable alongside the rest of the library."
+            "Videos have moving-image playback and timeline-aware organization.",
+            "Images keep each still searchable and reusable on its own.",
+            "Galleries give a related image set its own identity and metadata.",
+            "Audio has sound-first playback, tracks, and timeline annotations.",
+            "Text keeps written material searchable and readable in the same library."
           ]
         }
       ]
     },
     {
       "id": "learn-each-type",
-      "title": "Learn the features of each media type",
+      "title": "Guides for each type",
       "blocks": [
         {
           "type": "links",
@@ -69,11 +69,11 @@
     },
     {
       "id": "grow-when-needed",
-      "title": "Add formats when they become useful",
+      "title": "Start with the types you need",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "You do not need every media type on day one. Many libraries begin with videos and images, then add galleries, audio, or text as their collection grows. The record type describes the primary item; tags, performers, studios, groups, and other relationships can connect items across formats."
+          "text": "You do not need every media type from the start. Tags, performers, studios, groups, and other relationships can connect items of different types."
         },
         {
           "type": "links",

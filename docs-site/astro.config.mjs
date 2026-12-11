@@ -21,6 +21,17 @@ const previewSitemap = { name: '@astrojs/sitemap', hooks: {} };
 export default defineConfig({
   site,
   base,
+  redirects: {
+    '/docs/get-started/': '/docs/user/walkthroughs/first-library/',
+    '/docs/tutorial/': '/docs/user/walkthroughs/first-library/',
+    '/docs/user/getting-started/first-run-setup/': '/docs/user/walkthroughs/first-library/',
+    '/docs/user/getting-started/first-scan/': '/docs/user/walkthroughs/first-library/',
+    '/docs/user/getting-started/import-existing-library/': '/docs/user/walkthroughs/move-from-stash/',
+    '/docs/user/walkthroughs/identify-your-library/': '/docs/user/walkthroughs/match-your-library/',
+    '/docs/tutorial/explore-your-library/': '/docs/user/library/browse/',
+    '/docs/tutorial/find-anything/': '/docs/user/library/search-and-filters/',
+    '/docs/tutorial/organize-a-collection/': '/docs/user/library/organizing/',
+  },
   integrations: [
     starlight({
       title: SITE_NAME,
@@ -89,35 +100,32 @@ export default defineConfig({
       ],
       sidebar: [
         {
-          label: 'Get Started',
+          label: 'Walkthroughs',
           items: [
-            { link: '/docs/get-started/', label: 'Get started overview' },
             {
-              label: 'Choose an installation',
+              label: 'Install Cove',
+              collapsed: true,
               items: [
-                { link: '/docs/user/getting-started/install/', label: 'Installation overview' },
+                { link: '/docs/user/getting-started/install/', label: 'Choose an installation' },
                 { link: '/docs/user/getting-started/install-windows/', label: 'Windows' },
                 { link: '/docs/user/getting-started/install-macos/', label: 'macOS' },
                 { link: '/docs/user/getting-started/install-linux/', label: 'Linux' },
                 { link: '/docs/user/getting-started/install-docker/', label: 'Docker' },
               ],
             },
-            {
-              label: 'Complete first-run setup',
-              items: [
-                { link: '/docs/user/getting-started/first-run-setup/', label: 'Choose a setup path' },
-                { link: '/docs/user/getting-started/import-existing-library/', label: 'Import from Stash' },
-                { link: '/docs/tutorial/', label: 'Your first hour with Cove' },
-              ],
-            },
+            { link: '/docs/user/walkthroughs/first-library/', label: 'Set up your first library' },
+            { link: '/docs/user/walkthroughs/move-from-stash/', label: 'Move from Stash' },
+            { link: '/docs/user/walkthroughs/match-your-library/', label: 'Match your library' },
+            { link: '/docs/user/walkthroughs/add-new-content/', label: 'Add new content' },
+            { link: '/docs/user/walkthroughs/clean-up-a-library/', label: 'Clean up a library' },
+            { link: '/docs/user/walkthroughs/mark-moments-and-build-compilations/', label: 'Mark moments and build compilations' },
+            { link: '/docs/user/walkthroughs/share-with-other-people/', label: 'Share with other people' },
           ],
         },
-        // Keep the website's User Guide names aligned with their shared in-app topics.
         {
           label: 'User Guide',
           items: [
             { link: '/docs/user/', label: 'User Guide' },
-            { link: '/docs/user/getting-started/first-scan/', label: 'Scan your first library' },
             {
               label: 'Media types',
               items: [
@@ -132,7 +140,7 @@ export default defineConfig({
             {
               label: 'Browse and play',
               items: [
-                { link: '/docs/tutorial/explore-your-library/', label: 'Explore your library' },
+                { link: '/docs/user/library/browse/', label: 'Browse your library' },
                 { link: '/docs/user/library/list-pages/', label: 'Use list pages' },
                 { link: '/docs/user/library/detail-pages/', label: 'Use detail pages' },
                 { link: '/docs/user/library/playback/', label: 'Use playback and the timeline' },
@@ -144,7 +152,6 @@ export default defineConfig({
             {
               label: 'Find things',
               items: [
-                { link: '/docs/tutorial/find-anything/', label: 'Find anything' },
                 { link: '/docs/user/library/search-and-filters/', label: 'Search and filters' },
                 { link: '/docs/user/library/search-and-filters/saved/', label: 'Use saved filters' },
                 { link: '/docs/user/library/search-and-filters/combine/', label: 'Combine filters' },
@@ -158,7 +165,6 @@ export default defineConfig({
               label: 'Organize your library',
               items: [
                 { link: '/docs/user/library/organizing/', label: 'Organizing your library' },
-                { link: '/docs/tutorial/organize-a-collection/', label: 'Organize a collection' },
                 { link: '/docs/user/library/dynamic-groups/', label: 'When to use dynamic groups' },
                 { link: '/docs/user/library/segments-and-compilations/', label: 'Segments and compilations' },
                 { link: '/docs/user/library/custom-fields/', label: 'Custom fields' },

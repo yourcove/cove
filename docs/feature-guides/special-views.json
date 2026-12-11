@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Feed view stacks playable items in one scrolling column. Pair it with the Infinite page size when you want an uninterrupted browsing session."
+          "text": "Feed view stacks playable items in one scrolling column. Pair it with the Infinite page size for uninterrupted browsing."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Vertical view gives one item most of the viewport and moves through the result set item by item. Use it for short-form media when a dense grid would distract from playback."
+          "text": "Vertical view gives one item most of the viewport and moves through the result set item by item. Use it for short-form media, where a dense grid would distract from playback."
         },
         {
           "type": "image",
@@ -44,7 +44,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The tag graph visualizes tag relationships. Use it to find clusters, notice overlapping labels, and open a tag directly from the graph."
+          "text": "The tag graph shows how tags relate. Use it to find clusters, spot overlapping labels, and open a tag from the graph."
         },
         {
           "type": "image",
@@ -53,7 +53,7 @@
         },
         {
           "type": "note",
-          "text": "A graph is most useful after tags have been applied consistently. Clean up duplicate or overly broad tags before drawing conclusions from the clusters."
+          "text": "The graph is most useful once tags are applied consistently. Clean up duplicate or overly broad tags before reading much into the clusters."
         }
       ]
     }
