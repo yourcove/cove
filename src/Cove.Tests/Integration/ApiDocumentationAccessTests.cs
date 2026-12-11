@@ -100,7 +100,7 @@ public sealed class ApiDocumentationAccessTests
         await factory.ResetDatabaseAsync();
         factory.Services.GetRequiredService<CoveConfiguration>().Auth.Enabled = true;
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token=integration-test-token");
+        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token_80=integration-test-token");
 
         using var page = await client.GetAsync(SwaggerUiPath, TestContext.Current.CancellationToken);
         using var config = await client.GetAsync("/swagger/index.js", TestContext.Current.CancellationToken);

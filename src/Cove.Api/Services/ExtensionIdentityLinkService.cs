@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Cove.Api.Http;
 using Cove.Core.Auth;
 using Cove.Data.Auth;
 using Cove.Plugins;
@@ -159,7 +160,7 @@ public sealed class ExtensionIdentityLinkService(
     private static bool TryGetBrowserBinding(HttpContext context, out string browserBinding)
     {
         if (context.Request.Cookies.TryGetValue(
-                ExtensionLoginSessionService.BrowserBindingCookieName,
+                AuthCookieNames.BrowserBinding(context.Request),
                 out var value)
             && !string.IsNullOrWhiteSpace(value)
             && value.Length <= 256
