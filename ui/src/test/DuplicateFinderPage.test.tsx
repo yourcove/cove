@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   resolveDuplicateGroups: vi.fn(),
   assessMerge: vi.fn(),
   ignoreDuplicateGroup: vi.fn(),
+  restoreDuplicateGroup: vi.fn(),
   registerKeyboardActions: vi.fn(),
 }));
 
@@ -34,7 +35,7 @@ vi.mock("../api/client", () => ({
     resolveDuplicateGroups: mocks.resolveDuplicateGroups,
     assessMerge: mocks.assessMerge,
     ignoreDuplicateGroup: mocks.ignoreDuplicateGroup,
-    restoreDuplicateGroup: vi.fn(),
+    restoreDuplicateGroup: mocks.restoreDuplicateGroup,
     autoSelectDuplicateKeepers: vi.fn(),
     deleteDuplicateSearch: vi.fn(),
     screenshotUrl: vi.fn(() => "/test-video.jpg"),
@@ -222,6 +223,127 @@ describe("DuplicateFinderPage", () => {
       expect(mocks.updateDuplicateSearchDecision).toHaveBeenCalledWith("saved-search", 7, [2], false),
     );
   });
+
+  it("falls back to the last page that still has groups when the requested page is past the end", async () => {
+    window.history.replaceState({}, "", "/duplicates?search=saved-search&q=candidate&page=3");
+    let releaseLastPage = () => {};
+    const lastPageRequested = new Promise<void>((resolve) => (releaseLastPage = resolve));
+    mocks.getDuplicateSearchGroups.mockImplementation(async (_searchId: string, options: { page: number }) => {
+      if (options.page === 2) await lastPageRequested;
+      return { items: options.page === 2 ? [group] : [], totalCount: 11, page: options.page, perPage: 10 };
+    });
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    try {
+      renderPage();
+
+      await waitFor(() =>
+        expect(mocks.getDuplicateSearchGroups).toHaveBeenCalledWith(
+          "saved-search",
+          expect.objectContaining({ page: 2 }),
+        ),
+      );
+      expect(screen.getByText("Loading groups…")).toBeInTheDocument();
+      expect(screen.queryByText(/No groups match/)).not.toBeInTheDocument();
+
+      releaseLastPage();
+      expect(await screen.findByText("Group 1")).toBeInTheDocument();
+      expect(screen.queryByText(/No groups match/)).not.toBeInTheDocument();
+      expect(window.location.search).toContain("page=2");
+      expect(window.location.search).toContain("q=candidate");
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
+  it("moves to the last page with groups once every group on the last page has been handled", async () => {
+    window.history.replaceState({}, "", "/duplicates?search=saved-search&page=2");
+    let ignored = false;
+    mocks.ignoreDuplicateGroup.mockImplementation(async () => {
+      ignored = true;
+    });
+    mocks.restoreDuplicateGroup.mockImplementation(async () => {
+      ignored = false;
+    });
+    mocks.getDuplicateSearchGroups.mockImplementation(async (_searchId: string, options: { page: number }) => ({
+      items: options.page === 1 ? [nextGroup] : ignored ? [] : [group],
+      totalCount: ignored ? 10 : 11,
+      page: options.page,
+      perPage: 10,
+    }));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    try {
+      renderPage();
+
+      const card = (await screen.findByText("Group 1")).closest("article")!;
+      fireEvent.click(within(card).getByRole("button", { name: /Not duplicates/ }));
+
+      expect(await screen.findByText("Group 2")).toBeInTheDocument();
+      expect(screen.queryByText("Group 1")).not.toBeInTheDocument();
+      expect(window.location.search).not.toContain("page=");
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+
+      // Undoing stays possible from the notice after the card has gone, and the page it refills opens again.
+      fireEvent.click(screen.getByRole("button", { name: /Undo/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Page 2" }));
+      expect(await screen.findByText("Group 1")).toBeInTheDocument();
+      expect(window.location.search).toContain("page=2");
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
+  it.each([
+    { outcome: "resolved", shown: "Group 2", staysOnPage: false },
+    { outcome: "failed", shown: "Group 1", staysOnPage: true },
+  ] as const)(
+    "holds the last page while its last group is being resolved, then shows $shown once it has $outcome",
+    async ({ outcome, shown, staysOnPage }) => {
+      window.history.replaceState({}, "", "/duplicates?search=saved-search&page=2");
+      let state: DuplicateSearchGroup["status"] = "unresolved";
+      mocks.resolveDuplicateGroups.mockImplementation(async () => {
+        state = "queued";
+        return { queuedGroupCount: 1, jobId: "resolve-job" };
+      });
+      mocks.getDuplicateSearchGroups.mockImplementation(
+        async (_searchId: string, options: { page: number; ids?: number[] }) => {
+          if (options.ids) return { items: [{ ...group, status: state }], totalCount: 1, page: 1, perPage: 50 };
+          return {
+            items: options.page === 1 ? [nextGroup] : state === "unresolved" ? [group] : [],
+            totalCount: state === "unresolved" ? 11 : 10,
+            page: options.page,
+            perPage: 10,
+          };
+        },
+      );
+      const followUps = () => mocks.getDuplicateSearchGroups.mock.calls.filter(([, options]) => options.ids).length;
+      const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+      try {
+        renderPage();
+
+        const card = (await screen.findByText("Group 1")).closest("article")!;
+        fireEvent.click(within(card).getByRole("button", { name: /Merge & remove 1/ }));
+        const dialog = await screen.findByRole("dialog");
+        fireEvent.click(await within(dialog).findByRole("button", { name: /Merge & remove 1 copy/ }));
+
+        // The emptied page has been loaded and the group is followed by id; its card holds the page.
+        await waitFor(() => expect(followUps()).toBeGreaterThan(0));
+        expect(screen.getByText("Group 1")).toBeInTheDocument();
+        expect(window.location.search).toContain("page=2");
+        // One page is left, and the pager still offers the way back to it.
+        expect(screen.getByRole("button", { name: "Previous page" })).toBeEnabled();
+
+        state = outcome;
+        const seen = followUps();
+        await waitFor(() => expect(followUps()).toBeGreaterThan(seen), { timeout: 4000 });
+        expect(await screen.findByText(shown)).toBeInTheDocument();
+        expect(window.location.search.includes("page=2")).toBe(staysOnPage);
+      } finally {
+        scrollTo.mockRestore();
+      }
+    },
+    10_000,
+  );
 
   it("reviews the files attached to one video and keeps a file by its file id", async () => {
     const base = video(5, 1920, 1080, "h264", 4_000_000);
