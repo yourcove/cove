@@ -142,6 +142,87 @@ public class ApiTokenScopeTests
         Assert.Null(issued.Scope);
     }
 
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_new_token_is_stored_as_a_sha256_hash_and_resolves()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "fast token", null, null, null, ct);
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(TokenService.HashToken(SecretOf(issued.PlaintextToken)), stored.TokenHash);
+        var principal = await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct);
+        Assert.NotNull(principal);
+        Assert.Equal(issued.Id, principal.TokenId);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_token_stored_as_bcrypt_keeps_working_and_is_rehashed_on_first_use()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "legacy token", null, null, null, ct);
+        var secret = SecretOf(issued.PlaintextToken);
+        await StoreHashAsync(fixture.Db, issued.Id, BCrypt.Net.BCrypt.HashPassword(secret, workFactor: 4), ct);
+
+        Assert.NotNull(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(TokenService.HashToken(secret), stored.TokenHash);
+        Assert.NotNull(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_wrong_secret_is_rejected_for_both_hash_formats_and_does_not_rehash()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var fast = await fixture.Tokens.CreateApiTokenAsync(1, "fast token", null, null, null, ct);
+        var legacy = await fixture.Tokens.CreateApiTokenAsync(1, "legacy token", null, null, null, ct);
+        var legacyHash = BCrypt.Net.BCrypt.HashPassword(SecretOf(legacy.PlaintextToken), workFactor: 4);
+        await StoreHashAsync(fixture.Db, legacy.Id, legacyHash, ct);
+
+        foreach (var issued in new[] { fast, legacy })
+        {
+            var wrong = issued.PlaintextToken[..^1] + (issued.PlaintextToken[^1] == 'A' ? 'B' : 'A');
+            Assert.Null(await fixture.Tokens.ResolveAsync($"Bearer {wrong}", "127.0.0.1", "test", ct));
+            Assert.Null(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}x", "127.0.0.1", "test", ct));
+        }
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == legacy.Id, ct);
+        Assert.Equal(legacyHash, stored.TokenHash);
+        Assert.Null(stored.LastUsedAt);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_revoked_bcrypt_token_is_rejected_and_not_rehashed()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "legacy token", null, null, null, ct);
+        var legacyHash = BCrypt.Net.BCrypt.HashPassword(SecretOf(issued.PlaintextToken), workFactor: 4);
+        await StoreHashAsync(fixture.Db, issued.Id, legacyHash, ct);
+        await fixture.Tokens.RevokeApiTokenAsync(issued.Id, PrincipalWith([Permissions.ApiTokensWrite]), ct);
+
+        Assert.Null(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(legacyHash, stored.TokenHash);
+    }
+
+    private static string SecretOf(string plaintextToken)
+    {
+        var rest = plaintextToken["cove_pat_".Length..];
+        return rest[(rest.IndexOf('_') + 1)..];
+    }
+
+    private static Task<int> StoreHashAsync(CoveContext db, Guid tokenId, string hash, CancellationToken ct) =>
+        db.ApiTokens.Where(t => t.Id == tokenId).ExecuteUpdateAsync(s => s.SetProperty(t => t.TokenHash, hash), ct);
+
     private static CovePrincipal PrincipalWith(string[] permissions) => new()
     {
         UserId = 1,
