@@ -67,7 +67,7 @@ import type {
   TagProvenance,
   VideoFilterCriteria,
 } from "../api/types";
-import { navigateToUrl, type Route } from "../router/location";
+import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
 import { InteractiveRating } from "../components/Rating";
@@ -332,6 +332,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     currentId: queueCurrentId,
     hasPrev,
     hasNext,
+    nextId: queueNextId,
     currentPosition,
     queueLength,
     queueItems,
@@ -339,6 +340,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     goPrevious,
     goNext,
     clearQueue,
+    removeVideo: removeVideoFromQueue,
     autoplay: queueAutoplay,
     toggleAutoplay,
   } = useVideoQueue();
@@ -373,6 +375,8 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     setPrevId(id);
     // A draft goes to an external server, so never let an open dialog carry over to the next video in the queue.
     setShowSubmitDraft(false);
+    // A delete confirmation names the video it was opened on; confirming it on the next one would delete that.
+    setConfirmDelete(false);
     setAlternateFileId(null);
     setSegmentFilter(EMPTY_SEGMENT_FILTER);
   }
@@ -504,11 +508,49 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     };
   }, [videoFilters]);
 
+  // The video this page shows right now, or null once it has unmounted. A delete still finishing reads it to tell
+  // whether the user has since moved on, to another video or off the page, so it must not navigate.
+  const shownVideoIdRef = useRef<number | null>(id);
+  useEffect(() => {
+    shownVideoIdRef.current = id;
+    return () => {
+      shownVideoIdRef.current = null;
+    };
+  }, [id]);
+
   const deleteMut = useMutation({
-    mutationFn: (deleteFile?: boolean) => videos.delete(id, deleteFile),
-    onSuccess: () => {
+    // The video travels with the mutation: onSuccess sees the latest render, which may be of another video.
+    mutationFn: ({ videoId, deleteFile }: { videoId: number; deleteFile?: boolean }) =>
+      videos.delete(videoId, deleteFile),
+    onSuccess: async (_result, { videoId }) => {
       queryClient.invalidateQueries({ queryKey: ["videos"] });
-      goToOrigin();
+      const stillShowingDeleted = () => shownVideoIdRef.current === videoId;
+      // In a queue, deleting moves on to the next video rather than leaving the queue. Not when the deleted video is
+      // the only one loaded: taking it out ends the queue.
+      const advance =
+        stillShowingDeleted() &&
+        queueCurrentId === videoId &&
+        hasNext &&
+        (queueNextId != null || (queue?.videoIds.length ?? 0) > 1);
+      // The deleted video leaves the queue first, so Previous and the position count no longer include it. That
+      // moves the queue onto the following video when it is loaded. When it is not, the queue rests on the one
+      // before, and goNext loads the next page onto the deleted video's place; the total that page reports
+      // already leaves the deleted video out, so it is not taken off twice.
+      removeVideoFromQueue(videoId);
+      if (!stillShowingDeleted()) return;
+      const nextVideoId = advance ? (queueNextId ?? (await goNext())) : null;
+      // The user may have moved on while the next page loaded.
+      if (!stillShowingDeleted()) return;
+      // The page stays mounted when it moves to the next video, so the confirmation must not stay open on it. It
+      // stays open until now so the deleted video's page cannot be used while the next one loads.
+      setConfirmDelete(false);
+      if (nextVideoId == null) {
+        goToOrigin();
+        return;
+      }
+      // The next video takes the deleted one's history entry, so browser Back does not return to it.
+      const nextRoute: Route = { page: "video", id: nextVideoId, videoTab: activeTab };
+      if (navigateToUrl(buildRouteUrl(nextRoute), { state: nextRoute, replace: true })) window.scrollTo(0, 0);
     },
   });
 
@@ -1528,7 +1570,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         open={confirmDelete}
         title="Delete Video"
         message={`Are you sure you want to delete "${video.title || video.files[0]?.basename || "Untitled"}"? This cannot be undone.`}
-        onConfirm={(opts) => deleteMut.mutate(opts?.deleteFile)}
+        onConfirm={(opts) => deleteMut.mutate({ videoId: id, deleteFile: opts?.deleteFile })}
         onCancel={() => setConfirmDelete(false)}
         isPending={deleteMut.isPending}
         showDeleteFile={canDeleteVideoFiles}
