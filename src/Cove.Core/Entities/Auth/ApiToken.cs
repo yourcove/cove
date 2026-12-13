@@ -2,8 +2,8 @@ namespace Cove.Core.Entities.Auth;
 
 /// <summary>
 /// User-scoped long-lived API token. Optionally scoped to a subset of the user's permissions
-/// (never expansive). Plaintext is shown to the user once at creation; only a BCrypt hash
-/// and a short prefix for identification are persisted.
+/// (never expansive). Plaintext is shown to the user once at creation; only a hash of the
+/// secret and a short prefix for identification are persisted.
 /// </summary>
 public class ApiToken
 {
@@ -11,7 +11,11 @@ public class ApiToken
     public int UserId { get; set; }
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>BCrypt hash of the secret. Plaintext is never stored.</summary>
+    /// <summary>
+    /// SHA-256 hex of the secret, or a BCrypt hash for a token that has not been used since it was
+    /// issued with one; that is replaced with the SHA-256 form on the token's next use. Plaintext
+    /// is never stored.
+    /// </summary>
     public string TokenHash { get; set; } = string.Empty;
 
     /// <summary>First 4 chars of the secret (for UI identification).</summary>
