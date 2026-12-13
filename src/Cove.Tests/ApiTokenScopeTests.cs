@@ -216,6 +216,71 @@ public class ApiTokenScopeTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task A_valid_bcrypt_token_of_a_deactivated_user_is_rejected_and_not_rehashed()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "legacy token", null, null, null, ct);
+        var legacyHash = BCrypt.Net.BCrypt.HashPassword(SecretOf(issued.PlaintextToken), workFactor: 4);
+        await StoreHashAsync(fixture.Db, issued.Id, legacyHash, ct);
+        await fixture.Db.Users.Where(u => u.Id == 1).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, false), ct);
+
+        Assert.Null(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(legacyHash, stored.TokenHash);
+        Assert.Null(stored.LastUsedAt);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task An_expired_bcrypt_token_is_rejected_and_not_rehashed()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "legacy token", null, null, null, ct);
+        var legacyHash = BCrypt.Net.BCrypt.HashPassword(SecretOf(issued.PlaintextToken), workFactor: 4);
+        await StoreHashAsync(fixture.Db, issued.Id, legacyHash, ct);
+        await fixture.Db.ApiTokens.Where(t => t.Id == issued.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.ExpiresAt, DateTime.UtcNow.AddMinutes(-1)), ct);
+
+        Assert.Null(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(legacyHash, stored.TokenHash);
+    }
+
+    [Fact]
+    public void A_secret_matches_its_sha256_hash_and_needs_no_rehash()
+    {
+        Assert.True(TokenService.VerifyApiTokenSecret("secret", TokenService.HashToken("secret"), out var rehash));
+        Assert.Null(rehash);
+        Assert.False(TokenService.VerifyApiTokenSecret("secreT", TokenService.HashToken("secret"), out rehash));
+        Assert.Null(rehash);
+    }
+
+    [Fact]
+    public void A_secret_matching_a_bcrypt_hash_returns_its_sha256_rehash()
+    {
+        var bcrypt = BCrypt.Net.BCrypt.HashPassword("secret", workFactor: 4);
+
+        Assert.True(TokenService.VerifyApiTokenSecret("secret", bcrypt, out var rehash));
+        Assert.Equal(TokenService.HashToken("secret"), rehash);
+        Assert.False(TokenService.VerifyApiTokenSecret("secreT", bcrypt, out rehash));
+        Assert.Null(rehash);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-a-hash")]
+    public void A_stored_hash_in_neither_format_matches_nothing(string storedHash)
+    {
+        Assert.False(TokenService.VerifyApiTokenSecret("secret", storedHash, out var rehash));
+        Assert.Null(rehash);
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task A_token_used_again_within_a_minute_does_not_rewrite_its_last_use()
     {
         await using var fixture = await TokenServiceFixture.CreateAsync();

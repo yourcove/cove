@@ -494,7 +494,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             }
             catch (Exception ex)
             {
-                _log.LogWarning(ex, "Failed to update LastUsedAt for API token {TokenId}", tokenId);
+                _log.LogWarning(ex, "Failed to record the use of API token {TokenId}", tokenId);
             }
         }
 
@@ -749,8 +749,8 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
     /// <summary>
     /// Checks an API token secret against its stored hash. The secret is 32 random bytes, so a
     /// single SHA-256 is enough and a deliberately slow hash would only add latency to every
-    /// request. Tokens issued before that change carry a BCrypt hash: they are still accepted, and
-    /// <paramref name="rehash"/> returns the SHA-256 hash to store in its place.
+    /// request. A stored BCrypt hash, which older versions wrote, is still accepted, and
+    /// <paramref name="rehash"/> then returns the SHA-256 hash to store in its place.
     /// </summary>
     internal static bool VerifyApiTokenSecret(string secret, string storedHash, out string? rehash)
     {
