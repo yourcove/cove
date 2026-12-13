@@ -72,6 +72,13 @@ interface VideoQueueContextValue {
   /** Changes the title, subtitle or image of videos already in the queue, leaving the queue itself as it is. */
   updateItems: (items: VideoQueueItem[]) => void;
   clearQueue: () => void;
+  /**
+   * Takes a deleted video out of the queue and one off its total. The queue stays on the video it was showing.
+   * When that was the deleted one, it moves to the loaded video that followed it, or, when none did, to the one
+   * before; goNext then loads the next page, if any, onto the deleted video's place. With no loaded video left
+   * the queue ends, even if more pages could load.
+   */
+  removeVideo: (id: number) => void;
   currentId: number | null;
   prevId: number | null;
   nextId: number | null;
@@ -162,6 +169,33 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
     queueGenerationRef.current += 1;
     loadersRef.current = {};
     setQueueState(null);
+  }, []);
+
+  const removeVideo = useCallback((id: number) => {
+    // A page load started before the removal is discarded: it was started for a position that has since moved, and
+    // when it was autoplay's, landing later would open a video after the deleting page had already moved on. The
+    // caller loads the next page again itself, after this.
+    queueGenerationRef.current += 1;
+    setQueueState((current) => {
+      if (!current) return current;
+      const index = current.videoIds.indexOf(id);
+      if (index < 0) return current;
+      const videoIds = current.videoIds.filter((videoId) => videoId !== id);
+      // Nothing left to show, even if pages around it could still load: the queue ends. Its loaders stay behind
+      // unused, because without a queue there is no next or previous to load, and a new queue replaces them.
+      if (videoIds.length === 0) return null;
+      const items = { ...current.items };
+      delete items[id];
+      const currentIndex =
+        index < current.currentIndex ? current.currentIndex - 1 : Math.min(current.currentIndex, videoIds.length - 1);
+      return {
+        ...current,
+        videoIds,
+        currentIndex,
+        items,
+        totalCount: Math.max(videoIds.length, (current.totalCount ?? current.videoIds.length) - 1),
+      };
+    });
   }, []);
 
   const currentId = queue ? (queue.videoIds[queue.currentIndex] ?? null) : null;
@@ -265,6 +299,7 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
         setQueue,
         updateItems,
         clearQueue,
+        removeVideo,
         currentId,
         prevId,
         nextId,

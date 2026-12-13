@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { segmentDisplayProfiles } from "../api/client";
 import { VideoDetailPage } from "../pages/VideoDetailPage";
 
@@ -15,6 +15,7 @@ const { mockVideos, videoPlayerMock, videoQueueMock, visualAvailabilityMock, cov
       streamUrl: vi.fn((id: number) => `/video-${id}.mp4`),
       submitMetadataServerDraft: vi.fn(),
       getHistory: vi.fn(),
+      delete: vi.fn(),
     },
     videoPlayerMock: vi.fn(),
     videoQueueMock: {
@@ -22,14 +23,17 @@ const { mockVideos, videoPlayerMock, videoQueueMock, visualAvailabilityMock, cov
       currentId: null as number | null,
       hasPrev: false,
       hasNext: false,
+      nextId: null as number | null,
       goPrevious: vi.fn(),
       goNext: vi.fn(),
+      removeVideo: vi.fn(),
     },
     visualAvailabilityMock: { available: false, loading: false },
     coverDialogMock: vi.fn(),
   }));
 
-const { authMock, segmentsPanelMock, layoutShortcutsMock } = vi.hoisted(() => ({
+const { authMock, segmentsPanelMock, layoutShortcutsMock, goToOriginMock } = vi.hoisted(() => ({
+  goToOriginMock: vi.fn(),
   authMock: { extraPermissions: new Set<string>(), grantsVideoWrite: true },
   segmentsPanelMock: vi.fn(),
   layoutShortcutsMock: vi.fn((_shortcuts: { id?: string; handler: () => void }[]) => undefined),
@@ -147,14 +151,14 @@ vi.mock("../state/AppConfigContext", () => ({
 }));
 
 vi.mock("../components/ConfirmDialog", () => ({
-  ConfirmDialog: () => null,
+  ConfirmDialog: ({ open, title, onConfirm }: { open: boolean; title: string; onConfirm: () => void }) =>
+    open ? <button onClick={() => onConfirm()}>{`Confirm ${title}`}</button> : null,
 }));
 
 vi.mock("../state/VideoQueueContext", () => ({
   useVideoQueue: () => ({
     ...videoQueueMock,
     prevId: null,
-    nextId: null,
     currentPosition: 0,
     queueLength: 0,
     queueItems: [],
@@ -177,7 +181,7 @@ vi.mock("../extensions/ExtensionLoader", () => ({
 }));
 
 vi.mock("../hooks/useBackNavigation", () => ({
-  useBackNavigation: () => ({ backLabel: "Back", goBack: vi.fn() }),
+  useBackNavigation: () => ({ backLabel: "Back", goBack: vi.fn(), goToOrigin: goToOriginMock }),
 }));
 
 vi.mock("../hooks/useEntityEngagement", () => ({
@@ -257,6 +261,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     videoQueueMock.currentId = null;
     videoQueueMock.hasPrev = false;
     videoQueueMock.hasNext = false;
+    videoQueueMock.nextId = null;
     videoQueueMock.goPrevious.mockReset();
     videoQueueMock.goNext.mockReset();
     visualAvailabilityMock.available = false;
@@ -1065,5 +1070,230 @@ describe("VideoDetailPage media-player extension surface", () => {
     const { onAddRequestHandled } = segmentsPanelMock.mock.calls.at(-1)![0] as { onAddRequestHandled: () => void };
     act(() => onAddRequestHandled());
     expect(segmentsPanelMock).toHaveBeenLastCalledWith(expect.objectContaining({ addRequested: false }));
+  });
+
+  describe("deleting the video", () => {
+    function queuedVideo(id: number) {
+      return {
+        id,
+        title: `Video ${id}`,
+        organized: false,
+        updatedAt: "2026-07-11T00:00:00Z",
+        files: [],
+        performers: [],
+        tags: [],
+        contextTagApplications: [],
+      };
+    }
+
+    async function deleteFromOperationsMenu() {
+      fireEvent.click(await screen.findByTitle("Operations"));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm Delete Video" }));
+    }
+
+    let scrollTo: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      authMock.extraPermissions.add("videos.delete");
+      mockVideos.get.mockImplementation(async (id: number) => queuedVideo(id));
+      mockVideos.delete.mockResolvedValue(undefined);
+      scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      scrollTo.mockRestore();
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("opens the next queued video in place of the deleted one", async () => {
+      videoQueueMock.queue = { videoIds: [14, 15] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.nextId = 15;
+      window.history.pushState(null, "", "/videos");
+      window.history.pushState(null, "", "/video/14");
+      const historyLength = window.history.length;
+
+      const { rerenderVideoDetail } = renderVideoDetail();
+      await deleteFromOperationsMenu();
+
+      await waitFor(() => expect(window.location.pathname).toBe("/video/15"));
+      expect(mockVideos.delete).toHaveBeenCalledWith(14, undefined);
+      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+      // Taking the deleted video out already moved the queue onto the loaded next one.
+      expect(videoQueueMock.goNext).not.toHaveBeenCalled();
+      // The next video replaces the deleted one's entry rather than adding one Back would return through.
+      expect(window.history.length).toBe(historyLength);
+      expect(goToOriginMock).not.toHaveBeenCalled();
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+
+      // The page stays mounted for the next video, and a confirmation left open there would delete it.
+      rerenderVideoDetail(15);
+      expect(await screen.findByTitle("Operations")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Confirm Delete Video" })).not.toBeInTheDocument();
+      expect(mockVideos.delete).toHaveBeenCalledOnce();
+    });
+
+    it("loads the next page after taking the deleted video out when it ended the loaded videos", async () => {
+      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.goNext.mockResolvedValue(15);
+
+      renderVideoDetail();
+      await deleteFromOperationsMenu();
+
+      await waitFor(() => expect(window.location.pathname).toBe("/video/15"));
+      // Removed first, so the total the new page reports, which already leaves it out, is not reduced again.
+      expect(videoQueueMock.removeVideo.mock.invocationCallOrder[0]).toBeLessThan(
+        videoQueueMock.goNext.mock.invocationCallOrder[0],
+      );
+      expect(goToOriginMock).not.toHaveBeenCalled();
+    });
+
+    it("returns to where the queue started after deleting its last video", async () => {
+      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = false;
+
+      renderVideoDetail();
+      await deleteFromOperationsMenu();
+
+      await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
+      expect(videoQueueMock.goNext).not.toHaveBeenCalled();
+      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+    });
+
+    it("returns to where it was opened from when the video is not playing in a queue", async () => {
+      videoQueueMock.queue = { videoIds: [20, 21] };
+      videoQueueMock.currentId = 20;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.nextId = 21;
+
+      renderVideoDetail();
+      await deleteFromOperationsMenu();
+
+      await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
+      expect(videoQueueMock.goNext).not.toHaveBeenCalled();
+    });
+
+    it("returns to where the queue started when the next video cannot be loaded", async () => {
+      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.goNext.mockResolvedValue(null);
+
+      renderVideoDetail();
+      await deleteFromOperationsMenu();
+
+      await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
+      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+    });
+
+    it("stays on the video the page moved to while the delete was finishing", async () => {
+      let finishDelete!: () => void;
+      mockVideos.delete.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        }),
+      );
+      videoQueueMock.queue = { videoIds: [14, 15, 16] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.nextId = 15;
+      window.history.pushState(null, "", "/video/15");
+
+      const { rerenderVideoDetail } = renderVideoDetail();
+      await deleteFromOperationsMenu();
+      await waitFor(() => expect(mockVideos.delete).toHaveBeenCalledWith(14, undefined));
+      // Autoplay moves the queue on to the next video before the delete completes.
+      videoQueueMock.currentId = 15;
+      videoQueueMock.nextId = 16;
+      rerenderVideoDetail(15);
+      await act(async () => finishDelete());
+
+      await waitFor(() => expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14));
+      expect(videoQueueMock.removeVideo).toHaveBeenCalledOnce();
+      expect(videoQueueMock.goNext).not.toHaveBeenCalled();
+      expect(goToOriginMock).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe("/video/15");
+    });
+
+    it("closes an open delete confirmation when the page moves to another video", async () => {
+      const { rerenderVideoDetail } = renderVideoDetail();
+      fireEvent.click(await screen.findByTitle("Operations"));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      expect(screen.getByRole("button", { name: "Confirm Delete Video" })).toBeInTheDocument();
+
+      rerenderVideoDetail(15);
+
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Confirm Delete Video" })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("leaves for where the queue started when the deleted video was the only one loaded", async () => {
+      videoQueueMock.queue = { videoIds: [14] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.goNext.mockResolvedValue(15);
+
+      renderVideoDetail();
+      await deleteFromOperationsMenu();
+
+      // Taking the only loaded video out ends the queue, so there is nothing to move on in.
+      await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
+      expect(videoQueueMock.goNext).not.toHaveBeenCalled();
+      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+    });
+
+    it("does not navigate when the page was left while the delete was finishing", async () => {
+      let finishDelete!: () => void;
+      mockVideos.delete.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        }),
+      );
+      videoQueueMock.queue = { videoIds: [14, 15] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      videoQueueMock.nextId = 15;
+      window.history.pushState(null, "", "/videos");
+
+      const { unmount } = renderVideoDetail();
+      await deleteFromOperationsMenu();
+      await waitFor(() => expect(mockVideos.delete).toHaveBeenCalled());
+      unmount();
+      await act(async () => finishDelete());
+
+      await waitFor(() => expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14));
+      expect(goToOriginMock).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe("/videos");
+    });
+
+    it("does not navigate when the page moved on while the next page was loading", async () => {
+      let finishLoad!: (id: number) => void;
+      videoQueueMock.goNext.mockReturnValue(
+        new Promise<number>((resolve) => {
+          finishLoad = resolve;
+        }),
+      );
+      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.currentId = 14;
+      videoQueueMock.hasNext = true;
+      window.history.pushState(null, "", "/video/13");
+
+      const { rerenderVideoDetail } = renderVideoDetail();
+      await deleteFromOperationsMenu();
+      await waitFor(() => expect(videoQueueMock.goNext).toHaveBeenCalled());
+      // The confirmation covers the deleted video's page until the move is decided.
+      expect(screen.getByRole("button", { name: "Confirm Delete Video" })).toBeInTheDocument();
+      rerenderVideoDetail(13);
+      await act(async () => finishLoad(15));
+
+      expect(goToOriginMock).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe("/video/13");
+    });
   });
 });

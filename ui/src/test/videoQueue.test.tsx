@@ -289,4 +289,128 @@ describe("video queues", () => {
       expect(result.current.queue?.videoIds).toEqual([10, 20, 30, 40]);
     },
   );
+
+  describe("removing a deleted video", () => {
+    const wrapper = ({ children }: { children: ReactNode }) => <VideoQueueProvider>{children}</VideoQueueProvider>;
+
+    it("stays on the video it moved to and counts one fewer", () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      act(() =>
+        result.current.setQueue([10, 20, 30], 10, [{ id: 10, title: "a" }, { id: 20 }, { id: 30 }], {
+          startIndex: 40,
+          totalCount: 100,
+        }),
+      );
+
+      act(() => void result.current.goNext());
+      act(() => result.current.removeVideo(10));
+
+      expect(result.current.queue?.videoIds).toEqual([20, 30]);
+      expect(result.current.currentId).toBe(20);
+      expect(result.current.prevId).toBeNull();
+      expect(result.current.currentPosition).toBe(41);
+      expect(result.current.queueLength).toBe(99);
+      expect(result.current.queueItems.map((item) => item.id)).toEqual([20, 30]);
+    });
+
+    it("moves to the following video when the current one is removed", () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      act(() => result.current.setQueue([10, 20, 30], 20));
+
+      act(() => result.current.removeVideo(20));
+
+      expect(result.current.currentId).toBe(30);
+      expect(result.current.prevId).toBe(10);
+    });
+
+    it("stays on the last video when the removed one was last", () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      act(() => result.current.setQueue([10, 20, 30], 30));
+
+      act(() => result.current.removeVideo(30));
+
+      expect(result.current.currentId).toBe(20);
+      expect(result.current.hasNext).toBe(false);
+    });
+
+    it("leaves the queue alone for a video it does not hold", () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      act(() => result.current.setQueue([10, 20], 10));
+      const before = result.current.queue;
+
+      act(() => result.current.removeVideo(99));
+
+      expect(result.current.queue).toBe(before);
+    });
+
+    it("ends the queue when its only video is removed", () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      act(() => result.current.setQueue([10], 10));
+
+      act(() => result.current.removeVideo(10));
+
+      expect(result.current.queue).toBeNull();
+    });
+
+    it("ends the queue when its last loaded video is removed, even with pages around it", () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      const loadPrevious = vi.fn().mockResolvedValue({ items: [{ id: 5 }], hasMore: false });
+      act(() => result.current.setQueue([10], 10, undefined, { startIndex: 40, totalCount: 41, loadPrevious }));
+
+      act(() => result.current.removeVideo(10));
+
+      expect(result.current.queue).toBeNull();
+      expect(result.current.queueLength).toBe(0);
+    });
+
+    it("lands on the next page's first video when the deleted one ended the loaded page", async () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      // The page is requested after the delete, so the list it comes from already leaves the deleted video out.
+      const loadNext = vi.fn().mockResolvedValue({ items: [{ id: 30 }, { id: 40 }], hasMore: false, totalCount: 3 });
+      act(() => result.current.setQueue([10, 20], 20, undefined, { startIndex: 0, totalCount: 4, loadNext }));
+
+      // The page calls the goNext it rendered with, from before the removal.
+      const { goNext } = result.current;
+      act(() => result.current.removeVideo(20));
+      expect(result.current.currentId).toBe(10);
+      expect(result.current.queueLength).toBe(3);
+      let targetId: number | null = null;
+      await act(async () => {
+        targetId = await goNext();
+      });
+
+      expect(targetId).toBe(30);
+      expect(result.current.queue?.videoIds).toEqual([10, 30, 40]);
+      expect(result.current.currentId).toBe(30);
+      expect(result.current.currentPosition).toBe(2);
+      expect(result.current.queueLength).toBe(3);
+    });
+
+    it("discards a page load started before the removal", async () => {
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      let resolveLoad!: (value: { items: { id: number }[]; hasMore: boolean }) => void;
+      const loadNext = vi.fn(
+        () =>
+          new Promise<{ items: { id: number }[]; hasMore: boolean }>((resolve) => {
+            resolveLoad = resolve;
+          }),
+      );
+      act(() => result.current.setQueue([10, 20], 20, undefined, { startIndex: 0, totalCount: 4, loadNext }));
+
+      // Autoplay at the end of the deleted video starts loading the next page before the delete finishes.
+      let pending!: Promise<number | null>;
+      act(() => {
+        pending = result.current.goNext();
+      });
+      act(() => result.current.removeVideo(20));
+      resolveLoad({ items: [{ id: 30 }, { id: 40 }], hasMore: false });
+      await act(async () => {
+        await pending;
+      });
+
+      expect(await pending).toBeNull();
+      expect(result.current.queue?.videoIds).toEqual([10]);
+      expect(result.current.currentId).toBe(10);
+    });
+  });
 });
