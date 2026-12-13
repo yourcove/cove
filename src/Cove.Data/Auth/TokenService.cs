@@ -22,6 +22,8 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
     /// <summary>How long after its expiry an access token is still accepted.</summary>
     public static readonly TimeSpan AccessTokenClockSkew = TimeSpan.FromSeconds(30);
     private const string SessionIdClaim = "cove_session_id";
+    /// <summary>How long an API token's recorded last use may lag behind its actual last use.</summary>
+    internal static readonly TimeSpan ApiTokenLastUsedWriteInterval = TimeSpan.FromMinutes(1);
 
     private readonly CoveContext _db;
     private readonly CoveConfiguration _config;
@@ -468,26 +470,32 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
         }
 
         // Best-effort last-used update, which also moves a token issued with a BCrypt hash to
-        // the SHA-256 form. This must complete before the request pipeline can use the same
-        // scoped CoveContext for endpoint work.
-        try
+        // the SHA-256 form. A token used again within ApiTokenLastUsedWriteInterval skips the
+        // write, so a busy script does not update its token row on every request. The write must
+        // complete before the request pipeline can use the same scoped CoveContext for endpoint work.
+        var now = DateTime.UtcNow;
+        var lastUsedIsRecent = record.LastUsedAt is { } lastUsed && now - lastUsed < ApiTokenLastUsedWriteInterval;
+        if (rehash is not null || !lastUsedIsRecent)
         {
-            await _db.ApiTokens
-                .Where(t => t.Id == tokenId)
-                .ExecuteUpdateAsync(s =>
-                {
-                    s.SetProperty(x => x.LastUsedAt, DateTime.UtcNow);
-                    if (rehash is not null)
-                        s.SetProperty(x => x.TokenHash, rehash);
-                }, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _log.LogWarning(ex, "Failed to update LastUsedAt for API token {TokenId}", tokenId);
+            try
+            {
+                await _db.ApiTokens
+                    .Where(t => t.Id == tokenId)
+                    .ExecuteUpdateAsync(s =>
+                    {
+                        s.SetProperty(x => x.LastUsedAt, now);
+                        if (rehash is not null)
+                            s.SetProperty(x => x.TokenHash, rehash);
+                    }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "Failed to update LastUsedAt for API token {TokenId}", tokenId);
+            }
         }
 
         return new CovePrincipal

@@ -214,6 +214,58 @@ public class ApiTokenScopeTests
         Assert.Equal(legacyHash, stored.TokenHash);
     }
 
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_token_used_again_within_a_minute_does_not_rewrite_its_last_use()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "busy token", null, null, null, ct);
+        var recent = DateTime.UtcNow.AddSeconds(-30);
+        await StoreLastUsedAsync(fixture.Db, issued.Id, recent, ct);
+
+        Assert.NotNull(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(recent, stored.LastUsedAt!.Value, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_token_last_used_over_a_minute_ago_records_its_new_use()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "idle token", null, null, null, ct);
+        await StoreLastUsedAsync(fixture.Db, issued.Id, DateTime.UtcNow.AddMinutes(-2), ct);
+        var before = DateTime.UtcNow;
+
+        Assert.NotNull(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.True(stored.LastUsedAt >= before.AddMilliseconds(-1), $"LastUsedAt {stored.LastUsedAt:O} was not refreshed");
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_bcrypt_token_used_within_a_minute_is_still_rehashed()
+    {
+        await using var fixture = await TokenServiceFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var issued = await fixture.Tokens.CreateApiTokenAsync(1, "legacy token", null, null, null, ct);
+        var secret = SecretOf(issued.PlaintextToken);
+        await StoreHashAsync(fixture.Db, issued.Id, BCrypt.Net.BCrypt.HashPassword(secret, workFactor: 4), ct);
+        await StoreLastUsedAsync(fixture.Db, issued.Id, DateTime.UtcNow.AddSeconds(-30), ct);
+
+        Assert.NotNull(await fixture.Tokens.ResolveAsync($"Bearer {issued.PlaintextToken}", "127.0.0.1", "test", ct));
+
+        var stored = await fixture.Db.ApiTokens.AsNoTracking().SingleAsync(t => t.Id == issued.Id, ct);
+        Assert.Equal(TokenService.HashToken(secret), stored.TokenHash);
+    }
+
+    private static Task<int> StoreLastUsedAsync(CoveContext db, Guid tokenId, DateTime lastUsedAt, CancellationToken ct) =>
+        db.ApiTokens.Where(t => t.Id == tokenId).ExecuteUpdateAsync(s => s.SetProperty(t => t.LastUsedAt, lastUsedAt), ct);
+
     private static string SecretOf(string plaintextToken)
     {
         var rest = plaintextToken["cove_pat_".Length..];
