@@ -942,6 +942,15 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
                       </button>
                     ) : null}
                   </label>
+                  {url.q.trim() && groupsQuery.isSuccess ? (
+                    // Kept in place while another result loads, so the controls beside it do not shift.
+                    <span
+                      className={`text-sm tabular-nums text-secondary ${groupsQuery.isPlaceholderData ? "invisible" : ""}`}
+                    >
+                      {totalCount.toLocaleString()} matching{" "}
+                      {filesSearch ? (totalCount === 1 ? "video" : "videos") : totalCount === 1 ? "group" : "groups"}
+                    </span>
+                  ) : null}
                   <select
                     value={url.sort}
                     onChange={(event) => updateUrl({ sort: event.target.value as DuplicateGroupSort, page: 1 })}

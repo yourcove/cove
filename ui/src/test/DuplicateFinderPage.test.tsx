@@ -345,6 +345,30 @@ describe("DuplicateFinderPage", () => {
     10_000,
   );
 
+  it("shows how many groups match the filter", async () => {
+    window.history.replaceState({}, "", "/duplicates?search=saved-search&q=candidate");
+    mocks.getDuplicateSearchGroups.mockResolvedValue({ items: [group], totalCount: 23, page: 1, perPage: 10 });
+    renderPage();
+
+    expect(await screen.findByText("23 matching groups")).toBeInTheDocument();
+  });
+
+  it("counts videos when the search is for files on one video", async () => {
+    window.history.replaceState({}, "", "/duplicates?search=saved-search&q=candidate");
+    mocks.getDuplicateSearch.mockResolvedValue({ ...completedSearch, matchType: "files" });
+    renderPage();
+
+    expect(await screen.findByText("1 matching video")).toBeInTheDocument();
+  });
+
+  it.each(["", "&q=%20"])("shows no match count without a filter (%s)", async (query) => {
+    window.history.replaceState({}, "", `/duplicates?search=saved-search${query}`);
+    renderPage();
+
+    await screen.findByText("Group 1");
+    expect(screen.queryByText(/matching group/)).not.toBeInTheDocument();
+  });
+
   it("reviews the files attached to one video and keeps a file by its file id", async () => {
     const base = video(5, 1920, 1080, "h264", 4_000_000);
     const upgraded: Video = {
