@@ -427,6 +427,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   });
   const {
     engagement: videoEngagement,
+    engagementLoaded: videoEngagementLoaded,
     favorite: videoFavorite,
     rating: videoRating,
     setFavorite: setVideoFavorite,
@@ -1336,6 +1337,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               videoCodec={file.videoCodec}
               audioCodec={file.audioCodec}
               resumeTime={alternateFileId == null ? effectiveVideoResumeTime : undefined}
+              resumeTimeLoaded={videoEngagementLoaded}
               seekTo={alternateFileId == null ? initialSeekTo : undefined}
               clip={
                 alternateFileId == null && video.parentVideoId != null

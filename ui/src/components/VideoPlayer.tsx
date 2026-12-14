@@ -169,6 +169,7 @@ export function VideoPlayer({
   audioCodec,
   duration,
   resumeTime,
+  resumeTimeLoaded = false,
   seekTo: navigationSeekTo,
   videoId,
   fileId,
@@ -211,6 +212,13 @@ export function VideoPlayer({
   /** Explicit navigation timestamp. Takes precedence over saved resume state. */
   seekTo?: number;
   resumeTime?: number;
+  /**
+   * True once the caller has read the saved resume time, even when there is none. Without it, a resume time
+   * that first appears later is taken to be the slow-loading saved one and applied; with it, an absent resume
+   * time is final, so a position saved by this very playback (e.g. when the tab is hidden and the data is
+   * refetched on return) cannot seek the player back.
+   */
+  resumeTimeLoaded?: boolean;
   videoId: number;
   fileId?: number;
   detections?: Detection[];
@@ -1056,7 +1064,9 @@ export function VideoPlayer({
     // A change in this key is a legitimate moment to (re)apply the resume/initial seek: a new video, a quality
     // switch, a new stream, or a clip change. Apply on a new source, or the FIRST time a resume target arrives
     // for the current source (engagement loads async). A later resumeTime change for the SAME source — e.g.
-    // the engagement cache being rewritten when you rate/favorite mid-playback — must NOT re-seek.
+    // the engagement cache being rewritten when you rate/favorite mid-playback — must NOT re-seek. Once the
+    // caller reports the resume time loaded, a missing one is final: a resume time arriving after that was saved
+    // by this playback, and seeking to it would jump back to where the tab was hidden.
     const sourceKey = `${videoId}|${selectedQuality}|${streamUrl}|${clip?.start ?? ""}|${clip?.end ?? ""}|${clip?.loop ?? ""}|${navigationSeekTo ?? ""}`;
     const isNewSource = sourceKey !== resumeSourceKeyRef.current;
     const shouldSeek =
@@ -1064,8 +1074,8 @@ export function VideoPlayer({
       (navigationSeekTo == null && (isNewSource || (!resumeSettledRef.current && effectiveStartTime != null)));
     if (isNewSource) {
       resumeSourceKeyRef.current = sourceKey;
-      resumeSettledRef.current = effectiveStartTime != null;
-    } else if (shouldSeek) {
+      resumeSettledRef.current = effectiveStartTime != null || resumeTimeLoaded;
+    } else if (shouldSeek || resumeTimeLoaded) {
       resumeSettledRef.current = true;
     }
 
@@ -1138,6 +1148,7 @@ export function VideoPlayer({
     recordMediaUserPause,
     recordMediaUserPlay,
     recordMediaUserSeek,
+    resumeTimeLoaded,
     selectedQuality,
     streamUrl,
     videoId,
