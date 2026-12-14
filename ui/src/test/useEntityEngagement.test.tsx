@@ -42,4 +42,23 @@ describe("useEntityEngagement", () => {
     expect(queryClient.getQueryData(["engagement", "image", 2])).toMatchObject({ hostId: 2, rating: 20, likeCount: 5 });
     expect(result.current.rating).toBe(20);
   });
+
+  it("reports the engagement loaded only after it was read on this mount, not from an older cached copy", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    queryClient.setQueryData(["engagement", "video", 1], { hostId: 1, resumeTime: 0 });
+    let resolveGet!: (value: unknown) => void;
+    mockGet.mockReturnValue(new Promise((resolve) => (resolveGet = resolve)));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useEntityEngagement("video", 1), { wrapper });
+
+    expect(result.current.engagement).toMatchObject({ resumeTime: 0 });
+    expect(result.current.engagementLoaded).toBe(false);
+
+    await act(async () => resolveGet({ hostId: 1, resumeTime: 300 }));
+
+    await waitFor(() => expect(result.current.engagementLoaded).toBe(true));
+    expect(result.current.engagement).toMatchObject({ resumeTime: 300 });
+  });
 });
