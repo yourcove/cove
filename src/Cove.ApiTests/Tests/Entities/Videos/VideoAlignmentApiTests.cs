@@ -10,6 +10,9 @@ namespace Cove.ApiTests.Tests.Entities.Videos;
 
 public sealed class VideoAlignmentApiTests(ITestOutputHelper output, CoveApiTestFixture fixture) : ApiTest(output, fixture)
 {
+    // Large, slowly changing shapes: a fraction of a second barely moves the pHash, but sampled frames show it.
+    private const string SlowPattern = "mandelbrot=size=160x90:rate=25";
+
     [Fact]
     [CoversEndpoint("GET", "/api/videos/{videoId:int}/alignments")]
     [CoversEndpoint("POST", "/api/videos/{videoId:int}/alignments/assess")]
@@ -65,7 +68,89 @@ public sealed class VideoAlignmentApiTests(ITestOutputHelper output, CoveApiTest
         await AsAnonymous().AssertResponseAsync($"/api/videos/{source.Id}/alignments", HttpStatusCode.Unauthorized, ct);
     }
 
-    private static async Task<string> CreateTestPatternVideoAsync(string ffmpegPath, string directory, string fileName, int crf, CancellationToken cancellationToken)
+    [Fact]
+    [CoversEndpoint("POST", "/api/videos/{videoId:int}/alignments/assess")]
+    [CoversEndpoint("POST", "/api/videos/{videoId:int}/alignments/apply")]
+    public async Task GivenByteIdenticalCopy_WhenPrimaryChanges_ThenTimestampsAreKeptWithoutComputingPhashes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var owner = AsUser();
+        var ffmpeg = (await owner.GetFfmpegCapabilitiesAsync(ct)).FfmpegPath!;
+        var library = AsTestFileSystem().LibraryPath;
+        var sourcePath = await CreateTestPatternVideoAsync(ffmpeg, library, "identical-source.mp4", 18, ct);
+        var copyPath = Path.Combine(library, "identical-copy.mp4");
+        File.Copy(sourcePath, copyPath);
+        File.SetLastWriteTimeUtc(copyPath, DateTime.UtcNow.AddMinutes(-1));
+        var (video, sourceFileId, copyFileId) = await CreateTwoFileVideoAsync(owner, sourcePath, copyPath, ct);
+        var child = await owner.CreateVideoAsync(new VideoBuilder().WithTitle("Timed child").Build() with
+        { ParentVideoId = video.Id, ClipStartSec = 2, ClipEndSec = 5 }, ct);
+
+        var assessment = await owner.AssessVideoAlignmentAsync(video.Id, copyFileId, ct);
+        await owner.ApplyVideoAlignmentAsync(video.Id, new VideoSetPrimaryFileDto(copyFileId, ExpectedPrimaryFileId: sourceFileId), ct);
+
+        assessment.GetProperty("match").GetString().Should().Be("identical");
+        assessment.GetProperty("equivalent").GetBoolean().Should().BeTrue();
+        var updated = await owner.GetVideoByIdAsync(video.Id, ct);
+        updated.PrimaryFileId.Should().Be(copyFileId);
+        updated.Files.SelectMany(file => file.Fingerprints).Should().NotContain(fingerprint => fingerprint.Type == "phash");
+        (await owner.GetVideoByIdAsync(child.Id, ct)).ClipStartSec.Should().Be(2);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/videos/{videoId:int}/alignments/assess")]
+    [CoversEndpoint("POST", "/api/videos/{videoId:int}/alignments/apply")]
+    public async Task GivenReencodeAndShiftedCopyWithMatchingPhashes_WhenPrimaryChangesDirectly_ThenOnlyTheReencodeKeepsTimestamps()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var owner = AsUser();
+        var ffmpeg = (await owner.GetFfmpegCapabilitiesAsync(ct)).FfmpegPath!;
+        var library = AsTestFileSystem().LibraryPath;
+        var sourcePath = await CreateTestPatternVideoAsync(ffmpeg, library, "timeline-source.mp4", 18, ct, SlowPattern, duration: 30);
+        var reencodePath = await CreateTestPatternVideoAsync(ffmpeg, library, "timeline-reencode.mp4", 26, ct, SlowPattern, duration: 30);
+        // The same footage starting 0.4 seconds later, with the same running time: the pHash still matches.
+        var shiftedPath = await CreateTestPatternVideoAsync(ffmpeg, library, "timeline-shifted.mp4", 18, ct, SlowPattern, duration: 30, startOffset: .4);
+        var (video, sourceFileId, otherFileIds) = await CreateMultiFileVideoAsync(owner, sourcePath, [reencodePath, shiftedPath], ct);
+        var (reencodeFileId, shiftedFileId) = (otherFileIds[0], otherFileIds[1]);
+        var child = await owner.CreateVideoAsync(new VideoBuilder().WithTitle("Timed child").Build() with
+        { ParentVideoId = video.Id, ClipStartSec = 10, ClipEndSec = 14 }, ct);
+
+        var shifted = await owner.AssessVideoAlignmentAsync(video.Id, shiftedFileId, ct);
+        shifted.GetProperty("match").GetString().Should().Be("misaligned");
+        shifted.GetProperty("equivalent").GetBoolean().Should().BeFalse();
+        await owner.AssertResponseAsync(HttpMethod.Post, $"/api/videos/{video.Id}/alignments/apply", HttpStatusCode.Conflict,
+            new VideoSetPrimaryFileDto(shiftedFileId, ExpectedPrimaryFileId: sourceFileId), ct);
+
+        var reencode = await owner.AssessVideoAlignmentAsync(video.Id, reencodeFileId, ct);
+        reencode.GetProperty("match").GetString().Should().Be("timeline");
+        reencode.GetProperty("equivalent").GetBoolean().Should().BeTrue();
+        await owner.ApplyVideoAlignmentAsync(video.Id, new VideoSetPrimaryFileDto(reencodeFileId, ExpectedPrimaryFileId: sourceFileId), ct);
+
+        (await owner.GetVideoByIdAsync(video.Id, ct)).PrimaryFileId.Should().Be(reencodeFileId);
+        (await owner.GetVideoByIdAsync(child.Id, ct)).ClipStartSec.Should().Be(10);
+    }
+
+    private static async Task<(Cove.Core.DTOs.VideoDto Video, int PrimaryFileId, int OtherFileId)> CreateTwoFileVideoAsync(
+        CoveClient owner, string primaryPath, string otherPath, CancellationToken ct)
+    {
+        var (video, primaryFileId, otherFileIds) = await CreateMultiFileVideoAsync(owner, primaryPath, [otherPath], ct);
+        return (video, primaryFileId, otherFileIds[0]);
+    }
+
+    /// <summary>Imports each file as a video and merges them into the first, whose file stays primary.</summary>
+    private static async Task<(Cove.Core.DTOs.VideoDto Video, int PrimaryFileId, int[] OtherFileIds)> CreateMultiFileVideoAsync(
+        CoveClient owner, string primaryPath, string[] otherPaths, CancellationToken ct)
+    {
+        var primary = await owner.CreateVideoFromFileAsync(primaryPath, ct);
+        var others = new List<Cove.Core.DTOs.VideoDto>();
+        foreach (var path in otherPaths) others.Add(await owner.CreateVideoFromFileAsync(path, ct));
+        await owner.MergeVideosAsync(primary, ct, [.. others]);
+        var merged = await owner.GetVideoByIdAsync(primary.Id, ct);
+        var otherFileIds = otherPaths.Select(path => merged.Files.Single(file => file.Basename == Path.GetFileName(path)).Id).ToArray();
+        return (merged, merged.PrimaryFileId!.Value, otherFileIds);
+    }
+
+    private static async Task<string> CreateTestPatternVideoAsync(string ffmpegPath, string directory, string fileName, int crf, CancellationToken cancellationToken,
+        string pattern = "testsrc2=size=160x90:rate=2", double duration = 12, double startOffset = 0)
     {
         var path = Path.Combine(directory, fileName);
         var startInfo = new ProcessStartInfo { FileName = ffmpegPath, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
@@ -75,7 +160,12 @@ public sealed class VideoAlignmentApiTests(ITestOutputHelper output, CoveApiTest
             startInfo.Environment.TryGetValue("LD_LIBRARY_PATH", out var inherited);
             startInfo.Environment["LD_LIBRARY_PATH"] = string.IsNullOrWhiteSpace(inherited) ? ffmpegDirectory : $"{ffmpegDirectory}{Path.PathSeparator}{inherited}";
         }
-        foreach (var argument in new[] { "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=2:duration=12", "-threads", "1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", path }) startInfo.ArgumentList.Add(argument);
+        string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
+        // The pattern never ends, so a start offset simply skips its opening; -t keeps the running time.
+        string[] shift = startOffset > 0 ? ["-ss", Number(startOffset)] : [];
+        foreach (var argument in new[] { "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", pattern }.Concat(shift).Concat(["-t", Number(duration)])
+                     .Concat(["-threads", "1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", path]))
+            startInfo.ArgumentList.Add(argument);
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("FFmpeg could not be started.");
         var error = process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);

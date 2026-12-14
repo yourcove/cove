@@ -23,7 +23,7 @@ namespace Cove.Api.Controllers;
 public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor extractor, IFingerprintService fingerprintService,
     ICurrentPrincipalAccessor principalAccessor, IAuditService audit, IThumbnailService thumbnailService,
     ISegmentSpanCacheInvalidator segmentSpanCacheInvalidator, IEventBus eventBus, VideoGeneratedAssetCoordinator generatedAssetCoordinator,
-    VideoTimelineDependencyService timeline, ILogger<VideoAlignmentsController> logger) : ControllerBase
+    VideoTimelineDependencyService timeline, VideoTimelineConfirmation timelineConfirmation, ILogger<VideoAlignmentsController> logger) : ControllerBase
 {
     private static readonly ConcurrentDictionary<int, SemaphoreSlim> FingerprintLocks = new();
 
@@ -48,18 +48,16 @@ public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor e
             var dependenciesWithoutTimeline = await timeline.LoadAsync(videoId, principalAccessor.Current?.Has(Permissions.SegmentsRead) == true, ct);
             if (!await timeline.CanReadAsync(principalAccessor.Current, dependenciesWithoutTimeline, ct)) return Forbid();
             return Ok(new { sourceFileId = (int?)null, targetFileId = initialTarget.Id, sourceDuration = (double?)null, targetDuration = initialTarget.Duration,
-                equivalent = false, canAlign = false, dependencyCounts = dependenciesWithoutTimeline.GroupBy(d => d.Kind).ToDictionary(g => g.Key, g => g.Count()), dependencyCount = dependenciesWithoutTimeline.Count });
+                equivalent = false, match = ContentMatch.Different, canAlign = false, dependencyCounts = dependenciesWithoutTimeline.GroupBy(d => d.Kind).ToDictionary(g => g.Key, g => g.Count()), dependencyCount = dependenciesWithoutTimeline.Count });
         }
         var pair = await LoadFiles(videoId, video.PrimaryFileId.Value, request.TargetFileId, ct);
         if (pair is null) return BadRequest("The replacement must be another file attached to this video.");
         var (source, target) = pair.Value;
-        var sourceHash = await EnsurePhash(source, ct);
-        var targetHash = await EnsurePhash(target, ct);
-        var equivalent = VideoFileEquivalence.AreEquivalent(source.Duration, sourceHash, target.Duration, targetHash);
         var dependencies = await timeline.LoadAsync(videoId, principalAccessor.Current?.Has(Permissions.SegmentsRead) == true, ct);
         if (!await timeline.CanReadAsync(principalAccessor.Current, dependencies, ct)) return Forbid();
+        var match = await CompareContent(source, target, timelineMatters: dependencies.Count > 0, ct);
         return Ok(new { sourceFileId = source.Id, targetFileId = target.Id, sourceDuration = source.Duration, targetDuration = target.Duration,
-            equivalent, canAlign = FileAvailable(FilesystemPaths.ToNativePath(source.Path)) && FileAvailable(FilesystemPaths.ToNativePath(target.Path)),
+            equivalent = ContentMatch.KeepsTimeline(match), match, canAlign = FileAvailable(FilesystemPaths.ToNativePath(source.Path)) && FileAvailable(FilesystemPaths.ToNativePath(target.Path)),
             dependencyCounts = dependencies.GroupBy(d => d.Kind).ToDictionary(g => g.Key, g => g.Count()), dependencyCount = dependencies.Count });
     }
 
@@ -135,6 +133,20 @@ public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor e
         var affectedTimelineVideoIds = new HashSet<int> { videoId };
         try
         {
+            // Comparing the files may decode them, so it happens before the generated-asset lease and the
+            // serializable transaction, for the pair the dialog showed. The transaction then refuses the
+            // change if the primary, either file or the timed content moved on in the meantime.
+            string? match = null;
+            var timelineChecked = false;
+            (FileState Source, FileState Target)? compared = null;
+            if (request.Resolution != "align" && request.ExpectedPrimaryFileId is { } expectedPrimaryFileId
+                && await LoadFiles(videoId, expectedPrimaryFileId, request.FileId, ct) is { } comparedPair)
+            {
+                timelineChecked = request.Resolution != "delete"
+                    && (await timeline.LoadAsync(videoId, principalAccessor.Current?.Has(Permissions.SegmentsRead) == true, ct)).Count > 0;
+                match = await CompareContent(comparedPair.Source, comparedPair.Target, timelineChecked, ct);
+                compared = (FileState.Of(comparedPair.Source), FileState.Of(comparedPair.Target));
+            }
             await using var assetLease = await generatedAssetCoordinator.AcquireAsync(videoId, ct);
             await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
             {
@@ -177,8 +189,15 @@ public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor e
 
                 if (request.Resolution != "align")
                 {
-                    var source = video.PrimaryFileId.HasValue ? await db.VideoFiles.SingleOrDefaultAsync(f => f.Id == video.PrimaryFileId, ct) : null;
-                    var equivalent = await HoldsTheSameContent(source, target, ct);
+                    if (request.Resolution != "delete" && dependencies.Count > 0 && match == ContentMatch.Fingerprints && !timelineChecked)
+                    { result = Conflict("Timed content was added while the files were being compared. Try again."); return; }
+                    if (compared is { } before)
+                    {
+                        var source = await db.VideoFiles.AsNoTracking().SingleOrDefaultAsync(f => f.Id == video.PrimaryFileId, ct);
+                        if (source is null || FileState.Of(source) != before.Source || FileState.Of(target) != before.Target)
+                        { result = Conflict("A file changed while the files were being compared. Try again."); return; }
+                    }
+                    var equivalent = match is not null && ContentMatch.KeepsTimeline(match);
                     if (!equivalent && request.Resolution != "delete" && dependencies.Count > 0)
                     { result = Conflict("Timed dependencies require alignment or removal before changing the primary file."); return; }
                     keepGeneratedAssets = equivalent;
@@ -225,6 +244,10 @@ public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor e
         {
             return Forbid();
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to set primary file for video {VideoId}", videoId);
@@ -233,16 +256,29 @@ public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor e
     }
 
     /// <summary>
-    /// True when both files hold the same footage (same length and appearance), so timed content still
-    /// lines up and generated covers, sprites and previews remain correct for the new primary file.
+    /// How the replacement relates to the current primary file, trying the cheapest evidence first. An
+    /// answer that <see cref="ContentMatch.KeepsTimeline"/> means timed content still lines up and
+    /// generated covers, sprites and previews remain correct for the new primary file. Matching pHashes
+    /// settle it alone only when nothing timed depends on the timeline: they can miss a shift of a
+    /// fraction of a second, so with timed content the files are also sampled at the same timestamps.
+    /// Only frames that show a shift overrule the pHashes; when the frames cannot tell, the pHashes
+    /// still decide and the dialog says so.
     /// </summary>
-    private async Task<bool> HoldsTheSameContent(VideoFile? source, VideoFile target, CancellationToken ct)
+    private async Task<string> CompareContent(VideoFile? source, VideoFile target, bool timelineMatters, CancellationToken ct)
     {
-        if (source is null) return false;
+        if (source is null) return ContentMatch.Different;
+        if (await VideoFileEquivalence.HoldTheSameBytesAsync(db, source, target, ct)) return ContentMatch.Identical;
 
         var sourceHash = await EnsurePhash(source, ct);
         var targetHash = await EnsurePhash(target, ct);
-        return VideoFileEquivalence.AreEquivalent(source.Duration, sourceHash, target.Duration, targetHash);
+        if (!VideoFileEquivalence.AreEquivalent(source.Duration, sourceHash, target.Duration, targetHash)) return ContentMatch.Different;
+        if (!timelineMatters) return ContentMatch.Fingerprints;
+        return await timelineConfirmation.CheckAsync(source, target, ct) switch
+        {
+            TimelineVerdict.Confirmed => ContentMatch.Timeline,
+            TimelineVerdict.Misaligned => ContentMatch.Misaligned,
+            _ => ContentMatch.Unverified,
+        };
     }
 
     private async Task<string?> EnsurePhash(VideoFile file, CancellationToken ct)
@@ -303,7 +339,34 @@ public class VideoAlignmentsController(CoveContext db, VideoAlignmentExtractor e
     private static AlignedRange? MapDependency(VideoTimedDependency dependency, IReadOnlyList<AlignmentAnchor> anchors)
         => VideoAlignment.MapRange(dependency.StartSec, dependency.EndSec ?? dependency.StartSec, anchors);
     private sealed record MappedDependency(VideoTimedDependency Dependency, AlignedRange? Mapped);
+    /// <summary>What a file comparison depended on; a rescan that changes the file changes one of these.</summary>
+    private readonly record struct FileState(int Id, long Size, DateTime ModTime, double Duration)
+    {
+        public static FileState Of(VideoFile file) => new(file.Id, file.Size, file.ModTime, file.Duration);
+    }
     private sealed record AlignmentComparison(string Kind, int Id, string? Title, double SourceSec, double TargetSec, string? SourceThumbnail, string? TargetThumbnail);
+}
+
+/// <summary>The <c>match</c> values of an assessment: why the files do or do not share a timeline.</summary>
+public static class ContentMatch
+{
+    /// <summary>Same size and a stored oshash or md5 in common: treated as the same file.</summary>
+    public const string Identical = "identical";
+    /// <summary>pHashes and durations match, and sampled frames line up at the same timestamps.</summary>
+    public const string Timeline = "timeline";
+    /// <summary>pHashes and durations match; nothing timed depends on the timeline, so that is enough.</summary>
+    public const string Fingerprints = "fingerprints";
+    /// <summary>
+    /// pHashes and durations match, but the frames could not be read or were too static or dark to
+    /// show whether the timelines line up. The pHashes decide, as they did before frames were checked.
+    /// </summary>
+    public const string Unverified = "unverified";
+    /// <summary>pHashes and durations match, but sampled frames show the footage has moved.</summary>
+    public const string Misaligned = "misaligned";
+    /// <summary>The files differ, or one of them could not be fingerprinted.</summary>
+    public const string Different = "different";
+
+    public static bool KeepsTimeline(string match) => match is Identical or Timeline or Fingerprints or Unverified;
 }
 
 public record AnalyzeVideoAlignment(int SourceFileId, int TargetFileId);

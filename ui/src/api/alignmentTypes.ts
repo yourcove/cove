@@ -20,6 +20,8 @@ export interface AlignmentAssessment {
   sourceDuration: number | null;
   targetDuration: number;
   equivalent: boolean;
+  /** Why the files do or do not share a timeline. */
+  match?: "identical" | "timeline" | "fingerprints" | "unverified" | "misaligned" | "different";
   canAlign: boolean;
   dependencyCount: number;
   dependencyCounts: Record<string, number>;

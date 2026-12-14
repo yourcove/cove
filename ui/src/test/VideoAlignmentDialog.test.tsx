@@ -170,6 +170,43 @@ describe("primary-file alignment", () => {
     expect(api.analyze).not.toHaveBeenCalled();
   });
 
+  it("says why timestamps can be kept for identical files and for a confirmed timeline", async () => {
+    api.assess.mockResolvedValue({ ...assessment, equivalent: true, match: "identical" });
+    const { unmount } = render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />);
+    expect(
+      await screen.findByText(/same size and content hash, so Cove treats them as the same file/i),
+    ).toBeInTheDocument();
+    unmount();
+
+    api.assess.mockResolvedValue({ ...assessment, equivalent: true, match: "timeline" });
+    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />);
+    expect(await screen.findByText(/frames sampled at the same timestamps line up/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set as primary" })).toBeEnabled();
+  });
+
+  it("offers alignment when sampled frames show that matching pHashes hide a shifted timeline", async () => {
+    api.assess.mockResolvedValue({ ...assessment, targetDuration: 30, match: "misaligned" });
+    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />);
+    await screen.findByText(/looks like the same footage, but frames sampled at the same timestamps show/i);
+    expect(screen.queryByRole("button", { name: "Set as primary" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use automated matching" })).toBeEnabled();
+  });
+
+  it("keeps timestamps with a warning when sampled frames cannot tell", async () => {
+    api.assess.mockResolvedValue({ ...assessment, targetDuration: 30, equivalent: true, match: "unverified" });
+    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />);
+    const warning = await screen.findByText(/could not confirm this from sampled frames/i);
+    expect(warning).toHaveClass("text-amber-300");
+    fireEvent.click(screen.getByRole("button", { name: "Set as primary" }));
+    await waitFor(() =>
+      expect(api.apply).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({ resolution: "direct" }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
   it("explains retained timestamps without inventing a missing primary duration", async () => {
     api.assess.mockResolvedValue({ ...assessment, sourceFileId: null, sourceDuration: null, canAlign: false });
     render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />);
