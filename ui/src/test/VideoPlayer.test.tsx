@@ -316,6 +316,103 @@ describe("VideoPlayer source lifecycle", () => {
     expect(video.currentTime).toBe(0);
   });
 
+  it("applies a saved resume time that arrives after the player opened", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 2;
+
+    rerender(renderPlayer(40));
+
+    expect(video.currentTime).toBe(40);
+  });
+
+  it("does not jump back to a resume time saved during playback when none was saved at open", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        resumeTimeLoaded
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    // Playback continued while the tab was hidden; the position flushed on hide comes back on refocus.
+    video.currentTime = 53;
+
+    rerender(renderPlayer(7));
+
+    expect(video.currentTime).toBe(53);
+  });
+
+  it("does not jump back to a resume time saved during playback once the saved one loaded empty", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined, resumeTimeLoaded: boolean) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        resumeTimeLoaded={resumeTimeLoaded}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined, false));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    rerender(renderPlayer(undefined, true));
+    video.currentTime = 53;
+
+    rerender(renderPlayer(7, true));
+
+    expect(video.currentTime).toBe(53);
+  });
+
+  it("applies a saved resume time that loads after the player opened", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined, resumeTimeLoaded: boolean) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        resumeTimeLoaded={resumeTimeLoaded}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined, false));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 2;
+
+    rerender(renderPlayer(40, true));
+
+    expect(video.currentTime).toBe(40);
+  });
+
   it("applies a new timestamp intent to an already-loaded player", () => {
     mockUiConfig.alwaysResumeOnPlayback = true;
     const { container, rerender } = render(
