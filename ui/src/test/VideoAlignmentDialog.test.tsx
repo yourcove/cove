@@ -234,4 +234,30 @@ describe("primary-file alignment", () => {
     expect(screen.queryByText(/does not match the current primary/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set as primary" })).toBeInTheDocument();
   });
+
+  it("opens a comparison with the current primary file from the dialog", async () => {
+    api.assess.mockResolvedValue({ ...assessment, equivalent: true, match: "timeline" });
+    const onCompare = vi.fn();
+    render(<VideoAlignmentDialog videoId={7} targetFileId={11} onClose={vi.fn()} onCompare={onCompare} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Compare with primary" }));
+    expect(onCompare).toHaveBeenCalledWith(10);
+  });
+
+  it("offers no comparison when the caller cannot show one", async () => {
+    api.assess.mockResolvedValue({ ...assessment, equivalent: true, match: "timeline" });
+    render(<VideoAlignmentDialog videoId={7} targetFileId={11} onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: "Set as primary" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Compare with primary" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the comparison closed while the primary file is being set", async () => {
+    api.assess.mockResolvedValue({ ...assessment, equivalent: true, match: "timeline" });
+    api.apply.mockReturnValue(new Promise(() => {}));
+    render(<VideoAlignmentDialog videoId={7} targetFileId={11} onClose={vi.fn()} onCompare={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Set as primary" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Compare with primary" })).toBeDisabled());
+  });
 });

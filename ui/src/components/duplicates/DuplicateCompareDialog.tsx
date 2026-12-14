@@ -67,16 +67,26 @@ export function DuplicateCompareDialog({
   initialPair,
   onClose,
   onKeepOnly,
+  title = "Compare copies",
+  subtitle = "Drag the divider or play both copies in sync to spot cuts and watermarks. To judge sharpness, zoom to 1:1 — fitted to this window, a 4K copy is shrunk and its extra detail never reaches the screen.",
+  layer,
 }: {
   open: boolean;
   /** The group's members; in a files search each is the video narrowed to one of its files. */
   videos: DuplicateCopy[];
-  /** Keys of the members to keep (see `copyKey`). */
-  keepVideoIds: Set<number>;
+  /**
+   * Keys of the members to keep (see `copyKey`). Omitted outside a duplicate review, such as when comparing a
+   * video's own files: then nothing is labelled Keep or Remove and there is no Keep only action.
+   */
+  keepVideoIds?: Set<number>;
   initialPair?: [number, number];
   onClose: () => void;
   /** Keeps just this member in the group; omitted when the group can no longer be changed. */
   onKeepOnly?: (memberKey: number) => void;
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  /** See `DuplicateDialog`. */
+  layer?: "base" | "top";
 }) {
   const fileCopies = videos.some(isFileCopy);
   const [mode, setMode] = useState<CompareMode>("slider");
@@ -92,13 +102,7 @@ export function DuplicateCompareDialog({
   const right = videos.find((video) => copyKey(video) === pair[1]) ?? videos[1] ?? videos[0];
 
   return (
-    <DuplicateDialog
-      open={open}
-      onClose={onClose}
-      size="xl"
-      title="Compare copies"
-      subtitle="Drag the divider or play both copies in sync to spot cuts and watermarks. To judge sharpness, zoom to 1:1 — fitted to this window, a 4K copy is shrunk and its extra detail never reaches the screen."
-    >
+    <DuplicateDialog open={open} onClose={onClose} size="xl" title={title} subtitle={subtitle} layer={layer}>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex rounded-lg border border-border bg-card p-1" role="tablist" aria-label="Comparison mode">
@@ -150,7 +154,7 @@ export function DuplicateCompareDialog({
             left={left}
             right={right}
             keepVideoIds={keepVideoIds}
-            onKeepOnly={onKeepOnly}
+            onKeepOnly={keepVideoIds ? onKeepOnly : undefined}
           />
         ) : null}
       </div>
@@ -234,7 +238,7 @@ function SyncedComparison({
   mode: Exclude<CompareMode, "frames">;
   left: DuplicateCopy;
   right: DuplicateCopy;
-  keepVideoIds: Set<number>;
+  keepVideoIds?: Set<number>;
   onKeepOnly?: (memberKey: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -566,14 +570,14 @@ function SyncedComparison({
           <SideLabel
             side="A"
             video={left}
-            keep={keepVideoIds.has(copyKey(left))}
+            keep={keepVideoIds?.has(copyKey(left))}
             reencoded={transcoded.a}
             className="left-3"
           />
           <SideLabel
             side="B"
             video={right}
-            keep={keepVideoIds.has(copyKey(right))}
+            keep={keepVideoIds?.has(copyKey(right))}
             reencoded={transcoded.b}
             className="right-3"
           />
@@ -635,7 +639,7 @@ function SyncedComparison({
               <SideLabel
                 side={entry.side}
                 video={entry.video}
-                keep={keepVideoIds.has(copyKey(entry.video))}
+                keep={keepVideoIds?.has(copyKey(entry.video))}
                 reencoded={entry.isTranscoded}
                 className="left-3"
               />
@@ -750,7 +754,7 @@ function SyncedComparison({
                 { side: "A", video: left },
                 { side: "B", video: right },
               ].map((entry) => {
-                const soleKeeper = keepVideoIds.size === 1 && keepVideoIds.has(copyKey(entry.video));
+                const soleKeeper = keepVideoIds?.size === 1 && keepVideoIds.has(copyKey(entry.video));
                 return (
                   <button
                     key={entry.side}
@@ -841,7 +845,8 @@ function SideLabel({
 }: {
   side: string;
   video: DuplicateCopy;
-  keep: boolean;
+  /** Whether this side is kept; left out when the comparison is not a duplicate review. */
+  keep?: boolean;
   reencoded: boolean;
   className: string;
 }) {
@@ -853,7 +858,9 @@ function SideLabel({
     >
       <div className="flex items-center gap-1.5 font-semibold">
         <span className="rounded bg-white/20 px-1">{side}</span>
-        <span className={keep ? "text-emerald-300" : "text-red-300"}>{keep ? "Keep" : "Remove"}</span>
+        {keep == null ? null : (
+          <span className={keep ? "text-emerald-300" : "text-red-300"}>{keep ? "Keep" : "Remove"}</span>
+        )}
         {video.isPrimaryFile ? <span className="font-normal text-white/70">· primary</span> : null}
       </div>
       {fileCopy && file ? <div className="mt-0.5 truncate text-white/90">{file.basename}</div> : null}
@@ -915,7 +922,7 @@ function PlaybackError({
   );
 }
 
-function FrameStrips({ videos, keepVideoIds }: { videos: Video[]; keepVideoIds: Set<number> }) {
+function FrameStrips({ videos, keepVideoIds }: { videos: Video[]; keepVideoIds?: Set<number> }) {
   const [alignment, setAlignment] = useState<"relative" | "absolute">("relative");
   const shortest = Math.min(
     ...videos.map((video) => primaryFile(video)?.duration ?? 0).filter((duration) => duration > 0),
@@ -953,9 +960,13 @@ function FrameStrips({ videos, keepVideoIds }: { videos: Video[]; keepVideoIds: 
               <div key={copyKey(video)}>
                 <div className="mb-1 flex items-center gap-2 text-xs">
                   <span className="rounded bg-surface px-1.5 py-0.5 font-semibold text-secondary">{index + 1}</span>
-                  <span className={keepVideoIds.has(copyKey(video)) ? "font-medium text-emerald-300" : "text-red-300"}>
-                    {keepVideoIds.has(copyKey(video)) ? "Keep" : "Remove"}
-                  </span>
+                  {keepVideoIds ? (
+                    <span
+                      className={keepVideoIds.has(copyKey(video)) ? "font-medium text-emerald-300" : "text-red-300"}
+                    >
+                      {keepVideoIds.has(copyKey(video)) ? "Keep" : "Remove"}
+                    </span>
+                  ) : null}
                   <span className="truncate text-secondary">{displayTitle(video)}</span>
                   <span className="text-muted">{formatDuration(duration)}</span>
                 </div>

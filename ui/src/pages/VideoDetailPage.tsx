@@ -55,6 +55,8 @@ import { useState, useRef, useEffect, useCallback, Fragment, useMemo, lazy, Susp
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { MoveVideoFileDialog } from "../components/MoveVideoFileDialog";
 import { VideoAlignmentDialog } from "../components/VideoAlignmentDialog";
+import { DuplicateCompareDialog } from "../components/duplicates/DuplicateCompareDialog";
+import { fileCopy } from "../components/duplicates/duplicateModel";
 import { NarrativeText } from "../components/NarrativeText";
 import { FaceSplitDialog } from "../components/FaceSplitDialog";
 import { IsoDateInput } from "../components/IsoDateInput";
@@ -2010,10 +2012,29 @@ export function FileInfoTab({
   const [movingFile, setMovingFile] = useState<Video["files"][number] | null>(null);
   const [splittingFileId, setSplittingFileId] = useState<number | null>(null);
   const [aligningFileId, setAligningFileId] = useState<number | null>(null);
+  const [comparing, setComparing] = useState<{ primaryFileId: number; fileId: number } | null>(null);
+  // The video narrowed to each compared file, the way the duplicate finder compares the files of one video.
+  const compareCopies = useMemo(() => {
+    if (!comparing || !sourceVideo || videoId == null) return null;
+    const video: Video = { ...sourceVideo, id: videoId, files, primaryFileId };
+    const copies = [comparing.primaryFileId, comparing.fileId]
+      .map((id) => files.find((file) => file.id === id))
+      .filter((file): file is Video["files"][number] => file != null)
+      .map((file) => fileCopy(video, file));
+    return copies.length === 2
+      ? { videos: copies, pair: [comparing.primaryFileId, comparing.fileId] as [number, number] }
+      : null;
+  }, [comparing, sourceVideo, videoId, files, primaryFileId]);
+  // A compared file can leave this list (another video loads, or the file is moved or deleted); drop the
+  // comparison then, so it neither keeps the player suspended nor reopens if the file comes back.
+  if (comparing && !compareCopies) setComparing(null);
+  const comparisonOpen = compareCopies != null;
   useEffect(() => {
-    onAlignmentDialogOpenChange?.(aligningFileId != null || splittingFileId != null || movingFile != null);
+    onAlignmentDialogOpenChange?.(
+      aligningFileId != null || splittingFileId != null || movingFile != null || comparisonOpen,
+    );
     return () => onAlignmentDialogOpenChange?.(false);
-  }, [aligningFileId, splittingFileId, movingFile, onAlignmentDialogOpenChange]);
+  }, [aligningFileId, splittingFileId, movingFile, comparisonOpen, onAlignmentDialogOpenChange]);
   const revealMutation = useMutation({ mutationFn: (fileId: number) => fileOps.reveal(fileId) });
   const deleteMutation = useMutation({
     mutationFn: ({ fileId, fromDisk }: { fileId: number; fromDisk: boolean }) => fileOps.delete(fileId, fromDisk),
@@ -2053,6 +2074,20 @@ export function FileInfoTab({
           targetFileId={aligningFileId}
           onClose={() => setAligningFileId(null)}
           onApplied={onChanged ?? (() => {})}
+          onCompare={
+            sourceVideo ? (primary) => setComparing({ primaryFileId: primary, fileId: aligningFileId }) : undefined
+          }
+        />
+      )}
+      {compareCopies && (
+        <DuplicateCompareDialog
+          open
+          videos={compareCopies.videos}
+          initialPair={compareCopies.pair}
+          onClose={() => setComparing(null)}
+          title="Compare with the primary file"
+          subtitle="Drag the divider or play both files in sync to spot shifts, cuts and watermarks. To judge sharpness, zoom to 1:1."
+          layer={aligningFileId != null ? "top" : "base"}
         />
       )}
       {files.map((file, index) => {
@@ -2093,6 +2128,18 @@ export function FileInfoTab({
                   Set as primary
                 </button>
               )}
+              {file.id !== primaryFileId &&
+                primaryFileId != null &&
+                sourceVideo &&
+                videoId != null &&
+                files.some((candidate) => candidate.id === primaryFileId) && (
+                  <button
+                    className="rounded border border-border px-2 py-1 text-xs hover:bg-surface"
+                    onClick={() => setComparing({ primaryFileId, fileId: file.id })}
+                  >
+                    Compare with primary
+                  </button>
+                )}
               {file.id !== primaryFileId && (
                 <button
                   className="rounded border border-border px-2 py-1 text-xs hover:bg-surface"

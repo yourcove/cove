@@ -23,11 +23,14 @@ export function VideoAlignmentDialog({
   targetFileId = 0,
   onClose,
   onApplied = () => {},
+  onCompare,
 }: {
   videoId: number;
   targetFileId?: number;
   onClose: () => void;
   onApplied?: () => void;
+  /** Opens a side-by-side comparison of the current primary file and the selected file; no button without it. */
+  onCompare?: (primaryFileId: number) => void;
 }) {
   const [assessment, setAssessment] = useState<AlignmentAssessment>();
   const [anchors, setAnchors] = useState<AlignmentAnchor[]>([]);
@@ -160,9 +163,16 @@ export function VideoAlignmentDialog({
             </h2>
             <p className="mt-1 max-w-3xl text-sm text-secondary">{dialogIntroduction}</p>
           </div>
-          <button className={control} onClick={close}>
-            Cancel
-          </button>
+          <div className="flex shrink-0 gap-2">
+            {onCompare && assessment?.sourceFileId != null && (
+              <button disabled={!!busy} className={control} onClick={() => onCompare(assessment.sourceFileId!)}>
+                Compare with primary
+              </button>
+            )}
+            <button className={control} onClick={close}>
+              Cancel
+            </button>
+          </div>
         </div>
         {assessment && (assessment.equivalent || assessment.dependencyCount === 0) && (
           <div className="my-4 rounded border border-border bg-surface p-3 text-sm">
