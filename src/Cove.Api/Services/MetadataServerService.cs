@@ -1620,9 +1620,13 @@ query Me {
                 if (performer == null)
                     continue;
                 appliedPerformerNames.Add(performer.Name);
-                var alreadyLinkedPerformer = performer.Id == 0
-                    ? video.VideoPerformers.Any(link => ReferenceEquals(link.Performer, performer))
-                    : video.VideoPerformers.Any(link => link.PerformerId == performer.Id);
+                // Two remote performers can resolve to the same library performer (two server entries
+                // the review matched to one person, or one entry listed twice). A link added earlier in
+                // this loop carries only its Performer: its PerformerId stays 0 until changes are
+                // detected, which an "existing" match never triggers, so compare the instance too.
+                var alreadyLinkedPerformer = video.VideoPerformers.Any(link =>
+                    ReferenceEquals(link.Performer, performer)
+                    || (performer.Id != 0 && link.PerformerId == performer.Id));
                 if (!alreadyLinkedPerformer)
                 {
                     video.VideoPerformers.Add(new VideoPerformer { VideoId = video.Id, Performer = performer });
