@@ -3,6 +3,7 @@ using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Entities.Auth;
+using Cove.Core.Events;
 using Cove.Core.Interfaces;
 using Cove.Data;
 using Cove.Data.Services;
@@ -601,6 +602,12 @@ public sealed class FaceSuggestionControllerTests
     }
 
     private static FacesController CreateController(CoveContext context, CurrentPrincipalAccessor principalAccessor, params IFaceSuggester[] suggesters)
+        => CreateController(context, principalAccessor, eventBus: null, suggesters);
+
+    private static FacesController CreateController(CoveContext context, CurrentPrincipalAccessor principalAccessor, IEventBus? eventBus, params IFaceSuggester[] suggesters)
+        => CreateController(context, principalAccessor, eventBus, serviceExchange: null, suggesters);
+
+    private static FacesController CreateController(CoveContext context, CurrentPrincipalAccessor principalAccessor, IEventBus? eventBus, Cove.Plugins.IExtensionServiceExchange? serviceExchange, params IFaceSuggester[] suggesters)
     {
         var embeddingService = new EmbeddingService(context, []);
         return new FacesController(
@@ -611,7 +618,195 @@ public sealed class FaceSuggestionControllerTests
             [],
             NullLogger<FacesController>.Instance,
             suggesters,
-            principalAccessor);
+            principalAccessor,
+            serviceExchange: serviceExchange,
+            eventBus: eventBus);
+    }
+
+    // The faces list shows the stored top match. When ranking afresh puts another performer first, bulk linking
+    // must not link that other performer behind the user's back.
+    [Fact]
+    public async Task BatchLinkTopSuggestion_SkipsFacesWhoseTopMatchIsNoLongerTheOneTheListShowed()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var shown = new Performer { Name = "Shown Performer" };
+        var current = new Performer { Name = "Current Performer" };
+        context.AddRange(shown, current);
+        await context.SaveChangesAsync(ct);
+        var changed = new Face { Label = "Changed", TopSuggestionPerformerId = shown.Id, TopSuggestionLocalPerformerId = shown.Id, TopSuggestionPerformerName = shown.Name, TopSuggestionComputedAt = DateTime.UtcNow };
+        var unchanged = new Face { Label = "Unchanged", TopSuggestionPerformerId = current.Id, TopSuggestionLocalPerformerId = current.Id, TopSuggestionPerformerName = current.Name, TopSuggestionComputedAt = DateTime.UtcNow };
+        // A reference match shown under its reference id, now resolved to the same local performer, is the same match.
+        var resolved = new Face { Label = "Resolved", TopSuggestionPerformerId = -5, TopSuggestionLocalPerformerId = current.Id, TopSuggestionPerformerName = current.Name, TopSuggestionComputedAt = DateTime.UtcNow };
+        var notComputed = new Face { Label = "Not computed" };
+        // The user rejected the stored match, so their list already showed something else for this face.
+        var rejectedShown = new Face { Label = "Rejected shown", TopSuggestionPerformerId = shown.Id, TopSuggestionLocalPerformerId = shown.Id, TopSuggestionPerformerName = shown.Name, TopSuggestionComputedAt = DateTime.UtcNow };
+        context.AddRange(changed, unchanged, resolved, notComputed, rejectedShown);
+        await context.SaveChangesAsync(ct);
+        context.FaceSuggestionDecisions.Add(new FaceSuggestionDecision { FaceId = rejectedShown.Id, PerformerId = shown.Id, UserId = 7, Decision = FaceSuggestionDecisionValues.Reject });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(
+            context,
+            scope.PrincipalAccessor,
+            new StubFaceSuggester([new FaceSuggestionDto(current.Id, current.Name, null, 0.91f, "best-match", [])]));
+
+        var result = await controller.BatchLinkTopSuggestion(
+            new FaceBatchLinkTopSuggestionDto([changed.Id, unchanged.Id, resolved.Id, notComputed.Id, rejectedShown.Id]), ct);
+
+        var outcome = Assert.IsType<FaceBatchOperationResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal([unchanged.Id, resolved.Id, notComputed.Id, rejectedShown.Id], outcome.Succeeded);
+        var skipped = Assert.Single(outcome.Skipped);
+        Assert.Equal(changed.Id, skipped.FaceId);
+        Assert.Equal("The top match changed from Shown Performer to Current Performer.", skipped.Reason);
+        Assert.Null((await context.Faces.AsNoTracking().SingleAsync(face => face.Id == changed.Id, ct)).PerformerId);
+    }
+
+    // A face provider learns which performer gained linked faces, so it can fold them into the performer's
+    // existing faces instead of leaving one face per link.
+    [Fact]
+    public async Task LinkingFacesTellsFaceProvidersWhichPerformerGainedThem()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Chosen Performer" };
+        var otherPerformer = new Performer { Name = "Other Performer" };
+        context.Performers.AddRange(performer, otherPerformer);
+        var first = new Face { Label = "First" };
+        var second = new Face { Label = "Second" };
+        var skipped = new Face { Label = "Skipped" };
+        var linkedElsewhere = new Face { Label = "Linked elsewhere", Performer = otherPerformer };
+        var single = new Face { Label = "Single" };
+        context.Faces.AddRange(first, second, skipped, linkedElsewhere, single);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var eventBus = new EventBus();
+        var published = new List<EntityEvent>();
+        using var subscription = eventBus.Subscribe<EntityEvent>(published.Add);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, eventBus);
+
+        Assert.IsType<OkObjectResult>((await controller.BatchLink(new FaceBatchLinkDto(performer.Id, [], [skipped.Id]), ct)).Result);
+        Assert.Empty(published);
+
+        Assert.IsType<OkObjectResult>((await controller.BatchLink(new FaceBatchLinkDto(performer.Id, [first.Id, second.Id, linkedElsewhere.Id]), ct)).Result);
+        var batchEvent = Assert.Single(published);
+        Assert.Equal((EventType.PerformerFacesLinked, "performer", performer.Id), (batchEvent.Type, batchEvent.EntityType, batchEvent.EntityId));
+        var payload = Assert.IsType<Dictionary<string, object?>>(batchEvent.Entity);
+        Assert.Equal([first.Id, second.Id], Assert.IsType<int[]>(payload["faceIds"]).Order());
+
+        published.Clear();
+        Assert.IsType<OkObjectResult>((await controller.Link(single.Id, new FaceLinkDto(otherPerformer.Id), ct)).Result);
+        var linkEvent = Assert.Single(published);
+        Assert.Equal((EventType.PerformerFacesLinked, otherPerformer.Id), (linkEvent.Type, linkEvent.EntityId));
+
+        // Linking a face to the performer it is already linked to changes nothing, so nothing is published.
+        published.Clear();
+        Assert.IsType<OkObjectResult>((await controller.Link(single.Id, new FaceLinkDto(otherPerformer.Id), ct)).Result);
+        Assert.Empty(published);
+
+        Assert.IsType<OkObjectResult>((await controller.Link(single.Id, new FaceLinkDto(null), ct)).Result);
+        Assert.Empty(published);
+
+        // Editing a face's performer is a link too.
+        Assert.IsType<OkObjectResult>((await controller.Update(single.Id, new FaceUpdateDto("Single", performer.Id, false, null), ct)).Result);
+        var updateEvent = Assert.Single(published);
+        Assert.Equal((EventType.PerformerFacesLinked, performer.Id), (updateEvent.Type, updateEvent.EntityId));
+
+        // Merging a linked face into an unlinked one passes the link on to the target.
+        var unlinkedTarget = new Face { Label = "Unlinked target" };
+        context.Faces.Add(unlinkedTarget);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        published.Clear();
+        Assert.IsType<OkObjectResult>((await controller.MergeInto(single.Id, new FaceMergeDto(unlinkedTarget.Id), ct)).Result);
+        var mergeEvent = Assert.Single(published);
+        Assert.Equal(performer.Id, mergeEvent.EntityId);
+        Assert.Equal([unlinkedTarget.Id], Assert.IsType<int[]>(Assert.IsType<Dictionary<string, object?>>(mergeEvent.Entity)["faceIds"]));
+
+        // The merged face is now a hidden tombstone. Unlinking or relinking it would change nothing the user can
+        // see, so it is refused and its link is left as it was.
+        published.Clear();
+        var refused = Assert.IsType<ObjectResult>((await controller.Link(single.Id, new FaceLinkDto(null), ct)).Result);
+        Assert.Contains($"was merged into face {unlinkedTarget.Id}", Assert.IsType<ValidationProblemDetails>(refused.Value).Detail);
+        Assert.IsType<ValidationProblemDetails>(Assert.IsType<ObjectResult>((await controller.Update(single.Id, new FaceUpdateDto("Single", null, false, null), ct)).Result).Value);
+        Assert.IsType<ValidationProblemDetails>(Assert.IsType<ObjectResult>((await controller.RecordSuggestionDecision(single.Id, new FaceSuggestionDecisionDto(otherPerformer.Id, "accept"), ct)).Result).Value);
+        Assert.Empty(published);
+        Assert.Equal(performer.Id, (await context.Faces.AsNoTracking().SingleAsync(face => face.Id == single.Id, ct)).PerformerId);
+
+        Assert.IsType<OkObjectResult>((await controller.MergeInto(skipped.Id, new FaceMergeDto(unlinkedTarget.Id), ct)).Result);
+        Assert.IsType<ValidationProblemDetails>(Assert.IsType<ObjectResult>((await controller.CreatePerformerFromFace(skipped.Id, new FaceCreatePerformerDto("New"), ct)).Result).Value);
+        var bulk = await controller.BatchLinkTopSuggestion(new FaceBatchLinkTopSuggestionDto([skipped.Id]), ct);
+        var result = Assert.IsType<FaceBatchOperationResultDto>(Assert.IsType<OkObjectResult>(bulk.Result).Value);
+        Assert.Contains("merged", Assert.Single(result.Skipped).Reason);
+
+        Assert.IsType<CreatedAtActionResult>((await controller.Create(new FaceCreateDto("New", performer.Id, false, null), ct)).Result);
+        Assert.Equal(performer.Id, Assert.Single(published).EntityId);
+    }
+
+    // A provider handles decisions about its own reference matches and may link the face itself. Only a decision
+    // that left the face linked to someone new is a link to announce.
+    [Fact]
+    public async Task ProviderHandledDecisionsAnnounceALinkOnlyWhenTheLinkChanged()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Reference Performer" };
+        var face = new Face { Label = "Decided" };
+        context.AddRange(performer, face);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var handler = new StubDecisionHandler(context);
+        var eventBus = new EventBus();
+        var published = new List<EntityEvent>();
+        using var subscription = eventBus.Subscribe<EntityEvent>(published.Add);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = new FacesController(
+            context,
+            new EmbeddingService(context, []),
+            new StubBlobService(),
+            new FacePerformerPropagationService(context),
+            [],
+            NullLogger<FacesController>.Instance,
+            principalAccessor: scope.PrincipalAccessor,
+            faceSuggestionDecisionHandlers: [handler],
+            eventBus: eventBus);
+
+        // -5 is a reference id no local performer has, so the decision goes to the provider.
+        handler.LinkTo = performer.Id;
+        Assert.IsType<OkObjectResult>((await controller.RecordSuggestionDecision(face.Id, new FaceSuggestionDecisionDto(-5, FaceSuggestionDecisionValues.Accept), ct)).Result);
+        var linked = Assert.Single(published);
+        Assert.Equal((EventType.PerformerFacesLinked, performer.Id), (linked.Type, linked.EntityId));
+
+        published.Clear();
+        context.ChangeTracker.Clear();
+        Assert.IsType<OkObjectResult>((await controller.RecordSuggestionDecision(face.Id, new FaceSuggestionDecisionDto(-5, FaceSuggestionDecisionValues.Accept), ct)).Result);
+        context.ChangeTracker.Clear();
+        Assert.IsType<OkObjectResult>((await controller.RecordSuggestionDecision(face.Id, new FaceSuggestionDecisionDto(-5, FaceSuggestionDecisionValues.Merge, SecondaryPerformerIds: [-6]), ct)).Result);
+        Assert.Empty(published);
+    }
+
+    private sealed class StubDecisionHandler(CoveContext context) : IFaceSuggestionDecisionHandler
+    {
+        public int? LinkTo { get; set; }
+
+        public async Task<FaceSuggestionDecisionOutcome> TryHandleAsync(FaceSuggestionDecisionRequest request, CancellationToken cancellationToken = default)
+        {
+            await context.Faces
+                .Where(face => face.Id == request.FaceId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(face => face.PerformerId, LinkTo), cancellationToken);
+            return FaceSuggestionDecisionOutcome.Success;
+        }
     }
 
     private static void SetCurrentUser(CurrentPrincipalAccessor principalAccessor, int userId, string username, bool administrator = false)

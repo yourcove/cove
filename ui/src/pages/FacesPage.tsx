@@ -14,8 +14,9 @@ import type {
   StringCriterion,
 } from "../api/types";
 import { faces } from "../api/client";
-import type { Face } from "../api/types";
+import type { Face, FaceBatchOperationResult } from "../api/types";
 import { faceDisplayName } from "../utils/faceDisplay";
+import { describeBatchLinkOutcome } from "../utils/faceBatchLink";
 import { Fingerprint, Link2, Trash2 } from "lucide-react";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
@@ -601,10 +602,13 @@ export function FacesPage({ onNavigate }: Props) {
     },
   });
 
+  const [batchLinkOutcome, setBatchLinkOutcome] = useState<FaceBatchOperationResult | null>(null);
   const batchLinkTopSuggestionMutation = useMutation({
     mutationFn: (options: { createFromReference: boolean; linkConflicting: boolean; mergeConflicting: boolean }) =>
       faces.batchLinkTopSuggestion({ faceIds: selectedFaceIds, ...options }),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      // Say so when some selected faces were not linked; a clean run needs no note.
+      setBatchLinkOutcome(result.skipped.length > 0 || result.failed.length > 0 ? result : null);
       selectNone();
       queryClient.invalidateQueries({ queryKey: ["faces"] });
     },
@@ -758,6 +762,22 @@ export function FacesPage({ onNavigate }: Props) {
           </span>
         }
       >
+        {batchLinkOutcome ? (
+          <div
+            role="status"
+            className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-secondary"
+          >
+            <span>{describeBatchLinkOutcome(batchLinkOutcome)}</span>
+            <button
+              type="button"
+              aria-label="Dismiss link result"
+              className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface hover:text-foreground"
+              onClick={() => setBatchLinkOutcome(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
         {displayMode === "grid" ? (
           <VirtualizedEntityGrid
             items={items}

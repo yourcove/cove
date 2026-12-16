@@ -48,6 +48,7 @@ The following JSON shows the equivalent property values for reference. Cove pass
 | --- | --- | --- |
 | [Entity lifecycle](../entity-lifecycle-event-payloads/) | `<entity>.created`, `<entity>.updated`, `<entity>.deleted` | `null` |
 | [Ratings](../rating-event-payloads/) | `rating.created`, `rating.updated`, `rating.deleted` | `{ "entity": { "userId", "aspect", "value" } }` |
+| [Face links](../../developer/extensions/events/#face-link-events) | `performer.faces-linked` | `{ "entity": { "faceIds" } }` |
 
 Only `EntityEvent` values cross this extension boundary. Internal job progress and server lifecycle events are not `ExtensionEvent` payloads.
 

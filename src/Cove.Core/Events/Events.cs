@@ -23,7 +23,12 @@ public enum EventType
     CleanStarted, CleanProgress, CleanCompleted,
 
     // System
-    ServerStarted, ServerStopping
+    ServerStarted, ServerStopping,
+
+    // A user linked one or more faces to a performer. Published as an EntityEvent for the performer, with a
+    // Dictionary<string,object?> { faceIds } payload of the faces now linked to it, so a face provider can
+    // fold them into the performer's existing faces. Appended last because the numeric values are public.
+    PerformerFacesLinked
 }
 
 public record CoveEvent(EventType Type, object? Data = null);

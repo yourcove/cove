@@ -6,7 +6,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Cove.Data.Services;
 
-public sealed record PerformerMergeResult(int TargetId, IReadOnlyList<int> MergedSourceIds);
+public sealed record PerformerMergeResult(int TargetId, IReadOnlyList<int> MergedSourceIds)
+{
+    /// <summary>The faces moved from the merged performers to the target.</summary>
+    public IReadOnlyList<int> MovedFaceIds { get; init; } = [];
+}
 
 /// <summary>
 /// Authoritative performer relationship-transfer implementation. The target name and disambiguation
@@ -99,7 +103,7 @@ public sealed class PerformerMergeService(
         await TransferAliasesAsync(target, sources, allIds, ct);
         await TransferUrlsAsync(targetId, allIds, ct);
         await TransferRemoteIdsAsync(targetId, allIds, ct);
-        await TransferFacesAsync(target, mergedSourceIds, ct);
+        var movedFaceIds = await TransferFacesAsync(target, mergedSourceIds, ct);
         await TransferFaceSuggestionDecisionsAsync(targetId, allIds, ct);
         await TransferFacePerformerAssignmentsAsync(targetId, allIds, ct);
         await db.SaveChangesAsync(ct);
@@ -114,7 +118,7 @@ public sealed class PerformerMergeService(
 
         db.Performers.RemoveRange(sources);
         await db.SaveChangesAsync(ct);
-        return new PerformerMergeResult(targetId, mergedSourceIds);
+        return new PerformerMergeResult(targetId, mergedSourceIds) { MovedFaceIds = movedFaceIds };
     }
 
     internal void PublishCompletedMerge(PerformerMergeResult result)
@@ -124,6 +128,13 @@ public sealed class PerformerMergeService(
         eventBus?.Publish(new EntityEvent(EventType.PerformerUpdated, "Performer", result.TargetId));
         foreach (var sourceId in result.MergedSourceIds)
             eventBus?.Publish(new EntityEvent(EventType.PerformerDeleted, "Performer", sourceId));
+        // The target gained the merged performers' faces, so a face provider can fold them into its own.
+        if (result.MovedFaceIds.Count > 0)
+            eventBus?.Publish(new EntityEvent(
+                EventType.PerformerFacesLinked,
+                "performer",
+                result.TargetId,
+                new Dictionary<string, object?> { ["faceIds"] = result.MovedFaceIds.ToArray() }));
     }
 
     private async Task EnsureNoExternalReferencesAsync(int[] sourceIds, CancellationToken ct)
@@ -283,17 +294,22 @@ public sealed class PerformerMergeService(
         }
     }
 
-    private async Task TransferFacesAsync(Performer target, int[] sourceIds, CancellationToken ct)
+    private async Task<IReadOnlyList<int>> TransferFacesAsync(Performer target, int[] sourceIds, CancellationToken ct)
     {
         var faces = await db.Faces
             .Where(face => face.PerformerId != null && sourceIds.Contains(face.PerformerId.Value)
                 || face.TopSuggestionPerformerId != null && sourceIds.Contains(face.TopSuggestionPerformerId.Value)
                 || face.TopSuggestionLocalPerformerId != null && sourceIds.Contains(face.TopSuggestionLocalPerformerId.Value))
             .ToListAsync(ct);
+        var moved = new List<int>();
         foreach (var face in faces)
         {
             if (face.PerformerId != null && sourceIds.Contains(face.PerformerId.Value))
+            {
                 face.PerformerId = target.Id;
+                if (face.MergedIntoFaceId == null)
+                    moved.Add(face.Id);
+            }
             if ((face.TopSuggestionPerformerId != null && sourceIds.Contains(face.TopSuggestionPerformerId.Value))
                 || (face.TopSuggestionLocalPerformerId != null && sourceIds.Contains(face.TopSuggestionLocalPerformerId.Value)))
             {
@@ -311,6 +327,8 @@ public sealed class PerformerMergeService(
                 face.TopSuggestionComputedAt = null;
             }
         }
+
+        return moved;
     }
 
     private async Task TransferFaceSuggestionDecisionsAsync(int targetId, int[] allIds, CancellationToken ct)
