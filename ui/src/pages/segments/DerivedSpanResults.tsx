@@ -34,7 +34,7 @@ interface Props {
   canReadVideos: boolean;
   canReadFaces: boolean;
   onNavigate: (route: any) => void;
-  onViewRawSegments: (segmentIds: number[]) => void;
+  onViewRawSegments: (segmentIds: number[], sourceLabel?: string) => void;
   selectedIds: Set<string | number>;
   onToggle: MultiSelectToggleHandler<string | number>;
   selecting: boolean;
@@ -160,7 +160,7 @@ function DerivedSpanListRow({
   canReadVideos: boolean;
   canReadFaces: boolean;
   onNavigate: (route: any) => void;
-  onViewRawSegments: (segmentIds: number[]) => void;
+  onViewRawSegments: (segmentIds: number[], sourceLabel?: string) => void;
   selected: boolean;
   onToggle: BoundMultiSelectToggleHandler<string | number>;
   selecting: boolean;
@@ -247,7 +247,10 @@ function DerivedSpanListRow({
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                onViewRawSegments(item.span.segmentIds);
+                onViewRawSegments(
+                  item.span.segmentIds,
+                  `${formatShownTitle(title, titleIsSuggestion)} ${formatSegmentRange(item.span.startSec, item.span.endSec)}`,
+                );
               }}
               className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
             >

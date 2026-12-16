@@ -109,6 +109,9 @@ export function SegmentsPage({ onNavigate }: Props) {
   const [activeProfileId, setActiveProfileId] = useState<number | undefined>(defaultState.profileId);
   const [contentView, setContentView] = useState<SegmentsPageContentView>(initialContentView);
   const [rawSegmentIds, setRawSegmentIds] = useState<number[]>(() => readRawSegmentIdsFromUrl());
+  // What the raw view was restricted from, for its chip. Only known when the restriction came from a span row
+  // on this page: a URL carrying rawIds alone falls back to counting them.
+  const [rawRestrictionSource, setRawRestrictionSource] = useState<{ ids: string; label: string } | null>(null);
   const [selectAllMatchingPending, setSelectAllMatchingPending] = useState(false);
   const [selectedMatchingItems, setSelectedMatchingItems] = useState<{
     view: SegmentsPageContentView;
@@ -211,10 +214,24 @@ export function SegmentsPage({ onNavigate }: Props) {
     navigateToUrl(buildCurrentUrl(window.location.pathname, params), { replace: true });
   }, []);
 
-  const switchContentView = useCallback(
-    (nextView: SegmentsPageContentView, nextRawSegmentIds?: number[]) => {
-      if (nextView === contentView && nextRawSegmentIds == null) return;
+  const clearRawSegmentRestriction = useCallback(() => {
+    setRawRestrictionSource(null);
+    updateContentView("raw");
+  }, [updateContentView]);
 
+  const switchContentView = useCallback(
+    (nextView: SegmentsPageContentView, nextRawSegmentIds?: number[], sourceLabel?: string) => {
+      if (nextView === contentView && nextRawSegmentIds == null) {
+        // Choosing the raw view again while it is restricted to a span's segments lifts the restriction.
+        if (nextView === "raw" && rawSegmentIds.length > 0) clearRawSegmentRestriction();
+        return;
+      }
+
+      setRawRestrictionSource(
+        nextRawSegmentIds && sourceLabel
+          ? { ids: Array.from(new Set(nextRawSegmentIds)).join(","), label: sourceLabel }
+          : null,
+      );
       const saved = getDefaultFilter(segmentFilterMode(nextView));
       const savedDisplayMode = saved?.uiOptions?.displayMode;
       replaceState({
@@ -225,8 +242,21 @@ export function SegmentsPage({ onNavigate }: Props) {
       setActiveProfileId(typeof saved?.uiOptions?.profileId === "number" ? saved.uiOptions.profileId : undefined);
       updateContentView(nextView, nextRawSegmentIds);
     },
-    [contentView, replaceState, updateContentView],
+    [clearRawSegmentRestriction, contentView, rawSegmentIds.length, replaceState, updateContentView],
   );
+
+  const rawRestrictionChips = useMemo(() => {
+    if (!isRawView || rawSegmentIds.length === 0) return undefined;
+    const source = rawRestrictionSource?.ids === rawSegmentIds.join(",") ? rawRestrictionSource.label : undefined;
+    return [
+      {
+        key: "rawIds",
+        label: source ? "From span" : "Raw segments",
+        value: source ?? `${rawSegmentIds.length} selected raw segment${rawSegmentIds.length === 1 ? "" : "s"}`,
+        onRemove: clearRawSegmentRestriction,
+      },
+    ];
+  }, [clearRawSegmentRestriction, isRawView, rawRestrictionSource, rawSegmentIds]);
 
   const { profilesQuery, availableProfiles } = useSegmentDisplayProfiles(!isRawView);
 
@@ -792,6 +822,7 @@ export function SegmentsPage({ onNavigate }: Props) {
           setActiveProfileId(typeof options.profileId === "number" ? options.profileId : undefined);
         }}
         customFilterSections={customFilterSections}
+        extraFilterChips={rawRestrictionChips}
         totalCountIsLowerBound={spansTotalUnknown}
         metadataByline={
           spansPendingVideoCount > 0 ? (
@@ -918,7 +949,7 @@ export function SegmentsPage({ onNavigate }: Props) {
           canReadVideos={canReadVideos}
           canReadFaces={canReadFaces}
           onNavigate={onNavigate}
-          onViewRawSegments={(segmentIds) => switchContentView("raw", segmentIds)}
+          onViewRawSegments={(segmentIds, sourceLabel) => switchContentView("raw", segmentIds, sourceLabel)}
           selectedIds={selectedIds}
           onToggle={toggle}
           selecting={selecting}
