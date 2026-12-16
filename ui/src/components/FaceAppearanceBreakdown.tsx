@@ -27,6 +27,8 @@ interface Props {
   onChanged: (hostTypes: FaceAppearance["hostType"][]) => void;
   /** Called with what a move did. The page shows it, since a move can leave nothing here to show it next to. */
   onMoved: (outcomes: FaceMoveOutcome[]) => void;
+  /** Told whether the user has unfinished work here: appearances ticked, a move being set up, or one running. */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 /** What happened to the selected appearances of one video or image. */
@@ -198,6 +200,7 @@ export function FaceAppearanceBreakdown({
   onNavigate,
   onChanged,
   onMoved,
+  onBusyChange,
 }: Props) {
   const queryClient = useQueryClient();
   const canMove = canWrite && canEditOccurrences;
@@ -240,6 +243,12 @@ export function FaceAppearanceBreakdown({
       onChanged([...new Set(result.map((outcome) => outcome.host.hostType))]);
     },
   });
+
+  const busy = selectedCount > 0 || pendingMove != null || choosingPerformer || moveMutation.isPending;
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const toggleTrack = (host: AppearanceHost, groupKey: string) =>
     setSelection((current) => {

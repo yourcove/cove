@@ -75,8 +75,15 @@ import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
 import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import type { DetailListDisplayMode } from "../components/DetailListToolbar";
-import { getLoadError, getSearchResultState, isApiNotFoundError, normalizeQueryError } from "../utils/queryLoadState";
+import {
+  getLoadError,
+  getSearchResultState,
+  isApiForbiddenError,
+  isApiNotFoundError,
+  normalizeQueryError,
+} from "../utils/queryLoadState";
 import { LoadedImage } from "../components/LoadedImage";
+import { buildCurrentUrl, buildRoutePath, emitLocationChange, navigateToUrl } from "../router/location";
 
 interface Props {
   id: number;
@@ -84,6 +91,51 @@ interface Props {
 }
 
 const FACE_TABS = ["overview", "appearances", "similar"] as const;
+
+// A face can be merged into another while its page is open: linking it to a performer lets a face extension merge it
+// into the performer's other faces in the background. The page then moves on to the face that kept its appearances,
+// and marks the history entry it opens with this key so that page can say why it opened.
+const OPENED_IN_PLACE_OF_MERGED_FACE = "openedInPlaceOfMergedFace";
+
+/**
+ * Opens the face another face was merged into in place of the merged face, replacing its history entry so Back
+ * does not return to an empty face. The tab and list settings carry over, except the page number, which belongs to
+ * the other face's list. `explain` makes the opened page say why it opened. Nothing happens once the user has
+ * left the merged face's page: a merge can finish after that, and must not replace the page they are on.
+ */
+function openFaceInPlaceOfMergedFace(mergedFaceId: number, targetFaceId: number, explain: boolean) {
+  // The same page is also served with a trailing slash.
+  if (window.location.pathname.replace(/\/+$/, "") !== buildRoutePath({ page: "face", id: mergedFaceId })) return;
+  const params = new URLSearchParams(window.location.search);
+  params.delete("page");
+  const url = buildCurrentUrl(buildRoutePath({ page: "face", id: targetFaceId }), params);
+  const route = { page: "face", id: targetFaceId };
+  if (
+    navigateToUrl(url, { replace: true, state: explain ? { ...route, [OPENED_IN_PLACE_OF_MERGED_FACE]: true } : route })
+  ) {
+    window.scrollTo(0, 0);
+  }
+}
+
+/** Whether the current history entry was opened for this face in place of a face merged into it. */
+function wasOpenedInPlaceOfMergedFace(faceId: number): boolean {
+  const state: unknown = window.history.state;
+  if (state == null || typeof state !== "object") return false;
+  const entry = state as Record<string, unknown>;
+  return entry[OPENED_IN_PLACE_OF_MERGED_FACE] === true && entry.page === "face" && entry.id === faceId;
+}
+
+/**
+ * Drops this face's mark once read, so a reload or a later Back to the entry does not repeat the explanation, and
+ * tells the app so the route it keeps for the entry loses the mark too.
+ */
+function forgetOpenedInPlaceOfMergedFace(faceId: number) {
+  if (!wasOpenedInPlaceOfMergedFace(faceId)) return;
+  const { [OPENED_IN_PLACE_OF_MERGED_FACE]: _mark, ...rest } = window.history.state as Record<string, unknown>;
+  window.history.replaceState(rest, "", window.location.href);
+  emitLocationChange({ replace: true });
+}
+
 type FaceTab = (typeof FACE_TABS)[number];
 
 function isFaceTab(value: string): value is FaceTab {
@@ -326,12 +378,20 @@ type FaceSimilarList = ReturnType<typeof useFaceSimilarList>;
 
 function FaceSimilarListScope({
   faceId,
+  onBusyChange,
   children,
 }: {
   faceId: number;
+  /** Told whether faces are ticked for a batch not yet sent. */
+  onBusyChange: (busy: boolean) => void;
   children: (list: FaceSimilarList) => ReactNode;
 }) {
   const list = useFaceSimilarList(faceId);
+  const busy = list.selection.selectedIds.size > 0;
+  useEffect(() => {
+    onBusyChange(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
   return <>{children(list)}</>;
 }
 
@@ -414,6 +474,25 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     queryFn: () => faces.get(id),
   });
   const faceLoadError = getLoadError(face, faceError);
+
+  // A merged face has nothing left of its own; the face it was merged into holds its appearances. That face is
+  // loaded so the page can open it instead (see below) or, when it cannot be opened, say so.
+  const mergedIntoFaceId = face?.mergedIntoFaceId ?? null;
+  const {
+    data: mergeTarget,
+    error: mergeTargetError,
+    refetch: retryMergeTarget,
+  } = useQuery({
+    queryKey: ["face", mergedIntoFaceId],
+    queryFn: () => faces.get(mergedIntoFaceId!),
+    enabled: mergedIntoFaceId != null,
+  });
+  // A page opened in place of a merged face says why, until dismissed.
+  const [openedForMergedFace, setOpenedForMergedFace] = useState(() => wasOpenedInPlaceOfMergedFace(id));
+  const mergedFaceNoticeRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => forgetOpenedInPlaceOfMergedFace(id), [id]);
+  // Where focus goes when the note is dismissed: the selected tab, just below it.
+  const tabsRef = useRef<HTMLDivElement | null>(null);
 
   // The tab lives in the URL ("?tab=similar"), so a link, a reload or Back opens the same tab.
   const { activeTab: urlTab, setActiveTab } = useDetailTabUrlState<string>("overview");
@@ -600,8 +679,10 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     onSuccess: (updated) => {
       setIsMergeModalOpen(false);
       invalidateFace(updated);
+      // The merged face is now empty, so its history entry gives way to the face it was merged into.
       if (updated.mergedIntoFaceId != null) {
-        onNavigate({ page: "face", id: updated.mergedIntoFaceId });
+        void queryClient.invalidateQueries({ queryKey: ["face", updated.mergedIntoFaceId] });
+        openFaceInPlaceOfMergedFace(id, updated.mergedIntoFaceId, false);
       }
     },
   });
@@ -771,6 +852,42 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const { imageSources: faceImageSources } = useFaceImageSources(id, face != null);
   // Kept here and not in the tab's list: a move can leave the list empty or replaced, and its result must stay.
   const [moveResult, setMoveResult] = useState<{ faceId: number; outcomes: FaceMoveOutcome[] } | null>(null);
+
+  // A face extension can merge this face into its performer's other faces in the background, right after it is
+  // linked; the job drawer refreshes the face when that job ends. The page then opens the face it was merged into,
+  // unless the user is in the middle of something here: a dialog, ticked faces or appearances, a batch of similar
+  // faces or a move of appearances, or the outcome of one.
+  // Then, and for the rest of this page's life, the page offers to open that face instead of leaving on its own.
+  const [appearancesBusy, setAppearancesBusy] = useState(false);
+  const [similarSelectionBusy, setSimilarSelectionBusy] = useState(false);
+  const pageBusy =
+    appearancesBusy ||
+    similarSelectionBusy ||
+    comparingSuggestion != null ||
+    isEditModalOpen ||
+    isMergeModalOpen ||
+    isCreatePerformerModalOpen ||
+    isDeleteDialogOpen ||
+    splitAppearance != null ||
+    similarBatchInFlight ||
+    similarReviewOutcome != null ||
+    similarReviewError != null ||
+    moveResult != null;
+  const stayAfterMerge = useRef(false);
+  const mergeTargetLoaded = mergeTarget != null;
+  useEffect(() => {
+    if (mergedIntoFaceId == null || !mergeTargetLoaded) return;
+    if (pageBusy) stayAfterMerge.current = true;
+    if (!stayAfterMerge.current) openFaceInPlaceOfMergedFace(id, mergedIntoFaceId, true);
+  }, [id, mergedIntoFaceId, mergeTargetLoaded, pageBusy]);
+
+  // On a page opened in place of a merged face, a tab badge counted before the merge is out of date, and a badge
+  // whose list is on screen does not ask again. Drop such an answer rather than show it.
+  useEffect(() => {
+    if (!openedForMergedFace) return;
+    void queryClient.resetQueries({ queryKey: ["face", id, "similar"], predicate: (query) => query.isDisabled() });
+    mergedFaceNoticeRef.current?.focus({ preventScroll: true });
+  }, [id, openedForMergedFace, queryClient]);
   const coverDetectionId = faceImageSources?.cover.sourceOnFace ? faceImageSources.cover.detectionId : null;
   const carouselSampleImageUrls = useMemo(
     () => buildFaceCarouselSampleImageUrls(face, faceDetections, faces.detectionCropUrl, coverDetectionId),
@@ -1137,6 +1254,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   canEditOccurrences={canEditOccurrences}
                   onNavigate={onNavigate}
                   onMoved={(outcomes) => setMoveResult({ faceId: id, outcomes })}
+                  onBusyChange={setAppearancesBusy}
                   onChanged={(hostTypes) => {
                     invalidateFace();
                     hostTypes.forEach(refreshAfterAppearanceEdit);
@@ -1170,7 +1288,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   );
 
   const similarFacesContent = (
-    <FaceSimilarListScope faceId={id}>
+    <FaceSimilarListScope faceId={id} onBusyChange={setSimilarSelectionBusy}>
       {({
         filter: similarFilter,
         setFilter: setSimilarFilter,
@@ -1496,7 +1614,59 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         onFavoriteToggle={canEngageFace ? () => setFaceFavorite(!faceFavorite) : undefined}
         actions={faceActions}
       >
-        <EntityDetailTabs tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} className="mb-4" />
+        {face.mergedIntoFaceId != null ? (
+          <div role="status" className="mb-4 rounded-lg border border-border bg-card px-4 py-3 text-sm text-secondary">
+            This face was merged into another face, which now holds its appearances.{" "}
+            {mergeTarget ? (
+              <button
+                type="button"
+                className="font-medium text-accent hover:underline"
+                onClick={() => openFaceInPlaceOfMergedFace(id, face.mergedIntoFaceId!, false)}
+              >
+                Open that face
+              </button>
+            ) : isApiForbiddenError(mergeTargetError) || isApiNotFoundError(mergeTargetError) ? (
+              "You cannot open that face."
+            ) : mergeTargetError ? (
+              <>
+                That face could not be loaded.{" "}
+                <button
+                  type="button"
+                  className="font-medium text-accent hover:underline"
+                  onClick={() => void retryMergeTarget()}
+                >
+                  Try again
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : openedForMergedFace ? (
+          <div
+            ref={mergedFaceNoticeRef}
+            tabIndex={-1}
+            role="status"
+            aria-labelledby="merged-face-notice"
+            className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-secondary"
+          >
+            <span id="merged-face-notice">
+              The face you opened was merged into this face, so this face opened instead.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss merge notice"
+              className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface hover:text-foreground"
+              onClick={() => {
+                setOpenedForMergedFace(false);
+                tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+        <div ref={tabsRef}>
+          <EntityDetailTabs tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} className="mb-4" />
+        </div>
         {activeTabContent}
       </EntityHeroLayout>
 

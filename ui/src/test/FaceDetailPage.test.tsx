@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FaceDetailRoute } from "../pages/FaceDetailPage";
-import { navigateToUrl } from "../router/location";
+import { navigateToUrl, routeFromHistoryState } from "../router/location";
 
 const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, noDeleteImpact } = vi.hoisted(() => ({
   noDeleteImpact: {
@@ -145,6 +145,242 @@ describe("FaceDetailPage", () => {
 
     expect(await screen.findByText("Face not found")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  describe("a face merged into another face", () => {
+    const baseFace = {
+      label: "",
+      ignored: false,
+      detectionCount: 0,
+      videoCount: 0,
+      appearanceCount: 0,
+      frameSampleCount: 0,
+      imageCount: 0,
+      createdAt: "2026-04-01T12:00:00Z",
+      updatedAt: "2026-04-02T12:00:00Z",
+    };
+    const mainFace = {
+      ...baseFace,
+      id: 9,
+      label: "Main face",
+      performerId: 12,
+      performerName: "Jane Doe",
+      appearanceCount: 40,
+    };
+    const fragment = { ...baseFace, id: 7, label: "Fragment", performerId: 12, performerName: "Jane Doe" };
+    const notice = "The face you opened was merged into this face, so this face opened instead.";
+    // jsdom does not scroll; the page scrolls to the top when it opens another face.
+    let scrollTo: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    });
+
+    function mockFacesWhere(fragmentMergedInto: () => number | undefined, otherFace: (faceId: number) => unknown) {
+      mockFaces.get.mockImplementation(async (faceId: number) =>
+        faceId === 7 ? { ...fragment, mergedIntoFaceId: fragmentMergedInto() } : otherFace(faceId),
+      );
+      mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
+      mockFaces.detections.mockResolvedValue([]);
+      mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockEntityEngagement.get.mockResolvedValue(null);
+      mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
+      mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
+    }
+
+    it("opens the face it was merged into, on the same tab, in place of the merged face", async () => {
+      mockFacesWhere(
+        () => 9,
+        () => mainFace,
+      );
+      const filters = encodeURIComponent(JSON.stringify({ linkedCriterion: { value: false } }));
+      window.history.replaceState(null, "", `/face/7?tab=similar&filters=${filters}&page=3`);
+      const historyLength = window.history.length;
+
+      const { showFace } = renderPage();
+
+      await waitFor(() => expect(window.location.pathname).toBe("/face/9"));
+      // The tab and filters carry over; the page number belonged to the merged face's list.
+      expect(window.location.search).toBe(`?tab=similar&filters=${filters}`);
+      expect(window.history.length).toBe(historyLength);
+      expect(routeFromHistoryState(window.history.state)).toMatchObject({ page: "face", id: 9 });
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+
+      // App renders the route the URL now names.
+      showFace(9);
+      const note = (await screen.findByText(notice)).parentElement as HTMLElement;
+      expect(note).toHaveFocus();
+      fireEvent.click(within(note).getByRole("button", { name: "Dismiss merge notice" }));
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+      // Focus moves to the selected tab rather than being lost with the note.
+      expect(screen.getByRole("tab", { name: /Similar Faces/i })).toHaveFocus();
+
+      // A later, ordinary visit to the face says nothing.
+      showFace(8);
+      showFace(9);
+      expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    });
+
+    // A face extension merges a face into the performer's other faces in the background right after it is
+    // linked; the job drawer refreshes the open face when that job ends.
+    it("moves on when an open page's face is merged in the background", async () => {
+      let mergedInto: number | undefined;
+      mockFacesWhere(
+        () => mergedInto,
+        () => mainFace,
+      );
+      window.history.replaceState(null, "", "/face/7?tab=similar");
+      const { queryClient } = renderPage();
+      expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
+
+      mergedInto = 9;
+      await act(() => queryClient.invalidateQueries());
+
+      await waitFor(() => expect(window.location.pathname).toBe("/face/9"));
+      expect(window.location.search).toBe("?tab=similar");
+    });
+
+    it("stays and offers the face it was merged into while the user is busy on the page", async () => {
+      mockAuth.canWrite = true;
+      let mergedInto: number | undefined;
+      mockFacesWhere(
+        () => mergedInto,
+        () => mainFace,
+      );
+      window.history.replaceState(null, "", "/face/7");
+      const { queryClient } = renderPage();
+      expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
+      fireEvent.click(screen.getByTitle("More actions"));
+      fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+      expect(await screen.findByText("Merge into another face")).toBeInTheDocument();
+
+      mergedInto = 9;
+      await act(() => queryClient.invalidateQueries());
+
+      const openThatFace = await screen.findByRole("button", { name: "Open that face" });
+      expect(window.location.pathname).toBe("/face/7");
+      // Closing the dialog does not make the page leave after all; the user decides.
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByText("Merge into another face")).not.toBeInTheDocument());
+      expect(window.location.pathname).toBe("/face/7");
+      fireEvent.click(openThatFace);
+      expect(window.location.pathname).toBe("/face/9");
+    });
+
+    it("stays while similar faces are ticked for a batch not yet sent", async () => {
+      mockAuth.canWrite = true;
+      let mergedInto: number | undefined;
+      mockFacesWhere(
+        () => mergedInto,
+        () => mainFace,
+      );
+      mockFaces.similar.mockResolvedValue({
+        items: [similarFace({ id: 17, label: "Lookalike A" })],
+        totalCount: 1,
+        page: 1,
+        perPage: 18,
+      });
+      window.history.replaceState(null, "", "/face/7?tab=similar");
+      const { queryClient } = renderPage();
+      fireEvent.click(await findSelectButton("Lookalike A"));
+
+      mergedInto = 9;
+      await act(() => queryClient.invalidateQueries({ queryKey: ["face", 7], exact: true }));
+
+      expect(await screen.findByRole("button", { name: "Open that face" })).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/face/7");
+    });
+
+    it("replaces the merged face's history entry after the user merges it", async () => {
+      mockAuth.canWrite = true;
+      mockFacesWhere(
+        () => undefined,
+        () => mainFace,
+      );
+      // Listed unlinked, so the candidate shows its own label.
+      const candidate = { ...mainFace, performerId: undefined, performerName: undefined };
+      mockFaces.mergeInto.mockResolvedValue({ ...fragment, mergedIntoFaceId: 9 });
+      window.history.replaceState(null, "", "/face/7");
+      const historyLength = window.history.length;
+      const { onNavigate, showFace } = renderPage();
+      mockFaces.list.mockResolvedValue({ items: [candidate], totalCount: 1, page: 1, perPage: 6 });
+      expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTitle("More actions"));
+      fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+      fireEvent.change(screen.getByPlaceholderText("Search by face label or linked performer"), {
+        target: { value: "Main" },
+      });
+      fireEvent.click(await screen.findByText("Main face"));
+
+      await waitFor(() => expect(window.location.pathname).toBe("/face/9"));
+      expect(window.history.length).toBe(historyLength);
+      expect(onNavigate).not.toHaveBeenCalled();
+      // The user merged it, so the face that opens has nothing to explain.
+      showFace(9);
+      expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    });
+
+    it("leaves the page the user went on to alone when their merge finishes later", async () => {
+      mockAuth.canWrite = true;
+      mockFacesWhere(
+        () => undefined,
+        () => mainFace,
+      );
+      const candidate = { ...mainFace, performerId: undefined, performerName: undefined };
+      let finishMerge: (face: unknown) => void = () => {};
+      mockFaces.mergeInto.mockReturnValue(new Promise((resolve) => (finishMerge = resolve)));
+      window.history.replaceState(null, "", "/face/7");
+      const { unmount } = renderPage();
+      mockFaces.list.mockResolvedValue({ items: [candidate], totalCount: 1, page: 1, perPage: 6 });
+      expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
+      fireEvent.click(screen.getByTitle("More actions"));
+      fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+      fireEvent.change(screen.getByPlaceholderText("Search by face label or linked performer"), {
+        target: { value: "Main" },
+      });
+      fireEvent.click(await screen.findByText("Main face"));
+
+      act(() => navigateToUrl("/faces?q=jane&page=3"));
+      unmount();
+      await act(async () => finishMerge({ ...fragment, mergedIntoFaceId: 9 }));
+
+      expect(window.location.pathname + window.location.search).toBe("/faces?q=jane&page=3");
+    });
+
+    it("stays and says so when the face it was merged into cannot be opened", async () => {
+      mockFacesWhere(
+        () => 9,
+        () => {
+          throw new Error("API Error 403: Forbidden");
+        },
+      );
+      window.history.replaceState(null, "", "/face/7");
+
+      renderPage();
+
+      expect(await screen.findByText(/You cannot open that face\./)).toBeInTheDocument();
+      expect(screen.getByText(/This face was merged into another face/)).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/face/7");
+    });
+
+    it("offers to try again when the face it was merged into fails to load", async () => {
+      let failures = 1;
+      mockFacesWhere(
+        () => 9,
+        () => {
+          if (failures-- > 0) throw new Error("API Error 502: Bad Gateway");
+          return mainFace;
+        },
+      );
+      window.history.replaceState(null, "", "/face/7");
+
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/face/9"));
+    });
   });
 
   it("renders face metadata and similar faces", async () => {
