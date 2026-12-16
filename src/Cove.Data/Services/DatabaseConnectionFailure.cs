@@ -35,6 +35,32 @@ internal static class DatabaseConnectionFailure
 
         return false;
     }
+
+    // Npgsql has no exception type for a command that outlives its CommandTimeout. It throws an
+    // NpgsqlException wrapping a TimeoutException with this message, and marks it transient. On a healthy
+    // server it cancels the query and the connection stays usable; when the server stops answering it throws
+    // the same exception but breaks the connection, which Record notes. Timeouts while opening a connection
+    // or waiting for a pooled one carry "Timeout during connection attempt" or "The operation has timed out"
+    // instead.
+    private const string NpgsqlCommandTimeoutMessage = "Timeout during reading attempt";
+
+    /// <summary>
+    /// Whether <paramref name="exception"/>'s chain holds a command that outlived its timeout on a connection
+    /// that is still usable: the query itself is slow, so running it again would only be slow again.
+    /// </summary>
+    public static bool IsCommandTimeout(Exception exception)
+    {
+        if (ConnectionBroke(exception))
+            return false;
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is NpgsqlException { InnerException: TimeoutException { Message: NpgsqlCommandTimeoutMessage } })
+                return true;
+        }
+
+        return false;
+    }
 }
 
 /// <summary>

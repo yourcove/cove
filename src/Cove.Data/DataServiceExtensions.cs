@@ -53,7 +53,7 @@ public static class DataServiceExtensions
                 npgsqlOptions.UseVector();
                 npgsqlOptions.MigrationsAssembly(typeof(CoveContext).Assembly.FullName);
                 npgsqlOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
-                npgsqlOptions.EnableRetryOnFailure(3, TimeSpan.FromSeconds(2), null);
+                npgsqlOptions.EnableCoveRetryOnFailure();
             });
             options.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, CoveModelCacheKeyFactory>();
             options.AddInterceptors(
