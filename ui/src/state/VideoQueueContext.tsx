@@ -246,10 +246,14 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
       const ids = result.items.map((item) => item.id);
       const itemMap = Object.fromEntries(result.items.map((item) => [item.id, item]));
       const targetId = direction === "previous" ? (ids.at(-1) ?? null) : (ids[0] ?? null);
+      // Changed here and not in the updater: React may run an updater later, after a new queue set its own loaders.
+      if (!result.hasMore) {
+        if (direction === "previous") loadersRef.current.loadPrevious = undefined;
+        else loadersRef.current.loadNext = undefined;
+      }
       setQueueState((current) => {
         if (!current) return current;
         if (direction === "previous") {
-          if (!result.hasMore) loadersRef.current.loadPrevious = undefined;
           return {
             ...current,
             videoIds: [...ids, ...current.videoIds],
@@ -260,7 +264,6 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
             ...reportedTotal,
           };
         }
-        if (!result.hasMore) loadersRef.current.loadNext = undefined;
         return {
           ...current,
           videoIds: [...current.videoIds, ...ids],

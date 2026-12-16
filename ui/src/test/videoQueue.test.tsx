@@ -413,4 +413,37 @@ describe("video queues", () => {
       expect(result.current.currentId).toBe(10);
     });
   });
+
+  it.each(["next", "previous"] as const)(
+    "keeps the %s loader of a queue opened while the last boundary page was being applied",
+    async (direction) => {
+      const wrapper = ({ children }: { children: ReactNode }) => <VideoQueueProvider>{children}</VideoQueueProvider>;
+      const { result } = renderHook(() => useVideoQueue(), { wrapper });
+      const lastPage = vi.fn().mockResolvedValue({ items: [{ id: 30 }], hasMore: false });
+      const newLoader = vi.fn().mockResolvedValue({ items: [{ id: 110 }], hasMore: true });
+      const loaderKey = direction === "next" ? "loadNext" : "loadPrevious";
+      const go = () => (direction === "next" ? result.current.goNext() : result.current.goPrevious());
+
+      act(() =>
+        result.current.setQueue([10, 20], direction === "next" ? 20 : 10, undefined, { [loaderKey]: lastPage }),
+      );
+      await act(async () => {
+        const pending = go();
+        // An update already waiting makes React keep the page's state update for the next render, so the
+        // new queue below is opened before that update runs.
+        result.current.toggleAutoplay();
+        await pending;
+        result.current.setQueue([90, 100], direction === "next" ? 100 : 90, undefined, { [loaderKey]: newLoader });
+      });
+      expect(result.current.queue?.videoIds).toEqual([90, 100]);
+
+      let targetId: number | null = null;
+      await act(async () => {
+        targetId = await go();
+      });
+
+      expect(newLoader).toHaveBeenCalledOnce();
+      expect(targetId).toBe(110);
+    },
+  );
 });
