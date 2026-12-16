@@ -115,6 +115,11 @@
    ]
   }
  ],
+ "testimonials": [
+  "Better deduplication, better speed, better plugins, better community and support, and a built-in migration path from Stash! What's not to love 😁",
+  "For super hoarders with 2mil+ vids and 8mil+ images, stash load times are unusable (takes way too long to load pages or search), gotta switch to cove 😆 Also facial recognition extension is amazing",
+  "i use whisparr to download things and then cove for playback. that's working pretty well (when whisparr matches) and cove is a lot better than stash!"
+ ],
  "notes": [
   "Cove 1.9.0, Stash 0.32.0, porn-vault 0.40.7, December 2026. Screenshots use the same demo library at default settings. Features were checked against each app's source code; \"extension\" marks a feature that comes from an add-on installed inside the app.",
   "Speed was measured on one Windows PC with a library of about 12,000 videos and 210,000 images. * porn-vault crashed while scanning it, so its scan speed is from a smaller library (about 1,000 videos and 11,000 images) and covers the part it finished; Cove scanned that same smaller library at 125 files per second."

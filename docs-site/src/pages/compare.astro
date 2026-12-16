@@ -90,6 +90,20 @@ const featureCount = data.sections.reduce((count, section) => count + section.ro
 
   <section class="marketing-section">
     <div class="marketing-section-inner">
+      <h2 class="section-heading">From people who switched</h2>
+      <div class="cmp-quotes">
+        {data.testimonials.map((quote) => (
+          <blockquote class="panel cmp-quote">
+            <p>{quote}</p>
+            <footer>Cove user</footer>
+          </blockquote>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="marketing-section">
+    <div class="marketing-section-inner">
       <h2 class="section-heading">All {featureCount} features</h2>
       {data.sections.map((section) => (
         <details class="cmp-group" open>
@@ -312,6 +326,31 @@ const featureCount = data.sections.reduce((count, section) => count + section.ro
     text-align: right;
   }
 
+  .cmp-quotes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .cmp-quote {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    border-left: 3px solid var(--cove-teal);
+  }
+
+  .cmp-quote p {
+    flex: 1;
+    margin: 0;
+    line-height: 1.6;
+  }
+
+  .cmp-quote footer {
+    margin-top: 0.9rem;
+    color: var(--cove-muted);
+    font-size: 0.82rem;
+  }
+
   .cmp-group {
     margin-top: 1rem;
   }
@@ -343,7 +382,8 @@ const featureCount = data.sections.reduce((count, section) => count + section.ro
 
   @media (max-width: 760px) {
     .cmp-shots,
-    .cmp-speeds {
+    .cmp-speeds,
+    .cmp-quotes {
       grid-template-columns: 1fr;
     }
 
