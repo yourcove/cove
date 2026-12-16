@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "search-and-filters",
   "title": "Search and filters",
-  "description": "Use Cove search, filters, saved views, and browsing controls to move through a large media library quickly.",
+  "description": "When to search, when to filter, and how remote ID and relative date filters work.",
   "order": 41,
   "pages": [
     "search"
@@ -92,11 +92,11 @@
         },
         {
           "type": "paragraph",
-          "text": "Videos, performers, studios, and tags have a Remote ID filter. Enter the external identifier and optionally select a configured metadata service. Any metadata service searches identifiers across every endpoint. Cove stores the endpoint separately, so a saved filter that refers to a removed service keeps that endpoint as an unconfigured selection until you choose another service."
+          "text": "A remote ID is the ID a metadata server uses for a record, such as a StashDB scene ID. Videos, performers, studios and tags can be filtered by it. Enter the ID, and pick a metadata server to search only that one. Any metadata service searches them all. If a saved filter names a server you later remove, the filter keeps it and shows it as unconfigured until you pick another."
         },
         {
           "type": "paragraph",
-          "text": "Equals, Includes, and Regex compare identifier values without regard to letter case. Their inverse operators also include records with no matching remote ID. With Any metadata service, Is Null and Not Null check whether a record has any remote ID. With a selected service, they are scoped to that service. Remote ID Count always checks the total number of remote IDs."
+          "text": "Equals, Includes and Regex ignore letter case. Their opposites, such as Does Not Equal, also match records that have no remote ID. Is Null and Not Null check whether a record has a remote ID from the chosen server, or from any server. Remote ID Count counts all of a record's remote IDs, whichever server is chosen."
         },
         {
           "type": "heading",
@@ -105,7 +105,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Built-in date and timestamp filters accept rolling offsets in the existing date input. Start with - for the past or + for the future, then use d for days, w for weeks, m for months, or y for years. Timestamp filters also accept h for hours, min for minutes, and s for seconds. Use 0d for today in a date filter or now in a timestamp filter."
+          "text": "Date and timestamp filters accept a date relative to today, typed into the normal date box. Start with - for the past or + for the future, then a number and d for days, w for weeks, m for months or y for years. Timestamp filters also take h for hours, min for minutes and s for seconds. Use 0d for today in a date filter, or now in a timestamp filter."
         },
         {
           "type": "paragraph",

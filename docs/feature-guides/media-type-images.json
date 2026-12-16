@@ -4,7 +4,7 @@
   "id": "media-type-images",
   "title": "Images",
   "parentTopicId": "media-types",
-  "description": "Browse individual still images, inspect them at full size, and connect them to galleries and library metadata.",
+  "description": "What an image holds, the image viewer, and how images relate to galleries.",
   "order": 22,
   "pages": ["images"],
   "sections": [
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "An image is a primary media record for one still. The record holds descriptive metadata and relationships. The attached file holds technical values such as path, dimensions, format, size, and fingerprints."
+          "text": "Each image has its own tags, performers and other metadata. The attached file holds the path, dimensions, format, size and fingerprints."
         },
         {
           "type": "image",
@@ -29,11 +29,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open an image to see it with its metadata nearby. Use the lightbox for a full-size view, zoom for detail, and move to the previous or next image without returning to the list."
+          "text": "Opening an image shows it next to its metadata. Open the lightbox to see it full size and zoom in. You can step to the previous or next image without going back to the list."
         },
         {
           "type": "paragraph",
-          "text": "Adding an image to a gallery does not change its identity or metadata. It stays searchable and reusable on its own."
+          "text": "Adding an image to a gallery leaves its metadata alone. It still appears on Images and in search by itself."
         },
         {
           "type": "links",

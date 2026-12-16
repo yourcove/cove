@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "detail-pages-playback",
   "title": "Use playback and the timeline",
-  "description": "Control video playback and use timeline overlays to jump to meaningful moments.",
+  "description": "The player controls, and the timeline lanes that show where segments and faces appear.",
   "parentTopicId": "detail-pages",
   "order": 36,
   "pages": ["video"],
@@ -16,9 +16,9 @@
           "type": "list",
           "items": [
             "Play or pause, seek, change volume, and enter fullscreen from the player controls.",
-            "Change playback speed to review a moment slowly or move through it faster.",
-            "Set a loop to repeat the same interval.",
-            "Keyboard playback controls follow the active shortcut preset."
+            "Change the playback speed.",
+            "Set a loop to repeat a stretch of the video.",
+            "Player keyboard shortcuts come from your shortcut preset. Press ? to see them."
           ]
         }
       ]
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Timeline swimlanes show where segments, detections, faces, and other supported overlays occur. Select an interval to jump to it. Collapse or filter overlays when the timeline gets crowded."
+          "text": "The timeline has a lane for each kind of mark, such as segments, faces and detections, with a bar wherever it appears. Select a bar to jump there. When there are too many lanes, collapse or filter them."
         },
         {
           "type": "image",

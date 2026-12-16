@@ -4,7 +4,7 @@
   "id": "segments-and-compilations",
   "title": "Segments and compilations",
   "parentTopicId": "organizing",
-  "description": "Work with segments, display profiles, sub-videos, and compilations without duplicating source media.",
+  "description": "Raw segments, segments, sub-videos and compilations, and when to use each.",
   "order": 53,
   "pages": [
     "segments",
@@ -21,7 +21,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove can organize part of a source without exporting a new media file for every use."
+          "text": "Cove has four ways to work with part of a video. None of them makes a new video file."
         },
         {
           "type": "heading",
@@ -30,7 +30,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A raw segment keeps a point or range exactly as a user, provider, or analyzer supplied it, with its source, confidence, payload, and original boundaries."
+          "text": "A mark exactly as it was added, by you, a metadata provider or an analysis extension. It keeps its original start and end, where it came from, the analyzer's confidence when there is one, and any extra data its source attached."
         },
         {
           "type": "heading",
@@ -39,7 +39,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A segment is a cleaned-up range composed from stored inputs. Technically it is a span of one or more raw segments, so one appearance written as several short pieces becomes one segment. A display profile can select, merge, hide, or restyle raw segments without rewriting them."
+          "text": "What you see on the Segments page and the player timeline. Cove builds segments from raw segments: a performer marked as five short pieces a few seconds apart becomes one segment. A display profile decides which raw segments to use and how to merge them. The raw segments never change."
         },
         {
           "type": "heading",
@@ -48,7 +48,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A sub-video gives a parent-video range its own reusable media record and metadata. It behaves as a child video and reuses the parent source."
+          "text": "A stretch of a video made into a video of its own, with its own title, tags and performers. It plays from the parent video's file."
         },
         {
           "type": "heading",
@@ -57,7 +57,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A compilation plays whole videos or ranges in a chosen order. The group owns the sequence, and each member keeps its own media identity."
+          "text": "A group that plays whole videos, or stretches of them, in the order you set. The members stay ordinary videos and segments."
         },
         {
           "type": "links",
@@ -94,11 +94,11 @@
     },
     {
       "id": "raw-derived-and-display-profiles",
-      "title": "Raw, derived, and display profiles",
+      "title": "Raw segments, segments and display profiles",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Raw segments are the original marks recorded on a video. Derived segments are what Cove calculates from raw marks, tags, performers, faces, and display settings. You usually inspect raw segments for source detail, then browse, play, filter, and add the derived results to compilations."
+          "text": "Cove calculates segments from raw segments, tags, performers, faces and the display profile. Look at raw segments when you want to know exactly what a source added. To browse, play, filter or build compilations, use segments."
         },
         {
           "type": "image",
@@ -113,7 +113,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A display profile is a saved set of rules for shaping derived segments. Switching profiles changes the view, not the stored inputs."
+          "text": "A display profile is a saved set of rules: which marks to show, the shortest segment to keep, when to merge nearby marks, and which source wins when they overlap. Switching profiles changes what you see, not the raw segments."
         },
         {
           "type": "paragraph",

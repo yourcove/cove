@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "metadata-provenance",
   "title": "Metadata provenance",
-  "description": "Review where a metadata value came from so you can decide whether to trust, keep, replace, or correct it upstream.",
+  "description": "See where a field's value came from, and fix a wrong value in the right place.",
   "order": 80,
   "sections": [
     {
@@ -18,7 +18,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Large libraries often combine manual edits, file scans, scrapers, downloaders, analysis workflows, and extensions. The source tells you whether a value is a local edit or an upstream mismatch, so you know whether to correct one field or the workflow that supplied it."
+          "text": "A value can come from your own edit, a file scan, a scraper, a metadata server, a downloader or an extension. Knowing which tells you whether to fix just this item or the thing that keeps supplying the wrong value."
         },
         {
           "type": "links",
@@ -38,10 +38,10 @@
         {
           "type": "steps",
           "items": [
-            "Check which source supplied the field.",
-            "Compare that source with the record's provider identity and surrounding values.",
-            "Decide where the correction belongs: this record, provider configuration, or an extension workflow.",
-            "Re-run automation on a small sample before applying the same correction broadly."
+            "Hover the field and note its source.",
+            "Look at the other fields from the same source. If they are all wrong, the item was probably matched to the wrong scene.",
+            "Decide where to fix it, using the list below.",
+            "If you change a scraper or matching setting, try it on a few items before running it on the whole library."
           ]
         }
       ]
@@ -53,15 +53,14 @@
         {
           "type": "list",
           "items": [
-            "Edit the record for a one-off exception.",
-            "Change provider configuration for a consistent matching or mapping issue.",
-            "Correct the scraper, downloader, analyzer, or extension when it repeatedly supplies the wrong value.",
-            "Keep the source evidence when a derived view can present the value cleanly without rewriting it."
+            "One item is wrong: edit that item.",
+            "A metadata server or scraper gets the same field wrong on many items: change that provider's settings.",
+            "A scraper, downloader or extension keeps supplying bad data: fix or report it there."
           ]
         },
         {
           "type": "note",
-          "text": "Manual edits are provenance too. They explain why a later value differs from imported or analyzed metadata."
+          "text": "Your own edits are recorded as a source too, so you can tell a value you typed from one a scraper supplied."
         },
         {
           "type": "links",

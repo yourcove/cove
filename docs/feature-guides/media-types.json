@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "media-types",
   "title": "Media types",
-  "description": "Understand the video, image, gallery, audio, and text content Cove can keep in one local library.",
+  "description": "The five kinds of media in a Cove library and what each one holds.",
   "order": 20,
   "sections": [
     {
@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove keeps several kinds of primary media records in one library. They share search, organization, permissions, and metadata patterns."
+          "text": "Cove keeps videos, images, galleries, audio and text in one library. Search, tags, performers, studios, groups and permissions work the same way for all of them."
         },
         {
           "type": "image",
@@ -22,11 +22,11 @@
         {
           "type": "list",
           "items": [
-            "Videos have moving-image playback and timeline-aware organization.",
-            "Images keep each still searchable and reusable on its own.",
-            "Galleries give a related image set its own identity and metadata.",
-            "Audio has sound-first playback, tracks, and timeline annotations.",
-            "Text keeps written material searchable and readable in the same library."
+            "Videos play in Cove's player, and you can mark moments on their timeline.",
+            "Images are one picture each. An image is its own item even when it is in a gallery.",
+            "Galleries are a set of images with their own title, tags and other metadata.",
+            "Audio plays in an audio player and can be split into named tracks.",
+            "Text is for documents, including PDFs, which you read in Cove's reader."
           ]
         }
       ]
@@ -73,7 +73,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "You do not need every media type from the start. Tags, performers, studios, groups, and other relationships can connect items of different types."
+          "text": "You can start with one type. Tags, performers, studios and groups work across types, so anything you add later links up with what you already have."
         },
         {
           "type": "links",

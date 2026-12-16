@@ -4,7 +4,7 @@
   "id": "media-type-audio",
   "title": "Audio",
   "parentTopicId": "media-types",
-  "description": "Play sound-first media, organize tracks and timeline ranges, and connect audio to the rest of the library.",
+  "description": "Play audio, split it into tracks, and tag it like any other media.",
   "order": 24,
   "pages": ["audios"],
   "sections": [
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "An audio record holds sound content and does not need a video component. On its detail page you can play or pause, scrub to a position, change volume, and add ratings, tags, performers, studios, and groups."
+          "text": "An audio item is sound with no picture. Its page has a player with play, pause, seek and volume, and the same rating, tags, performers, studio and groups as a video."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Audio tracks are named, ordered ranges. A track does not become a separate primary record. Raw segments can keep points or ranges supplied by users, metadata providers, or analysis workflows."
+          "text": "Tracks split one audio item into named parts in order, like the songs on an album. A track is part of its audio item, not an item of its own. Raw segments can also mark points or ranges on it, added by you, a metadata provider or an analysis extension."
         },
         {
           "type": "links",

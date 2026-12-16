@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "detail-pages",
   "title": "Use detail pages",
-  "description": "Review playback, metadata, relationships, activity, file information, and editing controls for one item.",
+  "description": "What is on an item's page, what ratings and Organized do, and where to edit.",
   "order": 35,
   "pages": ["video", "image", "audio", "text", "gallery"],
   "sections": [
@@ -13,7 +13,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A detail page puts the viewer or player next to everything Cove knows about one item. Tabs hold descriptive details, segments or related media, similarity tools, file information, history, and editing. Which tabs you see depends on the media type and your permissions."
+          "text": "An item's page shows the player or viewer next to its metadata. A video has Details, Segments, Filters (picture adjustments such as brightness), File Info, History and Edit tabs, plus Similar and Audio Similar when Cove has similarity data for it. Other media types have fewer tabs, and tabs your role cannot use are hidden."
         },
         {
           "type": "image",
@@ -28,7 +28,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Ratings and favorites record your personal preference. Organized is an optional marker for an item whose metadata you have reviewed. Nothing requires it. Cove also records supported engagement and history information."
+          "text": "Ratings and favorites are your own. Other users keep theirs. Organized is a marker for an item whose metadata you have finished checking. Use it or ignore it. The History tab shows how many times you have played the item and for how long."
         },
         {
           "type": "image",
@@ -43,7 +43,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "If your role has write access, use the Edit tab to correct titles, dates, descriptions, relationships, tags, and grouping. Manual changes are tracked in field provenance, so Cove can show how the effective value was chosen."
+          "text": "If your role can edit, the Edit tab changes the title, date, description, performers, tags, groups and other fields. Cove records you as the source of each value you edit, so you can tell your edits apart from what a scraper or metadata server supplied."
         },
         {
           "type": "image",

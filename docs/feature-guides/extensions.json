@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "extensions",
   "title": "Discover and install extensions",
-  "description": "Add optional downloaders, scrapers, panels, and other capabilities to Cove.",
+  "description": "Find, install and manage extensions.",
   "order": 130,
   "pages": ["extensions", "registry", "discover"],
   "contexts": ["settings-tab:extensions/discover", "route:/settings/extensions/discover"],
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Extensions add optional behavior that is not part of Cove's core. An extension can provide a downloader, scraper, metadata or automation capability, settings panel, interface panel, or its own User Guide topics."
+          "text": "Extensions add features that are not built into Cove, such as downloaders, scrapers, face recognition, and new pages, panels and settings. Some add their own pages to this User Guide."
         }
       ]
     },
@@ -39,7 +39,7 @@
         },
         {
           "type": "note",
-          "text": "Install extensions only from sources you trust. An extension can add server or interface behavior, according to the capabilities it declares."
+          "text": "An extension runs code on your Cove server and in your browser. Install only extensions you trust."
         }
       ]
     },

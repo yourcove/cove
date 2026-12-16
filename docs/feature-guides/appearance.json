@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings, expand My Settings, and choose Theme. These preferences belong to your account. Other users of the same Cove server keep their own."
+          "text": "Open Settings, expand My Settings, and choose Theme. Theme settings are per account, so other users keep their own."
         }
       ]
     },
@@ -39,7 +39,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Style changes how surfaces and controls are drawn. Layout changes where navigation and page content sit. Effect controls appear when the selected style supports them."
+          "text": "Style changes how panels and controls look. Layout moves the navigation and page content. Some styles have effects, and their controls appear only while that style is selected."
         },
         {
           "type": "image",
@@ -48,7 +48,7 @@
         },
         {
           "type": "note",
-          "text": "Changes apply immediately. Check a list page and a detail page before you settle on a high-contrast or effect-heavy combination."
+          "text": "Changes apply straight away. Look at a list page and an item page before you settle on one, since some combinations are hard to read."
         }
       ]
     }

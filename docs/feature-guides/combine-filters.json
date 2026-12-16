@@ -87,7 +87,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Tab moves between control groups, arrow keys move within controls that use roving focus, and Enter or Space activates the focused control. Escape closes the current picker or menu, cancels a keyboard move, or returns to the preceding filter view."
+          "text": "Tab moves between groups of controls, the arrow keys move between options inside one, and Enter or Space selects. Escape closes a picker or menu, cancels a keyboard move, or goes back to the previous filter view."
         },
         {
           "type": "heading",

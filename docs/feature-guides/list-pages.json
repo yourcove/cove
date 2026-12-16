@@ -4,7 +4,7 @@
   "id": "list-pages",
   "title": "Use list pages",
   "parentTopicId": "explore-your-library",
-  "description": "Sort, filter, change views, and act on cards with the controls shared by Cove's media lists.",
+  "description": "The toolbar and card controls that every media list shares.",
   "order": 31,
   "pages": ["videos", "images", "galleries", "performers", "studios", "audios", "texts"],
   "sections": [
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The media lists share one core toolbar. Search the current type, choose a sort and direction, open filters, switch layouts, set the page size, and adjust card size."
+          "text": "Every media list has the same toolbar: search, sort, filters, view, page size and card size."
         },
         {
           "type": "image",
@@ -31,11 +31,11 @@
         {
           "type": "list",
           "items": [
-            "Search narrows the current media type. Global search in the navigation searches across types.",
-            "Sort controls set the field and the direction.",
-            "Filters can be combined and saved for reuse.",
-            "Page size sets how many items load. Infinite replaces page-by-page navigation with a continuous list.",
-            "Card size trades detail for density. The results stay the same."
+            "Search looks only in the current list. To search everything, use the search field in the navigation bar.",
+            "Sort picks the field. The button next to it flips the direction.",
+            "Filters narrow the list. You can combine several and save them.",
+            "Page size is how many items show per page. Infinite drops pages and keeps loading as you scroll.",
+            "Card size makes cards bigger or smaller. It does not change which items are shown."
           ]
         },
         {
@@ -53,7 +53,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A card's menu has actions such as Save for Later and Quick View. Linked chips open related performers, tags, studios, or groups without opening the item first."
+          "text": "Each card has a menu with actions such as Save for Later and Quick View. The performer, tag, studio and group chips on a card are links, so you can go straight to them."
         },
         {
           "type": "image",
@@ -62,7 +62,7 @@
         },
         {
           "type": "note",
-          "text": "Quick View keeps your place in the list. Open the full detail page when you need every relationship, playback control, or edit field."
+          "text": "Quick View opens the item over the list, so you keep your place. Open the item's full page to edit it or see everything on it."
         }
       ]
     }

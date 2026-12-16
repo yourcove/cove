@@ -4,7 +4,7 @@
   "id": "dynamic-groups",
   "title": "When to use dynamic groups",
   "parentTopicId": "organizing",
-  "description": "Decide when changing query results should become a library collection, and choose between a saved filter, static group, dynamic group, or built-in group.",
+  "description": "When to use a saved filter, a static group or a dynamic group, and how to make a dynamic one.",
   "order": 52,
   "pages": ["groups", "group"],
   "sections": [
@@ -14,19 +14,19 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A group gives a collection its own identity, metadata, and relationships in the library."
+          "text": "A group is a library item in its own right: it has its own name and metadata and is listed on Groups. A saved filter is only a way back to a list."
         },
         {
           "type": "list",
           "items": [
-            "Use a saved filter when you only need to reopen a search or filter view.",
-            "Use a static group when you want to choose and order members yourself.",
-            "Use a dynamic group when the collection needs its own identity but its members should keep following a query."
+            "Saved filter: you just want to get back to the same search.",
+            "Static group: you pick the members and their order yourself.",
+            "Dynamic group: you want a named collection whose members come from a search and change with the library."
           ]
         },
         {
           "type": "paragraph",
-          "text": "A static group can contain videos, images, audio, text, segments, and other groups, so it also works for nested collections."
+          "text": "A static group can hold videos, images, audio, text, segments and other groups, so groups can be nested."
         },
         {
           "type": "links",
@@ -84,11 +84,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A dynamic group is not a snapshot. Cove resolves its members again as the library changes, so new matches enter and old ones leave. Changing the resolver or the stored query also changes the result."
+          "text": "Cove works out a dynamic group's members again as the library changes, so new matches join and items that stop matching leave. Editing the group's source, search or filters changes its members too."
         },
         {
           "type": "note",
-          "text": "If an exact set must stay fixed, curate a static group or materialize the result through a workflow designed for snapshots."
+          "text": "If the members must stay fixed, use a static group."
         }
       ]
     },
@@ -98,11 +98,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove includes Watch History, Continue Watching, and Save for Later. These dynamic groups follow your activity automatically. Cove manages them and they cannot be deleted."
+          "text": "Cove has three built-in dynamic groups: Watch History, Continue Watching and Save for Later. They follow your own activity, and you cannot delete them."
         },
         {
           "type": "paragraph",
-          "text": "A group can also be played as a compilation. This works best when its members are video segments, though compilations can contain other supported content types too."
+          "text": "Any group can also be played as a compilation, one member after another. This works best when the members are videos or video segments."
         },
         {
           "type": "links",

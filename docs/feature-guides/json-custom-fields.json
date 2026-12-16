@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "json-custom-fields",
   "title": "JSON custom fields",
-  "description": "Store structured JSON and expose selected property paths as typed targets for filtering and sorting.",
+  "description": "Store a JSON document on a record, and filter or sort on values inside it.",
   "parentTopicId": "custom-fields",
   "order": 55,
   "pages": ["settings", "search"],
@@ -15,15 +15,15 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A JSON custom field stores one JSON value on each eligible record. Cove validates the value while you edit it and shows objects and arrays as an expandable document on the detail page. You can filter on whether the document is present. Its contents are filterable or sortable only through configured paths."
+          "text": "A JSON custom field holds one JSON document per record. Cove checks that it is valid as you edit and shows it as an expandable tree on the item's page. By itself you can only filter on whether a record has a document. To filter or sort on something inside it, add a path."
         },
         {
           "type": "paragraph",
-          "text": "To filter or sort on one property, add a queryable JSON path to the field definition. A path has a JSON Pointer, a label, a Text, Number, or Boolean type, and separate Filterable and Sortable choices. A field can have several paths. The stored document is not changed."
+          "text": "A path points at one value inside the document and gives it a label and a type: Text, Number or Boolean. Each path can be filterable, sortable or both. A field can have several paths, and adding one does not change the stored documents."
         },
         {
           "type": "note",
-          "text": "Paths do not restrict what the document may contain. Objects and arrays may contain strings, booleans, nulls, and finite numbers. Only configured scalar targets become query controls. A root JSON null clears the custom-field value instead of storing a document."
+          "text": "Paths do not limit what a document can contain. Saving a document that is just null clears the value."
         }
       ]
     },
@@ -82,7 +82,7 @@
             "Enter the JSON Pointer and a Label that describes the resolved property, not the whole document.",
             "Choose the property's Value type: Text, Number, or Boolean.",
             "Enable Filterable, Sortable, or both. Add a path for each other property that needs its own query control.",
-            "Move focus out of a text control after editing it. Cove then saves the valid definition and reconciles the database indexes that filterable paths need."
+            "There is no Save button. Cove saves when you click or tab out of a box, then builds the database index each filterable path needs."
           ]
         },
         {
@@ -103,7 +103,7 @@
         },
         {
           "type": "note",
-          "text": "A new or changed path applies to JSON values already stored. You do not need to reopen and save each record. A changed filterable path may take a moment to index while the background job runs."
+          "text": "A new or changed path works on documents already stored, so you do not need to resave any records. A new filterable path can take a moment to index in the background."
         }
       ]
     },
@@ -114,7 +114,7 @@
         {
           "type": "steps",
           "items": [
-            "Open an eligible video, audio, image, text, performer, tag, studio, gallery, or group and choose Edit.",
+            "Open a record that has the field and choose Edit.",
             "Under Custom Fields, choose Add JSON or Edit JSON for the field.",
             "Enter the complete JSON value. Choose Format JSON to validate and indent it.",
             "Choose Apply JSON, then choose Save on the record editor.",
@@ -139,7 +139,7 @@
         {
           "type": "steps",
           "items": [
-            "Open an eligible entity list and choose Filters → Custom Fields.",
+            "Open the list for a kind of record that has the field and choose Filters → Custom Fields.",
             "Choose Add custom field filter and select the JSON Field.",
             "Under Target, choose a configured path label. Choose Presence to filter on whether the whole JSON value exists.",
             "Choose a Match operator for the type, enter a value if it needs one, then choose Apply."

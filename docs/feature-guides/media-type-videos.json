@@ -4,7 +4,7 @@
   "id": "media-type-videos",
   "title": "Videos",
   "parentTopicId": "media-types",
-  "description": "Browse and play videos, work with their files and timelines, and choose video-specific views and actions.",
+  "description": "How a video relates to its files, the video views, and where segments fit in.",
   "order": 21,
   "pages": ["videos"],
   "sections": [
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A video is the library record that holds the title, description, relationships, and other shared metadata. Attached files hold technical properties such as path, resolution, codecs, duration, and fingerprints. A video can have no file, one file, or several."
+          "text": "A video in Cove holds the title, description, performers, tags and other metadata. The files attached to it hold the technical details: path, resolution, codecs, duration and fingerprints. A video usually has one file, but it can have several, such as the original and a converted copy, or none."
         },
         {
           "type": "image",
@@ -29,11 +29,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Use Grid for cover-oriented browsing, List for denser comparison, Wall for visual browsing, or Tagger for metadata review. Feed and Vertical Viewer play continuously and load results as you move through them."
+          "text": "Grid and Wall show covers, List shows more fields per row, and Tagger is for matching metadata. Feed and Vertical Viewer play one video after another as you scroll."
         },
         {
           "type": "paragraph",
-          "text": "Open a video to play it, resume where you left off, review its relationships and history, inspect attached files, or edit metadata. The tabs and actions you see depend on permissions, configured services, and installed extensions."
+          "text": "A video opens where you last stopped. Its tabs hold the details, segments, file information, play history and the editor. Some tabs appear only when your role allows them or when similarity data or an extension provides them."
         }
       ]
     },
@@ -43,7 +43,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Segments mark points or ranges on a video. A sub-video presents a range of a parent video as its own video record and reuses the parent's media. Compilations play chosen videos or ranges in an ordered group."
+          "text": "A segment marks a moment or a stretch of a video. A sub-video turns a stretch into a video of its own, with its own metadata, and plays from the parent's file. A compilation is a group that plays videos, or stretches of them, in order."
         },
         {
           "type": "links",
