@@ -67,6 +67,7 @@ public class FaceRepository : IFaceRepository
         query = FilterHelpers.ApplyStudioCriterion(query, filter.PerformersCriterion, face => face.PerformerId);
         query = FilterHelpers.ApplyBool(query, filter.LinkedCriterion, face => face.PerformerId != null);
         query = FilterHelpers.ApplyBool(query, filter.IgnoredCriterion, face => face.Ignored);
+        query = await RelatedFilterQuery.ApplyToFacesAsync(_db, query, filter.PerformerFilterCriterion, ct);
 
         // A merged face is absorbed into its surviving target, so it must never surface in the faces list
         // — regardless of IsMerged / MergedIntoFaceId. Otherwise a cluster appears twice (the merged

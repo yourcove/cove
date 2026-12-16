@@ -50,6 +50,12 @@ public sealed class FaceFilter
     public MultiIdCriterion? PerformersCriterion { get; init; }
     /// <summary>The local performer of the face's materialized top suggestion (unlinked faces only).</summary>
     public MultiIdCriterion? TopSuggestionPerformersCriterion { get; init; }
+    /// <summary>
+    /// A performer filter matched against the performer the face stands for: the linked performer of a
+    /// linked face, the local performer of the materialized top suggestion of an unlinked one. Combine it
+    /// with <see cref="LinkedCriterion"/> to match only one of the two.
+    /// </summary>
+    public RelatedFilterCriterion<PerformerFilter>? PerformerFilterCriterion { get; init; }
     public IntCriterion? DetectionCountCriterion { get; init; }
     public IntCriterion? AppearanceCountCriterion { get; init; }
     public IntCriterion? FrameSampleCountCriterion { get; init; }

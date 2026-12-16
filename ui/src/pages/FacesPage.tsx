@@ -10,6 +10,7 @@ import type {
   IntCriterion,
   MultiIdCriterion,
   PaginatedResponse,
+  RelatedFilterCriterion,
   StringCriterion,
 } from "../api/types";
 import { faces } from "../api/client";
@@ -39,7 +40,12 @@ import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
 import { FACE_SORT_OPTIONS } from "../components/faceSortOptions";
-import { FACE_PATH_CRITERION, FACE_PATH_MODIFIERS } from "../components/faceFilterCriteria";
+import {
+  FACE_PATH_CRITERION,
+  FACE_PATH_MODIFIERS,
+  FACE_PERFORMER_FILTER_CRITERION,
+} from "../components/faceFilterCriteria";
+import { sanitizeFilterCriteria } from "../components/filterCriterionState";
 import { LoadedImage } from "../components/LoadedImage";
 
 interface Props {
@@ -72,6 +78,7 @@ const FACE_CRITERIA: CriterionDefinition[] = [
     entityType: "performers",
     filterKey: "topSuggestionPerformersCriterion",
   },
+  FACE_PERFORMER_FILTER_CRITERION,
   { id: "detectionCount", label: "Detection Count", type: "number", filterKey: "detectionCountCriterion" },
   { id: "appearanceCount", label: "Appearance Count", type: "number", filterKey: "appearanceCountCriterion" },
   { id: "frameSampleCount", label: "Frame Sample Count", type: "number", filterKey: "frameSampleCountCriterion" },
@@ -164,6 +171,12 @@ function readPathCriterion(value: unknown): StringCriterion | undefined {
   return FACE_PATH_MODIFIERS.includes(criterion.modifier) ? criterion : { ...criterion, modifier: "UNDER_PATH" };
 }
 
+function readPerformerFilterCriterion(filter: Record<string, unknown>) {
+  return sanitizeFilterCriteria(filter, [FACE_PERFORMER_FILTER_CRITERION]).performerFilterCriterion as
+    | RelatedFilterCriterion
+    | undefined;
+}
+
 function readBoolCriterion(value: unknown): BoolCriterion | undefined {
   if (!value || typeof value !== "object") {
     return undefined;
@@ -230,6 +243,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   const frameSampleCountCriterion = readCountCriterion(filter.frameSampleCountCriterion);
   const videoCountCriterion = readCountCriterion(filter.videoCountCriterion);
   const imageCountCriterion = readCountCriterion(filter.imageCountCriterion);
+  const performerFilterCriterion = readPerformerFilterCriterion(filter);
   const customFieldCriteria = readCustomFieldCriteria(filter.customFieldCriteria);
 
   if (linkedCriterion) next.linkedCriterion = linkedCriterion;
@@ -252,6 +266,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   if (frameSampleCountCriterion) next.frameSampleCountCriterion = frameSampleCountCriterion;
   if (videoCountCriterion) next.videoCountCriterion = videoCountCriterion;
   if (imageCountCriterion) next.imageCountCriterion = imageCountCriterion;
+  if (performerFilterCriterion) next.performerFilterCriterion = performerFilterCriterion;
   if (customFieldCriteria.length > 0) next.customFieldCriteria = customFieldCriteria;
 
   if (hasMultiIdIncludes(filter.performersCriterion)) {
@@ -365,6 +380,7 @@ export function FacesPage({ onNavigate }: Props) {
   const frameSampleCountCriterion = readCountCriterion(objectFilter.frameSampleCountCriterion);
   const videoCountCriterion = readCountCriterion(objectFilter.videoCountCriterion);
   const imageCountCriterion = readCountCriterion(objectFilter.imageCountCriterion);
+  const performerFilterCriterion = useMemo(() => readPerformerFilterCriterion(objectFilter), [objectFilter]);
   const linkedPerformerIds = useMemo(
     () => readMultiIdIncludes(objectFilter.performersCriterion),
     [objectFilter.performersCriterion],
@@ -420,6 +436,7 @@ export function FacesPage({ onNavigate }: Props) {
       suggestionConfidenceModifier: suggestionConfidenceCriterion?.modifier,
       performerIds: linkedPerformerIds.length > 0 ? linkedPerformerIds.join(",") : undefined,
       topSuggestionPerformerIds: topSuggestionPerformerIds.length > 0 ? topSuggestionPerformerIds.join(",") : undefined,
+      performerFilter: performerFilterCriterion,
       sort,
       direction: filter.direction,
       customFieldCriteria,
@@ -455,6 +472,7 @@ export function FacesPage({ onNavigate }: Props) {
       minSuggestionConfidence,
       pathCriterion?.modifier,
       pathCriterion?.value,
+      performerFilterCriterion,
       primarySourceKeyCriterion?.modifier,
       primarySourceKeyCriterion?.value,
       videoCountCriterion?.modifier,

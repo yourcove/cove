@@ -129,6 +129,7 @@ import type {
   EngagementInteractionWrite,
   VideoHistory,
   PaginatedResponse,
+  RelatedFilterCriterion,
   Stats,
   SystemStatus,
   HttpsStatus,
@@ -1047,6 +1048,8 @@ type FaceListOptions = {
   suggestionConfidence2?: number;
   suggestionConfidenceModifier?: string;
   topSuggestionPerformerIds?: string;
+  /** Matched against the linked performer, or the top suggestion's performer for an unlinked face. */
+  performerFilter?: RelatedFilterCriterion;
   sort?: string;
   direction?: "asc" | "desc";
   seed?: number;
@@ -1162,6 +1165,12 @@ export const faces: {
           suggestionConfidence2: opts?.suggestionConfidence2,
           suggestionConfidenceModifier: opts?.suggestionConfidenceModifier,
           topSuggestionPerformerIds: opts?.topSuggestionPerformerIds,
+          performerFilter: opts?.performerFilter
+            ? JSON.stringify(normalizeCriterionPayload(opts.performerFilter), (key, value) =>
+                // Keys starting with an underscore hold editor state, such as the names of selected items.
+                key.startsWith("_") ? undefined : value,
+              )
+            : undefined,
           sort: opts?.sort,
           direction: opts?.direction,
           seed: opts?.seed,
