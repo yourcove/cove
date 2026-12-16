@@ -1896,6 +1896,26 @@ export interface FaceDeleteImpact {
   releasedMergedFaceCount: number;
 }
 
+export interface FaceMoveAppearancesRequest {
+  /** Without groupKeys, everything the face has on that video or image moves. */
+  moves: { hostType: "video" | "image"; hostId: number; groupKeys?: string[] }[];
+  /** Who the appearances are: the faces the move creates are linked to this performer and combined. */
+  performerId?: number;
+}
+
+export interface FaceMoveAppearancesResult {
+  /** One per move, in the order asked. */
+  outcomes: {
+    hostType: "video" | "image";
+    hostId: number;
+    targetFaceId?: number | null;
+    createdNewFace: boolean;
+    alreadyMoved: boolean;
+    linkedPerformerName?: string | null;
+    error?: string | null;
+  }[];
+}
+
 export interface FaceNotPresentResult {
   faceFound: boolean;
   hostHadFace: boolean;

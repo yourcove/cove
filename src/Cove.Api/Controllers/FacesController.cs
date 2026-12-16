@@ -198,6 +198,194 @@ public class FacesController(
         return Ok(result);
     }
 
+    /// <summary>
+    /// Moves selected appearances off a face, one video or image at a time, and optionally says who they are: the
+    /// faces the move created are linked to that performer and combined into one. A face that already existed and
+    /// took some of the appearances is someone's own cluster, so it is neither relabelled nor folded in. Doing all
+    /// of it in one request means the link is announced to face providers only once the new faces are combined,
+    /// so a provider that reacts to the link never works on faces this request is still changing.
+    /// </summary>
+    [HttpPost("{id:int}/move-appearances")]
+    [RequiresPermission(Permissions.FacesWrite)]
+    [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite)]
+    public async Task<ActionResult<FaceMoveAppearancesResultDto>> MoveAppearances(
+        int id,
+        [FromBody] FaceMoveAppearancesDto request,
+        CancellationToken cancellationToken)
+    {
+        var editor = ActiveOccurrenceEditor();
+        if (editor is null)
+            return StatusCode(StatusCodes.Status501NotImplemented, new { error = "No installed extension provides face occurrence editing." });
+
+        if (request?.Moves is not { Count: > 0 })
+            return BadRequest(new { error = "At least one video or image to move appearances on is required." });
+
+        var moves = new List<(string HostType, int HostId, IReadOnlyList<string> GroupKeys)>();
+        foreach (var move in request.Moves)
+        {
+            var normalizedHostType = NormalizeOccurrenceHostType(move?.HostType);
+            if (normalizedHostType is null || move is null || move.HostId <= 0)
+                return BadRequest(new { error = "Each move needs a hostType of 'video' or 'image' and a positive hostId." });
+            // Naming no appearances means all of them; an empty list is more likely a caller's mistake.
+            if (move.GroupKeys is { Count: 0 })
+                return BadRequest(new { error = "A move that names appearances needs at least one groupKey. Leave groupKeys out to move everything the face has there." });
+            moves.Add((normalizedHostType, move.HostId, move.GroupKeys ?? []));
+        }
+
+        if (!await db.Faces.AnyAsync(face => face.Id == id, cancellationToken))
+            return NotFound(new { error = "Face was not found." });
+
+        Performer? performer = null;
+        if (request.PerformerId is int performerId)
+        {
+            performer = await db.Performers.FirstOrDefaultAsync(item => item.Id == performerId, cancellationToken);
+            if (performer is null)
+                return ValidationProblem($"Performer {performerId} was not found.");
+        }
+
+        // From the first move on, the request finishes what it started even if the client goes away: stopping
+        // between the moves and the link would leave new faces behind that nobody was told about.
+        var outcomes = new List<FaceMoveAppearancesOutcomeDto>();
+        var anyMoved = false;
+        foreach (var (hostType, hostId, groupKeys) in moves)
+        {
+            FaceMoveAppearancesOutcomeDto Outcome(int? targetFaceId = null, bool createdNewFace = false, bool alreadyMoved = false, string? error = null)
+                => new(hostType, hostId, targetFaceId, createdNewFace, alreadyMoved, null, error);
+
+            try
+            {
+                FaceOccurrenceSplitResultDto? split = null;
+                if (groupKeys.Count > 0)
+                {
+                    split = await editor.SplitAsync(id, hostType, hostId, groupKeys, CancellationToken.None);
+                    if (!split.FaceFound)
+                    {
+                        outcomes.Add(Outcome(error: "Face was not found."));
+                        continue;
+                    }
+                    if (!split.HostHadFace)
+                    {
+                        outcomes.Add(Outcome(alreadyMoved: true));
+                        continue;
+                    }
+                    if (!split.GroupKeysMatched)
+                    {
+                        outcomes.Add(Outcome(error: "None of the supplied appearances belong to that face on that host."));
+                        continue;
+                    }
+                }
+
+                // No appearances named, or the ones named turned out to be everything the face has there.
+                if (split is null || split.WouldEmptyFace)
+                {
+                    var notPresent = await editor.MarkNotPresentAsync(id, hostType, hostId, CancellationToken.None);
+                    if (!notPresent.FaceFound)
+                        outcomes.Add(Outcome(error: "Face was not found."));
+                    else if (!notPresent.HostHadFace)
+                        outcomes.Add(Outcome(alreadyMoved: true));
+                    else
+                    {
+                        anyMoved = true;
+                        outcomes.Add(Outcome(notPresent.TargetFaceId, notPresent.CreatedNewFace));
+                    }
+                    continue;
+                }
+
+                anyMoved = true;
+                outcomes.Add(Outcome(split.TargetFaceId, split.CreatedNewFace));
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not move appearances of face {FaceId} on {HostType} {HostId}", id, hostType, hostId);
+                outcomes.Add(Outcome(error: ex.Message));
+            }
+        }
+
+        if (anyMoved)
+            await ReleaseCoverIfSourceLeftAsync(id);
+
+        if (performer is null)
+            return Ok(new FaceMoveAppearancesResultDto(outcomes));
+
+        void Note(int faceId, Func<FaceMoveAppearancesOutcomeDto, FaceMoveAppearancesOutcomeDto> change)
+        {
+            for (var index = 0; index < outcomes.Count; index++)
+            {
+                if (outcomes[index].TargetFaceId == faceId)
+                    outcomes[index] = change(outcomes[index]);
+            }
+        }
+
+        var createdFaceIds = outcomes
+            .Where(outcome => outcome is { CreatedNewFace: true, TargetFaceId: not null })
+            .Select(outcome => outcome.TargetFaceId!.Value)
+            .Distinct()
+            .ToArray();
+        var linkedFaceIds = new List<int>();
+
+        // Every new face is linked before any is combined: a merged face keeps its own detections and segments, and
+        // those are named after the performer of the face they refer to.
+        foreach (var createdFaceId in createdFaceIds)
+        {
+            try
+            {
+                var created = await db.Faces.FirstOrDefaultAsync(face => face.Id == createdFaceId && face.MergedIntoFaceId == null, CancellationToken.None)
+                    ?? throw new InvalidOperationException("The new face no longer exists.");
+                await SaveFaceLinkAsync(created, performer, setPerformerImage: false, CancellationToken.None);
+                linkedFaceIds.Add(createdFaceId);
+                Note(createdFaceId, outcome => outcome with { LinkedPerformerName = performer.Name });
+                try
+                {
+                    await CleanUpAfterFaceLinkAsync(created);
+                }
+                catch (Exception ex)
+                {
+                    // The face is linked; only its old reject marks or stored suggestion may be stale.
+                    logger.LogWarning(ex, "Could not clean up after linking face {FaceId} to performer {PerformerId}", createdFaceId, performer.Id);
+                    db.ChangeTracker.Clear();
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not link face {FaceId}, created by moving appearances, to performer {PerformerId}", createdFaceId, performer.Id);
+                db.ChangeTracker.Clear();
+                Note(createdFaceId, outcome => outcome with { Error = $"Moved, but linking failed: {ex.Message}" });
+            }
+        }
+
+        // Naming one person for all of them says the new faces are the same person, so they become one face. The
+        // one kept is a face that was linked, so the face users see carries the link; one whose link failed still
+        // joins it.
+        if (createdFaceIds.Length > 1)
+        {
+            var keptFaceId = linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0];
+            foreach (var otherFaceId in createdFaceIds.Where(faceId => faceId != keptFaceId))
+            {
+                string? mergeError;
+                try
+                {
+                    (mergeError, _) = await MergeFaceIntoAsync(otherFaceId, keptFaceId, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Could not combine face {FaceId} into face {TargetFaceId} after moving appearances", otherFaceId, keptFaceId);
+                    db.ChangeTracker.Clear();
+                    mergeError = ex.Message;
+                }
+
+                Note(otherFaceId, outcome => mergeError is null
+                    ? outcome with { TargetFaceId = keptFaceId }
+                    : outcome with { Error = $"Moved, but it could not be combined with the other new face: {mergeError}" });
+            }
+        }
+
+        // Announced last, and for every new face: the announcement reads the links back, so it reports those that
+        // ended up linked, whatever failed on the way, and leaves out any that were merged away.
+        await PublishFacesLinkedAsync(createdFaceIds);
+        await InvalidateSuggestionAsync(createdFaceIds, CancellationToken.None);
+        return Ok(new FaceMoveAppearancesResultDto(outcomes));
+    }
+
     [HttpGet]
     public async Task<ActionResult<PaginatedResponse<FaceDto>>> List(
         [FromQuery] string? q = null,

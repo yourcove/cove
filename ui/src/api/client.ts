@@ -117,6 +117,8 @@ import type {
   FaceIgnore,
   FaceDeleteImpact,
   FaceImageSources,
+  FaceMoveAppearancesRequest,
+  FaceMoveAppearancesResult,
   FaceNotPresentResult,
   FaceSimilar,
   FaceSplitResult,
@@ -1120,6 +1122,7 @@ export const faces: {
     },
   ) => Promise<Face>;
   markNotPresent: (id: number, data: { hostType: "video" | "image"; hostId: number }) => Promise<FaceNotPresentResult>;
+  moveAppearances: (id: number, data: FaceMoveAppearancesRequest) => Promise<FaceMoveAppearancesResult>;
   hostTracks: (id: number, opts: { hostType: "video" | "image"; hostId: number }) => Promise<FaceHostTrack[]>;
   split: (
     id: number,
@@ -1294,6 +1297,15 @@ export const faces: {
   // provides the capability they answer 501, and faces.capabilities() lets the UI hide the actions.
   markNotPresent: (id: number, data: { hostType: "video" | "image"; hostId: number }) =>
     request<FaceNotPresentResult>(`/faces/${id}/not-present`, { method: "POST", body: JSON.stringify(data) }),
+  // Moves appearances off a face on several videos or images at once and, when a performer is named, links and
+  // combines the faces the move created. One request, so the link is announced only when the faces are settled.
+  moveAppearances: (id: number, data: FaceMoveAppearancesRequest) =>
+    // One request moves every selected video and image, links the new faces and merges them: not a 15 s job.
+    request<FaceMoveAppearancesResult>(`/faces/${id}/move-appearances`, {
+      method: "POST",
+      body: JSON.stringify(data),
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
   // The face's separate tracked appearances on one host, and the finer-grained counterpart to
   // markNotPresent: it moves only the named appearances, so two performers tangled inside one video can
   // be pulled apart without rejecting the face from the whole video.

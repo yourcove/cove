@@ -1348,6 +1348,27 @@ public record FaceNotPresentResultDto(
     bool MergedIntoTarget,
     bool SourceFaceEmptied);
 
+/// <summary>
+/// Appearances of a face to move off it, and optionally the performer they really are. A host with no
+/// <see cref="FaceMoveAppearancesHostDto.GroupKeys"/> moves everything the face has there.
+/// </summary>
+public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null);
+
+public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null);
+
+public record FaceMoveAppearancesResultDto(IReadOnlyList<FaceMoveAppearancesOutcomeDto> Outcomes);
+
+/// <summary>What happened to the appearances asked to move on one video or image.</summary>
+public record FaceMoveAppearancesOutcomeDto(
+    string HostType,
+    int HostId,
+    int? TargetFaceId,
+    bool CreatedNewFace,
+    // Nothing was left to move: an earlier move in the same request had already taken these along.
+    bool AlreadyMoved,
+    string? LinkedPerformerName,
+    string? Error);
+
 /// <summary>What the installed face providers can do, so the UI shows only actions that will work.</summary>
 public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest);
 

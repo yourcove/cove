@@ -29,6 +29,7 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     list: vi.fn(),
     capabilities: vi.fn(),
     markNotPresent: vi.fn(),
+    moveAppearances: vi.fn(),
     hostTracks: vi.fn(),
     split: vi.fn(),
     suggestions: vi.fn(),
@@ -1080,7 +1081,9 @@ describe("FaceDetailPage", () => {
     mockFaces.hostTracks.mockResolvedValue([
       { groupKey: "a", sampleCount: 2, detectionCount: 2, firstSeenSeconds: 12, suggestedGroup: 0 },
     ]);
-    mockFaces.markNotPresent.mockResolvedValue({ targetFaceId: 44, createdNewFace: true });
+    mockFaces.moveAppearances.mockResolvedValue({
+      outcomes: [{ hostType: "video", hostId: 5, targetFaceId: 44, createdNewFace: true, alreadyMoved: false }],
+    });
     mockEntityEngagement.get.mockResolvedValue(null);
 
     renderPage();
@@ -1091,7 +1094,12 @@ describe("FaceDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Select the appearance in Wrong person video/ }));
     fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
-    await waitFor(() => expect(mockFaces.markNotPresent).toHaveBeenCalledWith(7, { hostType: "video", hostId: 5 }));
+    await waitFor(() =>
+      expect(mockFaces.moveAppearances).toHaveBeenCalledWith(7, {
+        moves: [{ hostType: "video", hostId: 5, groupKeys: undefined }],
+        performerId: undefined,
+      }),
+    );
     expect(await screen.findByText(/moved to a/)).toBeInTheDocument();
   });
 

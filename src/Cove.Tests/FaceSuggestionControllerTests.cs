@@ -751,6 +751,107 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(performer.Id, Assert.Single(published).EntityId);
     }
 
+    // Moving appearances and naming who they are is one request, so the link is announced only when the new faces
+    // are already combined: a provider that merges a performer's faces on that announcement never meets them half done.
+    [Fact]
+    public async Task MoveAppearances_LinksAndCombinesTheNewFacesBeforeAnnouncingTheLink()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Named Performer" };
+        var source = new Face { Label = "Mixed" };
+        var existing = new Face { Label = "Someone's own face" };
+        context.AddRange(performer, source, existing);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var editor = new StubOccurrenceEditor(context, existingFaceIdByHostId: new() { [30] = existing.Id }, alreadyMovedHostIds: [40], failingHostIds: [50]);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        var eventBus = new EventBus();
+        using var subscription = eventBus.Subscribe<EntityEvent>(editor.Record);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, eventBus, exchange);
+
+        var request = new FaceMoveAppearancesDto(
+            [
+                new FaceMoveAppearancesHostDto("video", 10),
+                new FaceMoveAppearancesHostDto("video", 20, ["track-a"]),
+                new FaceMoveAppearancesHostDto("video", 30, ["track-b"]),
+                new FaceMoveAppearancesHostDto("video", 40),
+                new FaceMoveAppearancesHostDto("image", 50),
+            ],
+            performer.Id);
+        var ok = Assert.IsType<OkObjectResult>((await controller.MoveAppearances(source.Id, request, ct)).Result);
+        var outcomes = Assert.IsType<FaceMoveAppearancesResultDto>(ok.Value).Outcomes;
+
+        Assert.Equal(5, outcomes.Count);
+        var keptFaceId = Assert.IsType<int>(outcomes[0].TargetFaceId);
+        Assert.Equal((keptFaceId, true, performer.Name, null), (outcomes[1].TargetFaceId, outcomes[1].CreatedNewFace, outcomes[1].LinkedPerformerName, outcomes[1].Error));
+        Assert.Equal(performer.Name, outcomes[0].LinkedPerformerName);
+        // A face that already existed is someone's own cluster: it takes the appearances and is left as it was.
+        Assert.Equal((existing.Id, false, (string?)null), (outcomes[2].TargetFaceId, outcomes[2].CreatedNewFace, outcomes[2].LinkedPerformerName));
+        Assert.True(outcomes[3].AlreadyMoved);
+        Assert.Equal("The provider failed.", outcomes[4].Error);
+        Assert.Equal(["not-present:video:10", "split:video:20", "split:video:30", "not-present:video:40", "not-present:image:50"], editor.Calls);
+
+        var faces = await context.Faces.AsNoTracking().IgnoreQueryFilters().ToDictionaryAsync(face => face.Id, ct);
+        Assert.Equal(performer.Id, faces[keptFaceId].PerformerId);
+        Assert.Null(faces[keptFaceId].MergedIntoFaceId);
+        var mergedFace = Assert.Single(faces.Values, face => face.MergedIntoFaceId == keptFaceId);
+        Assert.Equal(performer.Id, mergedFace.PerformerId);
+        Assert.Null(faces[existing.Id].PerformerId);
+
+        var announced = Assert.Single(editor.Announcements);
+        Assert.Equal((EventType.PerformerFacesLinked, performer.Id), (announced.Event.Type, announced.Event.EntityId));
+        Assert.Equal([keptFaceId], Assert.IsType<int[]>(Assert.IsType<Dictionary<string, object?>>(announced.Event.Entity)["faceIds"]));
+        Assert.Equal(1, announced.MergedFaceCount);
+    }
+
+    // Stands in for the extension that owns face occurrences: every move lands on a new face unless the host is
+    // set up to answer otherwise.
+    private sealed class StubOccurrenceEditor(CoveContext context, Dictionary<int, int> existingFaceIdByHostId, int[] alreadyMovedHostIds, int[] failingHostIds) : IFaceOccurrenceEditor
+    {
+        public List<string> Calls { get; } = [];
+        public List<(EntityEvent Event, int MergedFaceCount)> Announcements { get; } = [];
+
+        public Task<IReadOnlyList<FaceHostTrackDto>> GetHostTracksAsync(int faceId, string hostType, int hostId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<FaceHostTrackDto>>([]);
+
+        public async Task<FaceOccurrenceSplitResultDto> SplitAsync(int faceId, string hostType, int hostId, IReadOnlyList<string> groupKeys, CancellationToken cancellationToken = default)
+        {
+            Calls.Add($"split:{hostType}:{hostId}");
+            var (targetFaceId, created) = await TargetAsync(hostId, cancellationToken);
+            return new FaceOccurrenceSplitResultDto(true, true, true, false, 1, 0, 0, 0, targetFaceId, created, !created);
+        }
+
+        public async Task<FaceNotPresentResultDto> MarkNotPresentAsync(int faceId, string hostType, int hostId, CancellationToken cancellationToken = default)
+        {
+            Calls.Add($"not-present:{hostType}:{hostId}");
+            if (failingHostIds.Contains(hostId))
+                throw new InvalidOperationException("The provider failed.");
+            if (alreadyMovedHostIds.Contains(hostId))
+                return new FaceNotPresentResultDto(true, false, 0, null, false, false, false);
+            var (targetFaceId, created) = await TargetAsync(hostId, cancellationToken);
+            return new FaceNotPresentResultDto(true, true, 1, targetFaceId, created, !created, false);
+        }
+
+        public void Record(EntityEvent published)
+            => Announcements.Add((published, context.Faces.AsNoTracking().IgnoreQueryFilters().Count(face => face.MergedIntoFaceId != null)));
+
+        private async Task<(int FaceId, bool Created)> TargetAsync(int hostId, CancellationToken cancellationToken)
+        {
+            if (existingFaceIdByHostId.TryGetValue(hostId, out var existingFaceId))
+                return (existingFaceId, false);
+            var face = new Face { Label = $"New from {hostId}" };
+            context.Faces.Add(face);
+            await context.SaveChangesAsync(cancellationToken);
+            return (face.Id, true);
+        }
+    }
+
     // A provider handles decisions about its own reference matches and may link the face itself. Only a decision
     // that left the face linked to someone new is a link to announce.
     [Fact]
