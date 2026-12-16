@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Eye,
@@ -30,13 +30,14 @@ import type {
   FaceSuggestion,
   FindFilter,
   PaginatedResponse,
-  Performer,
   StringCriterion,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { useBackNavigation } from "../hooks/useBackNavigation";
+import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { AutocompleteDropdown } from "../components/AutocompleteDropdown";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DetailListPagination, DetailListToolbar } from "../components/DetailListToolbar";
 import { ListLoadError } from "../components/ListLoadError";
@@ -731,6 +732,34 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const mergeCandidates = (mergeMatchesQuery.data?.items ?? []).filter((candidate) => candidate.id !== id);
   const performerMatches = performerMatchesQuery.data?.items ?? [];
   const performerSearchState = getSearchResultState(performerMatchesQuery, performerMatches.length);
+  const performerInputId = useId();
+  const performerOptions =
+    performerSearchTerm.length >= 2 && performerSearchState === "results"
+      ? performerMatches.map((performer) => ({
+          key: String(performer.id),
+          value: performer,
+          disabled: performerMatchesQuery.isPlaceholderData,
+        }))
+      : [];
+  const {
+    activeKey: activePerformerKey,
+    getOptionProps: getPerformerOptionProps,
+    inputProps: performerInputProps,
+    inputRef: performerInputRef,
+    isOpen: performerResultsOpen,
+    listboxProps: performerListboxProps,
+    listboxRef: performerListboxRef,
+  } = useAutocomplete({
+    items: performerOptions,
+    inputValue: performerSearch,
+    onInputValueChange: setPerformerSearch,
+    onSelect: (performer) => linkMutation.mutate(performer.id),
+    disabled: linkMutation.isPending || activeTab !== "overview",
+    busy: performerMatchesQuery.isPlaceholderData,
+    preserveActiveKeyOnInputChange: true,
+  });
+  const showPerformerResults =
+    performerResultsOpen && performerSearchTerm.length > 0 && performerSearchState !== "error";
   const mergeSearchState = getSearchResultState(mergeMatchesQuery, mergeCandidates.length);
   // A failed search cannot say whether the performer already exists, so creating one now could duplicate it.
   const createPerformerBlocked = performerSearchTerm.length >= 2 && performerSearchState === "error";
@@ -894,44 +923,68 @@ function FaceDetailPage({ id, onNavigate }: Props) {
 
           {canWriteFace ? (
             <div className="mt-5 space-y-3 border-t border-border pt-4">
-              <label className="block text-xs font-semibold uppercase tracking-wide text-muted">
+              <label
+                htmlFor={performerInputId}
+                className="block text-xs font-semibold uppercase tracking-wide text-muted"
+              >
                 Link to performer
               </label>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                 <input
+                  {...performerInputProps}
+                  ref={performerInputRef}
+                  id={performerInputId}
                   type="text"
                   value={performerSearch}
-                  onChange={(event) => setPerformerSearch(event.target.value)}
+                  disabled={linkMutation.isPending}
+                  aria-expanded={showPerformerResults}
+                  aria-controls={showPerformerResults ? performerListboxProps.id : undefined}
                   placeholder="Search performers"
                   className="w-full rounded-lg border border-border bg-input py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
                 />
               </div>
-              {performerSearchTerm.length < 2 ? (
-                <p className="text-xs text-secondary">Type at least two characters to search performers.</p>
-              ) : performerSearchState === "error" ? (
+              {createPerformerBlocked ? (
                 <ListLoadError
                   error={normalizeQueryError(performerMatchesQuery.error) ?? new Error("Search failed")}
-                  onRetry={() => void performerMatchesQuery.refetch()}
+                  onRetry={() => {
+                    performerInputRef.current?.focus();
+                    void performerMatchesQuery.refetch();
+                  }}
                   title="Could not search performers"
                   className="mt-1"
                 />
-              ) : performerSearchState === "searching" ? (
-                <p className="text-xs text-secondary">Searching performers...</p>
-              ) : performerSearchState === "empty" ? (
-                <p className="text-xs text-secondary">No performers matched that search.</p>
-              ) : (
-                <div className="space-y-2" aria-busy={performerMatchesQuery.isPlaceholderData || undefined}>
-                  {performerMatches.map((performer) => (
-                    <PerformerCandidateRow
-                      key={performer.id}
-                      performer={performer}
-                      onSelect={() => linkMutation.mutate(performer.id)}
-                      disabled={linkMutation.isPending || performerMatchesQuery.isPlaceholderData}
-                    />
+              ) : null}
+              {showPerformerResults ? (
+                <AutocompleteDropdown
+                  anchorRef={performerInputRef}
+                  containerRef={performerListboxRef}
+                  className="rounded border border-border bg-surface"
+                  {...performerListboxProps}
+                >
+                  {performerSearchTerm.length < 2 ? (
+                    <div className="px-3 py-2 text-sm text-muted">
+                      Type at least two characters to search performers.
+                    </div>
+                  ) : performerSearchState === "searching" ? (
+                    <div className="px-3 py-2 text-sm text-muted">Searching performers...</div>
+                  ) : performerSearchState === "empty" ? (
+                    <div className="px-3 py-2 text-sm text-muted">No performers matched that search.</div>
+                  ) : null}
+                  {performerOptions.map((option) => (
+                    <button
+                      key={option.key}
+                      {...getPerformerOptionProps<HTMLButtonElement>(option)}
+                      type="button"
+                      disabled={option.disabled}
+                      className={`flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left text-sm ${activePerformerKey === option.key ? "bg-accent text-white" : "text-foreground enabled:hover:bg-card"} disabled:cursor-wait!`}
+                    >
+                      <span className="truncate">{option.value.name}</span>
+                      <span className="shrink-0 text-xs">{option.value.videoCount ?? 0} videos</span>
+                    </button>
                   ))}
-                </div>
-              )}
+                </AutocompleteDropdown>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -1518,7 +1571,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   key={candidate.id}
                   face={candidate}
                   onSelect={() => mergeMutation.mutate(candidate.id)}
-                  disabled={mergeMutation.isPending || mergeMatchesQuery.isPlaceholderData}
+                  disabled={mergeMutation.isPending}
+                  stale={mergeMatchesQuery.isPlaceholderData}
                 />
               ))}
             </div>
@@ -1646,40 +1700,38 @@ function StatusPill({ icon, label, tone }: { icon: React.ReactNode; label: strin
   );
 }
 
-function PerformerCandidateRow({
-  performer,
-  onSelect,
-  disabled,
-}: {
-  performer: Performer;
-  onSelect: () => void;
-  disabled: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      disabled={disabled}
-      className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface/60 px-3 py-3 text-left transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      <div>
-        <div className="text-sm font-medium text-foreground">{performer.name}</div>
-        <div className="mt-1 text-xs text-secondary">{performer.videoCount ?? 0} videos</div>
-      </div>
-      <span className="text-xs text-accent">Link</span>
-    </button>
-  );
+const CANDIDATE_ROW_CLASS =
+  "rounded-xl border border-border bg-surface/60 px-3 py-3 text-left transition-colors hover:border-accent";
+
+/**
+ * A search result row dims only while a merge is saving. Results kept on screen while the next keystroke's
+ * search loads (`stale`) cannot be picked either, but stay at full strength: dimming them would make the list blink
+ * on every key.
+ */
+function candidateRowState(disabled: boolean, stale: boolean) {
+  if (disabled) return "cursor-not-allowed opacity-50";
+  return stale ? "cursor-wait" : "";
 }
 
-function FaceCandidateRow({ face, onSelect, disabled }: { face: Face; onSelect: () => void; disabled: boolean }) {
+function FaceCandidateRow({
+  face,
+  onSelect,
+  disabled,
+  stale,
+}: {
+  face: Face;
+  onSelect: () => void;
+  disabled: boolean;
+  stale: boolean;
+}) {
   const title = faceDisplayName(face);
 
   return (
     <button
       type="button"
       onClick={onSelect}
-      disabled={disabled}
-      className="flex w-full items-center gap-3 rounded-xl border border-border bg-surface/60 px-3 py-3 text-left transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
+      disabled={disabled || stale}
+      className={`flex w-full items-center gap-3 ${CANDIDATE_ROW_CLASS} ${candidateRowState(disabled, stale)}`}
     >
       <div className="h-14 w-14 overflow-hidden rounded-xl bg-surface/90">
         {face.coverImageUrl ? (

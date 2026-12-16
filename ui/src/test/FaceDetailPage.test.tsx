@@ -907,18 +907,31 @@ describe("FaceDetailPage", () => {
       await screen.findByRole("heading", { name: "Unlinked lead" });
       const input = screen.getByPlaceholderText("Search performers");
       fireEvent.change(input, { target: { value: "Alex" } });
-      const firstResult = await screen.findByRole("button", { name: /Alexa Example/ });
+      const firstResult = await screen.findByRole("option", { name: /Alexa Example/ });
+      const listbox = screen.getByRole("listbox");
+      expect(listbox.parentElement).toBe(document.body);
+      expect(input).toHaveAttribute("aria-controls", listbox.id);
+      fireEvent.keyDown(input, { key: "ArrowDown" });
 
       fireEvent.change(input, { target: { value: "Alexi" } });
 
       expect(screen.queryByText("Searching performers...")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Alexa Example/ })).toBe(firstResult);
+      expect(screen.getByRole("option", { name: /Alexa Example/ })).toBe(firstResult);
       expect(firstResult).toBeDisabled();
-      expect(firstResult.parentElement).toHaveAttribute("aria-busy", "true");
+      expect(listbox).toHaveAttribute("aria-busy", "true");
+      expect(firstResult.className).not.toMatch(/opacity/);
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(mockFaces.link).not.toHaveBeenCalled();
 
       search.finish();
-      expect(await screen.findByRole("button", { name: /Alexis Example/ })).toBeEnabled();
-      expect(screen.getByRole("button", { name: /Alexis Example/ }).parentElement).not.toHaveAttribute("aria-busy");
+      expect(await screen.findByRole("option", { name: /Alexis Example/ })).toBeEnabled();
+      expect(listbox).not.toHaveAttribute("aria-busy");
+
+      mockFaces.link.mockResolvedValue({ ...linkedFace, performerId: 10, performerName: "Alexis Example" });
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(mockFaces.link).toHaveBeenCalledWith(7, { performerId: 10 }));
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     });
 
     it("says it is searching, not that nothing matched, while text after an empty answer loads", async () => {
@@ -939,7 +952,7 @@ describe("FaceDetailPage", () => {
       expect(screen.queryByText("No performers matched that search.")).not.toBeInTheDocument();
       expect(screen.getByText("Searching performers...")).toBeInTheDocument();
       search.finish();
-      expect(await screen.findByRole("button", { name: /Zza Example/ })).toBeEnabled();
+      expect(await screen.findByRole("option", { name: /Zza Example/ })).toBeEnabled();
     });
 
     it("in the merge target search", async () => {
@@ -968,6 +981,7 @@ describe("FaceDetailPage", () => {
       expect(screen.queryByText("Searching faces...")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Target one/ })).toBe(firstResult);
       expect(firstResult).toBeDisabled();
+      expect(firstResult.className).not.toMatch(/opacity/);
 
       search.finish();
       expect(await screen.findByRole("button", { name: /Target two/ })).toBeEnabled();
@@ -999,7 +1013,7 @@ describe("FaceDetailPage", () => {
 
       failing = false;
       fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-      expect(await screen.findByRole("button", { name: /Alexis Example/ })).toBeEnabled();
+      expect(await screen.findByRole("option", { name: /Alexis Example/ })).toBeEnabled();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(createPerformer).toBeEnabled();
     });
