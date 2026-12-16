@@ -9,8 +9,8 @@ interface Props {
   isLoading: boolean;
   disabled: boolean;
   canReadPerformers: boolean;
-  onAccept: (suggestion: FaceSuggestion) => void;
-  onReject: (suggestion: FaceSuggestion) => void;
+  onAccept?: (suggestion: FaceSuggestion) => void;
+  onReject?: (suggestion: FaceSuggestion) => void;
   onCompare?: (suggestion: FaceSuggestion) => void;
   onNavigate: (route: any) => void;
 }
@@ -162,34 +162,36 @@ export function FaceSuggestionsPanel({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      {onCompare ? (
+                    {onAccept && onReject && (
+                      <div className="flex flex-wrap gap-2">
+                        {onCompare ? (
+                          <button
+                            type="button"
+                            onClick={() => onCompare(suggestion)}
+                            disabled={disabled}
+                            className="rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm text-accent transition-colors hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Compare
+                          </button>
+                        ) : null}
                         <button
                           type="button"
-                          onClick={() => onCompare(suggestion)}
+                          onClick={() => onAccept(suggestion)}
                           disabled={disabled}
-                          className="rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm text-accent transition-colors hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          Compare
+                          {isReferenceOnly ? "Import as performer" : "Accept"}
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => onAccept(suggestion)}
-                        disabled={disabled}
-                        className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {isReferenceOnly ? "Import as performer" : "Accept"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onReject(suggestion)}
-                        disabled={disabled}
-                        className="rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {isReferenceOnly ? "Dismiss" : "Reject"}
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => onReject(suggestion)}
+                          disabled={disabled}
+                          className="rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isReferenceOnly ? "Dismiss" : "Reject"}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </article>

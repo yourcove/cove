@@ -122,6 +122,8 @@ import type {
   FaceMoveAppearancesResult,
   FaceNotPresentResult,
   FaceSimilar,
+  FaceReviewCandidate,
+  FaceReviewCategory,
   FaceSplitResult,
   FaceSuggestion,
   EntityEngagement,
@@ -1094,6 +1096,19 @@ export const faces: {
   mergedFaces: (id: number) => Promise<FaceMergedFace[]>;
   undoMerge: (id: number) => Promise<Face>;
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
+  review: (
+    performerId: number,
+    opts: {
+      category: FaceReviewCategory;
+      page?: number;
+      perPage?: number;
+      sort?: string;
+      direction?: "asc" | "desc";
+      q?: string;
+      path?: string;
+      pathModifier?: string;
+    },
+  ) => Promise<PaginatedResponse<FaceReviewCandidate>>;
   similar: (
     id: number,
     opts?: {
@@ -1105,6 +1120,7 @@ export const faces: {
       seed?: number;
       linked?: boolean;
       markedNotPerformer?: boolean;
+      otherPerformer?: boolean;
       path?: string;
       pathModifier?: string;
       page?: number;
@@ -1264,6 +1280,7 @@ export const faces: {
       seed?: number;
       linked?: boolean;
       markedNotPerformer?: boolean;
+      otherPerformer?: boolean;
       path?: string;
       pathModifier?: string;
       page?: number;
@@ -1280,11 +1297,26 @@ export const faces: {
           direction: opts?.direction,
           linked: opts?.linked,
           markedNotPerformer: opts?.markedNotPerformer,
+          otherPerformer: opts?.otherPerformer,
           path: opts?.path,
           pathModifier: opts?.pathModifier,
         },
       )}`,
     ),
+  review: async (performerId, opts) => {
+    const { page, perPage, q, ...filters } = opts;
+    const result = await request<PaginatedResponse<{ face: Face; distance?: number }>>(
+      `/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`,
+    );
+    return {
+      ...result,
+      items: result.items.map(({ face, distance }) => ({
+        ...face,
+        distance,
+        rejectedForSourcePerformer: opts.category === "rejected",
+      })),
+    };
+  },
   suggestions: (id: number, maxResults?: number) =>
     request<FaceSuggestion[]>(`/faces/${id}/suggestions${buildQuery(undefined, { maxResults })}`),
   recordSuggestionDecision: (

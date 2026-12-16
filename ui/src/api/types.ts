@@ -1830,7 +1830,15 @@ export interface FaceBatchFailed {
   error: string;
 }
 
+export type FaceReviewCategory = "suggested" | "visual" | "conflicts" | "rejected";
+
+export interface FaceReviewCandidate extends Face {
+  distance?: number;
+  rejectedForSourcePerformer?: boolean;
+}
+
 export interface FaceBatchLinkRequest {
+  reviewCategory?: FaceReviewCategory;
   performerId: number;
   faceIds: number[];
   // Faces the reviewer marked as not being this performer; each is remembered as a reject decision.
