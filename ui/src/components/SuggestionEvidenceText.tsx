@@ -1,7 +1,7 @@
 import type { FaceSuggestion } from "../api/types";
 
 interface Props {
-  suggestion: Pick<FaceSuggestion, "why" | "externalUrl" | "localPerformerId" | "performerId">;
+  suggestion: Pick<FaceSuggestion, "why" | "externalUrl">;
   isReferenceOnly: boolean;
 }
 
@@ -11,7 +11,9 @@ interface Props {
 // compare dialog so both surfaces show identical evidence.
 export function SuggestionEvidenceText({ suggestion, isReferenceOnly }: Props) {
   const evidenceLines = splitEvidenceLines(suggestion.why);
-  const hasReferenceSignal = !!suggestion.externalUrl || suggestion.localPerformerId != null || isReferenceOnly;
+  // Only a match that came from a reference database carries a link to its record. A local performer id alone
+  // says nothing about the source: visual matches against saved faces and matches from tags have one too.
+  const hasReferenceSignal = !!suggestion.externalUrl || isReferenceOnly;
 
   if (!hasReferenceSignal && evidenceLines.length === 0) {
     return <p className="text-xs text-secondary">This suggestion did not include local face thumbnails.</p>;
