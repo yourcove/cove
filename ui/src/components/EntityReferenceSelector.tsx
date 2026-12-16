@@ -51,6 +51,8 @@ export interface EntityReferenceOption {
   aliases?: string[];
   /** Performers only: the portrait shown when hovering their chip or result, as on their card. */
   performerImagePath?: string | null;
+  /** Groups only: a dynamic group gets its items from its query, so nothing can be added to it by hand. */
+  dynamicGroup?: boolean;
 }
 
 /** Whether the option is named `text`, by its label or one of its aliases. */
@@ -519,6 +521,7 @@ export function EntityReferenceMultiSelector({
   onAdjustThreshold,
   seedOptions,
   allowCreate = true,
+  excludeDynamicGroups = false,
 }: {
   entityType: EntityReferenceType;
   values: number[];
@@ -547,6 +550,11 @@ export function EntityReferenceMultiSelector({
   onAdjustThreshold?: (id: number) => void;
   /** Hides create-new when false. The server remains authoritative when creation is enabled. */
   allowCreate?: boolean;
+  /**
+   * Groups only: leaves dynamic groups out of the results, for pickers that add fixed items to the chosen groups.
+   * A dynamic group's page shows what its query finds, so an item added to it would never appear there.
+   */
+  excludeDynamicGroups?: boolean;
 }) {
   const [searchText, setSearchText] = useState("");
   const trimmedSearch = searchText.trim();
@@ -573,8 +581,12 @@ export function EntityReferenceMultiSelector({
   // Always searched on the server: a list of every entity already in the cache (the filter chips' first 5,000
   // by name, say) may hold only part of the library.
   const searchOptions = useMemo(
-    () => rankSearchOptions(searchResults ?? [], trimmedSearch).slice(0, 25),
-    [searchResults, trimmedSearch],
+    () =>
+      rankSearchOptions(
+        excludeDynamicGroups ? (searchResults ?? []).filter((option) => !option.dynamicGroup) : (searchResults ?? []),
+        trimmedSearch,
+      ).slice(0, 25),
+    [excludeDynamicGroups, searchResults, trimmedSearch],
   );
   // Resolve chip labels from options we already have in memory before falling back to per-id fetches:
   // the warm "all" list, the current search results and caller-provided seeds (parent entity payload).
@@ -985,5 +997,5 @@ function toTextOption(text: TextDocument): EntityReferenceOption {
 }
 
 function toGroupOption(group: Group): EntityReferenceOption {
-  return { id: group.id, label: group.name };
+  return { id: group.id, label: group.name, dynamicGroup: group.kind === "dynamic" };
 }

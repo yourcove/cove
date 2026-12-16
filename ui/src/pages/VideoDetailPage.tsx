@@ -2910,6 +2910,7 @@ function VideoEditPanel({
         <EntityReferenceMultiSelector
           entityType="group"
           values={selectedGroups.map((group) => group.groupId)}
+          excludeDynamicGroups
           onChange={setSelectedGroupIds}
           placeholder="Search groups..."
           inputClassName={inputCls}

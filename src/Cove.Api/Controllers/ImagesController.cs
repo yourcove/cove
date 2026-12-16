@@ -107,6 +107,13 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "GroupIds.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<ImageDto>> Create([FromBody] ImageCreateDto dto, CancellationToken ct)
     {
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.GroupIds?.Select(group => group.GroupId), [], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         var date = PartialDate.Parse(dto.Date);
         var image = new Image
         {
@@ -180,6 +187,13 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     {
         var image = await imageRepo.GetByIdWithRelationsAsync(id, ct);
         if (image == null) return NotFound();
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.GroupIds?.Select(group => group.GroupId), [await HeldGroupIdsAsync(id, ct)], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         var previousTagIds = dto.TagIds != null ? image.ImageTags.Select(imageTag => imageTag.TagId).ToArray() : [];
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
@@ -574,6 +588,12 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
 
     private static List<GroupSummaryDto> GetGroups(IReadOnlyDictionary<int, List<GroupSummaryDto>> lookup, int imageId)
         => lookup.TryGetValue(imageId, out var groups) ? groups : [];
+
+    private async Task<HashSet<int>> HeldGroupIdsAsync(int imageId, CancellationToken ct)
+        => await db.GroupItems.AsNoTracking()
+            .Where(item => item.HostType == "image" && item.HostId == imageId && item.Kind == GroupItemKind.Image)
+            .Select(item => item.GroupId)
+            .ToHashSetAsync(ct);
 
     private async Task<bool> ReplaceWholeImageGroupItemsAsync(int imageId, IReadOnlyCollection<VideoGroupInputDto> groups, string? imageTitle, CancellationToken ct)
     {
