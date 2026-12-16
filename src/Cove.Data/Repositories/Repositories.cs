@@ -462,6 +462,9 @@ public class PerformerRepository : IPerformerRepository
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, p => p.ImagePerformers.Count);
             query = FilterHelpers.ApplyInt(query, filter.GalleryCountCriterion, p => p.GalleryPerformers.Count);
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, p => p.RemoteIds.Count);
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, p =>
+                (p.ImageBlobId != null && p.ImageBlobId != string.Empty)
+                || (p.ImageOverrideBlobId != null && p.ImageOverrideBlobId != string.Empty));
 
             // Age criterion — computed at death for deceased performers, otherwise today.
             if (filter.AgeCriterion != null && filter.AgeCriterion.Value > 0)

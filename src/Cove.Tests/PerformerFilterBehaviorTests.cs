@@ -593,6 +593,86 @@ public class PerformerFilterBehaviorTests
         }
     }
 
+    [Theory]
+    [InlineData(true, new[] { "Override", "Stored", "StoredAndOverride" })]
+    [InlineData(false, new[] { "EmptyIds", "None" })]
+    public async Task HasImageCriterion_MatchesStoredImageOrOverride(bool hasImage, string[] expected)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        SeedImagePerformers(context);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Round-trip through JSON, the shape saved filters and the API send.
+        var filter = System.Text.Json.JsonSerializer.Deserialize<PerformerFilter>(
+            System.Text.Json.JsonSerializer.Serialize(new PerformerFilter { HasImageCriterion = new BoolCriterion { Value = hasImage } }))!;
+        var (items, totalCount) = await new PerformerRepository(context).FindAsync(
+            filter, new FindFilter { Page = 1, PerPage = 20 }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected.Length, totalCount);
+        Assert.Equal(expected, items.Select(item => item.Name).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task HasImageCriterion_ComposesWithOtherCriteria()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        SeedImagePerformers(context);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new PerformerRepository(context);
+        var page = new FindFilter { Page = 1, PerPage = 20 };
+
+        var (anded, _) = await repository.FindAsync(new PerformerFilter
+        {
+            HasImageCriterion = new BoolCriterion { Value = true },
+            NameCriterion = new StringCriterion { Value = "Stored", Modifier = CriterionModifier.Includes },
+        }, page, TestContext.Current.CancellationToken);
+        Assert.Equal(["Stored", "StoredAndOverride"], anded.Select(item => item.Name).Order().ToArray());
+
+        // As a leaf of a filter expression: no image, or named "Override".
+        var (ored, _) = await repository.FindAsync(null, page, TestContext.Current.CancellationToken, new FilterExpression<PerformerFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new() { Filter = new PerformerFilter { HasImageCriterion = new BoolCriterion { Value = false } } },
+                new() { Filter = new PerformerFilter { NameCriterion = new StringCriterion { Value = "Override", Modifier = CriterionModifier.Equals } } },
+            ],
+        });
+        Assert.Equal(["EmptyIds", "None", "Override"], ored.Select(item => item.Name).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task HasImageCriterion_WorksAsRelatedPerformerCondition()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        await SeedPerformerWithVideoAsync(context, "Pictured", studio: null);
+        await SeedPerformerWithVideoAsync(context, "Blank", studio: null);
+        var pictured = await context.Performers.SingleAsync(p => p.Name == "Pictured", TestContext.Current.CancellationToken);
+        pictured.ImageBlobId = "blob-pictured";
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var (items, _) = await new VideoRepository(context).FindAsync(new VideoFilter
+        {
+            PerformerFilterCriterion = new RelatedFilterCriterion<PerformerFilter>
+            {
+                ObjectFilter = new PerformerFilter { HasImageCriterion = new BoolCriterion { Value = false } },
+            },
+        }, new FindFilter { Page = 1, PerPage = 20 }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Blank-video"], items.Select(item => item.Title).ToArray());
+    }
+
+    private static void SeedImagePerformers(CoveContext context)
+        => context.Performers.AddRange(
+            new Performer { Name = "Stored", ImageBlobId = "blob-stored" },
+            new Performer { Name = "Override", ImageOverrideBlobId = "blob-override" },
+            new Performer { Name = "StoredAndOverride", ImageBlobId = "blob-both", ImageOverrideBlobId = "blob-both-override" },
+            new Performer { Name = "EmptyIds", ImageBlobId = "", ImageOverrideBlobId = "" },
+            new Performer { Name = "None" });
+
     private static async Task SeedPerformerWithVideoAsync(CoveContext context, string name, Studio? studio)
     {
         var performer = new Performer { Name = name };

@@ -465,6 +465,8 @@ public class PerformerFilter
     public IntCriterion? WeightCriterion { get; set; }
     public IntCriterion? HeightCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the performer has a stored image or an image override.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public StringCriterion? RemoteIdCriterion { get; set; }
     public StringCriterion? RemoteIdValueCriterion { get; set; }
     public IntCriterion? RemoteIdCountCriterion { get; set; }
