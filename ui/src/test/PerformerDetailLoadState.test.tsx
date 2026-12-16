@@ -60,6 +60,12 @@ vi.mock("../hooks/useDetailListUrlState", () => ({
     activeTab: mockPageState.activeTab ?? defaultTab,
     setActiveTab: vi.fn(),
   }),
+  useDetailListUrlState: () => ({
+    filter: { page: 1, perPage: 18 },
+    objectFilter: {},
+    displayMode: "grid",
+    searchMode: "suggested",
+  }),
   useRelatedDetailListUrlState: () => ({
     filter: {},
     setFilter: vi.fn(),
@@ -242,6 +248,14 @@ describe("PerformerDetailPage load state", () => {
     expect(screen.getByText("2017-12-05 (age 23)")).toBeInTheDocument();
   });
 
+  it("offers review before the performer has a linked face", async () => {
+    mockPageState.activeTab = "review";
+    mockPerformers.get.mockResolvedValue(buildPerformer());
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Review faces for Recovered performer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Suggested" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("orders shared tabs by the configured main menu order", async () => {
     mockConfig.current = {
       ui: {},
@@ -265,6 +279,7 @@ describe("PerformerDetailPage load state", () => {
       "Galleries",
       "Groups",
       "Faces",
+      "Review Faces",
       "Appears With",
       "Similar",
     ]);

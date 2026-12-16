@@ -1,3 +1,4 @@
+import { FaceReviewPanel } from "../components/FaceReviewPanel";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { audios, faces, galleries, groups, images, performers, videos, texts, entityImages } from "../api/client";
@@ -129,6 +130,7 @@ type TabKey =
   | "texts"
   | "groups"
   | "faces"
+  | "review"
   | "appearsWith"
   | "similar"
   | (string & {});
@@ -157,6 +159,10 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [scrapeOpen, setScrapeOpen] = useState(false);
+  const canReviewFaces =
+    canReadEntity("face", hasPermission) &&
+    canWriteEntity("face", hasPermission) &&
+    canReadEntity("performer", hasPermission);
   const { activeTab, setActiveTab } = useDetailTabUrlState<TabKey>(
     getFirstDetailTabByMenuItems(
       ["videos", "galleries", "images", "audios", "texts", "groups", "faces", "appearsWith", "similar"],
@@ -179,6 +185,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
         { key: "texts", label: "Texts", count: performer?.textCount },
         { key: "groups", label: "Groups", count: performer?.groupCount },
         { key: "faces", label: "Faces", count: performer?.faceCount },
+        ...(canReviewFaces ? [{ key: "review", label: "Review Faces" }] : []),
         { key: "appearsWith", label: "Appears With" },
         { key: "similar", label: "Similar", icon: <Sparkles className="h-4 w-4" /> },
       ],
@@ -694,6 +701,9 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
           {activeTab === "audios" && <PerformerAudiosPanel performerId={id} onNavigate={onNavigate} />}
           {activeTab === "texts" && <PerformerTextsPanel performerId={id} onNavigate={onNavigate} />}
           {activeTab === "groups" && <PerformerGroupsPanel performerId={id} onNavigate={onNavigate} />}
+          {activeTab === "review" && canReviewFaces && (
+            <FaceReviewPanel key={id} performerId={id} performerName={performer.name} onNavigate={onNavigate} />
+          )}
           {activeTab === "faces" && (
             <PerformerFacesPanel performerId={id} canReadFaces={canReadFaces} onNavigate={onNavigate} />
           )}
