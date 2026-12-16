@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { videos } from "../api/client";
 import { supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
+import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import type { Detection, Face, Segment, VrDescriptor } from "../api/types";
 import { EnterVrButton } from "./EnterVrButton";
 import { FLAT_VR } from "../vr/immersiveVideo";
@@ -704,6 +705,31 @@ export function VideoPlayer({
       selectedQuality === "Direct" ? absoluteTime : Math.max(0, absoluteTime - transcodeStartSec),
     [selectedQuality, transcodeStartSec],
   );
+
+  // Sidecar caption cues are in file time; a transcode started at an offset needs them shifted.
+  const captionOffsetSec = selectedQuality === "Direct" ? 0 : transcodeStartSec;
+  const captionOffsetRef = useRef(captionOffsetSec);
+  const captionCueOriginalsRef = useRef<CueOriginalTimes>(new WeakMap());
+  useEffect(() => {
+    captionOffsetRef.current = captionOffsetSec;
+    const v = videoRef.current;
+    if (!v) return;
+    for (let i = 0; i < v.textTracks.length; i++) {
+      shiftTextTrackCues(v.textTracks[i], captionOffsetSec, captionCueOriginalsRef.current);
+    }
+  }, [captionOffsetSec]);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    // A track's cues arrive when it loads, which may be long after the offset last changed.
+    // `load` does not bubble, so catch it from the <track> children in the capture phase.
+    const onTrackLoad = (e: Event) => {
+      if (!(e.target instanceof HTMLTrackElement)) return;
+      shiftTextTrackCues(e.target.track, captionOffsetRef.current, captionCueOriginalsRef.current);
+    };
+    v.addEventListener("load", onTrackLoad, true);
+    return () => v.removeEventListener("load", onTrackLoad, true);
+  }, []);
 
   const handleRecoveryPlayFailed = useCallback(() => {
     setPlaying(false);
