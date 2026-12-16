@@ -218,6 +218,13 @@ public class TextsController(CoveContext db, CustomFieldService customFields, Te
         PropertyName = "GroupIds.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<TextDocumentDto>> Create([FromBody] TextDocumentCreateDto dto, CancellationToken ct)
     {
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.GroupIds?.Select(group => group.GroupId), [], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         var tagIds = dto.TagIds?.Where(tagId => tagId > 0).Distinct().ToArray() ?? [];
         var performerIds = dto.PerformerIds?.Where(performerId => performerId > 0).Distinct().ToArray() ?? [];
         var date = PartialDate.Parse(dto.Date);
@@ -315,6 +322,14 @@ public class TextsController(CoveContext db, CustomFieldService customFields, Te
         {
             return NotFound();
         }
+
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.GroupIds?.Select(group => group.GroupId), [await HeldGroupIdsAsync(id, ct)], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
         if (dto.Title != null) text.Title = NormalizeOptionalText(dto.Title);
@@ -634,6 +649,12 @@ public class TextsController(CoveContext db, CustomFieldService customFields, Te
             .ThenBy(item => item.Id)
             .Select(item => new GroupSummaryDto(item.GroupId, item.Group!.Name, 0))
             .ToListAsync(ct);
+
+    private async Task<HashSet<int>> HeldGroupIdsAsync(int textId, CancellationToken ct)
+        => await db.GroupItems.AsNoTracking()
+            .Where(item => item.HostType == "text" && item.HostId == textId && item.Kind == GroupItemKind.Text)
+            .Select(item => item.GroupId)
+            .ToHashSetAsync(ct);
 
     private async Task<bool> ReplaceWholeTextGroupItemsAsync(int textDocumentId, IReadOnlyCollection<VideoGroupInputDto> groups, string? textTitle, CancellationToken ct)
     {

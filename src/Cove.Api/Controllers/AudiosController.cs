@@ -224,6 +224,13 @@ public class AudiosController(CoveContext db, CustomFieldService customFields, I
         PropertyName = "GroupIds.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<AudioDto>> Create([FromBody] AudioCreateDto dto, CancellationToken ct)
     {
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.GroupIds?.Select(group => group.GroupId), [], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         var tagIds = dto.TagIds?.Where(tagId => tagId > 0).Distinct().ToArray() ?? [];
         var performerIds = dto.PerformerIds?.Where(performerId => performerId > 0).Distinct().ToArray() ?? [];
         var date = PartialDate.Parse(dto.Date);
@@ -298,6 +305,14 @@ public class AudiosController(CoveContext db, CustomFieldService customFields, I
         {
             return NotFound();
         }
+
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.GroupIds?.Select(group => group.GroupId), [await HeldGroupIdsAsync(id, ct)], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
         if (dto.Title != null) audio.Title = NormalizeOptionalText(dto.Title);
@@ -668,6 +683,12 @@ public class AudiosController(CoveContext db, CustomFieldService customFields, I
             .ThenBy(item => item.Id)
             .Select(item => new GroupSummaryDto(item.GroupId, item.Group!.Name, 0))
             .ToListAsync(ct);
+
+    private async Task<HashSet<int>> HeldGroupIdsAsync(int audioId, CancellationToken ct)
+        => await db.GroupItems.AsNoTracking()
+            .Where(item => item.HostType == "audio" && item.HostId == audioId && item.Kind == GroupItemKind.Audio)
+            .Select(item => item.GroupId)
+            .ToHashSetAsync(ct);
 
     private async Task<bool> ReplaceWholeAudioGroupItemsAsync(int audioId, IReadOnlyCollection<VideoGroupInputDto> groups, string? audioTitle, CancellationToken ct)
     {

@@ -455,6 +455,13 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "Groups.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<VideoDto>> Create([FromBody] VideoCreateDto dto, CancellationToken ct)
     {
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.Groups?.Select(group => group.GroupId), [], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.Groups), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         Video? parentVideo = null;
         if (dto.ParentVideoId.HasValue)
         {
@@ -543,6 +550,12 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.Groups?.Select(group => group.GroupId), [WholeVideoGroupIds(video)], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.Groups), groupError);
+            return ValidationProblem(ModelState);
+        }
         var previousTagIds = dto.TagIds != null ? video.VideoTags.Select(videoTag => videoTag.TagId).ToArray() : [];
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
@@ -1650,6 +1663,22 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             .Include(s => s.GroupItems)
             .Where(s => dto.Ids.Contains(s.Id))
             .ToListAsync(ct);
+
+        // Removing is allowed: it is how a stray fixed item already stored in a dynamic group gets cleaned up.
+        if (dto.GroupIds != null && dto.GroupMode is BulkUpdateMode.Add or BulkUpdateMode.Set)
+        {
+            var groupError = await DynamicGroupItemGuard.ValidateAsync(
+                db,
+                dto.GroupIds.Select(group => group.GroupId),
+                videos.Select(video => (IReadOnlyCollection<int>)WholeVideoGroupIds(video)),
+                ct);
+            if (groupError != null)
+            {
+                ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+                return ValidationProblem(ModelState);
+            }
+        }
+
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
         var customFieldChangedIds = new HashSet<int>();
 
@@ -1767,6 +1796,9 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             .OrderBy(item => item.OrderIndex)
             .Select(item => new GroupSummaryDto(item.Group!.Id, item.Group.Name, item.OrderIndex))
             .ToList();
+
+    private static HashSet<int> WholeVideoGroupIds(Video video)
+        => video.GroupItems.Where(item => item.Kind == GroupItemKind.Video).Select(item => item.GroupId).ToHashSet();
 
     private bool ReplaceWholeVideoGroupItems(Video video, IEnumerable<VideoGroupInputDto> groups)
     {
