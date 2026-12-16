@@ -199,6 +199,24 @@ public sealed partial class CoveClient
             new FaceMergeDto(targetFaceId),
             cancellationToken);
 
+    public Task<IReadOnlyList<FaceMergedFaceDto>> GetMergedFacesAsync(
+        int faceId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<IReadOnlyList<FaceMergedFaceDto>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/faces/{faceId}/merged-faces"),
+            payload: null,
+            cancellationToken);
+
+    public Task<FaceDto> UndoFaceMergeAsync(
+        int faceId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<FaceDto>(
+            HttpMethod.Post,
+            $"/api/faces/{faceId}/undo-merge",
+            payload: null,
+            cancellationToken);
+
     public Task<FaceDeleteImpactDto> GetFaceDeleteImpactAsync(
         int faceId,
         CancellationToken cancellationToken = default)

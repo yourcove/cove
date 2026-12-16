@@ -1374,6 +1374,15 @@ public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest);
 
 public record FaceMergeDto(int TargetFaceId);
 
+/// <summary>A face that was merged into the face being looked at, and whether that merge can be undone.</summary>
+public record FaceMergedFaceDto(
+    int Id,
+    string? Label,
+    DateTime? MergedAt,
+    // In a few words what made the merge: the user, or what a face provider says about its own merge.
+    string? Cause,
+    bool CanUndo);
+
 public record FaceIgnoreDto(bool Ignored);
 
 public record FaceDeleteImpactDto(

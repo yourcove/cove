@@ -910,6 +910,140 @@ public sealed class FaceSuggestionControllerTests
         }
     }
 
+    // A merge made on a face's page can be taken back: the merged face is a face of its own again with what it
+    // brought, the face it was merged into keeps only its own, and the performer tags on their videos follow.
+    [Fact]
+    public async Task UndoMerge_GivesAMergedFaceBackWhatItBroughtAndTheTargetItsOwn()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Linked Performer" };
+        var mergedVideo = new Video { Title = "The merged face's video" };
+        var targetVideo = new Video { Title = "The target's video" };
+        var merged = new Face { Label = "Merged", Performer = performer, PrimarySourceKey = "fragment" };
+        var target = new Face { Label = "Target", PrimarySourceKey = "main" };
+        var unrecorded = new Face { Label = "Merged before records were kept" };
+        context.AddRange(performer, mergedVideo, targetVideo, merged, target, unrecorded);
+        await context.SaveChangesAsync(ct);
+        unrecorded.MergedIntoFaceId = target.Id;
+        context.FaceAppearances.AddRange(
+            new FaceAppearance { FaceId = merged.Id, HostType = FaceAppearanceHostType.Video, HostId = mergedVideo.Id, SourceKey = "test" },
+            new FaceAppearance { FaceId = target.Id, HostType = FaceAppearanceHostType.Video, HostId = targetVideo.Id, SourceKey = "test" });
+        await context.SaveChangesAsync(ct);
+        await new FacePerformerPropagationService(context).ApplyLinkChangeAsync(merged.Id, null, performer.Id, ct);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var undoer = new StubMergeUndoer(unrecorded.Id);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceMergeUndoer>("test", undoer);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, eventBus: null, exchange);
+
+        Task<int[]> TaggedVideosAsync() => context.Set<VideoPerformer>().AsNoTracking()
+            .Where(link => link.PerformerId == performer.Id).Select(link => link.VideoId).OrderBy(id => id).ToArrayAsync(ct);
+        async Task<IReadOnlyList<FaceMergedFaceDto>> MergedFacesAsync()
+            => Assert.IsAssignableFrom<IReadOnlyList<FaceMergedFaceDto>>(Assert.IsType<OkObjectResult>((await controller.GetMergedFaces(target.Id, ct)).Result).Value);
+
+        Assert.IsType<OkObjectResult>((await controller.MergeInto(merged.Id, new FaceMergeDto(target.Id), ct)).Result);
+        Assert.Equal(new[] { mergedVideo.Id, targetVideo.Id }.Order(), await TaggedVideosAsync());
+        Assert.Equal(
+            new[] { (merged.Id, (string?)"Merged by a user", true), (unrecorded.Id, "Merged by the stub", true) }.Order(),
+            (await MergedFacesAsync()).Select(face => (face.Id, face.Cause, face.CanUndo)).ToArray());
+
+        Assert.IsType<OkObjectResult>((await controller.UndoMerge(merged.Id, ct)).Result);
+        Assert.Equal([("fragment", "main")], undoer.Separated);
+        context.ChangeTracker.Clear();
+        var faces = await context.Faces.AsNoTracking().IgnoreQueryFilters().ToDictionaryAsync(face => face.Id, ct);
+        Assert.Null(faces[merged.Id].MergedIntoFaceId);
+        Assert.Equal(performer.Id, faces[merged.Id].PerformerId);
+        // The target had no link of its own; it gives back the one it took over.
+        Assert.Null(faces[target.Id].PerformerId);
+        Assert.Equal(
+            new[] { (merged.Id, mergedVideo.Id), (target.Id, targetVideo.Id) }.Order(),
+            (await context.FaceAppearances.AsNoTracking().ToListAsync(ct)).Select(appearance => (appearance.FaceId, appearance.HostId)).Order().ToArray());
+        Assert.Equal([mergedVideo.Id], await TaggedVideosAsync());
+
+        // Nothing is left to undo for that face, and a face that is not merged is refused.
+        Assert.Equal([unrecorded.Id], (await MergedFacesAsync()).Select(face => face.Id).ToArray());
+        Assert.IsType<ValidationProblemDetails>(Assert.IsType<ObjectResult>((await controller.UndoMerge(merged.Id, ct)).Result).Value);
+
+        // A merge the host has no record of is the provider's to undo.
+        Assert.IsType<OkObjectResult>((await controller.UndoMerge(unrecorded.Id, ct)).Result);
+        Assert.Equal([(unrecorded.Id, target.Id)], undoer.Undone);
+    }
+
+    // After a merge, an appearance the merged face brought may be moved off the target to a third face. Undoing
+    // the merge then leaves it there, and the merged face does not get its own row for it back: the same
+    // appearance would otherwise be on two faces.
+    [Fact]
+    public async Task UndoMerge_LeavesAnAppearanceMovedSinceTheMergeWhereItIsNow()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var keptVideo = new Video { Title = "Stays with the merged face" };
+        var movedVideo = new Video { Title = "Moved to someone else since" };
+        var merged = new Face { Label = "Merged" };
+        var target = new Face { Label = "Target" };
+        var someoneElse = new Face { Label = "Someone else" };
+        context.AddRange(keptVideo, movedVideo, merged, target, someoneElse);
+        await context.SaveChangesAsync(ct);
+        context.FaceAppearances.AddRange(
+            new FaceAppearance { FaceId = merged.Id, HostType = FaceAppearanceHostType.Video, HostId = keptVideo.Id, SourceKey = "test" },
+            new FaceAppearance { FaceId = merged.Id, HostType = FaceAppearanceHostType.Video, HostId = movedVideo.Id, SourceKey = "test" });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor);
+        Assert.IsType<OkObjectResult>((await controller.MergeInto(merged.Id, new FaceMergeDto(target.Id), ct)).Result);
+        context.ChangeTracker.Clear();
+
+        // What a provider does for "not this person": the copy on the target is replaced by a row on another face.
+        var copy = await context.FaceAppearances.SingleAsync(appearance => appearance.FaceId == target.Id && appearance.HostId == movedVideo.Id, ct);
+        context.FaceAppearances.Remove(copy);
+        context.FaceAppearances.Add(new FaceAppearance { FaceId = someoneElse.Id, HostType = FaceAppearanceHostType.Video, HostId = movedVideo.Id, SourceKey = "test" });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        Assert.IsType<OkObjectResult>((await controller.UndoMerge(merged.Id, ct)).Result);
+        context.ChangeTracker.Clear();
+
+        Assert.Equal(
+            new[] { (merged.Id, keptVideo.Id), (someoneElse.Id, movedVideo.Id) }.Order(),
+            (await context.FaceAppearances.AsNoTracking().IgnoreQueryFilters().ToListAsync(ct)).Select(appearance => (appearance.FaceId, appearance.HostId)).Order().ToArray());
+    }
+
+    private sealed class StubMergeUndoer(int knownMergedFaceId) : IFaceMergeUndoer
+    {
+        public List<(string Source, string Target)> Separated { get; } = [];
+
+        public Task KeepApartAsync(string sourceKey, string targetKey, CancellationToken cancellationToken = default)
+        {
+            Separated.Add((sourceKey, targetKey));
+            return Task.CompletedTask;
+        }
+
+        public List<(int MergedFaceId, int TargetFaceId)> Undone { get; } = [];
+
+        public Task<IReadOnlyList<FaceMergeDescription>> DescribeAsync(IReadOnlyCollection<int> mergedFaceIds, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<FaceMergeDescription>>(mergedFaceIds.Contains(knownMergedFaceId)
+                ? [new FaceMergeDescription(knownMergedFaceId, null, "Merged by the stub")]
+                : []);
+
+        public Task<FaceMergeUndoOutcome> TryUndoAsync(int mergedFaceId, int targetFaceId, CancellationToken cancellationToken = default)
+        {
+            if (mergedFaceId != knownMergedFaceId)
+                return Task.FromResult(FaceMergeUndoOutcome.NotHandled);
+            Undone.Add((mergedFaceId, targetFaceId));
+            return Task.FromResult(FaceMergeUndoOutcome.Success);
+        }
+    }
+
     private static void SetCurrentUser(CurrentPrincipalAccessor principalAccessor, int userId, string username, bool administrator = false)
     {
         // The endpoints require faces.read and faces.write, and the authorization filters hide faces and

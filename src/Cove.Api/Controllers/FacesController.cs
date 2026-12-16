@@ -1784,7 +1784,7 @@ public class FacesController(
                 .Distinct()
                 .ToArray();
 
-            db.FaceAppearances.AddRange(sourceAppearances.Select(appearance => new FaceAppearance
+            var copiedAppearances = sourceAppearances.Select(appearance => new FaceAppearance
             {
                 FaceId = workingTarget.Id,
                 HostType = appearance.HostType,
@@ -1802,7 +1802,8 @@ public class FacesController(
                     : JsonDocument.Parse(appearance.Payload.RootElement.GetRawText()),
                 SourceKey = appearance.SourceKey,
                 SourceRunId = appearance.SourceRunId,
-            }));
+            }).ToList();
+            db.FaceAppearances.AddRange(copiedAppearances);
 
             workingFace.MergedIntoFaceId = workingTarget.Id;
             targetGainedPerformer = false;
@@ -1816,12 +1817,253 @@ public class FacesController(
 
             await db.SaveChangesAsync(cancellationToken);
 
+            // What undoing this merge has to take back: the copies, and the link if the target took it over.
+            await SaveMergeRecordAsync(
+                new FaceMergeRecord(workingTarget.Id, copiedAppearances.Select(appearance => appearance.Id).ToArray(), targetGainedPerformer ? workingTarget.PerformerId : null, DateTime.UtcNow)
+                {
+                    SourceAppearanceIds = sourceAppearances.Select(appearance => appearance.Id).ToArray(),
+                },
+                workingFace.Id,
+                cancellationToken);
+
             await facePerformerPropagationService.ReconcileHostsUnscopedAsync(affectedHosts, cancellationToken);
 
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         });
         return (null, targetGainedPerformer);
+    }
+
+    // A merge made on a face's page copies the merged face's appearances to the target. The record of which copies
+    // those were is what lets the merge be undone; merges made before records were kept cannot be.
+    private const string FaceMergeRecordOwner = "cove.face-merges";
+
+    // The copies are listed in the order of the merged face's own appearances they were made from.
+    private sealed record FaceMergeRecord(int TargetFaceId, int[] CopiedAppearanceIds, int? TargetGainedPerformerId, DateTime MergedAt)
+    {
+        public int[] SourceAppearanceIds { get; init; } = [];
+    }
+
+    private static string FaceMergeRecordKey(int mergedFaceId)
+        => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"merge:{mergedFaceId}");
+
+    private async Task SaveMergeRecordAsync(FaceMergeRecord record, int mergedFaceId, CancellationToken cancellationToken)
+    {
+        var key = FaceMergeRecordKey(mergedFaceId);
+        var value = JsonSerializer.Serialize(record);
+        var row = await db.ExtensionData.FirstOrDefaultAsync(item => item.ExtensionId == FaceMergeRecordOwner && item.Key == key, cancellationToken);
+        if (row is null)
+            db.ExtensionData.Add(new ExtensionData { ExtensionId = FaceMergeRecordOwner, Key = key, Value = value });
+        else
+        {
+            row.Value = value;
+            row.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    // The records of the given merged faces that still describe their merge: a face merged again elsewhere since
+    // its record was written is not described by it.
+    private async Task<Dictionary<int, FaceMergeRecord>> LoadMergeRecordsAsync(IReadOnlyCollection<Face> mergedFaces, CancellationToken cancellationToken)
+    {
+        var keys = mergedFaces.Select(face => FaceMergeRecordKey(face.Id)).ToArray();
+        var rows = await db.ExtensionData
+            .AsNoTracking()
+            .Where(item => item.ExtensionId == FaceMergeRecordOwner && keys.Contains(item.Key))
+            .ToDictionaryAsync(item => item.Key, item => item.Value, cancellationToken);
+        var records = new Dictionary<int, FaceMergeRecord>();
+        foreach (var face in mergedFaces)
+        {
+            if (!rows.TryGetValue(FaceMergeRecordKey(face.Id), out var value))
+                continue;
+            try
+            {
+                if (JsonSerializer.Deserialize<FaceMergeRecord>(value) is { } record && record.TargetFaceId == face.MergedIntoFaceId)
+                    records[face.Id] = record;
+            }
+            catch (JsonException)
+            {
+                // An unreadable record is the same as none: the merge cannot be undone.
+            }
+        }
+
+        return records;
+    }
+
+    private IReadOnlyList<IFaceMergeUndoer> ActiveMergeUndoers()
+        => serviceExchange?.GetAll<IFaceMergeUndoer>() ?? [];
+
+    /// <summary>The faces merged directly into this face, and whether each merge can be undone.</summary>
+    [HttpGet("{id:int}/merged-faces")]
+    public async Task<ActionResult<IReadOnlyList<FaceMergedFaceDto>>> GetMergedFaces(int id, CancellationToken cancellationToken)
+    {
+        if (!await db.Faces.AnyAsync(face => face.Id == id, cancellationToken))
+            return NotFound();
+
+        // A merged face is part of its target, so the target's visibility is the one that counts.
+        var mergedFaces = await db.Faces
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(face => face.MergedIntoFaceId == id)
+            .OrderBy(face => face.Id)
+            .ToListAsync(cancellationToken);
+        if (mergedFaces.Count == 0)
+            return Ok(Array.Empty<FaceMergedFaceDto>());
+
+        var records = await LoadMergeRecordsAsync(mergedFaces, cancellationToken);
+        var described = new Dictionary<int, FaceMergeDescription>();
+        var unrecordedIds = mergedFaces.Select(face => face.Id).Where(faceId => !records.ContainsKey(faceId)).ToArray();
+        if (unrecordedIds.Length > 0)
+        {
+            foreach (var undoer in ActiveMergeUndoers())
+            {
+                try
+                {
+                    foreach (var description in await undoer.DescribeAsync(unrecordedIds, cancellationToken))
+                        described.TryAdd(description.MergedFaceId, description);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "A face provider could not describe the merges into face {FaceId}", id);
+                }
+            }
+        }
+
+        return Ok(mergedFaces
+            .Select(face => records.TryGetValue(face.Id, out var record)
+                ? new FaceMergedFaceDto(face.Id, face.Label, record.MergedAt, "Merged by a user", true)
+                : described.TryGetValue(face.Id, out var description)
+                    ? new FaceMergedFaceDto(face.Id, face.Label, description.MergedAt, description.Cause, true)
+                    : new FaceMergedFaceDto(face.Id, face.Label, null, null, false))
+            .ToArray());
+    }
+
+    /// <summary>
+    /// Undoes the merge of this face into another: the face becomes a face of its own again with what it brought,
+    /// and the face it was merged into keeps only its own. The face keeps the link it had when it was merged.
+    /// </summary>
+    [HttpPost("{id:int}/undo-merge")]
+    [RequiresPermission(Permissions.FacesWrite)]
+    [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite)]
+    public async Task<ActionResult<FaceDto>> UndoMerge(int id, CancellationToken cancellationToken)
+    {
+        var face = await db.Faces.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (face is null)
+            return NotFound();
+        if (face.MergedIntoFaceId is not int targetFaceId)
+            return ValidationProblem($"Face {id} is not merged into another face.");
+
+        // The merged face is hidden, so what the user may change is judged by the face it is part of.
+        var target = await db.Faces.AsNoTracking().FirstOrDefaultAsync(item => item.Id == targetFaceId, cancellationToken);
+        if (target is null)
+            return NotFound();
+        if (target.MergedIntoFaceId is int furtherFaceId)
+            return ValidationProblem($"Face {targetFaceId} was itself merged into face {furtherFaceId}. Undo that merge first.");
+
+        var records = await LoadMergeRecordsAsync([face], cancellationToken);
+        if (records.TryGetValue(id, out var record))
+        {
+            // Record the decision while the source is still hidden. A queued merge could pick it up as
+            // soon as the transaction commits. If a provider fails, the merge is still available to undo.
+            if (!string.IsNullOrWhiteSpace(face.PrimarySourceKey) && !string.IsNullOrWhiteSpace(target.PrimarySourceKey))
+            {
+                foreach (var undoer in ActiveMergeUndoers())
+                    await undoer.KeepApartAsync(face.PrimarySourceKey, target.PrimarySourceKey, CancellationToken.None);
+            }
+            await UndoRecordedMergeAsync(id, targetFaceId, record, CancellationToken.None);
+        }
+        else
+        {
+            FaceMergeUndoOutcome? outcome = null;
+            foreach (var undoer in ActiveMergeUndoers())
+            {
+                // A provider's undo is several steps; once begun it must not stop half-way because the client left.
+                outcome = await undoer.TryUndoAsync(id, targetFaceId, CancellationToken.None);
+                if (outcome.Handled)
+                    break;
+            }
+
+            if (outcome is not { Handled: true })
+                return ValidationProblem("This merge was made before merges were recorded, so it cannot be undone. Move the appearances off the face instead.");
+            if (!outcome.Succeeded)
+                return ValidationProblem(outcome.Error ?? "The face provider could not undo this merge.");
+            db.ChangeTracker.Clear();
+        }
+
+        // The target's cover may have been cut from a detection that is the restored face's again.
+        await ReleaseCoverIfSourceLeftAsync(targetFaceId);
+        await InvalidateSuggestionAsync([id, targetFaceId], CancellationToken.None);
+        return Ok(await LoadFaceDtoAsync(id, CancellationToken.None));
+    }
+
+    private async Task UndoRecordedMergeAsync(int id, int targetFaceId, FaceMergeRecord record, CancellationToken cancellationToken)
+    {
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+
+            var workingFace = await db.Faces.IgnoreQueryFilters().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+            var workingTarget = await db.Faces.IgnoreQueryFilters().FirstOrDefaultAsync(item => item.Id == targetFaceId, cancellationToken);
+            if (workingFace is null || workingTarget is null || workingFace.MergedIntoFaceId != targetFaceId || workingTarget.MergedIntoFaceId.HasValue)
+                throw new InvalidOperationException("A face changed merge state while the merge was being undone.");
+
+            // Only copies still on the target are taken back. A copy that is gone was moved off the target since, or
+            // written again by a later analysis: those appearances belong where they are now, so the merged face
+            // does not get its own row for them back either, or the same appearance would be on two faces.
+            var copies = await db.FaceAppearances
+                .IgnoreQueryFilters()
+                .Where(appearance => record.CopiedAppearanceIds.Contains(appearance.Id) && appearance.FaceId == targetFaceId)
+                .ToListAsync(cancellationToken);
+            var remainingCopyIds = copies.Select(appearance => appearance.Id).ToHashSet();
+            var orphanedSourceIds = record.SourceAppearanceIds
+                .Where((_, index) => index < record.CopiedAppearanceIds.Length && !remainingCopyIds.Contains(record.CopiedAppearanceIds[index]))
+                .ToArray();
+            if (orphanedSourceIds.Length > 0)
+            {
+                db.FaceAppearances.RemoveRange(await db.FaceAppearances
+                    .IgnoreQueryFilters()
+                    .Where(appearance => orphanedSourceIds.Contains(appearance.Id) && appearance.FaceId == id)
+                    .ToListAsync(cancellationToken));
+            }
+            var ownAppearanceHosts = await db.FaceAppearances
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(appearance => appearance.FaceId == id)
+                .Select(appearance => new { appearance.HostType, appearance.HostId })
+                .ToListAsync(cancellationToken);
+            var affectedHosts = copies
+                .Select(appearance => (appearance.HostType, appearance.HostId))
+                .Concat(ownAppearanceHosts.Select(host => (host.HostType, host.HostId)))
+                .Distinct()
+                .ToArray();
+            db.FaceAppearances.RemoveRange(copies);
+            workingFace.MergedIntoFaceId = null;
+
+            // A target that had no link took over the merged face's. It gives it back unless it was changed since.
+            var unlinkTarget = record.TargetGainedPerformerId is int gainedPerformerId && workingTarget.PerformerId == gainedPerformerId;
+            if (unlinkTarget)
+            {
+                var targetHosts = await db.FaceAppearances
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(appearance => appearance.FaceId == targetFaceId)
+                    .Select(appearance => new { appearance.HostType, appearance.HostId })
+                    .ToListAsync(cancellationToken);
+                affectedHosts = affectedHosts.Concat(targetHosts.Select(host => (host.HostType, host.HostId))).Distinct().ToArray();
+                workingTarget.PerformerId = null;
+            }
+
+            var key = FaceMergeRecordKey(id);
+            db.ExtensionData.RemoveRange(await db.ExtensionData
+                .Where(item => item.ExtensionId == FaceMergeRecordOwner && item.Key == key)
+                .ToListAsync(cancellationToken));
+            await db.SaveChangesAsync(cancellationToken);
+
+            await facePerformerPropagationService.ReconcileHostsUnscopedAsync(affectedHosts, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        });
     }
 
     [HttpPost("{id:int}/ignore")]
