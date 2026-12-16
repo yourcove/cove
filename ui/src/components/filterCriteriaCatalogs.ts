@@ -251,6 +251,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   {
     id: "relatedVideos",
     label: "Related Videos",

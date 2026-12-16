@@ -3582,6 +3582,8 @@ export interface PerformerFilterCriteria {
   weightCriterion?: IntCriterion;
   heightCriterion?: IntCriterion;
   isMissingCriterion?: BoolCriterion;
+  /** Whether the performer has a stored image or an image override. */
+  hasImageCriterion?: BoolCriterion;
   remoteIdCriterion?: StringCriterion;
   remoteIdValueCriterion?: StringCriterion;
   remoteIdCountCriterion?: IntCriterion;
