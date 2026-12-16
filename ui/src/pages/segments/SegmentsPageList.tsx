@@ -16,7 +16,7 @@ interface Props {
   canReadVideos: boolean;
   canReadFaces: boolean;
   onNavigate: (route: any) => void;
-  onViewRawSegments: (segmentIds: number[]) => void;
+  onViewRawSegments: (segmentIds: number[], sourceLabel?: string) => void;
   selectedIds: Set<string | number>;
   onToggle: MultiSelectToggleHandler<string | number>;
   selecting: boolean;
