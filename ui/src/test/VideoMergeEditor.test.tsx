@@ -477,6 +477,26 @@ describe("VideoMergeEditor primary file", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("shows the dialog's warning instead of switching when sampled frames could not confirm the timeline", async () => {
+    withFiles();
+    api.assess.mockResolvedValue({
+      sourceFileId: 2,
+      targetFileId: 1,
+      sourceDuration: 600,
+      targetDuration: 600,
+      equivalent: true,
+      match: "unverified",
+      canAlign: true,
+      dependencyCount: 2,
+      dependencyCounts: { segment: 2 },
+    });
+    setup();
+    fireEvent.click(await screen.findByLabelText("Make video-1.mp4 the primary file"));
+    fireEvent.click(screen.getByRole("button", { name: "Merge & attach 1 copy" }));
+    expect(await screen.findByText(/could not confirm this from sampled frames/i)).toBeInTheDocument();
+    expect(api.apply).not.toHaveBeenCalled();
+  });
+
   it("drops the primary choice when the copy's file is removed instead of attached", async () => {
     withFiles();
     setup();

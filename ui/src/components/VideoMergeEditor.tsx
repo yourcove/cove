@@ -10,15 +10,18 @@ import { ATTACH_FILES, VideoMergeReview } from "./VideoMergeReview";
 /**
  * Makes a merged copy's file the kept video's primary once the merge is through, the way the video's
  * own set-as-primary flow does: nothing when the merge already adopted it (a kept video without a
- * primary takes the first copy's), a direct switch when the files are equivalent or nothing timed is
- * affected, otherwise the alignment dialog. Returns whether the dialog is still needed.
+ * primary takes the first copy's), a direct switch when the files are confirmed equivalent or nothing
+ * timed is affected, otherwise the alignment dialog. Returns whether the dialog is still needed.
  */
 async function switchPrimaryFile(videoId: number, fileId: number): Promise<"done" | "dialog"> {
   try {
     const kept = await videos.get(videoId);
     if (kept.primaryFileId === fileId) return "done";
     const assessment = await videoAlignments.assess(videoId, fileId);
-    if (!assessment.equivalent && assessment.dependencyCount > 0) return "dialog";
+    // Timestamps kept on matching pHashes alone, because sampled frames could not tell, deserve the
+    // dialog's warning before anything changes.
+    if (assessment.dependencyCount > 0 && (!assessment.equivalent || assessment.match === "unverified"))
+      return "dialog";
     await videoAlignments.apply(videoId, {
       fileId,
       resolution: "direct",

@@ -4,6 +4,7 @@ import {
   render as renderWithoutProviders,
   screen,
   waitFor,
+  within,
   type RenderOptions,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -1107,6 +1108,59 @@ describe("FileInfoTab", () => {
         fingerprintCriterion: { type: "phash", value: "abc123", modifier: "EQUALS" },
       },
     });
+  });
+
+  it("suspends the player while comparing and drops a comparison whose files have gone", () => {
+    const files = [videoFile, { ...videoFile, id: 11, basename: "beta.mp4", path: "D:\\archive\\beta.mp4" }];
+    const otherFiles = [{ ...videoFile, id: 20 }];
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const onOpenChange = vi.fn();
+    const tab = (list: typeof files, primary: number) => (
+      <FileInfoTab
+        sourceVideo={{ ...baseVideo, files: list, primaryFileId: primary } as any}
+        files={list as any}
+        videoId={42}
+        primaryFileId={primary}
+        onAlignmentDialogOpenChange={onOpenChange}
+      />
+    );
+    const { rerender } = render(tab(files, 10));
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare with primary" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+    rerender(tab(otherFiles, 20));
+    expect(screen.queryByRole("dialog", { name: "Compare with the primary file" })).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+
+    rerender(tab(files, 10));
+    expect(screen.queryByRole("dialog", { name: "Compare with the primary file" })).not.toBeInTheDocument();
+  });
+
+  it("compares a file with the primary file in the duplicate finder's compare dialog", () => {
+    const files = [videoFile, { ...videoFile, id: 11, basename: "beta.mp4", path: "D:\\archive\\beta.mp4" }];
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    render(
+      <FileInfoTab
+        sourceVideo={{ ...baseVideo, files, primaryFileId: 10 } as any}
+        files={files as any}
+        videoId={42}
+        primaryFileId={10}
+      />,
+    );
+
+    const compare = screen.getAllByRole("button", { name: "Compare with primary" });
+    expect(compare).toHaveLength(1);
+    fireEvent.click(compare[0]);
+
+    const dialog = screen.getByRole("dialog", { name: "Compare with the primary file" });
+    expect(within(dialog).queryByText("Keep")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Remove")).not.toBeInTheDocument();
+    const sources = Array.from(dialog.querySelectorAll("video")).map((element) => element.getAttribute("src") ?? "");
+    expect(sources).toHaveLength(2);
+    expect(sources[0]).toContain("/stream/video/42");
+    expect(sources[0]).toContain("fileId=10");
+    expect(sources[1]).toContain("fileId=11");
   });
 });
 

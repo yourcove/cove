@@ -1,3 +1,4 @@
+using Cove.Core.Entities;
 using Cove.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -5,8 +6,8 @@ namespace Cove.Api.Services;
 
 /// <summary>
 /// Decides whether two video files carry the same timeline, so that anything bound to one file's
-/// timeline (user markers, timed group items) lands on the right frames of the other. Shared by the
-/// set-as-primary flow and the merge so that both answer the question the same way.
+/// timeline (user markers, timed group items) lands on the right frames of the other. The merge and
+/// the set-as-primary flow share these pieces; set-as-primary also samples frames (VideoTimelineCheck).
 /// </summary>
 public static class VideoFileEquivalence
 {
@@ -41,6 +42,29 @@ public static class VideoFileEquivalence
             .GroupBy(fingerprint => fingerprint.FileId)
             .Select(group => new { FileId = group.Key, Value = group.Min(fingerprint => fingerprint.Value) })
             .ToDictionaryAsync(row => row.FileId, row => row.Value!, ct);
+    }
+
+    /// <summary>
+    /// True when the two files have the same size and a stored oshash or md5 in common, so they are
+    /// treated as the same file and any timeline bound to one fits the other. An oshash covers only the
+    /// size and the first and last 64 KiB, which is what scans already rely on to recognise a copy.
+    /// Only stored hashes are read.
+    /// </summary>
+    public static async Task<bool> HoldTheSameBytesAsync(CoveContext db, BaseFileEntity source, BaseFileEntity target, CancellationToken ct)
+    {
+        if (source.Id == target.Id) return true;
+        if (source.Size != target.Size || source.Size <= 0) return false;
+        var sourceFileId = source.Id;
+        var targetFileId = target.Id;
+
+        var hashes = await db.FileFingerprints.AsNoTracking()
+            .Where(fingerprint => (fingerprint.FileId == sourceFileId || fingerprint.FileId == targetFileId)
+                && (fingerprint.Type == "oshash" || fingerprint.Type == "md5") && fingerprint.Value != "")
+            .Select(fingerprint => new { fingerprint.FileId, fingerprint.Type, fingerprint.Value })
+            .ToListAsync(ct);
+        return hashes.Where(hash => hash.FileId == sourceFileId)
+            .Any(source => hashes.Any(target => target.FileId == targetFileId && target.Type == source.Type
+                && string.Equals(target.Value, source.Value, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static bool SameLength(double sourceDuration, double targetDuration)

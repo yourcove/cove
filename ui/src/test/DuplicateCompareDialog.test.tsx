@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Video } from "../api/types";
 import { DuplicateCompareDialog } from "../components/duplicates/DuplicateCompareDialog";
 import { clampView, detailShown, nativeZoom, zoomAround } from "../components/duplicates/compareView";
-import { toReviewGroup } from "../components/duplicates/duplicateModel";
+import { fileCopy, toReviewGroup } from "../components/duplicates/duplicateModel";
 
 vi.mock("../api/client", () => ({
   videos: {
@@ -210,5 +210,41 @@ describe("DuplicateCompareDialog", () => {
   it("offers no keep buttons when the group can no longer change", () => {
     renderDialog();
     expect(screen.queryByRole("button", { name: /Keep only/ })).not.toBeInTheDocument();
+  });
+
+  it("compares a video's own files without keep or remove labels when no keep state is given", () => {
+    const twoFiles: Video = {
+      ...fullHd,
+      files: [
+        { ...fullHd.files[0], id: 21, basename: "primary.mp4" },
+        { ...fullHd.files[0], id: 22, basename: "candidate.mp4" },
+      ],
+      primaryFileId: 21,
+    };
+    render(
+      <DuplicateCompareDialog
+        open
+        videos={twoFiles.files.map((file) => fileCopy(twoFiles, file))}
+        initialPair={[21, 22]}
+        onClose={vi.fn()}
+        onKeepOnly={vi.fn()}
+        title="Compare with the primary file"
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Compare with the primary file" })).toBeInTheDocument();
+    expect(screen.getByText("· primary")).toBeInTheDocument();
+    expect(screen.queryByText("Keep")).not.toBeInTheDocument();
+    expect(screen.queryByText("Remove")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Keep only/ })).not.toBeInTheDocument();
+    const sources = Array.from(document.querySelectorAll("video")).map((element) => element.getAttribute("src"));
+    expect(sources).toEqual(["/stream/2?file=21", "/stream/2?file=22"]);
+  });
+
+  it("labels each side of a duplicate review as kept or removed", () => {
+    renderDialog();
+    const labels = Array.from(document.querySelectorAll(".absolute.top-3")).map((element) => element.textContent);
+    expect(labels[0]).toContain("Keep");
+    expect(labels[1]).toContain("Remove");
   });
 });
