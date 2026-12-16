@@ -39,6 +39,7 @@ import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
 import { AutocompleteDropdown } from "../components/AutocompleteDropdown";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { FaceMergedFaces } from "../components/FaceMergedFaces";
 import { DetailListPagination, DetailListToolbar } from "../components/DetailListToolbar";
 import { ListLoadError } from "../components/ListLoadError";
 import { ListQueryState } from "../components/ListQueryState";
@@ -860,9 +861,11 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   // Then, and for the rest of this page's life, the page offers to open that face instead of leaving on its own.
   const [appearancesBusy, setAppearancesBusy] = useState(false);
   const [similarSelectionBusy, setSimilarSelectionBusy] = useState(false);
+  const [undoMergeBusy, setUndoMergeBusy] = useState(false);
   const pageBusy =
     appearancesBusy ||
     similarSelectionBusy ||
+    undoMergeBusy ||
     comparingSuggestion != null ||
     isEditModalOpen ||
     isMergeModalOpen ||
@@ -1105,6 +1108,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             </div>
           ) : null}
         </section>
+
+        <FaceMergedFaces faceId={id} canWrite={canWriteFace} onNavigate={onNavigate} onBusyChange={setUndoMergeBusy} />
 
         {!face.performerId && canWriteFace ? (
           <section className="space-y-4">

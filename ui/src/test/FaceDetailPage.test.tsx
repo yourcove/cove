@@ -25,6 +25,8 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     recordSuggestionDecision: vi.fn(),
     setIgnored: vi.fn(),
     mergeInto: vi.fn(),
+    mergedFaces: vi.fn(),
+    undoMerge: vi.fn(),
     delete: vi.fn(),
     list: vi.fn(),
     capabilities: vi.fn(),
@@ -99,6 +101,10 @@ function renderPage() {
 }
 
 describe("FaceDetailPage", () => {
+  beforeEach(() => {
+    mockFaces.mergedFaces.mockResolvedValue([]);
+  });
+
   afterEach(() => {
     window.history.replaceState(null, "", "/");
     // Reset, not only clear: an implementation one test installs must not answer the next test's requests.

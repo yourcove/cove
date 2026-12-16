@@ -117,6 +117,7 @@ import type {
   FaceIgnore,
   FaceDeleteImpact,
   FaceImageSources,
+  FaceMergedFace,
   FaceMoveAppearancesRequest,
   FaceMoveAppearancesResult,
   FaceNotPresentResult,
@@ -1090,6 +1091,8 @@ export const faces: {
   createPerformer: (id: number, data: FaceCreatePerformer) => Promise<Face>;
   link: (id: number, data: FaceLink) => Promise<Face>;
   mergeInto: (id: number, data: FaceMerge) => Promise<Face>;
+  mergedFaces: (id: number) => Promise<FaceMergedFace[]>;
+  undoMerge: (id: number) => Promise<Face>;
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
   similar: (
     id: number,
@@ -1241,6 +1244,11 @@ export const faces: {
     request<Face>(`/faces/${id}/create-performer`, { method: "POST", body: JSON.stringify(data) }),
   link: (id: number, data: FaceLink) =>
     request<Face>(`/faces/${id}/link`, { method: "POST", body: JSON.stringify(data) }),
+  // The faces merged into a face, and the undo of one such merge (called on the merged face).
+  mergedFaces: (id: number) => request<FaceMergedFace[]>(`/faces/${id}/merged-faces`),
+  // An undo moves everything the merged face brought back and re-tags its videos, which can outlast the usual 15 s.
+  undoMerge: (id: number) =>
+    request<Face>(`/faces/${id}/undo-merge`, { method: "POST", timeoutMs: LONG_API_REQUEST_TIMEOUT_MS }),
   mergeInto: (id: number, data: FaceMerge) =>
     request<Face>(`/faces/${id}/merge-into`, { method: "POST", body: JSON.stringify(data) }),
   setIgnored: (id: number, data: FaceIgnore) =>

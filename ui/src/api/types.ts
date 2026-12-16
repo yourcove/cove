@@ -1896,6 +1896,16 @@ export interface FaceDeleteImpact {
   releasedMergedFaceCount: number;
 }
 
+/** A face that was merged into another face, and whether that merge can be undone. */
+export interface FaceMergedFace {
+  id: number;
+  label?: string | null;
+  mergedAt?: string | null;
+  /** In a few words what made the merge: a user, or what a face extension says about its own merge. */
+  cause?: string | null;
+  canUndo: boolean;
+}
+
 export interface FaceMoveAppearancesRequest {
   /** Without groupKeys, everything the face has on that video or image moves. */
   moves: { hostType: "video" | "image"; hostId: number; groupKeys?: string[] }[];
