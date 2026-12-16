@@ -49,7 +49,7 @@ internal sealed class ScanDiscoveryService(
         }
         else if (scanTargets.Count > 0)
         {
-            logger.LogInformation("Directory scan cache bypassed because this scan requested a forced rescan or generated assets.");
+            logger.LogInformation("Directory scan cache bypassed because this scan requested a forced rescan or asset generation for unchanged files.");
         }
 
         var directoryScanContext = new DirectoryScanContext(
@@ -523,20 +523,13 @@ internal sealed class ScanDiscoveryService(
         }
     }
 
+    // Asking for generated files does not need full discovery: a scan only makes them for new or changed files. A new
+    // file changes its directory's modified time, so it is still found; a file rewritten in place inside a verified
+    // directory is not, exactly as in a scan without generated files, and needs a forced rescan. A scan told to
+    // generate for unchanged files must still list them.
     private static bool RequiresFullFileDiscovery(ScanOperationOptions options)
     {
-        return options.Rescan
-            || options.IncludeUnchangedFilesInAssetGeneration
-            || options.GenerateCovers
-            || options.GeneratePreviews
-            || options.GenerateSprites
-            || options.GenerateVrStereo
-            || options.GeneratePhashes
-            || options.GenerateMd5
-            || options.GenerateImageThumbnails
-            || options.GenerateImagePhashes
-            || options.GenerateAudioPhashes
-            || options.GenerateTextPhashes;
+        return options.Rescan || options.IncludeUnchangedFilesInAssetGeneration;
     }
 
     private static string ComputeDirectoryScanSignature(

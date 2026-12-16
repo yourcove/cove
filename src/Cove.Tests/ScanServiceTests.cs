@@ -1244,7 +1244,84 @@ public class ScanServiceTests
 
     [Fact]
     [RequiresPostgres]
-    public async Task StartScan_AssetGenerationFindsContentChangesInsideVerifiedDirectory()
+    public async Task StartScan_AssetGenerationScansVerifyAndSkipUnchangedDirectory()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot);
+            ScanOperationOptions AssetOptions() => new()
+            {
+                GenerateCovers = true,
+                GeneratePreviews = true,
+                GenerateSprites = true,
+                GeneratePhashes = true,
+                GenerateMd5 = true,
+            };
+
+            environment.Service.StartScan(AssetOptions());
+            environment.Service.StartScan(AssetOptions());
+
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                Assert.NotNull((await db.Folders.SingleAsync(cancellationToken: TestContext.Current.CancellationToken)).ScanVerifiedAt);
+            }
+
+            Assert.DoesNotContain(environment.JobService.SubTasks, message => message.Contains("unchanged folder skipped", StringComparison.Ordinal));
+
+            environment.Service.StartScan(AssetOptions());
+
+            Assert.Contains(environment.JobService.SubTasks, message => message.Contains("1 unchanged folder skipped", StringComparison.Ordinal));
+            Assert.Equal(1, environment.ThumbnailService.VideoThumbnailCallCount);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_AssetGenerationFindsNewFileInsideVerifiedDirectory()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot);
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+
+            // Adding a file changes the directory's modified time, which is what ends the skip.
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "new.mp4"), minimumLength: 5000);
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-5));
+            environment.Service.StartScan(new ScanOperationOptions { GenerateCovers = true });
+
+            Assert.Contains("1 imported", environment.JobService.LatestSubTask);
+            Assert.Equal(1, environment.ThumbnailService.VideoThumbnailCallCount);
+
+            // The import leaves the directory pending, so the next scan reads it again before it can be skipped.
+            await using var scope = environment.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+            Assert.Null((await db.Folders.SingleAsync(cancellationToken: TestContext.Current.CancellationToken)).ScanVerifiedAt);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_InPlaceChangeInsideVerifiedDirectoryNeedsForcedRescanToRegenerateAssets()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
@@ -1263,6 +1340,17 @@ public class ScanServiceTests
             Directory.SetLastWriteTimeUtc(tempRoot, stableDirectoryModTime);
             environment.Service.StartScan(new ScanOperationOptions
             {
+                GenerateCovers = true,
+                GeneratePreviews = true,
+                GenerateSprites = true,
+            });
+
+            Assert.Equal(0, environment.ThumbnailService.VideoThumbnailCallCount);
+            Assert.Contains(environment.JobService.SubTasks, message => message.Contains("1 unchanged folder skipped", StringComparison.Ordinal));
+
+            environment.Service.StartScan(new ScanOperationOptions
+            {
+                Rescan = true,
                 GenerateCovers = true,
                 GeneratePreviews = true,
                 GenerateSprites = true,
