@@ -93,7 +93,10 @@ const htmlFiles = await findHtmlFiles(docsDirectory);
 
 for (const htmlFile of htmlFiles) {
   const route = routeFor(htmlFile);
-  const document = parse(await readFile(htmlFile, 'utf8'));
+  const html = await readFile(htmlFile, 'utf8');
+  // Redirect stubs for moved pages have no sidebar to check.
+  if (/<meta http-equiv="refresh"/i.test(html)) continue;
+  const document = parse(html);
   const elements = [...getElements(document)];
   const currentLinks = elements.filter(
     (element) => element.tagName === 'a' && getAttribute(element, 'aria-current') === 'page',

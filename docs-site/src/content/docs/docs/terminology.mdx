@@ -1,83 +1,83 @@
 ---
 title: Terminology
-description: Concise definitions of the concepts and names used throughout Cove.
+description: Short definitions of the terms Cove uses, each linked to its reference page.
 ---
 
-Use this reference when a Cove term is unfamiliar or when two related concepts need to be distinguished; each entry intentionally contains a single-sentence definition and links to deeper documentation where available.
+One line per term. Follow the link for the details.
 
 ## Library and media
 
 | Term | Description |
 | --- | --- |
-| [Library](../reference/library/) | A library is the collection of media and related records managed by one Cove instance. |
-| [Library path](../reference/library-paths/) | A library path is a configured filesystem location that Cove scans for media. |
-| [Media](../reference/media/) | Media is content managed by Cove as a video, image, gallery, audio, or text record. |
-| [Video](../reference/videos/) | A video is a primary media record for moving-image content and its associated metadata. |
-| [Image](../reference/images/) | An image is a primary media record for a single still-image file. |
-| [Gallery](../reference/galleries/) | A gallery is a primary media record that groups related images into one browsable item. |
-| [Audio](../reference/audio/) | Audio is a primary media record for sound content without a required video component. |
-| [Text](../reference/text/) | Text is a primary media record for written content stored or indexed by Cove. |
-| [Generated media](../reference/generated-media/) | Generated media is derivative content Cove creates from source media, such as previews, thumbnails, or analysis output. |
+| [Library](../reference/library/) | Everything one Cove instance manages: your media and the performers, tags, studios and groups around it. |
+| [Library path](../reference/library-paths/) | A folder Cove scans for media. |
+| [Media](../reference/media/) | Videos, images, galleries, audio and text. |
+| [Video](../reference/videos/) | A video and its metadata. The files are attached to it, and it can have more than one. |
+| [Image](../reference/images/) | One picture and its metadata. |
+| [Gallery](../reference/galleries/) | A set of images shown as one item, with its own metadata. |
+| [Audio](../reference/audio/) | Sound with no picture, such as music or a podcast. |
+| [Text](../reference/text/) | A document, such as a PDF or a text file, that you read in Cove. |
+| [Generated media](../reference/generated-media/) | Files Cove makes from your media, such as covers, previews and thumbnails. They can be rebuilt. |
 
-See [Media types](../user/library/media-types/) for a fuller explanation of the records Cove manages.
+See [Media types](../user/library/media-types/) for how these fit together.
 
 ## Organization
 
 | Term | Description |
 | --- | --- |
-| [Tag](../reference/tags/) | A tag is reusable metadata applied to records to describe, classify, or filter them. |
-| [Performer](../reference/performers/) | A performer is a person or identity associated with media in the library. |
-| [Studio](../reference/studios/) | A studio is an organization, publisher, or source associated with media in the library. |
-| [Group](../reference/groups/) | A group is an ordered collection of supported library entities or media ranges whose membership is curated or resolved dynamically. |
-| [Raw segment](../reference/raw-segments/) | A raw segment is a stored point or time range attached to a video, image, or audio record. |
-| [Segment](../reference/segments/) | A segment is a display-ready video point or time range resolved from one or more raw segments by a display profile or query. |
-| [Sub-video](../reference/sub-videos/) | A sub-video is a child video record that presents a defined time range of its parent video. |
-| [Compilation](../reference/compilations/) | A compilation is a group configured to play ordered videos or video ranges back to back. |
-| [Dynamic group](../reference/dynamic-groups/) | A dynamic group is a collection whose membership updates from rules, activity, or saved intent. |
-| [Saved filter](../reference/saved-filters/) | A saved filter is a reusable set of search and filter criteria for returning to the same library view. |
+| [Tag](../reference/tags/) | A label you put on items to describe them and find them again. |
+| [Performer](../reference/performers/) | A person who appears in your media. |
+| [Studio](../reference/studios/) | The company, channel or creator an item comes from. |
+| [Group](../reference/groups/) | A collection of items, in order, that you pick by hand or that a search fills in. |
+| [Raw segment](../reference/raw-segments/) | A point or range on a video, image or audio item, exactly as it was added. |
+| [Segment](../reference/segments/) | A point or range on a video as Cove shows it, built from one or more raw segments. |
+| [Sub-video](../reference/sub-videos/) | Part of a video made into a video of its own. It plays from the parent's file. |
+| [Compilation](../reference/compilations/) | A group that plays videos, or parts of them, one after another. |
+| [Dynamic group](../reference/dynamic-groups/) | A group whose members come from a search or from your activity, and change as the library changes. |
+| [Saved filter](../reference/saved-filters/) | A search and its filters, saved under a name so you can run it again. |
 
-See [Organizing your library](../user/library/organizing/) and [Segments and compilations](../user/library/segments-and-compilations/) for the relationships between these concepts.
+See [Organizing your library](../user/library/organizing/) and [Segments and compilations](../user/library/segments-and-compilations/) for how these relate.
 
 ## Intake and metadata
 
 | Term | Description |
 | --- | --- |
-| [Scan](../reference/scans/) | A scan is the process that examines configured library paths and reconciles supported files with Cove records. |
-| [Intake](../reference/intake/) | Intake is the workflow that brings new media and its available metadata into the library for review or storage. |
-| [Metadata](../reference/metadata/) | Metadata is descriptive or organizational information associated with a media or connected record. |
-| [Metadata provider](../reference/metadata-providers/) | A metadata provider is an integration that supplies metadata to Cove from an external or extension-defined source. |
-| [Scraper](../reference/scrapers/) | A scraper is a provider that searches for or extracts metadata about an existing library item. |
-| [Downloader](../reference/downloaders/) | A downloader is a provider that retrieves new media from a supported source into Cove's intake workflow. |
-| [Metadata server](../reference/metadata-servers/) | A metadata server is an external catalog service that Cove queries for structured metadata and artwork. |
-| [Provenance](../reference/provenance/) | Provenance is Cove's record of where a metadata value came from and how it entered the library. |
+| [Scan](../reference/scans/) | Cove reading your library paths and adding, updating or removing items to match the files. |
+| [Intake](../reference/intake/) | How new media gets into the library: a scan, a downloader, an extension, the API, or creating an item by hand. |
+| [Metadata](../reference/metadata/) | Everything about an item other than the file itself: title, date, performers, tags and so on. |
+| [Metadata provider](../reference/metadata-providers/) | Anything that supplies metadata to Cove, such as a scraper or a metadata server. |
+| [Scraper](../reference/scrapers/) | An extension that reads a website for metadata about an item you already have. |
+| [Downloader](../reference/downloaders/) | An extension that downloads new media from a website into Cove. |
+| [Metadata server](../reference/metadata-servers/) | A shared online database of scenes, such as StashDB, that Cove looks videos up in. |
+| [Provenance](../reference/provenance/) | Cove's record of where each field's value came from. |
 
-See [Providers, scrapers, and downloaders](../user/metadata/providers-scrapers-downloaders/) and [Metadata provenance](../user/metadata/provenance/) for workflow details.
+See [Providers, scrapers, and downloaders](../user/metadata/providers-scrapers-downloaders/) and [Metadata provenance](../user/metadata/provenance/) for how to use them.
 
 ## Extensions
 
 | Term | Description |
 | --- | --- |
-| [Extension](../reference/extensions/) | An extension is an installable package that adds one or more capabilities to Cove through supported contracts. |
-| [Extension point](../reference/extension-points/) | An extension point is a host-defined contract or location where an extension can contribute behavior or content. |
-| [Contribution](../reference/contributions/) | A contribution is one specific capability, UI element, service, or declaration supplied by an extension. |
-| [Manifest](../reference/manifests/) | A manifest is the `extension.json` metadata that identifies an extension and declares its compatibility, assets, settings, dependencies, and permissions. |
-| [UI extension](../reference/ui-extensions/) | A UI extension is a compiled extension capability that declares pages, slots, tabs, settings, actions, appearance, or other frontend contributions. |
-| [Manifest-only extension](../reference/manifest-only-extensions/) | A manifest-only extension is an installable bundle or scraper pack whose contributions do not require a compiled extension assembly. |
+| [Extension](../reference/extensions/) | An add-on you install to give Cove new features. |
+| [Extension point](../reference/extension-points/) | A place in Cove where an extension can plug in, such as a settings page, a tab or an event. |
+| [Contribution](../reference/contributions/) | One thing an extension adds, such as a page, a scraper or a setting. |
+| [Manifest](../reference/manifests/) | An extension's `extension.json` file: its ID, version, compatibility, settings, dependencies and permissions. |
+| [UI extension](../reference/ui-extensions/) | The part of an extension that adds pages, tabs, panels, settings or actions to Cove's interface. |
+| [Manifest-only extension](../reference/manifest-only-extensions/) | An extension with no compiled code, such as a scraper pack, that only needs its manifest and files. |
 
-See [Extension architecture](../developer/extensions/overview/) and [Extension points](../developer/extensions/extension-points/) for the host model and complete capability catalog.
+See [Extension architecture](../developer/extensions/overview/) and [Extension points](../developer/extensions/extension-points/) for how extensions work.
 
 ## Access and operation
 
 | Term | Description |
 | --- | --- |
-| [Instance](../reference/instances/) | An instance is one independently configured Cove installation with its own library, database, settings, and users. |
-| [User](../reference/users/) | A user is a person or service identity that signs in to a Cove instance. |
-| [Owner](../reference/owners/) | The owner is the initial administrative account with authority to configure an instance and delegate access. |
-| [Role](../reference/roles/) | A role is a reusable collection of permissions assigned to users. |
-| [Role assignment](../reference/role-assignments/) | A role assignment connects a user to a role and its permissions. |
-| [Permission](../reference/permissions/) | A permission is a named authorization to perform a particular operation or access a protected capability. |
-| [Content rule](../reference/content-rules/) | A content rule can grant or restrict scoped read access to matching records, including granting access without a direct role read permission, while write and delete rules only restrict permissions the role already has. |
-| [API token](../reference/api-tokens/) | An API token, also called a personal access token (PAT) in technical contexts, is a revocable credential that lets a client use Cove's API within an explicitly granted scope. |
-| [Share link](../reference/share-links/) | A share link is a limited URL that grants access to selected content without exposing the full library. |
+| [Instance](../reference/instances/) | One Cove installation, with its own library, database, settings and users. |
+| [User](../reference/users/) | An account that signs in to Cove. |
+| [Owner](../reference/owners/) | The first account, created during setup. It can do everything. |
+| [Role](../reference/roles/) | A named set of permissions that you give to users. |
+| [Role assignment](../reference/role-assignments/) | A user holding a role. |
+| [Permission](../reference/permissions/) | Permission to do one thing, such as view videos or delete files. |
+| [Content rule](../reference/content-rules/) | A rule that allows or denies a role access to part of the library. A read rule can grant access the role does not otherwise have. Write and delete rules can only take access away. |
+| [API token](../reference/api-tokens/) | A key that lets a script or app use Cove's API with the permissions you give it. You can revoke it at any time. Also called a personal access token (PAT). |
+| [Share link](../reference/share-links/) | A link that shows chosen content to someone without an account, and nothing else. |
 
-See [Users, roles, and permissions](../user/security/users-roles-permissions/) for the access model.
+See [Users, roles, and permissions](../user/security/users-roles-permissions/) for how access works.

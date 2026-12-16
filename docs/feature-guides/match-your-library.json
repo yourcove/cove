@@ -1,0 +1,236 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "match-your-library",
+  "title": "Match your library",
+  "description": "Put titles, performers, studios and tags on your videos from a metadata server. Check matches by hand first, then let Research do the rest.",
+  "order": 12,
+  "sections": [
+    {
+      "id": "the-order-to-do-it-in",
+      "title": "The order to do it in",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Add a metadata server. You do this once.",
+            "Generate perceptual hashes for your videos.",
+            "Open your videos in Tagger view and apply matches by hand.",
+            "When you are confident you can trust the matches, run Research with a confidence threshold. The default is 95%.",
+            "For videos no server knows, scrape the data with a scraper."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "add-a-metadata-server",
+      "title": "Add a metadata server",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A metadata server is a shared database of scenes that other people have already matched to their files. Cove sends it your file's fingerprint and it answers with the scene."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Common metadata servers and their endpoints",
+              "href": "/docs/user/metadata/providers-scrapers-downloaders/#common-metadata-servers",
+              "topicId": "providers-scrapers-downloaders",
+              "slideId": "common-metadata-servers"
+            }
+          ]
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Pick a server from that list and create an account on its website. Your account there has an API key.",
+            "In Cove, open Settings → Data Sources & Data → Metadata Servers and select Add MetadataServer instance.",
+            "Fill in Name, Endpoint and API key. The endpoint is the address in the list.",
+            "Select Validate. A green line under the row means the key works."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/metadata-server-configuration.webp",
+          "alt": "Metadata server row in Settings with Name, Endpoint, API key, Max req/min and a Validate button",
+          "caption": "One row per server. You can add several, and Research asks them all."
+        }
+      ]
+    },
+    {
+      "id": "scan-with-fingerprints",
+      "title": "Generate fingerprints",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Servers find a scene by fingerprint. The one that matters most is the perceptual hash (phash), a fingerprint of how the video looks. Cove does not make it by default because it takes several seconds per video."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open Settings → Operations → Scan & Generate and expand Generate.",
+            "Tick Perceptual hashes (phash).",
+            "Select Run. It only makes the hashes that are missing."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "To have new files hashed as they are scanned, expand Scan on the same page and tick the same box there."
+        }
+      ]
+    },
+    {
+      "id": "check-matches-in-tagger-view",
+      "title": "Check matches by hand in Tagger view",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Start by hand. Tagger view shows what the servers found for each video and why, and saves nothing until you apply it."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "On the Videos page, switch to Tagger with the view buttons in the toolbar. Each video on the page becomes a row.",
+            "Select Search all. Candidates appear under each row, each with a % sure button.",
+            "Select a % sure button to read the evidence. Lines marked + count for the match, lines marked − against.",
+            "Right scene: select it, then the green Apply button on the row.",
+            "Wrong scene: select Not a match. Research will never apply it to this video.",
+            "Nothing fits: type your own words into the row's search box and search again."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/research-tagger-evidence.webp",
+          "alt": "Tagger view with a candidate at 98% sure and its evidence lines listed under the button",
+          "caption": "The evidence opens under the % sure button."
+        }
+      ]
+    },
+    {
+      "id": "what-the-confidence-means",
+      "title": "What the confidence means",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Each candidate scene gets one percentage, added up from everything Cove can compare: fingerprints, duration, names in the file name and folder, performers and URLs already on the video, and recognised faces. At 95% or more, Research applies it."
+        },
+        {
+          "type": "paragraph",
+          "text": "Weaker kinds of evidence are capped at 89%, so they wait for you. That covers a scene found by title search alone, a fingerprint match whose length is more than 10 seconds off your file, and a cast that shares nobody with the video."
+        }
+      ]
+    },
+    {
+      "id": "run-research",
+      "title": "Run Research on the rest",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "As you work through a few pages in Tagger view, watch the candidates at 95% or more. With the default threshold, those are the ones Research applies without asking. Once you are confident you can trust them for your kind of content, stop doing them by hand. If some were wrong, stay in Tagger view for that part of the library, or raise the threshold."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "On the Videos page, select the videos. Select all takes the page you are on.",
+            "Select Research in the selection bar.",
+            "Check Sources. When two servers have the same scene, fields come from the one higher in the list.",
+            "Apply matches that are at least 95 % sure is the confidence threshold. 95 is the default.",
+            "Select Research. It runs as a background job under Settings → Operations → Jobs."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/research-dialog.webp",
+          "alt": "Research dialog for three selected videos, with one metadata server ticked and the 95% sure setting",
+          "caption": "Research on three selected videos."
+        },
+        {
+          "type": "paragraph",
+          "text": "Research fills empty fields and adds to lists. It does not replace a value you already have unless you change that field to Overwrite under Options."
+        }
+      ]
+    },
+    {
+      "id": "see-what-research-left",
+      "title": "See what Research left",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "On the Videos page, add the Research Result filter."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Research Result",
+            "What happened",
+            "What to do"
+          ],
+          "rows": [
+            [
+              "Applied",
+              "A match was sure enough and was saved.",
+              "Nothing."
+            ],
+            [
+              "Below confidence",
+              "Candidates were found, none sure enough.",
+              "Decide in Tagger view."
+            ],
+            [
+              "No candidates",
+              "No server knows the file or its name.",
+              "Scrape its web page."
+            ],
+            [
+              "Link in question",
+              "The video is linked to a scene and the evidence points at another. Nothing was changed.",
+              "Compare the two in Tagger view."
+            ],
+            [
+              "Failed",
+              "A server did not answer.",
+              "Run Research on these again."
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "For Below confidence, keep the filter on and switch to Tagger view. To save a batch you have looked over, lower Apply matches at least … % sure in the toolbar and select Apply all."
+        }
+      ]
+    },
+    {
+      "id": "scrape-what-no-server-knows",
+      "title": "Scrape what no server knows",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "If a video came from a web page, a scraper can read that page. Scrapers are extensions, installed from Settings → Extensions → Discover."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "In Tagger view, change Source to the scraper.",
+            "Set the row's input to URL and paste the page address. URLs already saved on the video are offered in a list.",
+            "Select Search, check the fields, and apply."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "For a single video, open it and choose Scrape / Metadata… from the ⋮ menu. Scraper results have no confidence, so read them before applying."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "See where a saved value came from",
+              "href": "/docs/user/metadata/provenance/",
+              "topicId": "metadata-provenance"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -4,17 +4,17 @@
   "id": "media-type-text",
   "title": "Text",
   "parentTopicId": "media-types",
-  "description": "Read supported documents while keeping their metadata, relationships, and access rules in the same library.",
+  "description": "Read documents and PDFs in Cove, tagged and organized like any other media.",
   "order": 25,
   "pages": ["texts"],
   "sections": [
     {
       "id": "read-documents",
-      "title": "Read documents without leaving the library",
+      "title": "Read a document",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Text records open in Cove's document reader. Plain text and supported document formats stay connected to library metadata, while PDFs add page controls so you can move directly through the document."
+          "text": "Text items open in Cove's reader. A PDF shows its original pages, with page controls. Other formats show the text Cove extracted from the file."
         },
         {
           "type": "image",
@@ -25,11 +25,11 @@
     },
     {
       "id": "record-and-document-body",
-      "title": "Keep metadata separate from the document body",
+      "title": "Text records and their files",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A text record can have no file or several attached files. Cove selects an attached file for reading and extracts content when requested. The render mode follows the source format, while the title, description, relationships, provenance, and organization state remain metadata on the text record."
+          "text": "Like a video, a text item has files attached: usually one, but it can have several or none. Cove reads from the primary file. The title, description, tags and other metadata belong to the item, not to the file."
         },
         {
           "type": "links",

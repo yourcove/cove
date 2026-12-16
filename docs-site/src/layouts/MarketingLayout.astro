@@ -30,6 +30,7 @@ const pageTitle = title === 'Cove' ? 'Cove' : `${title} | Cove`;
 const navItems = [
   { href: '/', label: 'Home' },
   { href: '/features/', label: 'Features' },
+  { href: '/compare/', label: 'Compare' },
   { href: '/download/', label: 'Download' },
   { href: '/screenshots/', label: 'Screenshots' },
   { href: '/docs/', label: 'Docs' },
@@ -86,12 +87,13 @@ const showPreviewNotice = !isProductionDeployment();
         <div>
           <span class="sr-only">Cove</span>
           <CoveWordmark class="brand-wordmark brand-wordmark-footer" />
-          <p>Free, open-source media organization for serious personal libraries. Your data stays on your system.</p>
+          <p>A free, open-source media organizer that runs on your own machine.</p>
         </div>
         <div class="footer-links">
           <a href={withBase('download/')}>Download</a>
           <a href={withBase('docs/')}>Docs</a>
           <a href={withBase('local-media-organizer/')}>Local Media Organizer</a>
+          <a href={withBase('compare/')}>Cove vs other media organizers</a>
           <a href={withBase('faq/')}>FAQ</a>
           <a href={withBase('privacy/')}>Privacy</a>
           <a href="https://github.com/yourcove/cove">GitHub</a>

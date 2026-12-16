@@ -3,17 +3,17 @@
   "schemaVersion": 1,
   "id": "detail-pages",
   "title": "Use detail pages",
-  "description": "Review playback, metadata, relationships, activity, file information, and editing controls for one item.",
+  "description": "What is on an item's page, what ratings and Organized do, and where to edit.",
   "order": 35,
   "pages": ["video", "image", "audio", "text", "gallery"],
   "sections": [
     {
       "id": "page-anatomy",
-      "title": "Move between the item and its supporting information",
+      "title": "Find your way around a detail page",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A detail page keeps the primary viewer or player close to everything Cove knows about one item. Tabs separate descriptive details, segments or related media, similarity tools, file information, history, and editing. The exact tabs depend on the media type and your permissions."
+          "text": "An item's page shows the player or viewer next to its metadata. A video has Details, Segments, Filters (picture adjustments such as brightness), File Info, History and Edit tabs, plus Similar and Audio Similar when Cove has similarity data for it. Other media types have fewer tabs, and tabs your role cannot use are hidden."
         },
         {
           "type": "image",
@@ -24,11 +24,11 @@
     },
     {
       "id": "actions",
-      "title": "Rate, favorite, and track your review state",
+      "title": "Rate, favorite, and mark an item organized",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Use ratings and favorites to record personal preference. Organized is an optional workflow marker for an item whose metadata you consider reviewed; it is not required before an item becomes useful. Cove also records supported engagement and history information."
+          "text": "Ratings and favorites are your own. Other users keep theirs. Organized is a marker for an item whose metadata you have finished checking. Use it or ignore it. The History tab shows how many times you have played the item and for how long."
         },
         {
           "type": "image",
@@ -39,11 +39,11 @@
     },
     {
       "id": "edit-metadata",
-      "title": "Edit known details without losing their origin",
+      "title": "Edit an item's metadata",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "When your role grants write access, the Edit tab lets you correct titles, dates, descriptions, relationships, tags, and grouping. Manual changes participate in field provenance, so Cove can show how the effective value was chosen."
+          "text": "If your role can edit, the Edit tab changes the title, date, description, performers, tags, groups and other fields. Cove records you as the source of each value you edit, so you can tell your edits apart from what a scraper or metadata server supplied."
         },
         {
           "type": "image",

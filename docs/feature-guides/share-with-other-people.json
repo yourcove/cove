@@ -1,0 +1,147 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "share-with-other-people",
+  "title": "Share with other people",
+  "description": "Turn on sign-in, give people their own accounts, hide parts of the library from a role, and send a link to someone with no account.",
+  "order": 18,
+  "sections": [
+    {
+      "id": "turn-on-sign-in",
+      "title": "Turn on sign-in",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open Settings → Security & Access → Authentication and check that Authentication required is ticked. While it is off, anyone on your network who can reach Cove uses it as the owner, with no password. If you tick it and no owner account exists yet, Cove asks you to create one."
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove also switches sign-in on by itself if a request arrives from a public address while it is off. Do not rely on that. Tick the box before anyone else connects."
+        }
+      ]
+    },
+    {
+      "id": "add-people",
+      "title": "Give each person an account",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Open Settings → Security & Access → Users and select + New user.",
+            "Enter a username and tick a role.",
+            "Under Password setup choose Set now to type a password yourself, or Invite link to let them choose one.",
+            "Select Create. An invite link is shown once, so copy it before closing the dialog."
+          ]
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Role",
+            "Can"
+          ],
+          "rows": [
+            [
+              "Owner",
+              "Everything. Bypasses all checks."
+            ],
+            [
+              "Admin",
+              "Full operational control."
+            ],
+            [
+              "Member",
+              "Day-to-day editing."
+            ],
+            [
+              "Viewer",
+              "Read-only access."
+            ],
+            [
+              "Guest",
+              "What a share link shows."
+            ]
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/role-permissions.webp",
+          "alt": "Role editor listing permissions by category",
+          "caption": "A custom role is a name and a set of ticked permissions."
+        },
+        {
+          "type": "paragraph",
+          "text": "If none of these fits, Settings → Security & Access → Roles has + New role. Permissions are listed by category, and the ones that can destroy data are marked dangerous."
+        },
+        {
+          "type": "paragraph",
+          "text": "Ratings, likes, favorites, bookmarks, play history and saved filters belong to each account. Two people rating the same video do not overwrite each other."
+        }
+      ]
+    },
+    {
+      "id": "hide-content",
+      "title": "Hide part of the library from a role",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A permission is all or nothing: a role can read videos or it cannot. A content rule narrows that. Open Settings → Security & Access → Content rules and create one."
+        },
+        {
+          "type": "paragraph",
+          "text": "For example, to keep everything tagged Private away from Viewers: Role Viewer, Entity kind video, Effect deny, Applies to read, Scope kind tag, and the tag."
+        },
+        {
+          "type": "paragraph",
+          "text": "Rules attach to roles, not to people. A deny rule beats an allow rule. Scope kind can be all, a tag, a studio, an attribute such as rating, or an expression that combines several."
+        }
+      ]
+    },
+    {
+      "id": "send-a-link",
+      "title": "Send a link to someone without an account",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Open Settings → Security & Access → Share links and select + New share link.",
+            "Choose the Entity kind and enter the ids of the items. A video's id is the number in its page address, such as 42 in /video/42.",
+            "Set an expiry date, and a password if you want one.",
+            "Copy the link from the dialog. It is shown once."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The person who opens it sees the normal Cove page for that item as a read-only guest. A shared group or gallery includes what was in it when you made the link. Dynamic groups cannot be shared."
+        },
+        {
+          "type": "paragraph",
+          "text": "To take a link back, select Revoke in the same list. Unticking Allow anonymous share links under Authentication stops every link at once."
+        }
+      ]
+    },
+    {
+      "id": "let-them-reach-it",
+      "title": "Let them reach the server",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Host and Port are under Settings → Server → Host & Network and take effect after a restart. For access from outside your home network, put a reverse proxy with TLS in front of Cove and keep Authentication required on."
+        },
+        {
+          "type": "paragraph",
+          "text": "Sign in from outside with an ordinary account, not the owner."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Users, roles, and permissions",
+              "href": "/docs/user/security/users-roles-permissions/",
+              "topicId": "users-roles-permissions"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
