@@ -200,9 +200,14 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
 
         var releasedLinks = new List<(int PerformerId, FaceHostRef Host)>();
         var provenance = new List<PendingProvenance>(hostRefs.Length);
+        var existingHosts = (await ExistingHostsAsync(hostRefs, cancellationToken)).Select(host => (host.Kind, host.HostId)).ToHashSet();
         foreach (var host in hostRefs)
         {
-            var desired = desiredByHost.GetValueOrDefault((host.Kind, host.HostId)) ?? [];
+            // A host that no longer exists wants no performers: nothing is added to it, and what propagation recorded
+            // for it is dropped below.
+            var desired = existingHosts.Contains((host.Kind, host.HostId))
+                ? desiredByHost.GetValueOrDefault((host.Kind, host.HostId)) ?? []
+                : [];
 
             // Ensure each desired performer is on the host and assign the faces whose performer propagation owns.
             var ownedPerformers = desired
@@ -232,7 +237,8 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
             var representativeSourceKey = desired
                 .Select(row => row.SourceKey)
                 .FirstOrDefault(sourceKey => !string.IsNullOrWhiteSpace(sourceKey));
-            provenance.Add(new PendingProvenance(host, ResolveSourceKey(representativeSourceKey, null), assignments.PerformersOnHost(host)));
+            if (existingHosts.Contains((host.Kind, host.HostId)))
+                provenance.Add(new PendingProvenance(host, ResolveSourceKey(representativeSourceKey, null), assignments.PerformersOnHost(host)));
         }
 
         foreach (var performerHosts in releasedLinks.Distinct().GroupBy(link => link.PerformerId))
@@ -248,7 +254,7 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
         List<PendingProvenance> provenance,
         CancellationToken cancellationToken)
     {
-        var hosts = await LoadFaceHostsAsync(faceId, cancellationToken);
+        var hosts = await ExistingHostsAsync(await LoadFaceHostsAsync(faceId, cancellationToken), cancellationToken);
         if (hosts.Count == 0)
         {
             return;
@@ -474,6 +480,26 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
     /// The (host, performer) links among <paramref name="hosts"/> and <paramref name="performerIds"/> that exist,
     /// saved or pending: a pending add counts as present and a pending delete as absent.
     /// </summary>
+    /// <summary>
+    /// The given hosts whose video or image still exists. An appearance refers to its host by type and id with no
+    /// foreign key, so it can outlive the host; there is nothing there to add a performer to, and trying fails the
+    /// whole save on the host link's foreign key. Existence is checked regardless of what the caller may read.
+    /// </summary>
+    private async Task<IReadOnlyList<FaceHostRef>> ExistingHostsAsync(IReadOnlyList<FaceHostRef> hosts, CancellationToken cancellationToken)
+    {
+        var videoIds = hosts.Where(host => host.Kind == FaceHostKind.Video).Select(host => host.HostId).Distinct().ToArray();
+        var imageIds = hosts.Where(host => host.Kind == FaceHostKind.Image).Select(host => host.HostId).Distinct().ToArray();
+        var existingVideoIds = videoIds.Length == 0
+            ? []
+            : (await _db.Videos.AsNoTracking().IgnoreQueryFilters().Where(video => videoIds.Contains(video.Id)).Select(video => video.Id).ToListAsync(cancellationToken)).ToHashSet();
+        var existingImageIds = imageIds.Length == 0
+            ? []
+            : (await _db.Images.AsNoTracking().IgnoreQueryFilters().Where(image => imageIds.Contains(image.Id)).Select(image => image.Id).ToListAsync(cancellationToken)).ToHashSet();
+        return existingVideoIds.Count == videoIds.Length && existingImageIds.Count == imageIds.Length
+            ? hosts
+            : [.. hosts.Where(host => (host.Kind == FaceHostKind.Video ? existingVideoIds : existingImageIds).Contains(host.HostId))];
+    }
+
     private async Task<HashSet<(FaceHostKind Kind, int HostId, int PerformerId)>> LoadPresentLinksAsync(
         IReadOnlyCollection<FaceHostRef> hosts,
         IReadOnlySet<int> performerIds,
