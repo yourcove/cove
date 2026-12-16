@@ -422,6 +422,45 @@ public static class RelatedFilterQuery
         };
     }
 
+    /// <summary>
+    /// Matches the performer a face stands for: its linked performer, or for an unlinked face the local
+    /// performer of its materialized top suggestion. A face has at most one such performer, so "every"
+    /// matches the same faces as "at least one".
+    /// </summary>
+    public static async Task<IQueryable<Face>> ApplyToFacesAsync(
+        CoveContext db,
+        IQueryable<Face> query,
+        RelatedFilterCriterion<PerformerFilter>? criterion,
+        CancellationToken ct = default)
+    {
+        if (criterion == null) return query;
+        var performerIds = await MatchingPerformerIdsAsync(db, criterion, ct);
+        var visiblePerformerIds = await VisiblePerformerIdsAsync(db, ct);
+
+        // The stored top suggestion is the global one. Once this user has decided on it the row renders a
+        // different suggestion (see FacesController.ResolveDecidedTopSuggestionsAsync), so the stored
+        // performer is no longer the one the row shows and the face counts as having none; the
+        // suggestion filters drop such a face the same way. No user has the id 0.
+        var userId = db.CurrentPrincipalForReadOptimization?.UserId ?? 0;
+
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(face =>
+                visiblePerformerIds.Any(id => id == (face.PerformerId ?? face.TopSuggestionLocalPerformerId))
+                && !performerIds.Any(id => id == (face.PerformerId ?? face.TopSuggestionLocalPerformerId))
+                && (face.PerformerId != null || !db.FaceSuggestionDecisions.Any(decision =>
+                    decision.FaceId == face.Id && decision.UserId == userId && decision.PerformerId == face.TopSuggestionPerformerId))),
+            RelatedFilterMode.None => query.Where(face =>
+                !performerIds.Any(id => id == (face.PerformerId ?? face.TopSuggestionLocalPerformerId))
+                || (face.PerformerId == null && db.FaceSuggestionDecisions.Any(decision =>
+                    decision.FaceId == face.Id && decision.UserId == userId && decision.PerformerId == face.TopSuggestionPerformerId))),
+            _ => query.Where(face =>
+                performerIds.Any(id => id == (face.PerformerId ?? face.TopSuggestionLocalPerformerId))
+                && (face.PerformerId != null || !db.FaceSuggestionDecisions.Any(decision =>
+                    decision.FaceId == face.Id && decision.UserId == userId && decision.PerformerId == face.TopSuggestionPerformerId))),
+        };
+    }
+
     public static async Task<IQueryable<Audio>> ApplyToAudiosAsync(
         CoveContext db,
         IQueryable<Audio> query,

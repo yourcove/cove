@@ -38,9 +38,15 @@ public class FacesController(
     BulkEntityDeletionService? bulkEntityDeletionService = null,
     IThumbnailService? thumbnailService = null,
     IFaceRepository? faceRepository = null,
-    FaceCoverService? faceCoverService = null) : ControllerBase
+    FaceCoverService? faceCoverService = null,
+    Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>? jsonOptions = null) : ControllerBase
 {
     private const int TopSuggestionCandidateCount = 3;
+    // Reads the related performer filter when no MVC JSON options were injected, as in a controller a test builds by hand.
+    private static readonly JsonSerializerOptions FallbackFilterJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
     // Hosts a batch link stages before saving and clearing the change tracker. Each staged host also holds an advisory
     // lock during the save, and PostgreSQL's lock table is shared server-wide and sized in the thousands by default.
     private const int BatchLinkSaveHostBudget = 2500;
@@ -226,6 +232,7 @@ public class FacesController(
         [FromQuery] float? suggestionConfidence2 = null,
         [FromQuery] string? suggestionConfidenceModifier = null,
         [FromQuery] string? topSuggestionPerformerIds = null,
+        [FromQuery] string? performerFilter = null,
         [FromQuery] string? sort = null,
         [FromQuery] SortDirection direction = SortDirection.Asc,
         [FromQuery] int? seed = null,
@@ -239,6 +246,8 @@ public class FacesController(
         var pathCriterion = BuildPathCriterion(path, pathModifier);
         if (pathCriterion is not null && !CanReadFiles)
             return Forbid();
+        if (!TryParsePerformerFilter(performerFilter, out var performerFilterCriterion))
+            return BadRequest(new { error = "performerFilter is not a valid related performer filter." });
 
         var filter = new FaceFilter
         {
@@ -259,6 +268,7 @@ public class FacesController(
             MinSuggestionConfidence = minSuggestionConfidence,
             SuggestionConfidenceCriterion = BuildConfidenceCriterion(suggestionConfidence, suggestionConfidence2, suggestionConfidenceModifier),
             TopSuggestionPerformersCriterion = BuildIncludesCriterion(ParseIntList(topSuggestionPerformerIds)),
+            PerformerFilterCriterion = performerFilterCriterion,
             CustomFieldCriteria = ParseCustomFieldCriteria(customFieldCriteria),
         };
         var findFilter = new FindFilter
@@ -363,6 +373,27 @@ public class FacesController(
             return new StringCriterion { Value = value?.Trim() ?? string.Empty, Modifier = parsedModifier };
 
         return null;
+    }
+
+    // The related performer filter is a nested object, so the list takes it as JSON in the shape the
+    // find endpoint reads it from a body, and with the same serializer settings.
+    private bool TryParsePerformerFilter(string? json, out RelatedFilterCriterion<PerformerFilter>? criterion)
+    {
+        criterion = null;
+        if (string.IsNullOrWhiteSpace(json))
+            return true;
+
+        try
+        {
+            criterion = JsonSerializer.Deserialize<RelatedFilterCriterion<PerformerFilter>>(
+                json,
+                jsonOptions?.Value.JsonSerializerOptions ?? FallbackFilterJsonOptions);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static StringCriterion? BuildPathCriterion(string? value, string? modifier)
