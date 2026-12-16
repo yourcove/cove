@@ -50,6 +50,11 @@ interface MoveRequest {
 const ACTION_BUTTON_CLASS =
   "inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50";
 
+// Search results are disabled only while they answer text already typed past; dimming them then would make the
+// list blink on every keystroke.
+const RESULT_BUTTON_CLASS =
+  "inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-accent disabled:cursor-wait";
+
 const hostKeyOf = (host: Pick<FaceAppearance, "hostType" | "hostId">) => `${host.hostType}:${host.hostId}`;
 
 const hostTracksQueryKey = (faceId: number, host: Pick<FaceAppearance, "hostType" | "hostId">) =>
@@ -782,7 +787,7 @@ function PerformerChoice({ onChoose }: { onChoose: (performer: { id: number; nam
               key={performer.id}
               type="button"
               disabled={query.isPlaceholderData}
-              className={ACTION_BUTTON_CLASS}
+              className={RESULT_BUTTON_CLASS}
               onClick={() => onChoose({ id: performer.id, name: performer.name })}
             >
               {performer.name}
