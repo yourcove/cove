@@ -58,10 +58,21 @@ internal sealed class ScanDiscoveryService(
             directoryScanSignature,
             directoryScanStates);
 
+        // A forced rescan validates every file again, whatever earlier scans made of it.
+        var rejectedFiles = ScanRejectedFileIndex.Empty(matchingEnabled: !options.Rescan);
+        if (scanTargets.Count > 0)
+        {
+            await using var rejectedScope = scopeFactory.CreateAsyncScope();
+            var rejectedDb = rejectedScope.ServiceProvider.GetRequiredService<CoveContext>();
+            if (rejectedDb.Database.IsRelational())
+                rejectedDb.Database.SetCommandTimeout(ScanCommandTimeout);
+            rejectedFiles = await ScanRejectedFileIndex.LoadAsync(rejectedDb, matchingEnabled: !options.Rescan, ct);
+        }
+
         if (scanTargets.Count == 0)
         {
             logger.LogWarning("No cove paths configured. Nothing to scan.");
-            return new ScanDiscoveryResult([], scanTargets, extensions, directoryScanContext);
+            return new ScanDiscoveryResult([], scanTargets, extensions, directoryScanContext, rejectedFiles);
         }
 
         var scanStopwatch = Stopwatch.StartNew();
@@ -102,6 +113,7 @@ internal sealed class ScanDiscoveryService(
                     ignoreRuleCache,
                     discoveryProgress,
                     directoryScanContext,
+                    rejectedFiles,
                     ct))
                     files.Add(file);
             }
@@ -117,7 +129,7 @@ internal sealed class ScanDiscoveryService(
                 discoveryProgress.IgnoredPathCount,
                 discoveryProgress.UnsupportedFileCount);
 
-            return new ScanDiscoveryResult(files, scanTargets, extensions, directoryScanContext);
+            return new ScanDiscoveryResult(files, scanTargets, extensions, directoryScanContext, rejectedFiles);
         }
         catch { files.Dispose(); throw; }
     }
@@ -330,6 +342,7 @@ internal sealed class ScanDiscoveryService(
         Dictionary<string, List<IgnoreRule>> ruleCache,
         ScanDiscoveryProgress discoveryProgress,
         DirectoryScanContext directoryScanContext,
+        ScanRejectedFileIndex rejectedFiles,
         CancellationToken ct)
     {
         var pending = new Stack<DirectoryScanFrame>();
@@ -455,6 +468,48 @@ internal sealed class ScanDiscoveryService(
 
                 discoveryProgress.RecordMediaFile(discoveredFile.Path);
                 yield return discoveredFile;
+            }
+
+            // The directory's own listing was skipped, but a file an earlier scan refused can be completed in place
+            // without the directory changing. Look at just those files so a finished download is still picked up.
+            if (observation.Skipped)
+            {
+                foreach (var rejectedPath in rejectedFiles.FilesIn(observation.StoredPath))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    DiscoveredFile? rejectedFile = null;
+                    try
+                    {
+                        var info = new FileInfo(rejectedPath);
+                        if (info.Exists)
+                        {
+                            var normalizedPath = ScanPath.Normalize(rejectedPath);
+                            rejectedFile = new DiscoveredFile(
+                                normalizedPath,
+                                ScanPath.NormalizeStoredFilePath(normalizedPath),
+                                Path.GetExtension(normalizedPath),
+                                new FileStat(
+                                    info.Length,
+                                    ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc),
+                                    info.LastWriteTimeUtc));
+                        }
+                        else
+                        {
+                            rejectedFiles.Forget(ScanPath.NormalizeStoredFilePath(ScanPath.Normalize(rejectedPath)));
+                        }
+                    }
+                    catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+                    {
+                        observation.MarkRequiresConfirmation();
+                        discoveryProgress.RecordUnreadablePath(rejectedPath);
+                        logger.LogWarning(ex, "Skipping unreadable scan file: {Path}", rejectedPath);
+                    }
+
+                    if (rejectedFile == null)
+                        continue;
+                    discoveryProgress.RecordMediaFile(rejectedFile.Path);
+                    yield return rejectedFile;
+                }
             }
         }
 
@@ -899,7 +954,8 @@ internal sealed record ScanDiscoveryResult(
     IReadOnlyCollection<DiscoveredFile> Files,
     IReadOnlyList<ScanTarget> Targets,
     ScanExtensionCatalog Extensions,
-    DirectoryScanContext DirectoryScanContext) : IDisposable
+    DirectoryScanContext DirectoryScanContext,
+    ScanRejectedFileIndex RejectedFiles) : IDisposable
 {
     public void Dispose() => (Files as IDisposable)?.Dispose();
     public bool HasForceGalleryHints => Files
@@ -1124,6 +1180,9 @@ internal sealed class DirectoryScanContext(
     public DateTime ScanStartedAt { get; } = scanStartedAt;
     public string Signature { get; } = signature;
     public IEnumerable<DirectoryScanObservation> Observations => _observations.Values;
+
+    public bool WasFullyEnumerated(string storedFolderPath)
+        => _observations.TryGetValue(storedFolderPath, out var observation) && observation.FullyEnumerated;
 
     public DirectoryScanObservation ObserveDirectory(string filesystemPath, bool blocksCache)
     {

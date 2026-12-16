@@ -1,0 +1,162 @@
+using System.Collections.Concurrent;
+using Cove.Core.Common;
+using Cove.Core.Entities;
+using Cove.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Cove.Api.Services;
+
+/// <summary>
+/// The files earlier scans refused to import, held in memory for one scan. A file whose size and modified time still
+/// match its rejection is not validated again; one that changed, or that a forced rescan looks at, is. Verdicts reached
+/// during the scan are collected here and written once by <see cref="SaveAsync"/>.
+/// </summary>
+internal sealed class ScanRejectedFileIndex
+{
+    private const int SaveBatchSize = 500;
+    private readonly Dictionary<string, ScanRejectedFile> _known;
+    private readonly Dictionary<string, List<string>> _nativePathsByFolder;
+    private readonly bool _matchingEnabled;
+    private readonly ConcurrentDictionary<string, ScanRejectedFile> _rejected = new(FilesystemPaths.PathComparer);
+    private readonly ConcurrentDictionary<string, byte> _seen = new(FilesystemPaths.PathComparer);
+    private readonly ConcurrentDictionary<string, byte> _dropped = new(FilesystemPaths.PathComparer);
+
+    private ScanRejectedFileIndex(IEnumerable<ScanRejectedFile> known, bool matchingEnabled)
+    {
+        _matchingEnabled = matchingEnabled;
+        _known = new Dictionary<string, ScanRejectedFile>(FilesystemPaths.PathComparer);
+        _nativePathsByFolder = new Dictionary<string, List<string>>(FilesystemPaths.PathComparer);
+        foreach (var file in known)
+        {
+            if (!_known.TryAdd(file.Path, file))
+                continue;
+            var folder = ScanPath.GetParentStoredFolderPath(file.Path);
+            if (folder == null)
+                continue;
+            if (!_nativePathsByFolder.TryGetValue(folder, out var paths))
+                _nativePathsByFolder[folder] = paths = [];
+            paths.Add(FilesystemPaths.ToNativePath(file.Path));
+        }
+    }
+
+    public int Count => _known.Count;
+
+    public static ScanRejectedFileIndex Empty(bool matchingEnabled) => new([], matchingEnabled);
+
+    /// <param name="matchingEnabled">False for a forced rescan, which validates every file again whatever is remembered.</param>
+    public static async Task<ScanRejectedFileIndex> LoadAsync(CoveContext db, bool matchingEnabled, CancellationToken ct)
+        => new(await db.ScanRejectedFiles.AsNoTracking().ToListAsync(ct), matchingEnabled);
+
+    /// <summary>
+    /// Native paths of the remembered files directly inside a directory. Discovery checks these one by one when it skips
+    /// listing a verified directory, so a download that finishes in place is still noticed.
+    /// </summary>
+    public IReadOnlyList<string> FilesIn(string storedFolderPath)
+        => _matchingEnabled && _nativePathsByFolder.TryGetValue(storedFolderPath, out var paths) ? paths : [];
+
+    /// <summary>
+    /// Notes that discovery found this path and says whether it is still the file that was rejected: same size, and a
+    /// modified time that did not advance.
+    /// </summary>
+    public bool IsUnchangedRejection(DiscoveredFile file)
+    {
+        if (!_known.TryGetValue(file.StoredPath, out var known))
+            return false;
+
+        _seen.TryAdd(known.Path, 0);
+        return _matchingEnabled
+            && ScanExistingFileIndex.GetChangeReason(known.Size, known.ModTime, file.Size, file.ModTime) == ScanFileChangeReason.Unchanged;
+    }
+
+    /// <summary>Remembers that the file, as discovery saw it, cannot be imported.</summary>
+    public void Reject(DiscoveredFile file, string? reason)
+    {
+        var path = _known.TryGetValue(file.StoredPath, out var known) ? known.Path : file.StoredPath;
+        _dropped.TryRemove(path, out _);
+        _rejected[path] = new ScanRejectedFile
+        {
+            Path = path,
+            Size = file.Size,
+            ModTime = file.ModTime,
+            Reason = reason is { Length: > 500 } ? reason[..500] : reason,
+            RejectedAt = DateTime.UtcNow,
+        };
+    }
+
+    /// <summary>Forgets a path that validated or is no longer on disk.</summary>
+    public void Forget(string storedPath)
+    {
+        _rejected.TryRemove(storedPath, out _);
+        if (_known.TryGetValue(storedPath, out var known))
+            _dropped.TryAdd(known.Path, 0);
+    }
+
+    /// <summary>
+    /// Writes this scan's verdicts. A remembered path the scan did not find in a directory it listed in full is gone, or
+    /// no longer something the scan picks up, and is forgotten too.
+    /// </summary>
+    public async Task SaveAsync(IServiceScopeFactory scopeFactory, DirectoryScanContext directories, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var known in _known.Values)
+            {
+                if (_seen.ContainsKey(known.Path) || _rejected.ContainsKey(known.Path))
+                    continue;
+                var folder = ScanPath.GetParentStoredFolderPath(known.Path);
+                if (folder != null && directories.WasFullyEnumerated(folder))
+                    _dropped.TryAdd(known.Path, 0);
+            }
+
+            var removals = _dropped.Keys.Where(path => !_rejected.ContainsKey(path)).ToList();
+            var upserts = _rejected.Values
+                .Where(file => !_known.TryGetValue(file.Path, out var known) || known.Size != file.Size || known.ModTime != file.ModTime)
+                .ToList();
+            if (removals.Count == 0 && upserts.Count == 0)
+                return;
+
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+            foreach (var chunk in removals.Chunk(SaveBatchSize))
+            {
+                var rows = await db.ScanRejectedFiles.Where(file => chunk.Contains(file.Path)).ToListAsync(ct);
+                db.ScanRejectedFiles.RemoveRange(rows);
+                await db.SaveChangesAsync(ct);
+                db.ChangeTracker.Clear();
+            }
+
+            foreach (var chunk in upserts.Chunk(SaveBatchSize))
+            {
+                var paths = chunk.Select(file => file.Path).ToArray();
+                var rows = await db.ScanRejectedFiles.Where(file => paths.Contains(file.Path)).ToDictionaryAsync(file => file.Path, ct);
+                foreach (var file in chunk)
+                {
+                    if (rows.TryGetValue(file.Path, out var row))
+                    {
+                        row.Size = file.Size;
+                        row.ModTime = file.ModTime;
+                        row.Reason = file.Reason;
+                        row.RejectedAt = file.RejectedAt;
+                    }
+                    else
+                    {
+                        db.ScanRejectedFiles.Add(file);
+                    }
+                }
+
+                await db.SaveChangesAsync(ct);
+                db.ChangeTracker.Clear();
+            }
+
+            logger.LogInformation(
+                "Rejected scan files updated: {RememberedCount} remembered, {ForgottenCount} forgotten.",
+                upserts.Count,
+                removals.Count);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Losing this only costs the next scan a repeat validation.
+            logger.LogWarning(ex, "Failed to save the files this scan rejected.");
+        }
+    }
+}

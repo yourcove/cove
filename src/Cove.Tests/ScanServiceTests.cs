@@ -693,6 +693,222 @@ public class ScanServiceTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task StartScan_DoesNotValidateRejectedFileAgainUntilItChanges()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "rejected.mp4");
+            await WriteValidVideoAsync(videoPath);
+            var probe = new StubMediaProbeService(MediaProbeResult.Rejected("invalid media data"));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+
+            environment.Service.StartScan();
+            Assert.Equal(1, probe.CallCount);
+            Assert.Contains("1 invalid media file skipped", environment.JobService.LatestSubTask);
+
+            environment.Service.StartScan();
+            Assert.Equal(1, probe.CallCount);
+            Assert.Contains("0 invalid media files skipped", environment.JobService.LatestSubTask);
+            Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+
+            await WriteValidVideoAsync(videoPath, minimumLength: 5000);
+            environment.Service.StartScan();
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("1 invalid media file skipped", environment.JobService.LatestSubTask);
+
+            await using var scope = environment.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+            var remembered = await db.ScanRejectedFiles.SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(new FileInfo(videoPath).Length, remembered.Size);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ForcedRescanValidatesRejectedFileAgain()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "rejected.mp4"));
+            var probe = new StubMediaProbeService(MediaProbeResult.Rejected("invalid media data"));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+
+            environment.Service.StartScan();
+            environment.Service.StartScan(new ScanOperationOptions { Rescan = true });
+
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("1 invalid media file skipped", environment.JobService.LatestSubTask);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_DoesNotRememberFileWhoseProbeCouldNotRun()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "valid.mp4"));
+            var probe = new StubMediaProbeService(MediaProbeResult.ToolUnavailable("FFprobe is unavailable"));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+            await using var scope = environment.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+            Assert.Empty(await db.ScanRejectedFiles.ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ForgetsRejectedFileThatWasDeleted()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "rejected.mp4");
+            await WriteValidVideoAsync(videoPath);
+            await using var environment = await CreateBareEnvironmentAsync(
+                tempRoot,
+                new StubMediaProbeService(MediaProbeResult.Rejected("invalid media data")));
+
+            environment.Service.StartScan();
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                Assert.Single(await db.ScanRejectedFiles.ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+            }
+
+            File.Delete(videoPath);
+            environment.Service.StartScan();
+
+            await using var verificationScope = environment.Services.CreateAsyncScope();
+            var verificationDb = verificationScope.ServiceProvider.GetRequiredService<CoveContext>();
+            Assert.Empty(await verificationDb.ScanRejectedFiles.ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ImportsRejectedFileCompletedInPlaceInsideVerifiedDirectory()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            var placeholderPath = Path.Combine(tempRoot, "downloading.mp4");
+            await File.WriteAllBytesAsync(placeholderPath, [], TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(placeholderPath, DateTime.UtcNow.AddMinutes(-30));
+            var directoryModTime = DateTime.UtcNow.AddMinutes(-20);
+            Directory.SetLastWriteTimeUtc(tempRoot, directoryModTime);
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot);
+
+            // The first scan defers the placeholder and remembers it; the second finds it unchanged and can verify the directory.
+            environment.Service.StartScan();
+            Assert.Contains("1 unsettled file deferred", environment.JobService.LatestSubTask);
+            environment.Service.StartScan();
+            Assert.Contains("0 unsettled files deferred", environment.JobService.LatestSubTask);
+
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                Assert.NotNull((await db.Folders.SingleAsync(cancellationToken: TestContext.Current.CancellationToken)).ScanVerifiedAt);
+            }
+
+            environment.Service.StartScan();
+            Assert.Contains(environment.JobService.SubTasks, message => message.Contains("1 unchanged folder skipped", StringComparison.Ordinal));
+            Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+
+            // The download finishes in place: the directory entry, and so the directory's modified time, stays as it was.
+            await WriteValidVideoAsync(placeholderPath, minimumLength: 5000);
+            File.SetLastWriteTimeUtc(placeholderPath, DateTime.UtcNow.AddMinutes(-10));
+            Directory.SetLastWriteTimeUtc(tempRoot, directoryModTime);
+
+            environment.Service.StartScan();
+
+            Assert.Contains("1 imported", environment.JobService.LatestSubTask);
+            await using var verificationScope = environment.Services.CreateAsyncScope();
+            var verificationDb = verificationScope.ServiceProvider.GetRequiredService<CoveContext>();
+            Assert.Equal(2, await verificationDb.VideoFiles.CountAsync(cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Empty(await verificationDb.ScanRejectedFiles.ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Null((await verificationDb.Folders.SingleAsync(cancellationToken: TestContext.Current.CancellationToken)).ScanVerifiedAt);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_RemembersGalleryArchiveWhoseEntriesCannotBeRead()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var imagePath = Path.Combine(tempRoot, "image.jpg");
+            await WriteValidImageAsync(imagePath);
+            var zipPath = Path.Combine(tempRoot, "broken.zip");
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                archive.CreateEntryFromFile(imagePath, "image.jpg", CompressionLevel.NoCompression);
+            File.Delete(imagePath);
+
+            // Break the entry's local header and leave the central directory intact, as a partly downloaded archive can be.
+            var bytes = await File.ReadAllBytesAsync(zipPath, TestContext.Current.CancellationToken);
+            bytes[0] = 0;
+            bytes[1] = 0;
+            await File.WriteAllBytesAsync(zipPath, bytes, TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(zipPath, DateTime.UtcNow.AddMinutes(-10));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot);
+
+            environment.Service.StartScan();
+            Assert.Contains("1 file failure", environment.JobService.LatestSubTask);
+
+            environment.Service.StartScan();
+            Assert.Contains("0 file failures", environment.JobService.LatestSubTask);
+            Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task StartScan_DefersRecentlyModifiedFileWithoutRunningProbeThenImportsItLater()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
