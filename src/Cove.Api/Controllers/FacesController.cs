@@ -2086,6 +2086,37 @@ public class FacesController(
         return Ok(MapToDto(updated));
     }
 
+    private async Task<IReadOnlyList<EmbeddingSearchResult>> NearestFacesAsync(int id, string? kindFamily, int candidateCount, CancellationToken cancellationToken)
+    {
+        Embedding? sourceEmbedding;
+        using (db.SuppressEmbeddingReadAuthorizationFilter())
+        {
+            sourceEmbedding = await db.Embeddings
+                .AsNoTracking()
+                .Where(embedding =>
+                    embedding.HostType == EmbeddingHostType.Face &&
+                    embedding.HostId == id &&
+                    embedding.Modality == EmbeddingModality.Face &&
+                    (kindFamily == null || embedding.KindFamily == kindFamily))
+                .OrderByDescending(embedding => embedding.CreatedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (sourceEmbedding is null)
+                return [];
+
+            return await embeddingService.KnnAsync(
+                sourceEmbedding.Vector,
+                candidateCount + 1,
+                new EmbeddingSearchOptions
+                {
+                    HostType = EmbeddingHostType.Face,
+                    KindFamily = sourceEmbedding.KindFamily,
+                    Modality = EmbeddingModality.Face,
+                },
+                cancellationToken);
+        }
+    }
+
     [HttpGet("{id:int}/similar")]
     public async Task<ActionResult<PaginatedResponse<FaceSimilarDto>>> GetSimilar(
         int id,
@@ -2101,6 +2132,7 @@ public class FacesController(
         [FromQuery] int page = 1,
         [FromQuery] int perPage = 18,
         [FromQuery] int k = 80,
+        [FromQuery] bool? otherPerformer = null,
         CancellationToken cancellationToken = default)
     {
         page = Math.Max(page, 1);
@@ -2121,35 +2153,7 @@ public class FacesController(
         if (sourceFace is null)
             return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
 
-        Embedding? sourceEmbedding;
-        IReadOnlyList<EmbeddingSearchResult> results;
-        using (db.SuppressEmbeddingReadAuthorizationFilter())
-        {
-            sourceEmbedding = await db.Embeddings
-                .AsNoTracking()
-                .Where(embedding =>
-                    embedding.HostType == EmbeddingHostType.Face &&
-                    embedding.HostId == id &&
-                    embedding.Modality == EmbeddingModality.Face &&
-                    (kindFamily == null || embedding.KindFamily == kindFamily))
-                .OrderByDescending(embedding => embedding.CreatedAt)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (sourceEmbedding is null)
-                return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
-
-            results = await embeddingService.KnnAsync(
-                sourceEmbedding.Vector,
-                candidateCount + 1,
-                new EmbeddingSearchOptions
-                {
-                    HostType = EmbeddingHostType.Face,
-                    KindFamily = sourceEmbedding.KindFamily,
-                    Modality = EmbeddingModality.Face,
-                },
-                cancellationToken);
-        }
-
+        var results = await NearestFacesAsync(id, kindFamily, candidateCount, cancellationToken);
         var faceIds = results
             .Where(result => result.Embedding.HostId != id)
             .Select(result => result.Embedding.HostId)
@@ -2170,6 +2174,10 @@ public class FacesController(
             similarFaceQuery = linked.Value
                 ? similarFaceQuery.Where(face => face.PerformerId != null)
                 : similarFaceQuery.Where(face => face.PerformerId == null);
+        if (otherPerformer.HasValue)
+            similarFaceQuery = otherPerformer.Value
+                ? similarFaceQuery.Where(f => f.PerformerId != null && f.PerformerId != sourceFace.PerformerId)
+                : similarFaceQuery.Where(f => f.PerformerId == null || f.PerformerId == sourceFace.PerformerId);
         similarFaceQuery = FaceQueryHelpers.ApplyAppearancePathCriterion(db, similarFaceQuery, pathCriterion);
 
         var faces = await similarFaceQuery.ToDictionaryAsync(face => face.Id, cancellationToken);

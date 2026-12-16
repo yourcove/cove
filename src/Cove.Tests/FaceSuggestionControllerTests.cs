@@ -569,7 +569,7 @@ public sealed class FaceSuggestionControllerTests
         var controller = CreateController(context, scope.PrincipalAccessor);
         controller.ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() };
 
-        var result = await controller.GetSimilar(source.Id, "face.arcface", null, null, null, null, null, null, null, null, 1, 10, 10, ct);
+        var result = await controller.GetSimilar(source.Id, "face.arcface", null, null, null, null, null, null, null, null, 1, 10, 10, cancellationToken: ct);
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var page = Assert.IsType<PaginatedResponse<FaceSimilarDto>>(ok.Value);
