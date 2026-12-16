@@ -759,6 +759,72 @@ describe("VideoPlayer source lifecycle", () => {
     expect(pauseMock).toHaveBeenCalled();
   });
 
+  it("keeps sidecar caption cues in sync with a transcode restarted at a seek offset", async () => {
+    fetchMock.mockImplementation((input) =>
+      String(input).includes("/resolutions")
+        ? Promise.resolve(
+            new Response(JSON.stringify(["720p"]), { status: 200, headers: { "Content-Type": "application/json" } }),
+          )
+        : Promise.resolve(new Response(null, { status: 200 })),
+    );
+    const { container } = render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+        captions={[{ id: 7, languageCode: "en", captionType: "vtt", filename: "video.en.vtt" }]}
+      />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const trackElement = container.querySelector("track") as HTMLTrackElement;
+    // jsdom does not parse WebVTT, so stand in the cue list the browser would build from the file.
+    const cues = [
+      { startTime: 20, endTime: 24 },
+      { startTime: 50, endTime: 53 },
+    ];
+    const textTrack = { mode: "hidden", cues } as unknown as TextTrack;
+    const textTracks: TextTrack[] = [];
+    Object.defineProperty(video, "textTracks", { configurable: true, value: textTracks });
+    Object.defineProperty(trackElement, "track", { configurable: true, value: textTrack });
+    fireEvent.loadedMetadata(video);
+
+    // Start a transcode from 0:15, so its media time 0 is 0:15 of the file.
+    video.currentTime = 15;
+    fireEvent.click(await screen.findByTitle("Video quality"));
+    fireEvent.click(screen.getByRole("button", { name: "720p" }));
+    await waitFor(() => expect(container.querySelector("source")?.getAttribute("src")).toContain("start=15"));
+
+    // The track loads only after the offset was applied; its cues are still shifted on load.
+    textTracks.push(textTrack);
+    fireEvent.load(trackElement);
+    expect(cues).toEqual([
+      { startTime: 5, endTime: 9 },
+      { startTime: 35, endTime: 38 },
+    ]);
+
+    // Seeking restarts the transcode at the target; cues move to the new offset, not compounded.
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 0;
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => expect(container.querySelector("source")?.getAttribute("src")).toContain("start=20"));
+    expect(cues).toEqual([
+      { startTime: 0, endTime: 4 },
+      { startTime: 30, endTime: 33 },
+    ]);
+
+    // Direct playback is in file time again, so the cues get their original times back.
+    fireEvent.click(screen.getByTitle("Video quality"));
+    fireEvent.click(screen.getByRole("button", { name: "Direct" }));
+    await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/1"));
+    expect(cues).toEqual([
+      { startTime: 20, endTime: 24 },
+      { startTime: 50, endTime: 53 },
+    ]);
+  });
+
   it("reloads network-failed media after the server recovers", () => {
     vi.useFakeTimers();
     const { container } = render(
