@@ -221,6 +221,9 @@ RUN mkdir -p /var/lib/postgresql/cove-data \
 # COVE_HOME points the data root (cove-config.json + installed extensions + app state) at the
 # /config bind mount so it survives container removal / `docker compose down -v`. Backups go to the
 # dedicated /backups mount. Generated assets and cache use their own mounts.
+# Maximum Pool Size must stay comfortably below the bundled server's max_connections (200, set in
+# s6/postgres-run.sh), which also has to cover Cove's unpooled connections and 3 superuser slots.
+# cove-config.json never stores the connection string, so existing installs pick this value up.
 ENV COVE_HOME=/config \
     COVE__Host=0.0.0.0 \
     COVE__Port=5073 \
@@ -230,7 +233,7 @@ ENV COVE_HOME=/config \
     COVE__Postgres__Managed=false \
     COVE__Postgres__Port=5432 \
     COVE__Postgres__Database=cove \
-    COVE__Postgres__ConnectionString="Host=localhost;Port=5432;Database=cove;Username=cove;Password=cove" \
+    COVE__Postgres__ConnectionString="Host=localhost;Port=5432;Database=cove;Username=cove;Password=cove;Maximum Pool Size=100" \
     PGDATA=/var/lib/postgresql/cove-data \
     S6_KEEP_ENV=1
 
