@@ -273,6 +273,10 @@ public sealed partial class CoveClient
             request,
             cancellationToken);
 
+    public Task<PaginatedResponse<FaceReviewItemDto>> GetPerformerFaceReviewAsync(int performerId, string category, CancellationToken ct)
+        => SendAsync<PaginatedResponse<FaceReviewItemDto>>(
+            HttpMethod.Get, WithCacheNonce($"/api/faces/review/performer/{performerId}?category={category}"), payload: null, ct);
+
     public Task<PaginatedResponse<FaceSimilarDto>> GetSimilarFacesAsync(
         int faceId,
         string kindFamily,

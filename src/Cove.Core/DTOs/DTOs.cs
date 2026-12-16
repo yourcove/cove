@@ -1263,7 +1263,12 @@ public record FaceBatchLinkDto(
     int PerformerId,
     IReadOnlyList<int> FaceIds,
     IReadOnlyList<int>? RejectFaceIds = null,
-    IReadOnlyList<int>? OverrideRejectFaceIds = null);
+    IReadOnlyList<int>? OverrideRejectFaceIds = null)
+{
+    public string? ReviewCategory { get; init; }
+}
+
+public record FaceReviewItemDto(FaceDto Face, float? Distance);
 
 public record FaceBatchLinkResultDto(
     IReadOnlyList<int> Linked,

@@ -526,6 +526,173 @@ public sealed class FaceSuggestionControllerTests
     }
 
     [Fact]
+    public async Task PerformerReview_PagesSuggestionsBeforeAnyFaceIsLinkedAndRechecksTheWinner()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Target" };
+        var other = new Performer { Name = "Other" };
+        context.AddRange(target, other);
+        await context.SaveChangesAsync(ct);
+        Face Suggested(string label, float confidence) => new()
+        {
+            Label = label, TopSuggestionLocalPerformerId = target.Id, TopSuggestionPerformerId = -5,
+            TopSuggestionPerformerName = target.Name, TopSuggestionConfidence = confidence, TopSuggestionComputedAt = DateTime.UtcNow,
+        };
+        var first = Suggested("First", 84);
+        var second = Suggested("Second", 62);
+        var rejected = Suggested("Rejected", 99);
+        var ignored = Suggested("Ignored", 90);
+        ignored.Ignored = true;
+        context.AddRange(first, second, rejected, ignored);
+        await context.SaveChangesAsync(ct);
+        context.AddRange(
+            new FaceSuggestionDecision { FaceId = rejected.Id, PerformerId = target.Id, UserId = 7, Decision = FaceSuggestionDecisionValues.Reject },
+            new FaceSuggestionDecision { FaceId = first.Id, PerformerId = target.Id, UserId = 11, Decision = FaceSuggestionDecisionValues.Reject });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var controller = CreateController(context, scope.PrincipalAccessor,
+            new StubFaceSuggester([new FaceSuggestionDto(other.Id, other.Name, null, 92, "best-match", [])]));
+        controller.ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() };
+
+        async Task<PaginatedResponse<FaceReviewItemDto>> Page(string category, int page = 1)
+            => Assert.IsType<PaginatedResponse<FaceReviewItemDto>>(Assert.IsType<OkObjectResult>(
+                (await controller.GetPerformerReview(target.Id, category, page: page, perPage: 1, cancellationToken: ct)).Result).Value);
+        var suggestions = await Page("suggested");
+        Assert.Equal(2, suggestions.TotalCount);
+        Assert.Equal(first.Id, Assert.Single(suggestions.Items).Face.Id);
+        Assert.Null(suggestions.Items[0].Distance);
+        Assert.Equal(second.Id, Assert.Single((await Page("suggested", 2)).Items).Face.Id);
+        Assert.Equal(rejected.Id, Assert.Single((await Page("rejected")).Items).Face.Id);
+        Assert.Empty((await Page("visual")).Items);
+
+        foreach (var category in new[] { "suggested", "visual" })
+        {
+            var result = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id]) { ReviewCategory = category }, ct);
+            var outcome = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            Assert.Equal(first.Id, Assert.Single(outcome.Skipped).FaceId);
+            Assert.Empty(outcome.Linked);
+        }
+        Assert.Null((await context.Faces.AsNoTracking().SingleAsync(f => f.Id == first.Id, ct)).PerformerId);
+    }
+
+    [Fact]
+    public async Task PerformerReview_ProtectsAgainstCompetingReferencesAndConflictsAfterThreeRejections()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Target" };
+        var other = new Performer { Name = "Other" };
+        var face = new Face { Label = "Candidate" };
+        var dismissed = Enumerable.Range(1, 3).Select(i => new Performer { Name = $"Rejected {i}" }).ToArray();
+        context.AddRange(target, other, face);
+        context.Performers.AddRange(dismissed);
+        await context.SaveChangesAsync(ct);
+        context.FaceSuggestionDecisions.AddRange(dismissed.Select(p => new FaceSuggestionDecision
+        {
+            FaceId = face.Id, PerformerId = p.Id, UserId = 7, Decision = FaceSuggestionDecisionValues.Reject,
+        }));
+        await context.SaveChangesAsync(ct);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        FaceSuggestionDto Match(Performer p) => new(p.Id, p.Name, null, 83, "reference", []);
+        var candidates = dismissed.Append(other).Select(Match).ToArray();
+        var controller = CreateController(context, scope.PrincipalAccessor, new StubFaceSuggester(candidates));
+        var visual = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [face.Id]) { ReviewCategory = "visual" }, ct);
+        Assert.Single(Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(visual.Result).Value).Skipped);
+
+        controller = CreateController(context, scope.PrincipalAccessor, new StubFaceSuggester([
+            Match(target) with { Confidence = 91, ConflictGroupId = "pair" },
+            Match(other) with { ConflictGroupId = "pair" },
+        ]));
+        var suggested = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [face.Id]) { ReviewCategory = "suggested" }, ct);
+        var skipped = Assert.Single(Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(suggested.Result).Value).Skipped);
+        Assert.Contains("Competing reference", skipped.Reason);
+        Assert.Null((await context.Faces.AsNoTracking().SingleAsync(f => f.Id == face.Id, ct)).PerformerId);
+    }
+
+    [Fact]
+    public async Task PerformerReview_DividesNeighboursByLocalAndExternalSuggestionsBeforePaging()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Target" };
+        var other = new Performer { Name = "Other" };
+        context.AddRange(target, other);
+        await context.SaveChangesAsync(ct);
+        var role = new Role { Name = "Limited reviewer" };
+        context.Roles.Add(role);
+        await context.SaveChangesAsync(ct);
+        context.RoleEntityOverrides.Add(new RoleEntityOverride
+        {
+            RoleId = role.Id, EntityKind = EntityKinds.Performer, EntityId = other.Id.ToString(),
+            Effect = "deny", AppliesTo = "read",
+        });
+        var source = new Face { Performer = target };
+        var same = new Face { TopSuggestionPerformerId = -1, TopSuggestionLocalPerformerId = target.Id };
+        var unknown = new Face { Label = "Unknown" };
+        var external = new Face { TopSuggestionPerformerId = -2, TopSuggestionPerformerName = "Reference" };
+        var conflict = new Face { TopSuggestionPerformerId = other.Id, TopSuggestionLocalPerformerId = other.Id };
+        Face[] faces = [source, same, unknown, external, conflict];
+        context.Faces.AddRange(faces);
+        await context.SaveChangesAsync(ct);
+        context.Embeddings.AddRange(faces.Select((face, index) => new Embedding
+        {
+            HostType = EmbeddingHostType.Face, HostId = face.Id, Kind = "face.review", KindFamily = "face.review",
+            Modality = EmbeddingModality.Face, IsSemantic = true, Dim = 3,
+            Vector = new Pgvector.Vector(new[] { 1f, index * 0.05f, 0f }), SourceKey = "ext:ai.faces",
+        }));
+        await context.SaveChangesAsync(ct);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor);
+        controller.ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() };
+
+        async Task<PaginatedResponse<FaceReviewItemDto>> Page(string category, int page = 1)
+            => Assert.IsType<PaginatedResponse<FaceReviewItemDto>>(Assert.IsType<OkObjectResult>(
+                (await controller.GetPerformerReview(target.Id, category, page: page, perPage: 1, cancellationToken: ct)).Result).Value);
+        Assert.Equal(same.Id, Assert.Single((await Page("suggested")).Items).Face.Id);
+        var visual = await Page("visual");
+        Assert.Equal(1, visual.TotalCount);
+        Assert.Equal(unknown.Id, Assert.Single(visual.Items).Face.Id);
+        var conflicts = await Page("conflicts");
+        Assert.Equal(2, conflicts.TotalCount);
+        Assert.Equal("Reference", Assert.Single(conflicts.Items).Face.TopSuggestion?.PerformerName);
+        Assert.Equal(conflict.Id, Assert.Single((await Page("conflicts", 2)).Items).Face.Id);
+
+        // A conflict hidden by a performer rule must not become an ordinary bulk candidate.
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 7, Username = "tester", Kind = PrincipalKind.User,
+            Roles = new HashSet<string> { role.Name },
+            Permissions = new HashSet<string> { PermissionKeys.FacesRead, PermissionKeys.FacesWrite, PermissionKeys.PerformersRead },
+            ReadRestrictedEntityKinds = new HashSet<string> { EntityKinds.Performer },
+        });
+        var evidence = CreateController(context, scope.PrincipalAccessor, new StubFaceSuggester([
+            new FaceSuggestionDto(other.Id, other.Name, null, 95, "hidden", []),
+            new FaceSuggestionDto(target.Id, target.Name, null, 85, "visible", []),
+        ]));
+        var result = await evidence.GetSuggestions(conflict.Id, cancellationToken: ct);
+        var visible = Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal(target.Id, Assert.Single(visible).PerformerId);
+        var limited = await Page("conflicts");
+        Assert.Equal(1, limited.TotalCount);
+        Assert.Equal(external.Id, Assert.Single(limited.Items).Face.Id);
+        Assert.Equal(1, (await Page("visual")).TotalCount);
+        Assert.IsType<NotFoundResult>((await controller.GetPerformerReview(other.Id, cancellationToken: ct)).Result);
+
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 7, Username = "tester", Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(), Permissions = new HashSet<string> { PermissionKeys.FacesRead },
+        });
+        var noPerformerRead = await evidence.GetSuggestions(conflict.Id, cancellationToken: ct);
+        Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(Assert.IsType<OkObjectResult>(noPerformerRead.Result).Value));
+    }
+
+    [Fact]
     public async Task GetSimilar_MarksFacesTheUserRejectedForTheSourcePerformer()
     {
         await using var scope = await CreateContextAsync();

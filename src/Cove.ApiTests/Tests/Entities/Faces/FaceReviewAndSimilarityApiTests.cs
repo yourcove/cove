@@ -34,6 +34,28 @@ public sealed class FaceReviewAndSimilarityApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("GET", "/api/faces/review/performer/{performerId:int}")]
+    public async Task PerformerReview_DeduplicatesVisualCandidatesAcrossLinkedFacesAndKeepsRejections()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().Build(), ct);
+        var first = await AsUser().CreateFaceAsync(new FaceCreateDto("First", performer.Id, false, null), ct);
+        var second = await AsUser().CreateFaceAsync(new FaceCreateDto("Second", performer.Id, false, null), ct);
+        var candidate = await AsUser().CreateFaceAsync(new FaceCreateDto("Candidate", null, false, null), ct);
+        var ignored = await AsUser().CreateFaceAsync(new FaceCreateDto("Ignored", null, true, null), ct);
+        foreach (var face in new[] { first, second, candidate, ignored })
+            await AsDbUser().CreateFaceEmbeddingAsync(face.Id, [1f, 0.1f, 0f], "face.review.v1", ct);
+
+        var visual = await AsUser().GetPerformerFaceReviewAsync(performer.Id, "visual", ct);
+        visual.Items.Select(row => row.Face.Id).Should().Equal(candidate.Id);
+        visual.Items[0].Distance.Should().NotBeNull();
+        await AsUser().BatchLinkFacesAsync(new FaceBatchLinkDto(performer.Id, [], [candidate.Id]), ct);
+        (await AsUser().GetPerformerFaceReviewAsync(performer.Id, "visual", ct)).Items.Should().BeEmpty();
+        var rejected = await AsUser().GetPerformerFaceReviewAsync(performer.Id, "rejected", ct);
+        rejected.Items.Select(row => row.Face.Id).Should().Equal(candidate.Id);
+    }
+
+    [Fact]
     [CoversEndpoint("GET", "/api/faces/{id:int}/similar")]
     public async Task GivenFaceEmbeddings_WhenSimilarFacesAreRead_ThenVisibleMatchesAreRankedAndFiltered()
     {

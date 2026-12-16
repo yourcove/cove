@@ -21,7 +21,7 @@ namespace Cove.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [RequiresPermission(Permissions.FacesRead)]
-public class FacesController(
+public partial class FacesController(
     CoveContext db,
     IEmbeddingService embeddingService,
     IBlobService blobService,
@@ -44,6 +44,7 @@ public class FacesController(
     IEventBus? eventBus = null) : ControllerBase
 {
     private const int TopSuggestionCandidateCount = 3;
+    private const int ReviewSuggestionCount = 5;
     // Reads the related performer filter when no MVC JSON options were injected, as in a controller a test builds by hand.
     private static readonly JsonSerializerOptions FallbackFilterJsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -883,7 +884,7 @@ public class FacesController(
     [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesRead)]
     public async Task<ActionResult<IReadOnlyList<FaceSuggestionDto>>> GetSuggestions(
         int id,
-        [FromQuery] int maxResults = 5,
+        [FromQuery] int maxResults = ReviewSuggestionCount,
         CancellationToken cancellationToken = default)
     {
         var face = await db.Faces
@@ -895,7 +896,16 @@ public class FacesController(
         if (face.PerformerId.HasValue)
             return Ok(Array.Empty<FaceSuggestionDto>());
 
-        return Ok(await BuildRankedSuggestionsAsync(id, maxResults, cancellationToken));
+        var ranked = await BuildRankedSuggestionsAsync(id, maxResults, cancellationToken);
+        if (principalAccessor?.Current is { } principal
+            && (!principal.Has(Permissions.PerformersRead) || principal.ReadRestrictedEntityKinds.Contains(EntityKinds.Performer)
+                || principal.Kind == PrincipalKind.ShareLink))
+        {
+            var ids = ranked.Select(ResolveLocalPerformerId).OfType<int>().ToArray();
+            var visible = await db.Performers.Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToListAsync(cancellationToken);
+            ranked = ranked.Where(s => ResolveLocalPerformerId(s) is not int local || visible.Contains(local)).ToList();
+        }
+        return Ok(ranked);
     }
 
     [HttpPost]
@@ -1152,6 +1162,8 @@ public class FacesController(
     [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite, ActionArgumentName = "dto", PropertyName = "OverrideRejectFaceIds")]
     public async Task<ActionResult<FaceBatchLinkResultDto>> BatchLink([FromBody] FaceBatchLinkDto dto, CancellationToken cancellationToken)
     {
+        if (dto.ReviewCategory is not (null or "suggested" or "visual" or "conflicts" or "rejected"))
+            return BadRequest("Unknown face review category.");
         var overrideRejectFaceIds = (dto.OverrideRejectFaceIds ?? []).ToHashSet();
         // A face listed both to link and to override its reject is taken as the override, the more explicit of the two.
         var linkFaceIds = dto.FaceIds.Concat(overrideRejectFaceIds).Distinct().ToArray();
@@ -1283,12 +1295,31 @@ public class FacesController(
         var hostCountsByFace = await facePerformerPropagationService.CountFaceHostsAsync(
             facesById.Values.Where(face => SkipReason(face.Id, face) is null).Select(face => face.Id).ToArray(),
             cancellationToken);
+        // An explicit choice in Conflicts or Rejected may override the ranking. Suggested and
+        // visual bulk selections must not silently accept new evidence for a different person.
+        var changedTopMatchFaceIds = new HashSet<int>();
+        var conflictingFaceIds = new HashSet<int>();
+        if (dto.ReviewCategory is "suggested" or "visual" && linkFaceIds.Length > 0)
+        {
+            var eligible = facesById.Values.Where(f => SkipReason(f.Id, f) is null).Select(f => f.Id).ToArray();
+            var blocked = await LoadBlockedSuggestionIdsAsync(eligible, cancellationToken);
+            var current = await BuildRankedSuggestionsByFaceAsync(eligible, blocked, ReviewSuggestionCount,
+                cancellationToken, includeReferenceMatches: true);
+            foreach (var faceId in eligible)
+            {
+                var suggestions = current.GetValueOrDefault(faceId) ?? [];
+                var top = suggestions.FirstOrDefault();
+                if (top is null ? dto.ReviewCategory == "suggested" : ResolveLocalPerformerId(top) != dto.PerformerId)
+                    changedTopMatchFaceIds.Add(faceId);
+                else if (top?.ConflictGroupId is { Length: > 0 } group && suggestions.Count(s => s.ConflictGroupId == group) > 1)
+                    conflictingFaceIds.Add(faceId);
+            }
+            if (changedTopMatchFaceIds.Count > 0)
+                await InvalidateSuggestionAsync(changedTopMatchFaceIds.ToArray(), cancellationToken);
+        }
         var pendingHostChanges = 0;
         var invalidatedCount = 0;
-        var changedTopMatchFaceIds = new List<int>();
 
-        // Each save announces the links it saved before anything else can stop the request, so a client that
-        // disconnects part-way through a long selection does not leave saved links unannounced.
         async Task SaveAsync()
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -1317,6 +1348,17 @@ public class FacesController(
             if (SkipReason(faceId, face) is { } skip)
             {
                 skipped.Add(skip);
+                continue;
+            }
+
+            if (conflictingFaceIds.Contains(faceId))
+            {
+                skipped.Add(new FaceBatchSkippedDto(faceId, "Competing reference matches need a decision on the face overview."));
+                continue;
+            }
+            if (changedTopMatchFaceIds.Contains(faceId))
+            {
+                skipped.Add(new FaceBatchSkippedDto(faceId, "The suggested match changed. Review this face again."));
                 continue;
             }
 
