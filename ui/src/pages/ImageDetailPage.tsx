@@ -690,7 +690,9 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   </a>
                   {canWriteFaces && canEditOccurrences ? (
                     <div
-                      className={`absolute right-1 top-1 flex gap-1 transition-opacity group-hover:opacity-100 ${isMarking ? "opacity-100" : "opacity-0"}`}
+                      // On a wide screen with a mouse the actions appear on hover or keyboard focus; on a narrow or touch
+                      // screen they show. The same as the face cards on a video's page.
+                      className={`absolute right-1 top-1 flex gap-1 rounded-md bg-surface/80 transition-opacity ${isMarking ? "" : "md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-within:opacity-100"}`}
                     >
                       {face.hostTrackCount > 1 ? (
                         <button
@@ -698,7 +700,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                           title={`Detected as ${face.hostTrackCount} separate appearances — separate a different person out of this face`}
                           aria-label="Separate people in this face"
                           onClick={() => setSplitFace(face)}
-                          className="rounded-md bg-surface/80 p-1 text-muted transition-colors hover:text-accent"
+                          className="rounded-md p-1 text-muted transition-colors hover:text-accent pointer-coarse:p-1.5"
                         >
                           <Scissors className="h-3.5 w-3.5" />
                         </button>
@@ -717,7 +719,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                             markFaceNotPresentMut.mutate(face.id);
                           }
                         }}
-                        className="rounded-md bg-surface/80 p-1 text-muted transition-colors hover:text-red-300 disabled:cursor-not-allowed"
+                        className="rounded-md p-1 text-muted transition-colors hover:text-red-300 disabled:cursor-not-allowed pointer-coarse:p-1.5"
                       >
                         {isMarking ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
