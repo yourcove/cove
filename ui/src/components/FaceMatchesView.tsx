@@ -108,7 +108,7 @@ export function FaceMatchesView({
             return (
               <div
                 key={face.id}
-                className={`flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-card-hover ${selected ? "bg-accent/10" : ""}`}
+                className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm transition-colors hover:bg-card-hover ${selected ? "bg-accent/10" : ""}`}
               >
                 {reviewTarget ? (
                   selectable ? (
@@ -135,7 +135,7 @@ export function FaceMatchesView({
                       ? selectable && onToggle?.(face.id, toggleOptionsFromEvent(event))
                       : onNavigate(matchRoute(face.id, !!reviewTarget))
                   }
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left"
                 >
                   <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface">
                     {face.coverImageUrl ? (
@@ -153,13 +153,15 @@ export function FaceMatchesView({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium text-accent">{title}</div>
-                    <div className="mt-0.5 truncate text-xs text-muted">
+                    <div className="mt-0.5 wrap-anywhere text-xs text-muted">
                       <MatchEvidence face={face} />
                       {face.appearanceCount} appearances
                     </div>
                   </div>
                   {face.performerId ? (
-                    <span className={`shrink-0 text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}>
+                    <span
+                      className={`max-w-[35%] truncate text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}
+                    >
                       {face.performerName || `Performer #${face.performerId}`}
                     </span>
                   ) : null}
