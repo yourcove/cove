@@ -28,7 +28,7 @@ public sealed class FullTextSearchQueryShapeTests
     {
         using var db = CreatePostgresContext();
         var audioBase = db.Audios.Where(audio => audio.Id > 100);
-        var text = FullTextSearchHelpers.Apply(db, audioBase, "needle", audio => audio.Title, audio => audio.Details);
+        var text = FullTextSearchHelpers.Apply(db, audioBase, "needle");
         var relational = FullTextSearchHelpers.ApplyRelationalMatches(text, audioBase, "needle",
             tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);

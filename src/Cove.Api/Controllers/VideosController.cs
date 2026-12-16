@@ -143,18 +143,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         if (organized.HasValue || groupId.HasValue || galleryId.HasValue)
             compilationQuery = compilationQuery.Where(_ => false);
 
-        videoQuery = FullTextSearchHelpers.Apply(db, videoQuery, q,
-            video => video.Title,
-            video => video.Details,
-            video => video.Code,
-            video => video.FileSearchText,
-            video => video.SearchText);
-        compilationQuery = FullTextSearchHelpers.Apply(db, compilationQuery, q,
-            group => group.Name,
-            group => group.Aliases,
-            group => group.Synopsis,
-            group => group.Director,
-            group => group.SearchText);
+        videoQuery = FullTextSearchHelpers.Apply(db, videoQuery, q);
+        compilationQuery = FullTextSearchHelpers.Apply(db, compilationQuery, q);
 
         var videoRows = videoQuery.Select(video => new VideoListEntryKey
         {
@@ -1620,12 +1610,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             .Include(s => s.Studio)
             .AsNoTracking();
 
-        query = FullTextSearchHelpers.Apply(db, query, q,
-            video => video.Title,
-            video => video.Details,
-            video => video.Code,
-            video => video.FileSearchText,
-            video => video.SearchText);
+        query = FullTextSearchHelpers.Apply(db, query, q);
 
         var videos = await query.OrderBy(_ => EF.Functions.Random()).Take(count).ToListAsync(ct);
         var engagement = await engagementService.GetVideoSnapshotsAsync(videos.Select(video => video.Id), ct);

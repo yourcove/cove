@@ -38,9 +38,7 @@ public static class TextDocumentFilterQuery
         }
 
         var textBase = db.TextDocuments.AsNoTracking().AsQueryable();
-        var textQuery = FullTextSearchHelpers.Apply(db, textBase, findFilter?.Q,
-            text => text.Title, text => text.Code, text => text.Details,
-            text => text.FileSearchText, text => text.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(db, textBase, findFilter?.Q);
         var query = FullTextSearchHelpers.ApplyRelationalMatches(textQuery, textBase, findFilter?.Q,
             tagSelectors: [text => text.TextTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [text => text.TextPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
