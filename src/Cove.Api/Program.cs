@@ -336,7 +336,10 @@ try
     var connectionString = pgSection.GetValue<string>("ConnectionString");
     if (string.IsNullOrEmpty(connectionString))
     {
-        // Build from individual settings (managed or external)
+        // Build from individual settings (managed or external). Maximum Pool Size must stay comfortably
+        // below the server's max_connections, which also has to cover Cove's unpooled connections and
+        // PostgreSQL's reserved superuser slots: managed Postgres sets 150 (PostgresManagerService).
+        // The all-in-one image does not use this string; it sets its own in docker/Dockerfile (#864).
         var pgPort = pgSection.GetValue<int?>("Port") ?? 5433;
         var pgDb = pgSection.GetValue<string>("Database") ?? "cove";
         connectionString = $"Host=127.0.0.1;Port={pgPort};Database={pgDb};Username=postgres;Trust Server Certificate=true;Minimum Pool Size=2;Maximum Pool Size=100;Timeout=15;Command Timeout=30";

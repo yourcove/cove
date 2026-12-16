@@ -19,4 +19,11 @@ fi
 chown -R postgres:postgres "$PGDATA"
 
 # Start PostgreSQL in foreground (s6 expects the process to stay running)
-exec su - postgres -c "/usr/lib/postgresql/18/bin/postgres -D '$PGDATA' -c listen_addresses='127.0.0.1' -c port=5432"
+#
+# max_connections must stay well above Cove's pool: the connection string in docker/Dockerfile caps
+# the pool at Maximum Pool Size=100, and Cove also opens unpooled connections outside that pool
+# (scans, index reconcilers, backups, pg_dump/psql), while 3 slots are reserved for superusers. With
+# PostgreSQL's default of 100 the pool alone overran the server and bursts were refused with
+# "remaining connection slots are reserved" (#864). Raise both together if the pool ever grows.
+# A command-line -c also wins over postgresql.conf, so existing data directories pick this up.
+exec su - postgres -c "/usr/lib/postgresql/18/bin/postgres -D '$PGDATA' -c listen_addresses='127.0.0.1' -c port=5432 -c max_connections=200"

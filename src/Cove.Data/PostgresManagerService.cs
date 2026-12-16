@@ -861,6 +861,7 @@ public class PostgresManagerService : IHostedService
         {
             ["port"] = _config.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["listen_addresses"] = "'127.0.0.1'",
+            // Keep above the default pool (Maximum Pool Size=100 in Program.cs) plus unpooled connections.
             ["max_connections"] = "150",
             ["shared_buffers"] = SharedBuffersSetting,
             ["log_destination"] = "'stderr'",
