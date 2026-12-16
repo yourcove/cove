@@ -29,11 +29,7 @@ public class FaceRepository : IFaceRepository
             .Include(face => face.Performer)
             .AsQueryable();
 
-        var query = FullTextSearchHelpers.Apply(_db, baseQuery, search,
-            face => face.Label,
-            face => face.PrimarySourceKey,
-            face => face.SearchText,
-            face => face.Performer != null ? face.Performer.Name : null);
+        var query = FullTextSearchHelpers.Apply(_db, baseQuery, search);
 
         // Postgres full-text matches only the face's own SearchVector, which does not include a *linked*
         // performer's name — so a search by performer name wouldn't surface that performer's faces (and

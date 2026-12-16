@@ -251,13 +251,11 @@ public sealed class GlobalSearchController(
     };
 
     private IQueryable<Video> ApplyVideoSearch(IQueryable<Video> query, string term)
-        => FullTextSearchHelpers.Apply(db, query, term,
-            video => video.Title, video => video.Details, video => video.Code, video => video.FileSearchText, video => video.SearchText);
+        => FullTextSearchHelpers.Apply(db, query, term);
 
     private IQueryable<Performer> ApplyPerformerSearch(IQueryable<Performer> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term,
-            performer => performer.Name, performer => performer.Disambiguation, performer => performer.Details, performer => performer.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         var lower = term.ToLowerInvariant();
         var aliases = FullTextSearchHelpers.UnionMatchesById(
             query,
@@ -269,7 +267,7 @@ public sealed class GlobalSearchController(
 
     private IQueryable<Studio> ApplyStudioSearch(IQueryable<Studio> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term, studio => studio.Name, studio => studio.Details, studio => studio.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         var lower = term.ToLowerInvariant();
         var aliases = FullTextSearchHelpers.UnionMatchesById(
             query,
@@ -281,7 +279,7 @@ public sealed class GlobalSearchController(
 
     private IQueryable<Tag> ApplyTagSearch(IQueryable<Tag> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term, tag => tag.Name, tag => tag.SortName, tag => tag.Description, tag => tag.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         var lower = term.ToLowerInvariant();
         return FullTextSearchHelpers.UnionMatchesById(
             query,
@@ -291,8 +289,7 @@ public sealed class GlobalSearchController(
 
     private IQueryable<Gallery> ApplyGallerySearch(IQueryable<Gallery> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term,
-            gallery => gallery.Title, gallery => gallery.Code, gallery => gallery.Details, gallery => gallery.Photographer, gallery => gallery.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         var relational = FullTextSearchHelpers.ApplyRelationalMatches(text, query, term,
             tagSelectors: [gallery => gallery.GalleryTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [gallery => gallery.GalleryPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
@@ -306,21 +303,18 @@ public sealed class GlobalSearchController(
     }
 
     private IQueryable<Image> ApplyImageSearch(IQueryable<Image> query, string term)
-        => FullTextSearchHelpers.Apply(db, query, term,
-            image => image.Title, image => image.Details, image => image.Code, image => image.Photographer, image => image.FileSearchText, image => image.SearchText);
+        => FullTextSearchHelpers.Apply(db, query, term);
 
     private IQueryable<Group> ApplyGroupSearch(IQueryable<Group> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term,
-            group => group.Name, group => group.Aliases, group => group.Director, group => group.Synopsis, group => group.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         return FullTextSearchHelpers.ApplyRelationalMatches(text, query, term,
             tagSelectors: [group => group.GroupTags.Where(link => link.Tag != null).Select(link => link.Tag!)]);
     }
 
     private IQueryable<Audio> ApplyAudioSearch(IQueryable<Audio> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term,
-            audio => audio.Title, audio => audio.Code, audio => audio.Details, audio => audio.FileSearchText, audio => audio.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         var relational = FullTextSearchHelpers.ApplyRelationalMatches(text, query, term,
             tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
@@ -329,8 +323,7 @@ public sealed class GlobalSearchController(
 
     private IQueryable<TextDocument> ApplyTextSearch(IQueryable<TextDocument> query, string term)
     {
-        var text = FullTextSearchHelpers.Apply(db, query, term,
-            document => document.Title, document => document.Code, document => document.Details, document => document.FileSearchText, document => document.SearchText);
+        var text = FullTextSearchHelpers.Apply(db, query, term);
         var relational = FullTextSearchHelpers.ApplyRelationalMatches(text, query, term,
             tagSelectors: [document => document.TextTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [document => document.TextPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);

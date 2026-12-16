@@ -38,9 +38,7 @@ public static class AudioFilterQuery
         }
 
         var audioBase = db.Audios.AsNoTracking().AsQueryable();
-        var audioText = FullTextSearchHelpers.Apply(db, audioBase, findFilter?.Q,
-            audio => audio.Title, audio => audio.Code, audio => audio.Details,
-            audio => audio.FileSearchText, audio => audio.SearchText);
+        var audioText = FullTextSearchHelpers.Apply(db, audioBase, findFilter?.Q);
         var query = FullTextSearchHelpers.ApplyRelationalMatches(audioText, audioBase, findFilter?.Q,
             tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);

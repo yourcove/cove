@@ -75,8 +75,7 @@ public static class FullTextSearchHelpers
     /// forward-slash form, so the term's backslashes are normalized before matching. Substring
     /// matching is used rather than the full-text vector because PostgreSQL tokenizes paths into
     /// lexemes (e.g. "clip.mp4" -> "clip", "mp4") that don't reliably match a partial path the user
-    /// types. Combines candidate IDs like <see cref="ApplyRelationalMatches"/> and works on both
-    /// PostgreSQL and the SQLite test provider.
+    /// types. Combines candidate IDs like <see cref="ApplyRelationalMatches"/>.
     /// </summary>
     public static IQueryable<T> ApplyFilePathMatch<T, TFile>(
         IQueryable<T> textQuery,
@@ -194,21 +193,17 @@ public static class FullTextSearchHelpers
     }
 
     public static bool IsActive(CoveContext db, string? search)
-        => SupportsPostgresFullText(db) && !string.IsNullOrWhiteSpace(search);
+        => !string.IsNullOrWhiteSpace(search);
 
     public static IQueryable<T> Apply<T>(
         CoveContext db,
         IQueryable<T> query,
-        string? search,
-        params Expression<Func<T, string?>>[] fallbackSelectors)
+        string? search)
         where T : BaseEntity
     {
         var normalized = Normalize(search);
         if (normalized is null)
             return query;
-
-        if (!SupportsPostgresFullText(db))
-            return FilterHelpers.ApplyBooleanKeywordSearch(query, normalized, fallbackSelectors);
 
         var prefixQuery = BuildPrefixQuery(normalized);
         if (prefixQuery is null)
@@ -228,7 +223,7 @@ public static class FullTextSearchHelpers
         where T : BaseEntity
     {
         var normalized = Normalize(search);
-        if (normalized is null || !SupportsPostgresFullText(db))
+        if (normalized is null)
             return query;
 
         var prefixQuery = BuildPrefixQuery(normalized);
@@ -288,16 +283,11 @@ public static class FullTextSearchHelpers
                 Expression.Lambda<Func<T, bool>>(exactPhraseBody!, entityParam));
         }
 
-        string? prefixQuery = null;
-
-        if (SupportsPostgresFullText(db))
+        var prefixQuery = BuildPrefixQuery(normalized);
+        if (prefixQuery is not null)
         {
-            prefixQuery = BuildPrefixQuery(normalized);
-            if (prefixQuery is not null)
-            {
-                ordered = ordered.ThenByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                    .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)));
-            }
+            ordered = ordered.ThenByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)));
         }
 
         foreach (var priorityIds in candidatePriorityIds ?? [])
@@ -314,9 +304,6 @@ public static class FullTextSearchHelpers
             .ThenByDescending(entity => entity.UpdatedAt)
             .ThenBy(entity => entity.Id);
     }
-
-    private static bool SupportsPostgresFullText(CoveContext db)
-        => db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
 
     private static string? Normalize(string? search)
     {

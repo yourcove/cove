@@ -17,11 +17,7 @@ public class PerformerRepository : IPerformerRepository
 
     private IQueryable<Performer> ApplyPerformerSearch(IQueryable<Performer> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            p => p.Name,
-            p => p.Disambiguation,
-            p => p.Details,
-            p => p.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
@@ -954,11 +950,7 @@ public class TagRepository : ITagRepository
 
     private IQueryable<Tag> ApplyTagSearch(IQueryable<Tag> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            t => t.Name,
-            t => t.SortName,
-            t => t.Description,
-            t => t.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
@@ -1547,10 +1539,7 @@ public class StudioRepository : IStudioRepository
 
     private IQueryable<Studio> ApplyStudioSearch(IQueryable<Studio> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            s => s.Name,
-            s => s.Details,
-            s => s.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
@@ -1969,12 +1958,7 @@ public class GalleryRepository : IGalleryRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Gallery, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var galleryBase = query;
-        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q,
-            g => g.Title,
-            g => g.Code,
-            g => g.Details,
-            g => g.Photographer,
-            g => g.SearchText);
+        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q);
         query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, findFilter?.Q,
             tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
             performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
@@ -2516,13 +2500,7 @@ public class ImageRepository : IImageRepository
 
     internal IQueryable<Image> ApplyImageSearch(IQueryable<Image> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            image => image.Title,
-            image => image.Details,
-            image => image.Code,
-            image => image.Photographer,
-            image => image.FileSearchText,
-            image => image.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized))
@@ -3262,12 +3240,7 @@ public class GroupRepository : IGroupRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Group, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var groupBase = query;
-        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q,
-            g => g.Name,
-            g => g.Aliases,
-            g => g.Director,
-            g => g.Synopsis,
-            g => g.SearchText);
+        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q);
         query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, findFilter?.Q,
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
 
