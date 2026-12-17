@@ -158,6 +158,20 @@ export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
     repeatable: true,
   },
   {
+    id: "player.seekBackwardLong",
+    group: "Video Player",
+    label: "Seek backward 60 seconds",
+    defaultBindings: ["Shift+ArrowDown"],
+    repeatable: true,
+  },
+  {
+    id: "player.seekForwardLong",
+    group: "Video Player",
+    label: "Seek forward 60 seconds",
+    defaultBindings: ["Shift+ArrowUp"],
+    repeatable: true,
+  },
+  {
     id: "player.volumeUp",
     group: "Video Player",
     label: "Increase volume",
