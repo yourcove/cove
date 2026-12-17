@@ -2020,6 +2020,7 @@ public partial class FacesController(
         if (target.MergedIntoFaceId is int furtherFaceId)
             return ValidationProblem($"Face {targetFaceId} was itself merged into face {furtherFaceId}. Undo that merge first.");
 
+        string? providerError = null;
         var records = await LoadMergeRecordsAsync([face], cancellationToken);
         if (records.TryGetValue(id, out var record))
         {
@@ -2044,15 +2045,23 @@ public partial class FacesController(
             }
 
             if (outcome is not { Handled: true })
-                return ValidationProblem("This merge was made before merges were recorded, so it cannot be undone. Move the appearances off the face instead.");
-            if (!outcome.Succeeded)
-                return ValidationProblem(outcome.Error ?? "The face provider could not undo this merge.");
+                return ValidationProblem("Undo is currently unavailable for this merge.");
             db.ChangeTracker.Clear();
+            if (!outcome.Succeeded)
+            {
+                // A provider can commit separation before a later step fails. Only refresh the
+                // two faces if separation persisted, and still report the provider's error.
+                providerError = outcome.Error ?? "The face provider could not undo this merge.";
+                if (!await db.Faces.IgnoreQueryFilters().AnyAsync(f => f.Id == id && f.MergedIntoFaceId == null, CancellationToken.None))
+                    return ValidationProblem(providerError);
+            }
         }
 
         // The target's cover may have been cut from a detection that is the restored face's again.
         await ReleaseCoverIfSourceLeftAsync(targetFaceId);
         await InvalidateSuggestionAsync([id, targetFaceId], CancellationToken.None);
+        if (providerError != null)
+            return ValidationProblem(providerError);
         return Ok(await LoadFaceDtoAsync(id, CancellationToken.None));
     }
 

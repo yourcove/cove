@@ -1335,7 +1335,44 @@ public sealed class FaceSuggestionControllerTests
             (await context.FaceAppearances.AsNoTracking().IgnoreQueryFilters().ToListAsync(ct)).Select(appearance => (appearance.FaceId, appearance.HostId)).Order().ToArray());
     }
 
-    private sealed class StubMergeUndoer(int knownMergedFaceId) : IFaceMergeUndoer
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UndoMerge_RefreshesSuggestionsOnProviderFailureOnlyAfterSeparation(bool separated)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Face { TopSuggestionComputedAt = DateTime.UtcNow };
+        context.Add(target);
+        await context.SaveChangesAsync(ct);
+        var source = new Face { MergedIntoFaceId = target.Id, TopSuggestionComputedAt = DateTime.UtcNow };
+        context.Add(source);
+        await context.SaveChangesAsync(ct);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceMergeUndoer>("test", new StubMergeUndoer(source.Id, async () =>
+        {
+            if (separated)
+            {
+                source.MergedIntoFaceId = null;
+                await context.SaveChangesAsync(ct);
+            }
+            return FaceMergeUndoOutcome.Failure("Provider reported an error.");
+        }));
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance,
+            principalAccessor: scope.PrincipalAccessor, serviceExchange: exchange,
+            suggestionMaintenance: new FaceTopSuggestionService(context, []));
+
+        var result = Assert.IsType<ObjectResult>((await controller.UndoMerge(source.Id, ct)).Result);
+        Assert.Equal("Provider reported an error.", Assert.IsType<ValidationProblemDetails>(result.Value).Detail);
+        var stamps = await context.Faces.IgnoreQueryFilters().Select(f => f.TopSuggestionComputedAt).ToListAsync(ct);
+        Assert.Equal(2, stamps.Count);
+        Assert.All(stamps, stamp => Assert.Equal(separated, stamp is null));
+    }
+
+    private sealed class StubMergeUndoer(int knownMergedFaceId, Func<Task<FaceMergeUndoOutcome>>? undo = null) : IFaceMergeUndoer
     {
         public List<(string Source, string Target)> Separated { get; } = [];
 
@@ -1357,7 +1394,7 @@ public sealed class FaceSuggestionControllerTests
             if (mergedFaceId != knownMergedFaceId)
                 return Task.FromResult(FaceMergeUndoOutcome.NotHandled);
             Undone.Add((mergedFaceId, targetFaceId));
-            return Task.FromResult(FaceMergeUndoOutcome.Success);
+            return undo?.Invoke() ?? Task.FromResult(FaceMergeUndoOutcome.Success);
         }
     }
 
