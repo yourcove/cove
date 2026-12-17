@@ -38,7 +38,7 @@ A performer can have 10 correct faces. Hundreds of almost identical faces can in
 | Task | View | Search scope |
 | --- | --- | --- |
 | Find unlinked faces throughout the library | **Faces** | The current list filters and saved suggestions |
-| Find people with a similar appearance | **Similar Faces** on a face | The nearest observations of one face |
+| Find people with a similar appearance | **Similar Faces** on a face | Nearby observations or one match per other performer |
 | Check possible links to a performer | **Review Faces** on a linked face | The performer and all eligible candidates for that performer |
 | Start a review without a linked face | **Faces** on a performer, then **Review faces** | The same performer review list |
 
@@ -50,7 +50,9 @@ Cove uses the most recent face embedding in the requested family. If the request
 
 The API default for `k` is 80. The permitted range is 1 to 250. The face page requests 250 neighbors and shows 18 results per page by default.
 
-Several neighbors can belong to one face. Cove removes duplicates and excludes merged faces. Filters reduce this set. They do not increase the search limit. Use **Linked to another performer** to find faces with a different performer link.
+Several neighbors can belong to one face. Cove removes duplicates and excludes merged faces. Filters reduce this set. They do not increase the search limit.
+
+With **Linked to another performer** enabled, Cove first filters eligible linked faces and excludes ignored faces. It compares each face using the average of its normalized samples from the same model and provider. If a majority is within cosine distance 0.45 of the average, Cove uses only those samples. It keeps the closest face per performer before applying the limit. The sample counts show how much evidence went into each comparison. A lower distance indicates a closer visual match.
 
 ### Review Faces
 

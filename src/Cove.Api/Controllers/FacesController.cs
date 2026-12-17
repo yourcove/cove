@@ -2220,23 +2220,11 @@ public partial class FacesController(
         if (sourceFace is null)
             return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
 
-        var results = await NearestFacesAsync(id, kindFamily, candidateCount, cancellationToken);
-        var faceIds = results
-            .Where(result => result.Embedding.HostId != id)
-            .Select(result => result.Embedding.HostId)
-            .Distinct()
-            .Take(candidateCount)
-            .ToArray();
-
-        if (faceIds.Length == 0)
-            return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
-
         var similarFaceQuery = db.Faces
             .AsNoTracking()
             .Include(face => face.Performer)
             // Merged faces are absorbed into their target, so they must not appear as similar-face results.
-            .Where(face => faceIds.Contains(face.Id) && face.MergedIntoFaceId == null);
-        // Filters narrow the nearest-neighbour candidates; they never widen the search beyond k.
+            .Where(face => face.Id != id && face.MergedIntoFaceId == null);
         if (linked.HasValue)
             similarFaceQuery = linked.Value
                 ? similarFaceQuery.Where(face => face.PerformerId != null)
@@ -2247,22 +2235,42 @@ public partial class FacesController(
                 : similarFaceQuery.Where(f => f.PerformerId == null || f.PerformerId == sourceFace.PerformerId);
         similarFaceQuery = FaceQueryHelpers.ApplyAppearancePathCriterion(db, similarFaceQuery, pathCriterion);
 
-        var faces = await similarFaceQuery.ToDictionaryAsync(face => face.Id, cancellationToken);
-
+        List<FaceProfileSearch.Match> matches;
+        if (otherPerformer == true)
+        {
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.ToLowerInvariant();
+                similarFaceQuery = similarFaceQuery.Where(f => (f.Label != null && f.Label.ToLower().Contains(term))
+                    || (f.Performer != null && f.Performer.Name.ToLower().Contains(term)));
+            }
+            if (markedNotPerformer.HasValue)
+            {
+                var reviewer = principalAccessor?.Current?.UserId;
+                similarFaceQuery = similarFaceQuery.Where(f => db.FaceSuggestionDecisions.Any(d => d.FaceId == f.Id
+                    && d.PerformerId == sourceFace.PerformerId && d.UserId == reviewer
+                    && d.Decision == FaceSuggestionDecisionValues.Reject) == markedNotPerformer.Value);
+            }
+            matches = await FaceProfileSearch.SearchAsync(db, id, kindFamily, similarFaceQuery, candidateCount, cancellationToken);
+        }
+        else
+        {
+            var results = await NearestFacesAsync(id, kindFamily, candidateCount, cancellationToken);
+            matches = results.Where(r => r.Embedding.HostId != id).OrderBy(r => r.Distance)
+                .DistinctBy(r => r.Embedding.HostId).Take(candidateCount)
+                .Select(r => new FaceProfileSearch.Match(r.Embedding.HostId, r.Distance, 0, 0)).ToList();
+        }
+        var faceIds = matches.Select(m => m.Id).ToArray();
+        if (faceIds.Length == 0)
+            return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
+        var faces = await similarFaceQuery.Where(f => faceIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, cancellationToken);
         var computedCounts = await LoadComputedCountsAsync(faceIds, cancellationToken);
-
-        var response = results
-            .Where(result => result.Embedding.HostId != id)
-            .GroupBy(result => result.Embedding.HostId)
-            .Select(group => group.OrderBy(result => result.Distance).First())
-            .OrderBy(result => result.Distance)
-            .Take(candidateCount)
-            .Where(result => faces.ContainsKey(result.Embedding.HostId))
-            .Select(result => MapToSimilarDto(
-                faces[result.Embedding.HostId],
-                computedCounts.GetValueOrDefault(result.Embedding.HostId),
-                result.Distance))
-            .ToList();
+        var response = matches.Where(m => faces.ContainsKey(m.Id))
+            .Select(m => MapToSimilarDto(faces[m.Id], computedCounts.GetValueOrDefault(m.Id), m.Distance) with
+            {
+                SourceSamples = m.SourceSamples > 0 ? m.SourceSamples : null,
+                MatchSamples = m.MatchSamples > 0 ? m.MatchSamples : null
+            }).ToList();
 
         if (!string.IsNullOrWhiteSpace(q))
         {

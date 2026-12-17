@@ -1849,6 +1849,8 @@ export interface AssignmentEvidence {
 export type FaceReviewCategory = "suggested" | "supported" | "shared" | "limited" | "visual" | "conflicts" | "rejected";
 
 export interface FaceReviewCandidate extends Face {
+  sourceSamples?: number | null;
+  matchSamples?: number | null;
   support?: { similarity: number; competingSimilarity: number; supportingAssets: number; sharesMedia: boolean };
   distance?: number;
   rejectedForSourcePerformer?: boolean;
@@ -2026,6 +2028,8 @@ export interface AiFaceCoverRepairResult {
 }
 
 export interface FaceSimilar {
+  sourceSamples?: number | null;
+  matchSamples?: number | null;
   id: number;
   label?: string;
   performerId?: number;

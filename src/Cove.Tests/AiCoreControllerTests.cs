@@ -238,6 +238,52 @@ public class AiCoreControllerTests
     }
 
     [Fact]
+    public async Task GetSimilar_RanksOtherPerformersBeforeLimitingAndResistsOneOutlier()
+    {
+        await using var scope = await CreateContextAsync();
+        var db = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var owner = new Performer { Name = "Owner" };
+        var match = new Performer { Name = "Lookalike" };
+        var source = new Face { Performer = owner };
+        var sibling = new Face { Performer = owner };
+        var loose = new Face();
+        var first = new Face { Performer = match };
+        var duplicate = new Face { Performer = match };
+        var second = new Face { Performer = new Performer { Name = "Another" } };
+        var ignored = new Face { Performer = new Performer { Name = "Hidden" }, Ignored = true };
+        db.AddRange(source, sibling, loose, first, duplicate, second, ignored);
+        await db.SaveChangesAsync(ct);
+        void Add(Face face, float x, float y) => db.Add(new Embedding
+        {
+            HostType = EmbeddingHostType.Face, HostId = face.Id, Kind = "face", KindFamily = "test",
+            Modality = EmbeddingModality.Face, Dim = 2, Vector = new Vector(new[] { x, y }),
+            CreatedAt = DateTime.UtcNow.AddSeconds(db.Embeddings.Local.Count)
+        });
+        Add(source, 1, 0);
+        Add(source, 1, 0);
+        Add(source, 0, 1);
+        Add(sibling, 0, 1);
+        Add(loose, 0, 1);
+        Add(first, 1, .1f);
+        Add(duplicate, 1, .2f);
+        Add(second, .6f, .8f);
+        Add(ignored, 1, 0);
+        await db.SaveChangesAsync(ct);
+        var controller = CreateFacesController(db);
+        async Task<PaginatedResponse<FaceSimilarDto>> Search(int limit, string? term = null)
+            => Assert.IsType<PaginatedResponse<FaceSimilarDto>>(Assert.IsType<OkObjectResult>(
+                (await controller.GetSimilar(source.Id, null, term, "distance", "asc", null,
+                    k: limit, otherPerformer: true, cancellationToken: ct)).Result).Value);
+        var best = Assert.Single((await Search(1)).Items);
+        Assert.Equal(first.Id, best.Id);
+        Assert.Equal(2, best.SourceSamples);
+        Assert.Equal(1, best.MatchSamples);
+        Assert.Equal([first.Id, second.Id], (await Search(2)).Items.Select(x => x.Id));
+        Assert.Equal(second.Id, Assert.Single((await Search(1, "Another")).Items).Id);
+    }
+
+    [Fact]
     public async Task FacesController_GetSimilar_FiltersByLinkStateAndPath()
     {
         await using var scope = await CreateContextAsync();

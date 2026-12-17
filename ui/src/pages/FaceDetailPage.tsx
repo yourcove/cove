@@ -267,7 +267,11 @@ function SimilarFacesPanel({ id, onNavigate, canReadPerformers }: Props & { canR
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Similar Faces</h2>
-          <p className="mt-1 text-sm text-secondary">Explore faces that look like this one.</p>
+          <p className="mt-1 text-sm text-secondary">
+            {similarFaceFilters.otherPerformer
+              ? "One face per other performer. Distance compares combined samples from each face. Lower is closer."
+              : "Explore faces that look like this one."}
+          </p>
         </div>
         <div className="text-xs text-muted">
           {query.loadError ? "Unavailable" : formatCount(query.data.totalCount, "match", "matches")}

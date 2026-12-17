@@ -1474,6 +1474,8 @@ public record FaceSimilarDto(
     /// faces were searched from.
     /// </summary>
     public bool RejectedForSourcePerformer { get; init; }
+    public int? SourceSamples { get; init; }
+    public int? MatchSamples { get; init; }
 }
 
 public record EmbeddingDto(

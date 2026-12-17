@@ -517,6 +517,15 @@ describe("FaceDetailPage", () => {
     mockEntityEngagement.get.mockResolvedValue(null);
   }
 
+  it("explains other performer profiles and shows the samples used", async () => {
+    const filters = encodeURIComponent(JSON.stringify({ otherPerformerCriterion: { value: true } }));
+    window.history.replaceState(null, "", `/face/7?tab=similar&filters=${filters}`);
+    mockLinkedFaceWithSimilar([similarFace({ id: 17, performerId: 15, sourceSamples: 32, matchSamples: 3 })]);
+    renderPage();
+    expect(await screen.findByText(/One face per other performer/)).toBeInTheDocument();
+    expect(await screen.findByText("Samples · source 32 · match 3")).toBeInTheDocument();
+  });
+
   it("keeps look-alike browsing separate from performer-wide review", async () => {
     mockLinkedFaceWithSimilar([similarFace({ id: 17, label: "Lookalike" })]);
     mockFaces.review.mockResolvedValue({

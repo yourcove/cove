@@ -32,6 +32,11 @@ function MatchEvidence({ face }: { face: FaceReviewCandidate }) {
           {face.support.similarity.toFixed(2)} vs {face.support.competingSimilarity.toFixed(2)}
         </span>
       )}
+      {face.matchSamples != null && face.sourceSamples != null && (
+        <span className="block">
+          Samples · source {face.sourceSamples} · match {face.matchSamples}
+        </span>
+      )}
       {face.distance != null && <span className="block">Distance {face.distance.toFixed(3)}</span>}
     </>
   );
@@ -262,9 +267,6 @@ function SimilarFaceTile({
       onClick={(options) => (selecting ? onSelect?.(options) : onNavigate(matchRoute(face.id, reviewing)))}
     >
       <div className="space-y-1 text-xs text-secondary">
-        {!reviewing && (
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Closest match</div>
-        )}
         <MatchEvidence face={face} />
         {face.performerId ? (
           <button
