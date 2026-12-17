@@ -52,20 +52,25 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
       // A cached redirect would send the restored face straight back to the survivor.
       queryClient.setQueryData(["face", face.id], updated);
       setRestored(face);
+    },
+    onError: (_error, face) => {
+      // Separation can persist even when refreshing derived evidence fails. Drop any cached redirect.
+      queryClient.removeQueries({ queryKey: ["face", face.id], exact: true, type: "inactive" });
+    },
+    onSettled: (_data, _error, face) => {
       void queryClient.invalidateQueries({ queryKey: ["face", faceId] });
       void queryClient.invalidateQueries({ queryKey: ["face", face.id] });
       void queryClient.invalidateQueries({ queryKey: ["faces"] });
       void queryClient.invalidateQueries({ queryKey: ["performer"] });
+      onBusyChange?.(false);
     },
-    onSettled: () => onBusyChange?.(false),
   });
 
-  // Merges made before they were recorded cannot be undone, and an old face can have hundreds: those are only
-  // counted. The ones that can be undone are listed, the latest first.
+  // A missing undo record or unavailable provider can leave many merges without an undo action.
   const undoable = (merged ?? [])
     .filter((face) => face.canUndo)
     .sort((left, right) => (right.mergedAt ?? "").localeCompare(left.mergedAt ?? ""));
-  const unrecordedCount = (merged?.length ?? 0) - undoable.length;
+  const unavailableCount = (merged?.length ?? 0) - undoable.length;
   if (!merged?.length && !restored && !undoMutation.isError) return null;
 
   const restoredRoute = restored ? ({ page: "face", id: restored.id } as Route) : null;
@@ -89,7 +94,7 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
       ) : null}
       {undoMutation.isError ? (
         <p className="mt-3 text-sm text-red-200" role="alert">
-          The merge could not be undone: {apiErrorMessage(undoMutation.error)}
+          {apiErrorMessage(undoMutation.error)}
         </p>
       ) : null}
 
@@ -121,10 +126,9 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
           ))}
         </ul>
       ) : null}
-      {unrecordedCount > 0 ? (
+      {unavailableCount > 0 ? (
         <p className="mt-3 text-sm text-muted">
-          {unrecordedCount === 1 ? "1 face was" : `${unrecordedCount} faces were`} merged into this one before merges
-          were recorded. {unrecordedCount === 1 ? "That merge" : "Those merges"} cannot be undone.
+          Undo is currently unavailable for {unavailableCount === 1 ? "1 merge" : `${unavailableCount} merges`}.
         </p>
       ) : null}
 

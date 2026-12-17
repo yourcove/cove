@@ -46,7 +46,7 @@ describe("FaceMergedFaces", () => {
     const section = await screen.findByRole("region", { name: "Merged faces" });
     expect(within(section).getByText(/Merged with the other faces of its performer/)).toBeTruthy();
     // A merge nobody recorded is only counted, and offers no undo.
-    expect(within(section).getByText(/1 face was merged into this one before merges were recorded/)).toBeTruthy();
+    expect(within(section).getByText(/Undo is currently unavailable for 1 merge/)).toBeTruthy();
     expect(within(section).getAllByRole("listitem")).toHaveLength(1);
     expect(within(section).getAllByRole("button")).toHaveLength(1);
 
@@ -61,6 +61,20 @@ describe("FaceMergedFaces", () => {
     expect(within(status).getByRole("link", { name: "Fragment" }).getAttribute("href")).toBe("/face/8");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Undo the merge of Fragment" })).toBeNull());
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("refreshes stale redirects and merge history after a partial undo", async () => {
+    api.mergedFaces.mockResolvedValueOnce([{ id: 8, label: "Fragment", canUndo: true }]).mockResolvedValue([]);
+    const detail = "The faces were separated, but refreshing evidence failed.";
+    api.undoMerge.mockRejectedValue(new Error("API Error 400: " + JSON.stringify({ detail })));
+    const { client } = renderSection();
+    client.setQueryData(["face", 8], { id: 8, mergedIntoFaceId: 5 });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the merge of Fragment" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Undo merge" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo the merge of Fragment" })).toBeNull());
+    expect(client.getQueryData(["face", 8])).toBeUndefined();
   });
 
   it("says why a merge could not be undone and offers no undo to a user who cannot change faces", async () => {
