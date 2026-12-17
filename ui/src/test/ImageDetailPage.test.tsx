@@ -199,52 +199,6 @@ describe("ImageDetailPage", () => {
     expect(await screen.findByText("Edit Image Panel")).toBeInTheDocument();
   });
 
-  it("shows the image's file details read-only beside the edit form", async () => {
-    mockImages.get.mockResolvedValue(
-      buildImage({
-        files: [
-          {
-            id: 1,
-            path: "C:/images/site-a/poster.jpg",
-            basename: "poster.jpg",
-            width: 1920,
-            height: 1080,
-            format: "jpg",
-            size: 1048576,
-          },
-        ],
-      }),
-    );
-    mockFaces.imageFaces.mockResolvedValue([]);
-
-    renderPage();
-
-    await screen.findByRole("heading", { name: "Sunset Poster" });
-    fireEvent.click(within(getPrimaryDetailTabs()).getByRole("tab", { name: /edit/i }));
-
-    expect(await screen.findByText("Edit Image Panel")).toBeInTheDocument();
-    const file = screen.getByRole("region", { name: "Image file" });
-    expect(within(file).getByText("C:/images/site-a/poster.jpg")).toBeInTheDocument();
-    expect(within(file).getByText("poster.jpg")).toBeInTheDocument();
-    expect(within(file).getByText("1920 x 1080")).toBeInTheDocument();
-    expect(within(file).getByText("jpg")).toBeInTheDocument();
-    expect(within(file).getByText("1.00 MB")).toBeInTheDocument();
-  });
-
-  it("leaves file details off the edit tab without file read access", async () => {
-    mockHasPermission.mockImplementation((permission: string) => permission !== "files.read");
-    mockImages.get.mockResolvedValue(buildImage());
-    mockFaces.imageFaces.mockResolvedValue([]);
-
-    renderPage();
-
-    await screen.findByRole("heading", { name: "Sunset Poster" });
-    fireEvent.click(within(getPrimaryDetailTabs()).getByRole("tab", { name: /edit/i }));
-
-    expect(await screen.findByText("Edit Image Panel")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Image file" })).not.toBeInTheDocument();
-  });
-
   it("supports keyboard shortcuts for edit tab, lightbox, and likes count", async () => {
     mockImages.get.mockResolvedValue(buildImage());
     mockFaces.imageFaces.mockResolvedValue([]);

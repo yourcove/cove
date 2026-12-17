@@ -59,7 +59,6 @@ import { createPlaybackSessionId, trackInteraction } from "../utils/interactionT
 import { ImageVisualSimilarityPanel, useImageVisualSimilarityAvailable } from "../components/VisualSimilarityPanel";
 import { PerformerContextTagList, getPerformerContextTags } from "../components/PerformerContextTags";
 import { ImageEditPanel } from "./ImageEditModal";
-import { ImageFileDetailFields } from "../components/ImageFileDetails";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { LoadedImage } from "../components/LoadedImage";
@@ -613,7 +612,15 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   </button>
                 </div>
               ) : null}
-              <ImageFileDetailFields file={file} />
+              <dl className="grid gap-2 md:grid-cols-2">
+                <DetailField
+                  label="Path"
+                  value={<span className="break-all font-mono text-[11px]">{file.path}</span>}
+                />
+                <DetailField label="Dimensions" value={`${file.width} x ${file.height}`} />
+                <DetailField label="Format" value={file.format} />
+                <DetailField label="Size" value={`${(file.size / 1024 / 1024).toFixed(2)} MB`} />
+              </dl>
             </div>
           ))}
         </div>
@@ -775,20 +782,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
         }}
       />
     ) : activeTab === "edit" ? (
-      <div className="space-y-4">
-        {canReadFiles && image.files.length > 0 ? (
-          // Shown read-only beside the form, so tagging an image can go by its file without switching tabs.
-          <section aria-label="Image file">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">File</h2>
-            <div className="mt-3 space-y-3">
-              {image.files.map((file) => (
-                <ImageFileDetailFields key={file.id} file={file} />
-              ))}
-            </div>
-          </section>
-        ) : null}
-        <ImageEditPanel image={image} onSaved={() => setActiveTab("details")} />
-      </div>
+      <ImageEditPanel image={image} onSaved={() => setActiveTab("details")} />
     ) : (
       detailsContent
     );
@@ -1166,6 +1160,15 @@ function formatImageFaceSummary(face: FaceHostFace) {
       ? `${Math.round(face.topConfidence <= 1 ? face.topConfidence * 100 : face.topConfidence)}%`
       : null;
   return confidence || "AI face";
+}
+
+function DetailField({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-border bg-surface/40 px-4 py-3">
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</div>
+      <div className="mt-1 text-sm text-foreground">{value}</div>
+    </div>
+  );
 }
 
 function EmptyPanel({ icon, message }: { icon: React.ReactNode; message: string }) {

@@ -524,7 +524,7 @@ describe("entity list media contexts", () => {
     expect(nativeFallback.querySelector("svg")).toBeInTheDocument();
   });
 
-  it("shows an image row's parent folder on its details line and its full path on hover", () => {
+  it("shows an image row's parent folder on its details line", () => {
     render(
       <RelatedEntityListRow
         entityType="images"
@@ -557,7 +557,6 @@ describe("entity list media contexts", () => {
       />,
     );
 
-    expect(screen.getByRole("article")).toHaveAttribute("title", "D:\\collections\\shoot-7\\folder.jpg");
     expect(screen.getByText(/Folder Studio · .* · shoot-7/)).toBeInTheDocument();
   });
 

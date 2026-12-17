@@ -722,45 +722,6 @@ describe("StudioHeaderImage", () => {
 });
 
 describe("ImageTile", () => {
-  it("shows the image's full file path as the card's hover tooltip", () => {
-    const { container } = render(
-      <ImageTile
-        image={
-          {
-            id: 4,
-            title: "Pathed Image",
-            organized: false,
-            urls: [],
-            tags: [],
-            performers: [],
-            galleryCount: 0,
-            galleryIds: [],
-            galleries: [],
-            files: [
-              {
-                id: 9,
-                path: "/library/sites/example/shoot-12/pathed.jpg",
-                basename: "pathed.jpg",
-                format: "jpg",
-                width: 800,
-                height: 600,
-                size: 1000,
-              },
-            ],
-            createdAt: "",
-            updatedAt: "",
-          } as any
-        }
-        onClick={vi.fn()}
-      />,
-    );
-
-    expect(container.querySelector(".entity-card")).toHaveAttribute(
-      "title",
-      "/library/sites/example/shoot-12/pathed.jpg",
-    );
-  });
-
   it("uses media-enabled tag links in its tag popover", () => {
     vi.useFakeTimers();
     render(

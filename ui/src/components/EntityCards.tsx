@@ -78,7 +78,7 @@ import { createRouteLinkProps, createNestedRouteLinkProps } from "./cardNavigati
 import type { Route } from "../router/location";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "./RouteCardLinkOverlay";
 import { ExtensionSlot, useHasExtensionSlot } from "../router/RouteRegistry";
-import { getImageDisplayTitle, getImageFilePath } from "../utils/imageDisplay";
+import { getImageDisplayTitle } from "../utils/imageDisplay";
 import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
 import { faceDisplayName } from "../utils/faceDisplay";
 import { fullscreenContainerFor } from "../utils/fullscreenPortal";
@@ -2086,7 +2086,6 @@ export function ImageTile({
   const previewClick = onPreview ?? detailsClick;
   return (
     <div
-      title={getImageFilePath(image)}
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative cursor-pointer overflow-hidden rounded-lg border bg-card text-left shadow-md shadow-black/20 flex flex-col h-full transition-colors ${selected ? "ring-2 ring-accent border-accent" : "border-border hover:border-accent/60"}`}
     >

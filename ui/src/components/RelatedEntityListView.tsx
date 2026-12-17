@@ -38,7 +38,7 @@ import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import type { Route } from "../router/location";
 import { getAudioDisplayTitle, getTextDisplayTitle } from "../utils/audioTextDisplay";
-import { getImageDisplayTitle, getImageFilePath, getImageParentFolder } from "../utils/imageDisplay";
+import { getImageDisplayTitle, getImageParentFolder } from "../utils/imageDisplay";
 import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { useWallColumns } from "../hooks/useWallColumns";
@@ -622,7 +622,6 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
     <article
       className={`group flex w-full items-stretch ${resolvedDensity.rowGapClassName} rounded-lg border border-border/70 bg-card/70 ${resolvedDensity.rowPaddingClassName} text-left shadow-sm shadow-black/10 transition-colors hover:border-accent/45 hover:bg-card ${selected ? "border-accent/70 bg-accent/10 ring-1 ring-accent/35" : ""}`}
       style={{ minHeight: resolvedDensity.minHeight }}
-      title={entityType === "images" ? getImageFilePath(item as Image) : undefined}
       onClick={(event) => onClick(toggleOptionsFromEvent(event))}
     >
       {onToggle && selectable ? (
