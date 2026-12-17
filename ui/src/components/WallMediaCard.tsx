@@ -324,6 +324,15 @@ export function WallMediaCard({
     lastKeepaliveSentAt.current = Date.now();
   }, []);
 
+  const flushKeepaliveIfDue = useCallback(() => {
+    if (intervalStart.current === null) return;
+    const now = Date.now();
+    if (now - lastKeepaliveSentAt.current < 10000) return;
+    lastKeepaliveSentAt.current = now;
+    flushInterval("active");
+    intervalStart.current = roundPlaybackTime(videoRef.current?.currentTime ?? 0);
+  }, [flushInterval]);
+
   const seekToPercent = (percent: number) => {
     const video = videoRef.current;
     const duration = videoDuration || video?.duration || 0;
@@ -456,18 +465,10 @@ export function WallMediaCard({
               const previousTime = lastSeenTime.current;
               if (intervalStart.current !== null && nextTime + 0.25 < previousTime) {
                 flushInterval("active");
-                intervalStart.current = nextTime;
-                lastKeepaliveSentAt.current = Date.now();
+                startTrackedInterval(nextTime);
               }
               syncVideoMetrics();
-              if (intervalStart.current !== null) {
-                const now = Date.now();
-                if (now - lastKeepaliveSentAt.current >= 10000) {
-                  lastKeepaliveSentAt.current = now;
-                  flushInterval("active");
-                  intervalStart.current = roundPlaybackTime(videoRef.current?.currentTime ?? 0);
-                }
-              }
+              flushKeepaliveIfDue();
             }}
             onError={() => {
               flushInterval("paused", "keepalive");
