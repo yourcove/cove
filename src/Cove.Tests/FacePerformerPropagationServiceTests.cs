@@ -163,6 +163,7 @@ public sealed class FacePerformerPropagationServiceTests
         await service.ApplyLinkChangeAsync(otherFace.Id, null, other.Id, ct);
         await service.ApplyLinkChangeAsync(firstFace.Id, null, performer.Id, ct);
         await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
 
         await service.ApplyLinkChangeAsync(secondFace.Id, null, performer.Id, ct);
         await context.SaveChangesAsync(ct);

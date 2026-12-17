@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Cove.Api.Controllers;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -10,6 +11,7 @@ using Cove.Data.Services;
 using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using PermissionKeys = Cove.Core.Auth.Permissions;
 
@@ -143,6 +145,58 @@ public sealed class FaceSuggestionControllerTests
         var ok = Assert.IsType<OkObjectResult>(suggestionsResult.Result);
         var suggestions = Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(ok.Value);
         Assert.Empty(suggestions);
+    }
+
+    [Fact]
+    public async Task BatchLink_SkipsUnrelatedOwnershipAndKeepsEveryFaceOnASharedImage()
+    {
+        var counter = new OwnershipReadCounter();
+        await using var scope = await CreateContextAsync(counter);
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Performer" };
+        var image = new Image { Title = "Shared" };
+        var faces = Enumerable.Range(0, 18).Select(i => new Face { Label = $"Face {i}" }).ToArray();
+        context.AddRange(performer, image);
+        context.AddRange(faces);
+        // Existing assignments elsewhere in the library should never be returned for these links.
+        for (var i = 0; i < 3; i++)
+            context.ExtensionData.Add(new ExtensionData
+            {
+                ExtensionId = "cove.face-performer-propagation",
+                Key = $"performer-assignment:{100001 + i}:1:image:{100001 + i}",
+                Value = "1",
+            });
+        await context.SaveChangesAsync(ct);
+        foreach (var face in faces)
+            context.FaceAppearances.Add(new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Image, HostId = image.Id, SourceKey = "test" });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var controller = CreateController(context, scope.PrincipalAccessor);
+        var ids = faces.Select(face => face.Id).ToArray();
+        var result = await controller.BatchLink(new FaceBatchLinkDto(performer.Id, ids), ct);
+        var outcome = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal(ids, outcome.Linked);
+        Assert.Equal(0, counter.Rows);
+        Assert.Single(await context.Set<ImagePerformer>().AsNoTracking().ToListAsync(ct));
+        var keys = await context.ExtensionData.Select(item => item.Key).ToListAsync(ct);
+        foreach (var id in ids)
+            Assert.Contains($"performer-assignment:{id}:{performer.Id}:image:{image.Id}", keys);
+    }
+
+    private sealed class OwnershipReadCounter : DbCommandInterceptor
+    {
+        public int Rows { get; private set; }
+
+        public override ValueTask<InterceptionResult> DataReaderClosingAsync(
+            DbCommand command, DataReaderClosingEventData eventData, InterceptionResult result)
+        {
+            // EF counts the final unsuccessful ReadAsync as well.
+            if (command.CommandText.Contains("FROM extension_data", StringComparison.Ordinal))
+                Rows += Math.Max(0, eventData.ReadCount - 1);
+            return ValueTask.FromResult(result);
+        }
     }
 
     [Fact]
@@ -1229,12 +1283,16 @@ public sealed class FaceSuggestionControllerTests
         });
     }
 
-    private static async Task<TestContextScope> CreateContextAsync()
+    private static async Task<TestContextScope> CreateContextAsync(DbCommandInterceptor? interceptor = null)
     {
         var ct = TestContext.Current.CancellationToken;
         var database = await CovePostgresDatabase.CreateAsync(ct);
         var principalAccessor = new CurrentPrincipalAccessor();
-        var context = new CoveContext(database.CreateOptions(), principalAccessor);
+        var context = new CoveContext(database.CreateOptions(builder =>
+        {
+            if (interceptor is not null)
+                builder.AddInterceptors(interceptor);
+        }), principalAccessor);
         var scope = new TestContextScope(context, database, principalAccessor);
         try
         {

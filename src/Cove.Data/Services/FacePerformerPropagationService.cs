@@ -31,11 +31,13 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
         }
 
         using var changeDetection = PauseChangeDetection();
-        var assignments = await LoadAssignmentsAsync(cancellationToken);
+        AssignmentSet? assignments = null;
         var provenance = new List<PendingProvenance>();
 
         if (oldPerformerId.HasValue)
         {
+            // Unlinking also releases ownership on hosts where the face no longer appears.
+            assignments = await LoadAssignmentsAsync(cancellationToken);
             await RemoveAssignmentsAsync(faceId, oldPerformerId.Value, assignments, provenance, cancellationToken);
         }
 
@@ -250,7 +252,7 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
     private async Task AddAssignmentsAsync(
         int faceId,
         int performerId,
-        AssignmentSet assignments,
+        AssignmentSet? assignments,
         List<PendingProvenance> provenance,
         CancellationToken cancellationToken)
     {
@@ -260,6 +262,7 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
             return;
         }
 
+        assignments ??= await LoadAssignmentsAsync(cancellationToken, hosts);
         var faceSourceKey = await _db.Faces
             .AsNoTracking()
             .Where(face => face.Id == faceId)
@@ -383,13 +386,30 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
     /// Loads the face-propagation assignments as this unit of work sees them: persisted rows, plus rows added
     /// and minus rows removed but not yet saved.
     /// </summary>
-    private async Task<AssignmentSet> LoadAssignmentsAsync(CancellationToken cancellationToken)
+    private async Task<AssignmentSet> LoadAssignmentsAsync(CancellationToken cancellationToken, IReadOnlyList<FaceHostRef>? hosts = null)
     {
-        var keys = await _db.ExtensionData
-            .AsNoTracking()
-            .Where(item => item.ExtensionId == ExtensionDataOwner && item.Key.StartsWith(AssignmentKeyPrefix))
-            .Select(item => item.Key)
-            .ToListAsync(cancellationToken);
+        List<string> keys;
+        if (hosts is null)
+        {
+            keys = await _db.ExtensionData
+                .AsNoTracking()
+                .Where(item => item.ExtensionId == ExtensionDataOwner && item.Key.StartsWith(AssignmentKeyPrefix))
+                .Select(item => item.Key)
+                .ToListAsync(cancellationToken);
+        }
+        else
+        {
+            // A new link only needs owners on its hosts. FacePerformerAssignmentData.BuildKey puts
+            // the host ID last. Keep all performers for provenance and distinguish images from videos
+            // in AssignmentSet. Compare as text so malformed extension keys cannot break a link.
+            var hostIds = hosts.Select(host => host.HostId.ToString(System.Globalization.CultureInfo.InvariantCulture)).Distinct().ToArray();
+            keys = await _db.Database.SqlQuery<string>($"""
+                SELECT "Key" AS "Value" FROM extension_data
+                WHERE "ExtensionId" = {ExtensionDataOwner}
+                  AND split_part("Key", ':', 5) = ANY ({hostIds})
+                """).ToListAsync(cancellationToken);
+        }
+
         var assignments = new AssignmentSet();
         foreach (var key in keys)
         {
