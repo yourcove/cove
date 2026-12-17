@@ -77,7 +77,7 @@
     200 MB, so it takes the build machine's own instead. Keep both references on the same version.
   -->
   <PropertyGroup>
-    <CoveVipsNativeVersion>8.18.7</CoveVipsNativeVersion>
+    <CoveVipsNativeVersion>8.18.8</CoveVipsNativeVersion>
     <CoveVipsNativeRids>;linux-x64;linux-arm64;linux-arm;linux-musl-x64;linux-musl-arm64;osx-x64;osx-arm64;win-x64;win-x86;win-arm64;</CoveVipsNativeRids>
     <CoveVipsNativeRid Condition="'$(RuntimeIdentifier)' == '' and '$(RuntimeIdentifiers)' == '' and $(CoveVipsNativeRids.Contains(';$(NETCoreSdkRuntimeIdentifier);'))">$(NETCoreSdkRuntimeIdentifier)</CoveVipsNativeRid>
   </PropertyGroup>
