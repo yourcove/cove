@@ -61,6 +61,22 @@ public sealed class FaceSuggestionControllerTests
         Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
 
         Add(other, 4, "one", [0, 1]);
+        var rival = new Face { Performer = new Performer { Name = "Tied alternative" } };
+        db.Add(rival);
+        await db.SaveChangesAsync(ct);
+        foreach (var host in new[] { 2, 3, 4 })
+            Add(rival, host, "same", [0, 1]);
+        await db.SaveChangesAsync(ct);
+        await worker.RefreshAsync(db, ct);
+        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
+
+        rival.Ignored = true;
+        var corroborating = Add(source, 2, "independent", [0, 1]);
+        await db.SaveChangesAsync(ct);
+        await worker.RefreshAsync(db, ct);
+        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
+
+        db.Remove(corroborating);
         await db.SaveChangesAsync(ct);
         await worker.RefreshAsync(db, ct);
         db.ChangeTracker.Clear();
