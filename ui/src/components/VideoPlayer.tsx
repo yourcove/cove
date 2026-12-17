@@ -349,12 +349,7 @@ export function VideoPlayer({
   // Video engines contributed by extensions replace the <video> element for the stream kinds they
   // declare. An engine that fails for this video and file is skipped until a different one is shown.
   const { engines: videoEngines, settled: videoEnginesSettled } = useVideoEngines();
-  const playbackIdentity = `${videoId}:${fileId ?? "primary"}`;
-  const [failedEngines, setFailedEngines] = useState<{ identity: string; keys: string[] }>({
-    identity: playbackIdentity,
-    keys: [],
-  });
-  const failedEngineKeys = failedEngines.identity === playbackIdentity ? failedEngines.keys : [];
+  const [failedEngineKeys, setFailedEngineKeys] = useState<string[]>([]);
   const availableEngines = videoEngines.filter((engine) => !failedEngineKeys.includes(engine.key));
   // An engine that declares this container as directly playable makes the browser's limits irrelevant,
   // so the file is not moved to a transcode up front.
@@ -594,6 +589,7 @@ export function VideoPlayer({
   const [prevPlaybackIdentity, setPrevPlaybackIdentity] = useState({ videoId, fileId });
   if (videoId !== prevPlaybackIdentity.videoId || fileId !== prevPlaybackIdentity.fileId) {
     setPrevPlaybackIdentity({ videoId, fileId });
+    setFailedEngineKeys([]);
     if (videoId !== prevPlaybackIdentity.videoId) {
       setCurTime(0);
       setBuffered(0);
@@ -763,7 +759,13 @@ export function VideoPlayer({
     const element = attached as HTMLVideoElement | null;
     const previous = videoRef.current;
     if (element === previous) return;
-    if (previous && !element && (previous.currentTime > 0.01 || !previous.paused) && !sourceRestoreRef.current) {
+    if (
+      previous &&
+      lastLoadedSourceRef.current !== null &&
+      !element &&
+      (previous.currentTime > 0.01 || !previous.paused) &&
+      !sourceRestoreRef.current
+    ) {
       sourceRestoreRef.current = {
         time: previous.currentTime > 0.01 ? toAbsoluteTimeRef.current(previous.currentTime) : undefined,
         shouldPlay: !previous.paused,
@@ -1080,11 +1082,14 @@ export function VideoPlayer({
   // browser's <video>, takes over and resumes from the same position (see attachMediaElement).
   const failActiveEngine = useCallback(() => {
     if (!activeEngineKey) return;
-    setFailedEngines((current) => ({
-      identity: playbackIdentity,
-      keys: [...(current.identity === playbackIdentity ? current.keys : []), activeEngineKey],
-    }));
-  }, [activeEngineKey, playbackIdentity]);
+    const video = videoRef.current;
+    if (sourceKind !== "direct") {
+      // A render error may have detached the engine before the boundary reports it.
+      const position = sourceRestoreRef.current?.time ?? (video ? toAbsoluteTime(video.currentTime) : undefined);
+      if (position != null && Number.isFinite(position)) setTranscodeStartSec(position);
+    }
+    setFailedEngineKeys((keys) => [...keys, activeEngineKey]);
+  }, [activeEngineKey, sourceKind, toAbsoluteTime]);
 
   const suspendedPlaybackRef = useRef<{ time: number; resume: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -1181,7 +1186,7 @@ export function VideoPlayer({
       resumeSettledRef.current = true;
     }
 
-    if (shouldSeek) {
+    if (shouldSeek && (hasNewNavigationSeek || sourceRestoreRef.current?.time == null)) {
       const nextTime = hasClip
         ? Math.min(Math.max(effectiveStartTime ?? clipStart, clipStart), clipEndProp ?? duration)
         : (effectiveStartTime ?? defaultPlaybackStartTime);
@@ -1585,6 +1590,9 @@ export function VideoPlayer({
         return;
       }
       compatibilityFallbackAppliedRef.current = true;
+      // Piped transcodes must start at the engine position on the server.
+      const restoreTime = sourceRestoreRef.current?.time;
+      if (restoreTime != null) setTranscodeStartSec(restoreTime);
       const target = resolutions.length > 0 ? resolutions[resolutions.length - 1] : SOURCE_TRANSCODE_QUALITY;
       selectedQualityRef.current = target;
       setSelectedQuality(target);
@@ -2033,7 +2041,7 @@ export function VideoPlayer({
 
   useEffect(() => {
     // Runs once the mounted element is tracked, and again for a new element (see attachMediaElement).
-    if (compatibilityLookupPending || suspended || !mediaElement) return;
+    if (compatibilityLookupPending || suspended || !mediaElement || mediaElement !== videoRef.current) return;
     const video = videoRef.current;
     if (!video) {
       return;
@@ -2071,7 +2079,8 @@ export function VideoPlayer({
     const pendingNavigationSeek = navigationSeekIntentRef.current;
     const shouldAutoplayAfterLoad =
       pendingNavigationSeek?.play ??
-      (pendingRestore?.shouldPlay || pendingAutostartRef.current || (autostart && !isSameVideo));
+      pendingRestore?.shouldPlay ??
+      (pendingAutostartRef.current || (autostart && !isSameVideo));
 
     // Capture the current absolute playback position BEFORE video.load() resets the element. If a
     // source reload happens mid-playback (e.g. a transient src refresh) with no explicit restore /
@@ -2344,7 +2353,15 @@ export function VideoPlayer({
   // The media element's handlers. Attached with addEventListener (below) rather than React props,
   // because React only wires media events on native <video> and an engine renders its own element.
   const mediaEventHandlers: Record<string, (event: Event) => void> = {
-    loadedmetadata: () => {
+    loadedmetadata: (event) => {
+      const video = event.currentTarget as HTMLVideoElement;
+      if (video && video.playbackRate !== rate) {
+        try {
+          video.playbackRate = rate;
+        } catch {
+          setRate(video.playbackRate);
+        }
+      }
       directRetriedGenerationRef.current = null;
       handleVideoMetricsReady();
       recordMediaMetadataLoaded();

@@ -489,3 +489,91 @@ it("hands a rejected transcode to native playback without probing the pipe", asy
   expect(container.querySelector("video source")).toHaveAttribute("src", url);
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/transcode"))).toBe(false);
 });
+
+it("loads a replacement once at the selected playback speed", async () => {
+  installEngines({ name: "direct", Component: makeEngine("direct", { streams: ["direct"] }) });
+  const { container } = render(player());
+  await resolutionsLoaded();
+  fireEvent.click(screen.getByText("1x"));
+  fireEvent.click(screen.getByText("2x"));
+  fireEvent.click(screen.getByTitle("Video quality"));
+  loadMock.mockClear();
+  fireEvent.click(screen.getAllByRole("button", { name: "720p" })[0]);
+  const video = container.querySelector("video")!;
+  fireEvent.loadedMetadata(video);
+  expect.soft(loadMock.mock.instances.filter((instance) => instance === video)).toHaveLength(1);
+  expect(video.playbackRate).toBe(2);
+});
+
+it.each(["direct", "transcode-mp4"] as const)("restarts the pipe at the %s engine's position", async (kind) => {
+  installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: [kind], directFormats: "any" }) });
+  const { container } = render(player({ format: "avi", resumeTime: 5 }));
+  await resolutionsLoaded();
+  const engine = await waitFor(() => {
+    expect(engineElement(container)).toBeTruthy();
+    return engineElement(container)!;
+  });
+  expect(engine.querySelector("source")?.getAttribute("src")).toContain(
+    kind === "transcode-mp4" ? "start=5" : "/api/stream/video/7",
+  );
+  fireEvent.loadedMetadata(engine);
+  engine.currentTime = 30;
+  failWith(engine, 4);
+  const start = kind === "direct" ? 30 : 35;
+  await waitFor(() => expect(container.querySelector("video source")?.getAttribute("src")).toContain("start=" + start));
+  const video = container.querySelector("video")!;
+  fireEvent.loadedMetadata(video);
+  expect(video.currentTime).toBe(0);
+});
+
+it("retries an engine after leaving and returning to a video", async () => {
+  installEngines({ name: "direct", Component: makeEngine("direct", { streams: ["direct"] }) });
+  const { container, rerender } = render(player());
+  await resolutionsLoaded();
+  failWith(engineElement(container)!, 4);
+  expect(engineElement(container)).toBeNull();
+  rerender(player({ videoId: 8, streamUrl: "/other" }));
+  await resolutionsLoaded();
+  rerender(player());
+  await resolutionsLoaded();
+  expect(engineElement(container)).toBeTruthy();
+});
+
+it("keeps a paused engine paused when fallback changes the stream URL", async () => {
+  installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: ["direct"], directFormats: "any" }) });
+  const { container } = render(player({ format: "avi", autostart: true }));
+  await resolutionsLoaded();
+  const engine = engineElement(container)!;
+  fireEvent.loadedMetadata(engine);
+  engine.currentTime = 20;
+  engine.paused = false;
+  fireEvent.play(engine);
+  engine.paused = true;
+  fireEvent.pause(engine);
+  playMock.mockClear();
+  failWith(engine, 3);
+  await waitFor(() => expect(container.querySelector("video source")?.getAttribute("src")).toContain("start=20"));
+  fireEvent.loadedMetadata(container.querySelector("video")!);
+  expect(playMock).not.toHaveBeenCalled();
+});
+
+it("restores a detached transcode engine's position after a render failure", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  let broken = false;
+  const Component = Object.assign(
+    (props: VideoEngineProps) => {
+      if (broken) throw new Error("engine render failure");
+      return createElement("fake-video", props);
+    },
+    { videoEngine: { streams: ["transcode-mp4"] } satisfies VideoEngineCapabilities },
+  );
+  installEngines({ name: "decoder", Component });
+  const { container, rerender } = render(player({ format: "avi" }));
+  await waitFor(() => expect(engineElement(container)).toBeTruthy());
+  const engine = engineElement(container)!;
+  fireEvent.loadedMetadata(engine);
+  engine.currentTime = 20;
+  broken = true;
+  rerender(player({ format: "avi" }));
+  await waitFor(() => expect(container.querySelector("video source")?.getAttribute("src")).toContain("start=20"));
+});
