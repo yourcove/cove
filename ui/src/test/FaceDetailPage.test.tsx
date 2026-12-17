@@ -1127,7 +1127,7 @@ describe("FaceDetailPage", () => {
       const items =
         category === "suggested"
           ? []
-          : [17, 18].map((id) => ({
+          : (category === "limited" ? [17, 18, 19] : [17, 18]).map((id) => ({
               ...similarFace({ id, label: "Candidate " + id }),
               support: {
                 similarity: 0.62,
@@ -1161,10 +1161,18 @@ describe("FaceDetailPage", () => {
     );
     expect(screen.queryByText(/Select all/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Limited evidence" }));
-    expect(await screen.findAllByText(/1 supporting file ·/)).toHaveLength(2);
-    expect(screen.getAllByText(/Shared media ·/)).toHaveLength(2);
-    expect(screen.queryByText(/Select all|Invert selection/)).toBeNull();
+    expect(await screen.findAllByText(/1 supporting file ·/)).toHaveLength(3);
+    expect(screen.getAllByText(/Shared media ·/)).toHaveLength(3);
+    fireEvent.click(await findSelectButton("Candidate 17"));
+    expect(screen.queryByRole("button", { name: /Select all|^Invert$/ })).toBeNull();
+    fireEvent.click(await findSelectButton("Candidate 19"), { shiftKey: true });
     expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Link 2 faces to Jane Doe" }));
+    await waitFor(() =>
+      expect(mockFaces.batchLink).toHaveBeenLastCalledWith(
+        expect.objectContaining({ performerId: 12, faceIds: [17, 19], reviewCategory: "limited" }),
+      ),
+    );
   });
 
   it("separates conflicting suggestions and requires individual selection", async () => {
