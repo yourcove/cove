@@ -23,7 +23,17 @@ export function useAssignmentCount(enabled: boolean) {
   return data?.totalCount;
 }
 
-function Crop({ id, label, name }: { id?: number; label: string; name: string }) {
+function Crop({
+  id,
+  label,
+  name,
+  highlighted = false,
+}: {
+  id?: number;
+  label: string;
+  name: string;
+  highlighted?: boolean;
+}) {
   const fallback = (
     <div className="flex aspect-square items-center justify-center rounded-xl bg-surface text-xs text-muted">
       No preview
@@ -36,14 +46,14 @@ function Crop({ id, label, name }: { id?: number; label: string; name: string })
           src={faces.detectionCropUrl(id, 320, 1.15)}
           alt={label}
           loading="lazy"
-          className="aspect-square w-full rounded-xl object-cover"
+          className={"aspect-square w-full rounded-xl object-cover" + (highlighted ? " ring-2 ring-accent" : "")}
           fallback={fallback}
         />
       ) : (
         fallback
       )}
       <figcaption className="break-words text-sm">
-        <span className="block text-xs text-muted">{label}</span>
+        <span className={"block text-xs " + (highlighted ? "font-semibold text-accent" : "text-muted")}>{label}</span>
         {name}
       </figcaption>
     </figure>
@@ -95,8 +105,8 @@ export function AssignmentReview({ performerId }: { performerId?: number }) {
   return (
     <section className="space-y-4" aria-label="Review suspicious assignments">
       <p className="text-sm text-secondary">
-        These appearances look different from most samples of their assigned performer. Compare the three crops and
-        inspect the source before moving an appearance. Keep dismisses a finding only for you.
+        Review the middle image. The images on either side are examples already linked to each performer. Inspect the
+        source before moving an appearance. Keeping the assignment dismisses this finding only for you.
       </p>
       {query.isLoading && <p role="status">Loading assignments…</p>}
       {query.isError && (
@@ -138,17 +148,21 @@ export function AssignmentReview({ performerId }: { performerId?: number }) {
       <div className="grid gap-4 xl:grid-cols-2">
         {query.data?.items.map((row) => (
           <article key={row.id} className="space-y-4 rounded-2xl border border-border bg-card p-4">
+            <h3 className="text-center font-semibold text-foreground">
+              Does the middle appearance belong to {row.performerName}?
+            </h3>
             <div className="mx-auto grid max-w-lg grid-cols-3 gap-3">
-              <Crop id={row.ownDetectionId} label="Assigned to" name={row.performerName} />
+              <Crop id={row.ownDetectionId} label="Current reference" name={row.performerName} />
               <Crop
                 id={row.detectionId}
-                label="Flagged appearance"
+                label="Appearance to review"
+                highlighted
                 name={row.hostType === "image" ? "Image" : row.seconds != null ? formatDuration(row.seconds) : "Video"}
               />
-              <Crop id={row.otherDetectionId} label="Possible match" name={row.otherName} />
+              <Crop id={row.otherDetectionId} label="Suggested reference" name={row.otherName} />
             </div>
             <p className="text-sm text-secondary">
-              Samples from {row.supportingFiles} other files more closely resemble this appearance.
+              The middle image looks more like samples linked to {row.otherName} from {row.supportingFiles} other files.
             </p>
             <div className="flex flex-wrap gap-2">
               <a

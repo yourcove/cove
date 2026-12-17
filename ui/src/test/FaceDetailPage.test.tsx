@@ -1150,7 +1150,10 @@ describe("FaceDetailPage", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: /Suspicious assignments/ }));
     expect(await screen.findByText("Other performer")).toBeInTheDocument();
-    expect(screen.getByAltText("Flagged appearance")).toBeInTheDocument();
+    expect(screen.getByAltText("Current reference")).toHaveAttribute("src", "/crop/45");
+    expect(screen.getByAltText("Appearance to review")).toHaveAttribute("src", "/crop/44");
+    expect(screen.getByAltText("Suggested reference")).toHaveAttribute("src", "/crop/46");
+    expect(screen.getByText("Does the middle appearance belong to Jane Doe?")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Inspect source" })).toHaveAttribute("target", "_blank");
     expect(screen.queryByRole("region", { name: "Link faces to Jane Doe" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Keep assignment" }));
