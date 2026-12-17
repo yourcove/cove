@@ -979,7 +979,7 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal([unchanged.Id, resolved.Id, notComputed.Id, rejectedShown.Id], outcome.Succeeded);
         var skipped = Assert.Single(outcome.Skipped);
         Assert.Equal(changed.Id, skipped.FaceId);
-        Assert.Equal("The top match changed from Shown Performer to Current Performer.", skipped.Reason);
+        Assert.Equal("The top match changed. Review this face again.", skipped.Reason);
         Assert.Null((await context.Faces.AsNoTracking().SingleAsync(face => face.Id == changed.Id, ct)).PerformerId);
     }
 

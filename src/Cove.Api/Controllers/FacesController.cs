@@ -1042,7 +1042,7 @@ public partial class FacesController(
                     && (face.TopSuggestionLocalPerformerId is not int shownLocalPerformerId || shownLocalPerformerId != ResolveLocalPerformerId(top))
                     && !(blockedByFaceId.TryGetValue(faceId, out var blockedPerformerIds) && blockedPerformerIds.Contains(shownPerformerId)))
                 {
-                    skipped.Add(new FaceBatchSkippedDto(faceId, $"The top match changed from {face.TopSuggestionPerformerName} to {top.PerformerName}."));
+                    skipped.Add(new FaceBatchSkippedDto(faceId, "The top match changed. Review this face again."));
                     changedTopMatchFaceIds.Add(faceId);
                     continue;
                 }
