@@ -134,7 +134,7 @@ The [review panel](../../ui/src/components/FaceReviewPanel.tsx) sends the catego
 3. Cove skips missing, merged, ignored and already linked faces. It skips a rejected face unless the request explicitly reverses the rejection.
 4. Cove applies the category checks in the table below.
 5. Cove records each link and updates the performer assignments on affected media.
-6. After each save, Cove publishes the link event and clears the saved suggestions for the linked faces.
+6. Cove saves suggestion cleanup with the batch. When a provider supports durable checks, the same save records a pending check until the provider confirms it. The suggestion worker retries interrupted deliveries after a minute. It also recovers older user links whose stale suggestion still points to the same performer. Cove continues to publish the link event.
 
 | Request category | Additional check |
 | --- | --- |

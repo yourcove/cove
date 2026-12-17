@@ -220,7 +220,7 @@ public sealed class FaceTopSuggestionService(
         face.TopSuggestionComputedAt = computedAt;
     }
 
-    private static void ClearProjection(Cove.Core.Entities.Face face, DateTime computedAt)
+    internal static void ClearProjection(Cove.Core.Entities.Face face, DateTime computedAt)
     {
         face.TopSuggestionPerformerId = null;
         face.TopSuggestionLocalPerformerId = null;

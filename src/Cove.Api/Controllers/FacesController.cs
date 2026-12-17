@@ -976,10 +976,8 @@ public partial class FacesController(
         // disconnects part-way through a long selection does not leave saved links unannounced.
         async Task SaveAsync()
         {
-            await db.SaveChangesAsync(cancellationToken);
-            await PublishFacesLinkedAsync(succeeded.Skip(invalidatedCount).ToArray());
-            for (; invalidatedCount < succeeded.Count; invalidatedCount++)
-                await InvalidateSuggestionForLinkChangeAsync(succeeded[invalidatedCount], CancellationToken.None);
+            await SaveLinkedBatchAsync(succeeded.Skip(invalidatedCount).ToArray(), facesById, cancellationToken);
+            invalidatedCount = succeeded.Count;
         }
 
         async Task SaveChunkAsync(int nextFaceIndex)
@@ -1336,10 +1334,8 @@ public partial class FacesController(
 
         async Task SaveAsync()
         {
-            await db.SaveChangesAsync(cancellationToken);
-            await PublishFacesLinkedAsync(linked.Skip(invalidatedCount).ToArray());
-            for (; invalidatedCount < linked.Count; invalidatedCount++)
-                await InvalidateSuggestionForLinkChangeAsync(linked[invalidatedCount], CancellationToken.None);
+            await SaveLinkedBatchAsync(linked.Skip(invalidatedCount).ToArray(), facesById, cancellationToken);
+            invalidatedCount = linked.Count;
         }
 
         for (var faceIndex = 0; faceIndex < linkFaceIds.Length; faceIndex++)
@@ -2776,6 +2772,37 @@ public partial class FacesController(
         => decidedOverrides.TryGetValue(face.Id, out var replacement)
             ? replacement
             : MapStoredTopSuggestion(face);
+
+    private async Task SaveLinkedBatchAsync(int[] ids, IReadOnlyDictionary<int, Face> faces, CancellationToken ct)
+    {
+        var queue = serviceExchange?.GetAll<IFaceConsolidationQueue>().FirstOrDefault();
+        var receipts = new List<ExtensionData>();
+        // Reference providers can save a link in their own context. Keep the existing event
+        // and invalidation for those links, without guessing their destination here.
+        foreach (var group in ids.Select(id => faces[id]).Where(f => f.PerformerId.HasValue)
+            .GroupBy(f => f.PerformerId!.Value))
+        {
+            foreach (var face in group)
+                FaceTopSuggestionService.ClearProjection(face, DateTime.UtcNow);
+            if (queue != null)
+                receipts.Add(FaceLinkChecks.Stage(db, group.Key, group.Select(f => f.Id).ToArray()));
+        }
+        await db.SaveChangesAsync(ct);
+        await PublishFacesLinkedAsync(ids);
+        if (queue != null && receipts.Count > 0)
+        {
+            try
+            {
+                await FaceLinkChecks.DeliverAsync(db, queue, receipts, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "The face suggestion worker will retry the saved link check");
+            }
+        }
+        foreach (var id in ids)
+            await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
+    }
 
     // For a link a provider may have made in its own store: announces it only when the face ended up linked to
     // someone other than before, so a decision that left the link alone does not start the providers' work again.

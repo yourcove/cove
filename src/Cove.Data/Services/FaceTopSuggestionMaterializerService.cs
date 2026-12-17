@@ -1,3 +1,5 @@
+using Cove.Core.Interfaces;
+using Cove.Plugins;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -57,6 +59,17 @@ public sealed class FaceTopSuggestionMaterializerService(
 
                     if (DateTime.UtcNow >= _nextAssignmentCheck)
                     {
+                        try
+                        {
+                            using var recovery = scopeFactory.CreateScope();
+                            var exchange = recovery.ServiceProvider.GetService<IExtensionServiceExchange>();
+                            if (exchange?.GetAll<IFaceConsolidationQueue>().FirstOrDefault() is { } queue)
+                                await FaceLinkChecks.RecoverAsync(recovery.ServiceProvider.GetRequiredService<CoveContext>(), queue, stoppingToken);
+                        }
+                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                        {
+                            logger.LogWarning(ex, "Unable to recover saved face link checks");
+                        }
                         try
                         {
                             using var reviewScope = scopeFactory.CreateScope();

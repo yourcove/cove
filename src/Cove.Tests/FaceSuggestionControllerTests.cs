@@ -21,6 +21,76 @@ namespace Cove.Tests;
 public sealed class FaceSuggestionControllerTests
 {
     [Fact]
+    public async Task BatchLink_SavesSuggestionCleanupWithTheLink()
+    {
+        await using var scope = await CreateContextAsync();
+        var db = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Reviewed" };
+        db.Add(target);
+        await db.SaveChangesAsync(ct);
+        var face = new Face { TopSuggestionPerformerId = target.Id, TopSuggestionLocalPerformerId = target.Id,
+            TopSuggestionPerformerName = target.Name, TopSuggestionConfidence = .8f };
+        db.Add(face);
+        await db.SaveChangesAsync(ct);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(db, scope.PrincipalAccessor);
+        await controller.BatchLink(new FaceBatchLinkDto(target.Id, [face.Id]), ct);
+        var saved = await db.Faces.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(target.Id, saved.PerformerId);
+        Assert.Null(saved.TopSuggestionPerformerId);
+        Assert.Null(saved.TopSuggestionLocalPerformerId);
+        Assert.Null(saved.TopSuggestionPerformerName);
+        Assert.Null(saved.TopSuggestionConfidence);
+    }
+
+    private sealed class CheckQueue : IFaceConsolidationQueue
+    {
+        public bool Accept { get; set; }
+        public List<int> Requests { get; } = [];
+        public Task<bool> EnsureQueuedAsync(int performerId)
+        {
+            Requests.Add(performerId);
+            return Task.FromResult(Accept);
+        }
+    }
+
+    [Fact]
+    public async Task BatchLink_SavesSuggestionCleanupAndRecoversUnacknowledgedChecksOnce()
+    {
+        await using var scope = await CreateContextAsync();
+        var db = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Reviewed" };
+        var first = new Face();
+        var second = new Face();
+        var stale = new Face { Performer = target, TopSuggestionComputedAt = DateTime.UtcNow.AddDays(-1) };
+        db.AddRange(target, first, second, stale);
+        await db.SaveChangesAsync(ct);
+        stale.TopSuggestionLocalPerformerId = target.Id;
+        db.Add(new FieldProvenance { HostType = AffinityHostType.Face, HostId = stale.Id, FieldKey = "performer_id",
+            SourceKey = "user", ValueJson = target.Id.ToString() });
+        await db.SaveChangesAsync(ct);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var queue = new CheckQueue();
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceConsolidationQueue>("test", queue);
+        var controller = CreateController(db, scope.PrincipalAccessor, null, exchange);
+        await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id, second.Id]), ct);
+        Assert.Equal([target.Id], queue.Requests);
+        db.ChangeTracker.Clear();
+        var old = DateTime.UtcNow.AddHours(-1);
+        await db.ExtensionData.Where(r => r.ExtensionId == FaceLinkChecks.Owner).ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, old), ct);
+        await db.Faces.Where(f => f.Id == stale.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, old), ct);
+        queue.Accept = true;
+        await FaceLinkChecks.RecoverAsync(db, queue, ct);
+        await FaceLinkChecks.RecoverAsync(db, queue, ct);
+        Assert.Equal([target.Id, target.Id], queue.Requests);
+        Assert.False(await db.ExtensionData.AnyAsync(r => r.ExtensionId == FaceLinkChecks.Owner, ct));
+        Assert.Null((await db.Faces.AsNoTracking().SingleAsync(f => f.Id == stale.Id, ct)).TopSuggestionLocalPerformerId);
+    }
+
+    [Fact]
     public async Task AssignmentReview_RequiresIndependentEvidenceAndRetiresMovedTracks()
     {
         await using var scope = await CreateContextAsync();

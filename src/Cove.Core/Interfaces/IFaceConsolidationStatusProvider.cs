@@ -11,3 +11,10 @@ public interface IFaceConsolidationStatusProvider
 {
     FaceConsolidationStatus? GetStatus(int performerId);
 }
+
+/// <summary>Optional acknowledgement for a saved face batch. Return true only after the
+/// waiting check is durable. Repeated requests for a performer share a quiet period.</summary>
+public interface IFaceConsolidationQueue
+{
+    Task<bool> EnsureQueuedAsync(int performerId);
+}
