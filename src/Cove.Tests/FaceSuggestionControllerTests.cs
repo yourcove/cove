@@ -20,6 +20,72 @@ namespace Cove.Tests;
 [RequiresPostgres]
 public sealed class FaceSuggestionControllerTests
 {
+    private sealed class ReviewEvidence : IFaceReviewEvidenceProvider
+    {
+        public Dictionary<int, FaceReviewSupport> Matches { get; } = [];
+        public Task<IReadOnlyDictionary<int, FaceReviewSupport>> CompareAsync(
+            int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyDictionary<int, FaceReviewSupport>>(Matches
+                .Where(pair => candidateIds.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value));
+    }
+
+    [Fact]
+    public async Task PerformerReview_GroupsOnlyCurrentSuggestionsAndRechecksSupportBeforeSaving()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Target" };
+        var other = new Performer { Name = "Other" };
+        context.AddRange(target, other);
+        await context.SaveChangesAsync(ct);
+        Face Suggested(int performerId) => new()
+        {
+            TopSuggestionPerformerId = performerId, TopSuggestionLocalPerformerId = performerId,
+            TopSuggestionComputedAt = DateTime.UtcNow, TopSuggestionConfidence = 80,
+        };
+        var first = Suggested(target.Id);
+        var second = Suggested(target.Id);
+        var shared = Suggested(target.Id);
+        var rejected = Suggested(target.Id);
+        var elsewhere = Suggested(other.Id);
+        context.AddRange(first, second, shared, rejected, elsewhere);
+        await context.SaveChangesAsync(ct);
+        context.Add(new FaceSuggestionDecision { FaceId = rejected.Id, PerformerId = target.Id, UserId = 7 });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        var evidence = new ReviewEvidence();
+        foreach (var face in new[] { first, second, shared, rejected, elsewhere })
+            evidence.Matches[face.Id] = new(face == second ? .75f : .65f, .3f, 4, face == shared);
+        exchange.Publish<IFaceReviewEvidenceProvider>("test", evidence);
+        var controller = CreateController(context, scope.PrincipalAccessor, null, exchange,
+            new StubFaceSuggester([new FaceSuggestionDto(target.Id, target.Name, null, 90, "match", [])]));
+        controller.ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() };
+
+        async Task<PaginatedResponse<FaceReviewItemDto>> Page(string category)
+            => Assert.IsType<PaginatedResponse<FaceReviewItemDto>>(Assert.IsType<OkObjectResult>(
+                (await controller.GetPerformerReview(target.Id, category, perPage: 1, cancellationToken: ct)).Result).Value);
+        // Ordinary face write permission alone must not disclose evidence from embeddings.
+        Assert.Empty((await Page("supported")).Items);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var group = await Page("supported");
+        Assert.Equal(2, group.TotalCount);
+        Assert.Equal(second.Id, Assert.Single(group.Items).Face.Id);
+        Assert.Equal(4, group.Items[0].Support?.SupportingAssets);
+        Assert.Equal(shared.Id, Assert.Single((await Page("shared")).Items).Face.Id);
+        Assert.Equal(3, (await Page("suggested")).TotalCount);
+        Assert.Empty(await context.Faces.Where(face => face.PerformerId != null).ToListAsync(ct));
+
+        evidence.Matches.Remove(second.Id);
+        var result = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id, second.Id, shared.Id, elsewhere.Id])
+        { ReviewCategory = "supported" }, ct);
+        var outcome = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal([first.Id], outcome.Linked);
+        Assert.Equal([second.Id, shared.Id, elsewhere.Id], outcome.Skipped.Select(item => item.FaceId));
+    }
+
     private sealed class PendingConsolidation(int performerId) : IFaceConsolidationStatusProvider
     {
         public FaceConsolidationStatus? GetStatus(int id) => id == performerId ? new("waiting", QuietSeconds: 30) : null;

@@ -1268,7 +1268,10 @@ public record FaceBatchLinkDto(
     public string? ReviewCategory { get; init; }
 }
 
-public record FaceReviewItemDto(FaceDto Face, float? Distance);
+public record FaceReviewItemDto(FaceDto Face, float? Distance)
+{
+    public FaceReviewSupport? Support { get; init; }
+}
 
 public record FaceBatchLinkResultDto(
     IReadOnlyList<int> Linked,
@@ -1375,7 +1378,10 @@ public record FaceMoveAppearancesOutcomeDto(
     string? Error);
 
 /// <summary>What the installed face providers can do, so the UI shows only actions that will work.</summary>
-public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest);
+public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest)
+{
+    public bool CanGroupSuggestions { get; init; }
+}
 
 public record FaceMergeDto(int TargetFaceId);
 

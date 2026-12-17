@@ -24,6 +24,35 @@ public partial class FacesController
             ?? new FaceConsolidationStatus("idle");
     }
 
+    private IFaceReviewEvidenceProvider? ReviewEvidenceProvider()
+    {
+        // Face embeddings can outlive a user's access to the underlying media. Partial visibility
+        // also hides competing performers and shared hosts, so the comparisons would be misleading.
+        var user = principalAccessor?.Current;
+        if (user?.UserId is null || user.Kind == PrincipalKind.ShareLink || !user.Has(Permissions.EmbeddingsRead)
+            || !user.Has(Permissions.VideosRead) || !user.Has(Permissions.ImagesRead) || !user.Has(Permissions.PerformersRead)
+            || !user.Has(Permissions.FacesWrite) || user.ReadRestrictedEntityKinds.Contains(EntityKinds.Video)
+            || user.ReadRestrictedEntityKinds.Contains(EntityKinds.Image) || user.ReadRestrictedEntityKinds.Contains(EntityKinds.Performer))
+            return null;
+
+        return serviceExchange?.GetAll<IFaceReviewEvidenceProvider>().FirstOrDefault();
+    }
+
+    private async Task<Dictionary<int, FaceReviewSupport>> GroupSuggestionsAsync(
+        int performerId, IQueryable<Face> candidates, bool shared, CancellationToken ct)
+    {
+        if (principalAccessor?.Current?.UserId is not int reviewerId || ReviewEvidenceProvider() is not { } provider)
+            return [];
+
+        var ids = await candidates.Select(face => face.Id).ToArrayAsync(ct);
+        if (ids.Length == 0)
+            return [];
+
+        var scores = await provider.CompareAsync(performerId, reviewerId, ids, ct);
+        return ids.Where(id => scores.TryGetValue(id, out var support) && support.SharesMedia == shared)
+            .ToDictionary(id => id, id => scores[id]);
+    }
+
     [HttpGet("review/performer/{performerId:int}")]
     [RequiresPermission(Permissions.FacesWrite, Permissions.PerformersRead)]
     public async Task<ActionResult<PaginatedResponse<FaceReviewItemDto>>> GetPerformerReview(
@@ -32,7 +61,7 @@ public partial class FacesController
         [FromQuery] string? path = null, [FromQuery] string? pathModifier = null,
         [FromQuery] int page = 1, [FromQuery] int perPage = 18, CancellationToken cancellationToken = default)
     {
-        if (category is not ("suggested" or "visual" or "conflicts" or "rejected"))
+        if (category is not ("suggested" or "supported" or "shared" or "visual" or "conflicts" or "rejected"))
             return BadRequest("Unknown face review category.");
         var pathCriterion = BuildPathCriterion(path, pathModifier);
         if (pathCriterion is not null && !CanReadFiles)
@@ -57,11 +86,19 @@ public partial class FacesController
             ? query.Where(f => rejected.Any(d => d.FaceId == f.Id))
             : query.Where(f => !rejected.Any(d => d.FaceId == f.Id));
         Dictionary<int, float>? distances = null;
-        if (category == "suggested")
+        Dictionary<int, FaceReviewSupport>? support = null;
+        if (category is "suggested" or "supported" or "shared")
         {
             query = query.Where(f => f.TopSuggestionPerformerId != null
                 && f.TopSuggestionLocalPerformerId == performerId
                 && !decisions.Any(d => d.FaceId == f.Id && d.PerformerId == f.TopSuggestionPerformerId));
+            if (category != "suggested")
+            {
+                support = await GroupSuggestionsAsync(performerId, query, category == "shared", cancellationToken);
+                var supportedIds = support.Keys.ToArray();
+                query = query.Where(f => supportedIds.Contains(f.Id));
+                sort ??= "support";
+            }
         }
         else if (category is "visual" or "conflicts")
         {
@@ -84,12 +121,12 @@ public partial class FacesController
         var asc = ResolveSortDirection(direction, sort is "distance" or "label");
         int total;
         List<Face> items;
-        if (distances != null && sort == "distance")
+        if ((distances != null && sort == "distance") || (support != null && sort == "support"))
         {
-            // Only the bounded set of neighbour IDs needs sorting in memory.
+            // Apply all visibility and review filters before paging the computed scores.
             var eligible = await query.Select(f => f.Id).ToListAsync(cancellationToken);
             total = eligible.Count;
-            var ordered = OrderBy(eligible, id => distances[id], asc).ThenBy(id => id).Skip(offset).Take(perPage).ToArray();
+            var ordered = OrderBy(eligible, id => support != null ? support[id].Similarity : distances![id], asc).ThenBy(id => id).Skip(offset).Take(perPage).ToArray();
             var byId = await query.Where(f => ordered.Contains(f.Id)).ToDictionaryAsync(f => f.Id, cancellationToken);
             items = ordered.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
         }
@@ -110,8 +147,8 @@ public partial class FacesController
         var covers = await LoadFaceCoverFallbackUrlsAsync(items, cancellationToken);
         var rows = items.Select(f => new FaceReviewItemDto(
             MapToDto(f, counts.GetValueOrDefault(f.Id),
-                category is "suggested" or "conflicts" ? MapStoredTopSuggestion(f) : null,
-                coverFallbackUrl: covers.GetValueOrDefault(f.Id)), distances?[f.Id])).ToList();
+                category is "suggested" or "supported" or "shared" or "conflicts" ? MapStoredTopSuggestion(f) : null,
+                coverFallbackUrl: covers.GetValueOrDefault(f.Id)), distances?[f.Id]) { Support = support?[f.Id] }).ToList();
         return Ok(new PaginatedResponse<FaceReviewItemDto>(rows, total, page, perPage));
     }
 
