@@ -27,8 +27,9 @@ function MatchEvidence({ face }: { face: FaceReviewCandidate }) {
           className="block"
           title="Cosine similarity to accepted faces compared with the closest other linked performer. Higher scores indicate a closer visual match."
         >
-          {face.support.supportingAssets} supporting files · {face.support.similarity.toFixed(2)} vs{" "}
-          {face.support.competingSimilarity.toFixed(2)}
+          {face.support.sharesMedia && "Shared media · "}
+          {face.support.supportingAssets} supporting {face.support.supportingAssets === 1 ? "file" : "files"} ·{" "}
+          {face.support.similarity.toFixed(2)} vs {face.support.competingSimilarity.toFixed(2)}
         </span>
       )}
       {face.distance != null && <span className="block">Distance {face.distance.toFixed(3)}</span>}

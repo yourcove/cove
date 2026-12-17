@@ -41,6 +41,12 @@ const categories = {
     description:
       "These strong matches share a video or image with another linked or suggested face for this performer. They could be different people. Check each face individually.",
   },
+  limited: {
+    label: "Limited evidence",
+    sort: "support",
+    description:
+      "These faces resemble accepted faces more than other linked performers, but the similarity is lower or fewer files support the match. Check each face individually, especially when people share a video or image.",
+  },
   visual: {
     label: "Visual candidates",
     sort: "distance",
@@ -57,7 +63,8 @@ const categories = {
     description: "Faces you marked as someone else. Select one individually to reverse that choice and link it.",
   },
 } as const;
-const suggestionGroups = ["suggested", "supported", "shared"] as const;
+const evidenceGroups: FaceReviewCategory[] = ["supported", "shared", "limited"];
+const suggestionGroups: FaceReviewCategory[] = ["suggested", ...evidenceGroups];
 const categoryKeys = Object.keys(categories) as FaceReviewCategory[];
 const defaultFilter: FindFilter = { page: 1, perPage: 18, sort: "confidence", direction: "desc" };
 const batchKey = ["faces", "batch-link"];
@@ -94,8 +101,8 @@ export function FaceReviewPanel({
   const category = list.searchMode as FaceReviewCategory;
   const mode = categories[category];
   const { canGroupSuggestions } = useFaceCapabilities();
-  const grouped = category === "supported" || category === "shared";
-  const individualOnly = category === "conflicts" || category === "shared";
+  const grouped = evidenceGroups.includes(category);
+  const individualOnly = category === "conflicts" || (grouped && category !== "supported");
   const parentCategory = grouped ? "suggested" : category;
   const { filter, setFilter } = list;
   const pathFilter = list.objectFilter.pathCriterion as Partial<StringCriterion> | undefined;
@@ -222,7 +229,7 @@ export function FaceReviewPanel({
         <h2 className="text-sm font-semibold text-foreground">Review faces for {performerName}</h2>
         <div role="group" aria-label="Review candidates" className="flex flex-wrap gap-1 rounded-xl bg-surface p-1">
           {categoryKeys
-            .filter((key) => key !== "supported" && key !== "shared")
+            .filter((key) => !evidenceGroups.includes(key))
             .map((key) => (
               <button
                 type="button"

@@ -1132,8 +1132,8 @@ describe("FaceDetailPage", () => {
               support: {
                 similarity: 0.62,
                 competingSimilarity: 0.32,
-                supportingAssets: 5,
-                sharesMedia: category === "shared",
+                supportingAssets: category === "limited" ? 1 : 5,
+                sharesMedia: category === "shared" || category === "limited",
               },
             }));
       return { items, totalCount: items.length, page: 1, perPage: 18 };
@@ -1160,6 +1160,10 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "shared" })),
     );
     expect(screen.queryByText(/Select all/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Limited evidence" }));
+    expect(await screen.findAllByText(/1 supporting file ·/)).toHaveLength(2);
+    expect(screen.getAllByText(/Shared media ·/)).toHaveLength(2);
+    expect(screen.queryByText(/Select all|Invert selection/)).toBeNull();
     expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
   });
 
