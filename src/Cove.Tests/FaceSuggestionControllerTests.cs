@@ -1048,14 +1048,15 @@ public sealed class FaceSuggestionControllerTests
         var unknown = new Face { Label = "Unknown" };
         var external = new Face { TopSuggestionPerformerId = -2, TopSuggestionPerformerName = "Reference" };
         var conflict = new Face { TopSuggestionPerformerId = other.Id, TopSuggestionLocalPerformerId = other.Id };
-        Face[] faces = [source, same, unknown, external, conflict];
+        var distant = new Face { TopSuggestionPerformerId = other.Id, TopSuggestionLocalPerformerId = other.Id };
+        Face[] faces = [source, same, unknown, external, conflict, distant];
         context.Faces.AddRange(faces);
         await context.SaveChangesAsync(ct);
         context.Embeddings.AddRange(faces.Select((face, index) => new Embedding
         {
             HostType = EmbeddingHostType.Face, HostId = face.Id, Kind = "face.review", KindFamily = "face.review",
             Modality = EmbeddingModality.Face, IsSemantic = true, Dim = 3,
-            Vector = new Pgvector.Vector(new[] { 1f, index * 0.05f, 0f }), SourceKey = "ext:ai.faces",
+            Vector = new Pgvector.Vector(new[] { 1f, face == distant ? 2f : index * 0.05f, 0f }), SourceKey = "ext:ai.faces",
         }));
         await context.SaveChangesAsync(ct);
         SetCurrentUser(scope.PrincipalAccessor, 7, "tester");

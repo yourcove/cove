@@ -1,3 +1,4 @@
+import { ReviewIssueSection } from "./ReviewIssueSection";
 import { HeldFaces } from "./HeldFaces";
 import { AssignmentReview } from "./AssignmentReview";
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +11,6 @@ import { faces } from "../api/client";
 import type {
   FaceBatchLinkRequest,
   FaceBatchLinkResult,
-  FaceReviewCategory,
   FaceReviewCandidate,
   FindFilter,
   StringCriterion,
@@ -49,15 +49,11 @@ const categories = {
     description:
       "These faces resemble accepted faces more than other linked performers, but the similarity is lower or fewer files support the match. Check each face individually, especially when people share a video or image.",
   },
-  visual: {
-    label: "Visual candidates",
-    sort: "distance",
-    description: "These faces resemble one of up to six linked faces and have no active saved suggestion.",
-  },
   conflicts: {
-    label: "Conflicts",
+    label: "Possible Conflicts",
     sort: "distance",
-    description: "The saved top suggestion is someone else. Check the latest evidence and select faces individually.",
+    description:
+      "These faces closely resemble a linked face, but the saved suggestion points elsewhere. Check the evidence and select faces individually.",
   },
   rejected: {
     label: "Rejected",
@@ -65,6 +61,7 @@ const categories = {
     description: "Faces you marked as someone else. Select one individually to reverse that choice and link it.",
   },
 } as const;
+type FaceReviewCategory = keyof typeof categories;
 const evidenceGroups: FaceReviewCategory[] = ["supported", "shared", "limited"];
 const suggestionGroups: FaceReviewCategory[] = ["suggested", ...evidenceGroups];
 const categoryKeys = Object.keys(categories) as FaceReviewCategory[];
@@ -98,22 +95,15 @@ export function FaceReviewPanel({
     allowedDisplayModes: ["grid", "list"],
     allowInfinitePageSize: true,
     defaultSearchMode: "suggested",
-    allowedSearchModes: [...categoryKeys, "assignments", "held"],
+    allowedSearchModes: [...categoryKeys, "issues", "assignments", "held"],
   });
-  const reviewingHeld = list.searchMode === "held";
-  const reviewingAssignments = list.searchMode === "assignments" || reviewingHeld;
-  const category = (reviewingAssignments ? "suggested" : list.searchMode) as FaceReviewCategory;
+  // Old links to individual checks open the combined review.
+  const issues = ["issues", "assignments", "held", "conflicts"].includes(list.searchMode);
+  const category = (issues ? "conflicts" : list.searchMode) as FaceReviewCategory;
   const mode = categories[category];
   const { canGroupSuggestions, canReviewHeldFaces } = useFaceCapabilities();
   const grouped = evidenceGroups.includes(category);
   const individualOnly = category === "conflicts" || (grouped && category !== "supported");
-  const parentCategory = reviewingHeld
-    ? "held"
-    : reviewingAssignments
-      ? "assignments"
-      : grouped
-        ? "suggested"
-        : category;
   const { filter, setFilter } = list;
   const pathFilter = list.objectFilter.pathCriterion as Partial<StringCriterion> | undefined;
   const path = typeof pathFilter?.value === "string" ? pathFilter.value.trim() || undefined : undefined;
@@ -121,7 +111,6 @@ export function FaceReviewPanel({
     path && pathFilter?.modifier && FACE_PATH_MODIFIERS.includes(pathFilter.modifier) ? pathFilter.modifier : undefined;
   const [zoomLevel, setZoomLevel] = useState(0);
   const query = useDetailListQuery<FaceReviewCandidate>({
-    enabled: !reviewingAssignments,
     queryKey: ["faces", "review", performerId, category, path, pathModifier],
     filter,
     queryFn: ({ page, perPage, sort, direction, q }) =>
@@ -197,12 +186,12 @@ export function FaceReviewPanel({
           : selection.selectNone(),
     });
   };
-  const switchCategory = (next: FaceReviewCategory | "assignments" | "held") => {
+  const switchCategory = (next: FaceReviewCategory | "issues") => {
     if (saving || list.searchMode === next) return;
     setOutcome(null);
     batch.reset();
     selection.selectNone();
-    const sort = next === "assignments" || next === "held" ? "distance" : categories[next].sort;
+    const sort = next === "issues" ? "distance" : categories[next].sort;
     list.replaceState({
       filter: { ...filter, page: 1, sort, sorts: undefined, direction: sort === "distance" ? "asc" : "desc" },
       objectFilter: list.objectFilter,
@@ -234,158 +223,187 @@ export function FaceReviewPanel({
       individualOnly={individualOnly}
     />
   );
+  const candidatesView = (
+    <>
+      {category !== "rejected" && !issues && (canGroupSuggestions || grouped) && (
+        <div role="group" aria-label="Group suggestions" className="flex flex-wrap gap-2">
+          {suggestionGroups.map((key) => (
+            <button
+              type="button"
+              key={key}
+              aria-pressed={key === category}
+              disabled={saving}
+              onClick={() => switchCategory(key)}
+              className={
+                "rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-60 " +
+                (key === category
+                  ? "border-accent bg-accent/10 text-accent"
+                  : "border-border text-secondary hover:border-accent")
+              }
+            >
+              {key === "suggested" ? "All suggestions" : categories[key].label}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="text-sm text-secondary">{mode.description}</p>
+
+      <ListQueryState
+        header={
+          <DetailListToolbar
+            filter={filter}
+            onFilterChange={setFilter}
+            totalCount={totalCount}
+            sortOptions={sortOptions.filter(
+              (o) =>
+                (o.value !== "support" || grouped) &&
+                (o.value !== "distance" || mode.sort === "distance") &&
+                (o.value !== "confidence" || category === "suggested" || category === "conflicts"),
+            )}
+            criteriaDefinitions={[FACE_PATH_CRITERION]}
+            objectFilter={list.objectFilter}
+            onObjectFilterChange={list.setObjectFilter}
+            zoomLevel={zoomLevel}
+            onZoomChange={setZoomLevel}
+            cardSizeEntityType="faces"
+            showSearch
+            allowInfinitePageSize
+            displayMode={list.displayMode}
+            onDisplayModeChange={(m) => {
+              if (m === "grid" || m === "list") list.setDisplayMode(m);
+            }}
+            availableDisplayModes={["grid", "list"]}
+          />
+        }
+        isLoading={query.isLoading || query.showsPreviousResults}
+        loadError={query.loadError}
+        isEmpty={totalCount === 0}
+        onRetry={() => void query.retry()}
+        loading={<p className="text-sm text-secondary">Loading faces for review...</p>}
+        empty={
+          <div className="space-y-4">
+            {outcome || batch.error || query.isRefetchError ? bar : null}
+            <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
+              {path || filter.q?.trim()
+                ? "No faces match the current filters."
+                : category === "suggested"
+                  ? "No suggested faces are left to review for " + performerName + "."
+                  : grouped
+                    ? "No suggestions meet these checks. All suggestions are still available for individual review."
+                    : "No faces in this category."}
+            </div>
+          </div>
+        }
+      >
+        <>
+          {bar}
+          <FaceMatchesView
+            faces={items}
+            onEvidence={setEvidenceFace}
+            displayMode={list.displayMode}
+            onNavigate={onNavigate}
+            canReadPerformers
+            reviewTarget={{ performerId, performerName }}
+            selectedIds={selection.selectedIds}
+            onToggle={(id, opts) => change(() => selection.toggle(id, individualOnly ? undefined : opts))}
+            reviewDisabled={locked}
+            zoomLevel={zoomLevel}
+            infinitePageSize={query.infinitePageSize}
+            hasNextPage={query.infiniteQuery.hasNextPage}
+            isFetchingNextPage={query.infiniteQuery.isFetchingNextPage}
+            loadMore={query.loadMore}
+          />
+          <DetailListPagination
+            filter={filter}
+            onFilterChange={setFilter}
+            totalCount={totalCount}
+            allowInfinitePageSize
+          />
+        </>
+      </ListQueryState>
+    </>
+  );
+  const checkingConflicts = query.isLoading || query.showsPreviousResults;
+  const showConflicts =
+    checkingConflicts || totalCount > 0 || query.loadError || query.isRefetchError || path || filter.q?.trim();
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-foreground">Review faces for {performerName}</h2>
-        <div role="group" aria-label="Review candidates" className="flex flex-wrap gap-1 rounded-xl bg-surface p-1">
-          {[
-            ...categoryKeys,
-            ...(canGroupSuggestions ? ["assignments" as const] : []),
-            ...(canReviewHeldFaces ? ["held" as const] : []),
-          ]
-            .filter((key) => key === "held" || key === "assignments" || !evidenceGroups.includes(key))
-            .map((key) => (
-              <button
-                type="button"
-                key={key}
-                aria-pressed={parentCategory === key}
-                disabled={saving}
-                onClick={() => switchCategory(key)}
-                className={
-                  "rounded-lg px-3 py-1.5 text-sm transition-colors disabled:opacity-60 " +
-                  (key === parentCategory
-                    ? "bg-accent/15 font-medium text-accent"
-                    : "text-secondary hover:bg-card-hover")
-                }
-              >
-                {key === "held"
-                  ? "Held apart"
-                  : key === "assignments"
-                    ? "Suspicious assignments"
-                    : categories[key].label}
-              </button>
-            ))}
-        </div>
-      </div>
-      {reviewingHeld ? (
-        canReviewHeldFaces ? (
-          <HeldFaces key={performerId} performerId={performerId} />
-        ) : (
-          <p>Held faces are unavailable.</p>
-        )
-      ) : reviewingAssignments ? (
-        canGroupSuggestions ? (
-          <AssignmentReview performerId={performerId} />
-        ) : (
-          <p>Assignment review is unavailable.</p>
-        )
-      ) : (
-        <>
-          {parentCategory === "suggested" && (canGroupSuggestions || grouped) && (
-            <div role="group" aria-label="Group suggestions" className="flex flex-wrap gap-2">
-              {suggestionGroups.map((key) => (
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="group" aria-label="Review candidates" className="flex flex-wrap gap-1 rounded-xl bg-surface p-1">
+            {(["suggested", "issues"] as const).map((key) => {
+              const active = key === "issues" ? issues : suggestionGroups.includes(category);
+              return (
                 <button
                   type="button"
                   key={key}
-                  aria-pressed={key === category}
+                  aria-pressed={active}
                   disabled={saving}
                   onClick={() => switchCategory(key)}
                   className={
-                    "rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-60 " +
-                    (key === category
-                      ? "border-accent bg-accent/10 text-accent"
-                      : "border-border text-secondary hover:border-accent")
+                    "rounded-lg px-3 py-1.5 text-sm transition-colors disabled:opacity-60 " +
+                    (active ? "bg-accent/15 font-medium text-accent" : "text-secondary hover:bg-card-hover")
                   }
                 >
-                  {key === "suggested" ? "All suggestions" : categories[key].label}
+                  {key === "issues" ? "Potential Issues" : "Suggested"}
                 </button>
-              ))}
-            </div>
-          )}
-          <p className="text-sm text-secondary">{mode.description}</p>
-          {linkBatch > 0 && (
-            <ConsolidationNotice
-              key={linkBatch}
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="text-sm text-secondary hover:text-accent aria-pressed:text-accent disabled:opacity-60"
+            aria-pressed={category === "rejected"}
+            disabled={saving}
+            onClick={() => switchCategory("rejected")}
+          >
+            View rejected
+          </button>
+        </div>
+      </div>
+      {linkBatch > 0 && (
+        <ConsolidationNotice
+          key={linkBatch}
+          performerId={performerId}
+          batch={linkBatch}
+          deferRefresh={!!evidenceFace || selection.selectedIds.size > 0 || saving}
+        />
+      )}
+      {issues ? (
+        <div className="space-y-4">
+          {canGroupSuggestions && (
+            <AssignmentReview
+              initiallyOpen={list.searchMode === "assignments"}
+              key={performerId}
               performerId={performerId}
-              batch={linkBatch}
-              deferRefresh={!!evidenceFace || selection.selectedIds.size > 0 || saving}
             />
           )}
-          <ListQueryState
-            header={
-              <DetailListToolbar
-                filter={filter}
-                onFilterChange={setFilter}
-                totalCount={totalCount}
-                sortOptions={sortOptions.filter(
-                  (o) =>
-                    (o.value !== "support" || grouped) &&
-                    (o.value !== "distance" || mode.sort === "distance") &&
-                    (o.value !== "confidence" || category === "suggested" || category === "conflicts"),
-                )}
-                criteriaDefinitions={[FACE_PATH_CRITERION]}
-                objectFilter={list.objectFilter}
-                onObjectFilterChange={list.setObjectFilter}
-                zoomLevel={zoomLevel}
-                onZoomChange={setZoomLevel}
-                cardSizeEntityType="faces"
-                showSearch
-                allowInfinitePageSize
-                displayMode={list.displayMode}
-                onDisplayModeChange={(m) => {
-                  if (m === "grid" || m === "list") list.setDisplayMode(m);
-                }}
-                availableDisplayModes={["grid", "list"]}
-              />
-            }
-            isLoading={query.isLoading}
-            loadError={query.loadError}
-            isEmpty={totalCount === 0}
-            onRetry={() => void query.retry()}
-            loading={<p className="text-sm text-secondary">Loading faces for review...</p>}
-            empty={
-              <div className="space-y-4">
-                {outcome || batch.error || query.isRefetchError ? bar : null}
-                <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
-                  {path || filter.q?.trim()
-                    ? "No faces match the current filters."
-                    : category === "suggested"
-                      ? "No suggested faces are left to review for " + performerName + "."
-                      : grouped
-                        ? "No suggestions meet these checks. All suggestions are still available for individual review."
-                        : "No faces in this category."}
-                </div>
-              </div>
-            }
-          >
-            <>
-              {bar}
-              <FaceMatchesView
-                faces={items}
-                onEvidence={setEvidenceFace}
-                displayMode={list.displayMode}
-                onNavigate={onNavigate}
-                canReadPerformers
-                reviewTarget={{ performerId, performerName }}
-                selectedIds={selection.selectedIds}
-                onToggle={(id, opts) => change(() => selection.toggle(id, individualOnly ? undefined : opts))}
-                reviewDisabled={locked}
-                zoomLevel={zoomLevel}
-                infinitePageSize={query.infinitePageSize}
-                hasNextPage={query.infiniteQuery.hasNextPage}
-                isFetchingNextPage={query.infiniteQuery.isFetchingNextPage}
-                loadMore={query.loadMore}
-              />
-              <DetailListPagination
-                filter={filter}
-                onFilterChange={setFilter}
-                totalCount={totalCount}
-                allowInfinitePageSize
-              />
-            </>
-          </ListQueryState>
-        </>
+          {canReviewHeldFaces && (
+            <HeldFaces
+              initiallyOpen={list.searchMode === "held"}
+              key={"held-" + performerId}
+              performerId={performerId}
+            />
+          )}
+          {showConflicts ? (
+            <ReviewIssueSection
+              title={mode.label}
+              failed={!!query.loadError || query.isRefetchError}
+              initiallyOpen={list.searchMode === "conflicts" || !!path || !!filter.q?.trim() || (filter.page ?? 1) > 1}
+              count={query.hasData && !checkingConflicts ? totalCount : undefined}
+            >
+              {candidatesView}
+            </ReviewIssueSection>
+          ) : outcome || batch.error ? (
+            bar
+          ) : null}
+          <p className="hidden rounded-xl border border-dashed border-border p-8 text-center text-sm text-secondary only:block">
+            No potential issues found.
+          </p>
+        </div>
+      ) : (
+        candidatesView
       )}
       {evidenceFace && (
         <ReviewEvidence face={evidenceFace} onNavigate={onNavigate} onClose={() => setEvidenceFace(null)} />

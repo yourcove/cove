@@ -103,7 +103,11 @@ public partial class FacesController
         else if (category is "visual" or "conflicts")
         {
             distances = await ReviewDistancesAsync(performerId, cancellationToken);
-            var ids = distances.Keys.ToArray();
+            // A nearest neighbor can still be a poor match. Require at least 0.55 cosine similarity
+            // for a competing suggestion, before counting or paging in any sort order.
+            const float maxConflictDistance = 0.45f;
+            var ids = distances.Where(pair => category != "conflicts" || pair.Value <= maxConflictDistance)
+                .Select(pair => pair.Key).ToArray();
             query = query.Where(f => ids.Contains(f.Id));
             query = category == "visual"
                 ? query.Where(f => f.TopSuggestionPerformerId == null

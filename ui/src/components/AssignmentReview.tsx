@@ -1,3 +1,4 @@
+import { ReviewIssueSection } from "./ReviewIssueSection";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { faces } from "../api/client";
@@ -215,7 +216,7 @@ function DisagreementCard({
   );
 }
 
-export function AssignmentReview({ performerId }: { performerId?: number }) {
+export function AssignmentReview({ performerId, initiallyOpen }: { performerId?: number; initiallyOpen?: boolean }) {
   const client = useQueryClient();
   const { canEditOccurrences } = useFaceCapabilities();
   const [page, setPage] = useState(1);
@@ -278,7 +279,11 @@ export function AssignmentReview({ performerId }: { performerId?: number }) {
   });
   const total = query.data?.totalCount ?? 0;
   const busy = decision.isPending;
-  return (
+  if (performerId != null && page === 1 && query.isLoading) return <p role="status">Loading assignments…</p>;
+  if (performerId != null && query.data && !total && !query.isError && !decision.isError) {
+    return decision.isSuccess ? <p role="status">{decision.data}</p> : null;
+  }
+  const content = (
     <section className="space-y-4" aria-label="Review suspicious assignments">
       <p className="text-sm text-secondary">
         Compare each appearance with the reference before making changes. Keeping an assignment dismisses that finding
@@ -440,5 +445,17 @@ export function AssignmentReview({ performerId }: { performerId?: number }) {
         />
       )}
     </section>
+  );
+  return performerId == null ? (
+    content
+  ) : (
+    <ReviewIssueSection
+      title="Suspicious Assignments"
+      initiallyOpen={initiallyOpen}
+      failed={query.isError}
+      count={query.data?.totalCount}
+    >
+      {content}
+    </ReviewIssueSection>
   );
 }
