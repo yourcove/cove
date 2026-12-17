@@ -1381,6 +1381,7 @@ public record FaceMoveAppearancesOutcomeDto(
 public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest)
 {
     public bool CanGroupSuggestions { get; init; }
+    public bool CanReviewHeldFaces { get; init; }
 }
 
 public record FaceMergeDto(int TargetFaceId);

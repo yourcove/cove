@@ -126,6 +126,7 @@ import type {
   FaceReviewCandidate,
   FaceReviewCategory,
   AssignmentEvidence,
+  HeldFaceReviewRow,
   FaceSplitResult,
   FaceSuggestion,
   EntityEngagement,
@@ -1098,6 +1099,8 @@ export const faces: {
   mergedFaces: (id: number) => Promise<FaceMergedFace[]>;
   undoMerge: (id: number) => Promise<Face>;
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
+  held: (performerId: number) => Promise<HeldFaceReviewRow[]>;
+  mergeHeld: (performerId: number, faceId: number, mainFaceId: number) => Promise<void>;
   consolidation: (performerId: number) => Promise<FaceConsolidationStatus>;
   assignments: (
     performerId: number | undefined,
@@ -1313,6 +1316,12 @@ export const faces: {
         },
       )}`,
     ),
+  held: (performerId) => request<HeldFaceReviewRow[]>(`/faces/review/performer/${performerId}/held`),
+  mergeHeld: (performerId, faceId, mainFaceId) =>
+    request<void>(`/faces/${faceId}/review/performer/${performerId}/merge-held/${mainFaceId}`, {
+      method: "POST",
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
   consolidation: (performerId) =>
     request<FaceConsolidationStatus>(`/faces/review/performer/${performerId}/consolidation`),
   assignments: (performerId, page, perPage) =>

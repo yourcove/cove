@@ -116,7 +116,7 @@ public partial class FacesController(
     public ActionResult<FaceCapabilitiesDto> GetCapabilities()
         => Ok(new FaceCapabilitiesDto(
             CanEditOccurrences: ActiveOccurrenceEditor() is not null,
-            CanSuggest: ActiveSuggesters().Count > 0) { CanGroupSuggestions = ReviewEvidenceProvider() is not null });
+            CanSuggest: ActiveSuggesters().Count > 0) { CanGroupSuggestions = ReviewEvidenceProvider() is not null, CanReviewHeldFaces = HeldFaceProvider() is not null });
 
     /// <summary>The face's separate tracked appearances on one host, for the occurrence-split UI.</summary>
     [HttpGet("{id:int}/host-tracks")]

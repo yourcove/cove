@@ -17,6 +17,8 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     similar: vi.fn(),
     review: vi.fn(),
     assignments: vi.fn(),
+    held: vi.fn(),
+    mergeHeld: vi.fn(),
     detectionCropUrl: (id: number) => "/crop/" + id,
     keepAssignment: vi.fn(),
     appearances: vi.fn(),
@@ -1130,6 +1132,23 @@ describe("FaceDetailPage", () => {
     expect(
       within(screen.getByRole("region", { name: "Link faces to Jane Doe" })).getByRole("status"),
     ).toHaveTextContent("Linked 1 face to Jane Doe.");
+  });
+
+  it("offers individual confirmation only for independently supported held faces", async () => {
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.capabilities.mockResolvedValue({ canReviewHeldFaces: true });
+    mockFaces.held.mockResolvedValue([
+      { evidence: { faceId: 32, mainFaceId: 7, reason: "separated", supportingFiles: 0 } },
+      { evidence: { faceId: 33, mainFaceId: 7, reason: "ready", supportingFiles: 3 } },
+    ]);
+    window.history.replaceState(null, "", "/face/7?tab=review");
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Held apart" }));
+    expect(await screen.findByText(/recorded separation/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
+    expect(mockFaces.mergeHeld).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Merge faces" }));
+    await waitFor(() => expect(mockFaces.mergeHeld).toHaveBeenCalledWith(12, 33, 7));
   });
 
   it("reviews a specific linked appearance without offering bulk linking", async () => {

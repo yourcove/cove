@@ -1867,6 +1867,17 @@ export interface FaceBatchLinkRequest {
   overrideRejectFaceIds?: number[];
 }
 
+export interface HeldFaceReviewRow {
+  evidence: {
+    faceId: number;
+    mainFaceId?: number | null;
+    reason: "ready" | "weak" | "direction" | "insufficient" | "missing" | "separated";
+    supportingFiles: number;
+  };
+  cover?: string | null;
+  mainCover?: string | null;
+}
+
 export interface FaceConsolidationStatus {
   state: "idle" | "waiting" | "running" | "completed" | "failed";
   quietSeconds?: number | null;
@@ -1976,6 +1987,7 @@ export interface FaceNotPresentResult {
  */
 export interface FaceCapabilities {
   canGroupSuggestions?: boolean;
+  canReviewHeldFaces?: boolean;
   canEditOccurrences: boolean;
   canSuggest: boolean;
 }

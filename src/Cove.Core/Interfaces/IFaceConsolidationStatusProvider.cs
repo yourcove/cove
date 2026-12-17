@@ -18,3 +18,12 @@ public interface IFaceConsolidationQueue
 {
     Task<bool> EnsureQueuedAsync(int performerId);
 }
+
+public sealed record HeldFace(int FaceId, int? MainFaceId, string Reason, int SupportingFiles);
+
+/// <summary>Review previously excluded links individually. Revalidate the exact pair on confirmation.</summary>
+public interface IHeldFaceReview
+{
+    Task<IReadOnlyList<HeldFace>> InspectAsync(int performerId, CancellationToken ct);
+    Task<bool> MergeAsync(int performerId, int faceId, int mainFaceId, CancellationToken ct);
+}

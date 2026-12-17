@@ -175,6 +175,12 @@ After a merge, Cove immediately requests new face and performer details. It dela
 
 An idle face page opens the merge target automatically when the target becomes available. If the page is busy, Cove shows a link to the target. The page stays open after the edit ends.
 
+### Review faces held apart
+
+Open **Review Faces → Held apart** for a performer with a supported provider. An earlier check found that these linked faces looked different from the main face. The link can still be correct. Open either thumbnail to inspect the appearances. The provider can explain why a pair must remain separate or offer **Review merge** when independent evidence supports the match.
+
+Confirmation checks the selected face and main face again. A changed link, a recorded separation or insufficient evidence can block the merge. Other held faces stay separate. This review runs on demand.
+
 ## Correct a face or a merge
 
 | Condition | Action |
@@ -226,6 +232,8 @@ All paths below start with `/api/faces`. Use the source face ID for undo and the
 | `POST /{id}/suggestions/decision` | Record a decision about a suggestion. |
 | `POST /batch/link` | Submit `faceIds`, `rejectFaceIds`, `overrideRejectFaceIds`, `performerId` and `reviewCategory`. |
 | `GET /review/performer/{performerId}/consolidation` | Get the current provider status. |
+| `GET /review/performer/{performerId}/held` | Check previously excluded links and get the current evidence for each pair. |
+| `POST /{id}/review/performer/{performerId}/merge-held/{mainFaceId}` | Recheck and merge one confirmed pair. |
 | `GET /{id}/host-tracks` | Get the tracks on one host. |
 | `POST /{id}/split` | Separate selected tracks. |
 | `POST /{id}/not-present` | Correct the assignment on a host. |

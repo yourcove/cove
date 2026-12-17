@@ -1,3 +1,4 @@
+import { HeldFaces } from "./HeldFaces";
 import { AssignmentReview } from "./AssignmentReview";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -97,15 +98,22 @@ export function FaceReviewPanel({
     allowedDisplayModes: ["grid", "list"],
     allowInfinitePageSize: true,
     defaultSearchMode: "suggested",
-    allowedSearchModes: [...categoryKeys, "assignments"],
+    allowedSearchModes: [...categoryKeys, "assignments", "held"],
   });
-  const reviewingAssignments = list.searchMode === "assignments";
+  const reviewingHeld = list.searchMode === "held";
+  const reviewingAssignments = list.searchMode === "assignments" || reviewingHeld;
   const category = (reviewingAssignments ? "suggested" : list.searchMode) as FaceReviewCategory;
   const mode = categories[category];
-  const { canGroupSuggestions } = useFaceCapabilities();
+  const { canGroupSuggestions, canReviewHeldFaces } = useFaceCapabilities();
   const grouped = evidenceGroups.includes(category);
   const individualOnly = category === "conflicts" || (grouped && category !== "supported");
-  const parentCategory = reviewingAssignments ? "assignments" : grouped ? "suggested" : category;
+  const parentCategory = reviewingHeld
+    ? "held"
+    : reviewingAssignments
+      ? "assignments"
+      : grouped
+        ? "suggested"
+        : category;
   const { filter, setFilter } = list;
   const pathFilter = list.objectFilter.pathCriterion as Partial<StringCriterion> | undefined;
   const path = typeof pathFilter?.value === "string" ? pathFilter.value.trim() || undefined : undefined;
@@ -189,12 +197,12 @@ export function FaceReviewPanel({
           : selection.selectNone(),
     });
   };
-  const switchCategory = (next: FaceReviewCategory | "assignments") => {
+  const switchCategory = (next: FaceReviewCategory | "assignments" | "held") => {
     if (saving || list.searchMode === next) return;
     setOutcome(null);
     batch.reset();
     selection.selectNone();
-    const sort = next === "assignments" ? "distance" : categories[next].sort;
+    const sort = next === "assignments" || next === "held" ? "distance" : categories[next].sort;
     list.replaceState({
       filter: { ...filter, page: 1, sort, sorts: undefined, direction: sort === "distance" ? "asc" : "desc" },
       objectFilter: list.objectFilter,
@@ -231,8 +239,12 @@ export function FaceReviewPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-foreground">Review faces for {performerName}</h2>
         <div role="group" aria-label="Review candidates" className="flex flex-wrap gap-1 rounded-xl bg-surface p-1">
-          {[...categoryKeys, ...(canGroupSuggestions ? ["assignments" as const] : [])]
-            .filter((key) => key === "assignments" || !evidenceGroups.includes(key))
+          {[
+            ...categoryKeys,
+            ...(canGroupSuggestions ? ["assignments" as const] : []),
+            ...(canReviewHeldFaces ? ["held" as const] : []),
+          ]
+            .filter((key) => key === "held" || key === "assignments" || !evidenceGroups.includes(key))
             .map((key) => (
               <button
                 type="button"
@@ -247,12 +259,22 @@ export function FaceReviewPanel({
                     : "text-secondary hover:bg-card-hover")
                 }
               >
-                {key === "assignments" ? "Suspicious assignments" : categories[key].label}
+                {key === "held"
+                  ? "Held apart"
+                  : key === "assignments"
+                    ? "Suspicious assignments"
+                    : categories[key].label}
               </button>
             ))}
         </div>
       </div>
-      {reviewingAssignments ? (
+      {reviewingHeld ? (
+        canReviewHeldFaces ? (
+          <HeldFaces key={performerId} performerId={performerId} />
+        ) : (
+          <p>Held faces are unavailable.</p>
+        )
+      ) : reviewingAssignments ? (
         canGroupSuggestions ? (
           <AssignmentReview performerId={performerId} />
         ) : (
