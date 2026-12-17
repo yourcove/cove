@@ -21,6 +21,8 @@ public sealed class FaceTopSuggestionMaterializerService(
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ErrorDelay = TimeSpan.FromSeconds(30);
+    private FaceAssignmentReview _assignments = new();
+    private DateTime _nextAssignmentCheck;
     private bool _loggedWaitingForMigrations;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -52,6 +54,21 @@ public sealed class FaceTopSuggestionMaterializerService(
                 {
                     var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
                     var service = scope.ServiceProvider.GetRequiredService<FaceTopSuggestionService>();
+
+                    if (DateTime.UtcNow >= _nextAssignmentCheck)
+                    {
+                        try
+                        {
+                            using var reviewScope = scopeFactory.CreateScope();
+                            await _assignments.RefreshAsync(reviewScope.ServiceProvider.GetRequiredService<CoveContext>(), stoppingToken);
+                        }
+                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                        {
+                            _assignments = new();
+                            logger.LogWarning(ex, "Unable to refresh suspicious face assignments");
+                        }
+                        _nextAssignmentCheck = DateTime.UtcNow.AddMinutes(1);
+                    }
 
                     var batch = await db.Faces
                         .AsNoTracking()
