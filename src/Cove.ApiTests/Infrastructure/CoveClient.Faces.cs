@@ -273,6 +273,10 @@ public sealed partial class CoveClient
             request,
             cancellationToken);
 
+    public Task<Cove.Core.Interfaces.FaceConsolidationStatus> GetFaceConsolidationAsync(int performerId, CancellationToken ct)
+        => SendAsync<Cove.Core.Interfaces.FaceConsolidationStatus>(
+            HttpMethod.Get, WithCacheNonce($"/api/faces/review/performer/{performerId}/consolidation"), payload: null, ct);
+
     public Task<PaginatedResponse<FaceReviewItemDto>> GetPerformerFaceReviewAsync(int performerId, string category, CancellationToken ct)
         => SendAsync<PaginatedResponse<FaceReviewItemDto>>(
             HttpMethod.Get, WithCacheNonce($"/api/faces/review/performer/{performerId}?category={category}"), payload: null, ct);

@@ -11,6 +11,19 @@ namespace Cove.Api.Controllers;
 
 public partial class FacesController
 {
+    [HttpGet("review/performer/{performerId:int}/consolidation")]
+    [RequiresPermission(Permissions.FacesWrite, Permissions.PerformersRead)]
+    [ResponseCache(NoStore = true)]
+    public async Task<ActionResult<FaceConsolidationStatus>> GetConsolidationStatus(int performerId, CancellationToken cancellationToken)
+    {
+        if (!await db.Performers.AnyAsync(p => p.Id == performerId, cancellationToken))
+            return NotFound();
+
+        var providers = serviceExchange?.GetAll<IFaceConsolidationStatusProvider>() ?? [];
+        return providers.Select(provider => provider.GetStatus(performerId)).FirstOrDefault(status => status is not null)
+            ?? new FaceConsolidationStatus("idle");
+    }
+
     [HttpGet("review/performer/{performerId:int}")]
     [RequiresPermission(Permissions.FacesWrite, Permissions.PerformersRead)]
     public async Task<ActionResult<PaginatedResponse<FaceReviewItemDto>>> GetPerformerReview(

@@ -20,6 +20,27 @@ namespace Cove.Tests;
 [RequiresPostgres]
 public sealed class FaceSuggestionControllerTests
 {
+    private sealed class PendingConsolidation(int performerId) : IFaceConsolidationStatusProvider
+    {
+        public FaceConsolidationStatus? GetStatus(int id) => id == performerId ? new("waiting", QuietSeconds: 30) : null;
+    }
+
+    [Fact]
+    public async Task Consolidation_ReportsProviderActivityOnlyForVisiblePerformers()
+    {
+        await using var scope = await CreateContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Performer" };
+        scope.Context.Add(performer);
+        await scope.Context.SaveChangesAsync(ct);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceConsolidationStatusProvider>("test", new PendingConsolidation(performer.Id));
+        var controller = CreateController(scope.Context, scope.PrincipalAccessor, null, exchange);
+        var response = await controller.GetConsolidationStatus(performer.Id, ct);
+        Assert.Equal(new FaceConsolidationStatus("waiting", QuietSeconds: 30), response.Value);
+        Assert.IsType<NotFoundResult>((await controller.GetConsolidationStatus(performer.Id + 1, ct)).Result);
+    }
+
     [Fact]
     public async Task FaceSuggestionsController_ReturnsEmptyListWithoutSuggesters()
     {
@@ -736,6 +757,7 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(external.Id, Assert.Single(limited.Items).Face.Id);
         Assert.Equal(1, (await Page("visual")).TotalCount);
         Assert.IsType<NotFoundResult>((await controller.GetPerformerReview(other.Id, cancellationToken: ct)).Result);
+        Assert.IsType<NotFoundResult>((await controller.GetConsolidationStatus(other.Id, ct)).Result);
 
         scope.PrincipalAccessor.Set(new CovePrincipal
         {
