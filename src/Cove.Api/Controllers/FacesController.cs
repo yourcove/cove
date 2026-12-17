@@ -2176,10 +2176,11 @@ public partial class FacesController(
 
             return await embeddingService.KnnAsync(
                 sourceEmbedding.Vector,
-                candidateCount + 1,
+                candidateCount,
                 new EmbeddingSearchOptions
                 {
                     HostType = EmbeddingHostType.Face,
+                    ExcludeHostId = id,
                     KindFamily = sourceEmbedding.KindFamily,
                     Modality = EmbeddingModality.Face,
                 },

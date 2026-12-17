@@ -264,6 +264,7 @@ public sealed class EmbeddingAnnIndexReconcilerTests
             new EmbeddingSearchOptions
             {
                 HostType = EmbeddingHostType.Video,
+                ExcludeHostId = 1,
                 Modality = EmbeddingModality.Visual,
                 KindFamily = EmbeddingKinds.VisualSemanticFamily,
                 SectionIndex = 0,
@@ -272,6 +273,7 @@ public sealed class EmbeddingAnnIndexReconcilerTests
         await search.Database.ExecuteSqlRawAsync("SELECT pg_stat_force_next_flush()", ct);
 
         Assert.Equal(5, results.Count);
+        Assert.DoesNotContain(results, result => result.Embedding.HostId == 1);
         Assert.True(await ReadIndexScansAsync(database, SemanticD3, ct) > 0, "the KNN query did not use the ANN index");
     }
 
