@@ -14,6 +14,7 @@ import {
 } from "../api/client";
 import type { CriterionModifier, MultiIdCriterion } from "../api/types";
 import { rankByLabel } from "../utils/searchRanking";
+import { canFilterByGroup, type GroupFilterHost } from "../utils/groupFilterSupport";
 import { getMultiIdModifierLabel } from "../utils/filterModifierLabels";
 import { GroupedTagOptionList, groupTagsForSelector } from "./TagSelector";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -30,12 +31,15 @@ export function MultiIdEditor({
   entityType,
   modifiers,
   hierarchyToggleLabel,
+  groupFilterHost,
 }: {
   value?: MultiIdCriterion;
   onChange: (v: unknown) => void;
   entityType: EntityType;
   modifiers: CriterionModifier[];
   hierarchyToggleLabel?: string;
+  /** For groups: offer only the groups a list of these items can filter by. */
+  groupFilterHost?: GroupFilterHost;
 }) {
   const includeModifiers = modifiers.filter((modifier) => modifier === "INCLUDES" || modifier === "INCLUDES_ALL");
   const supportsExclude = modifiers.some((modifier) => modifier === "EXCLUDES" || modifier === "EXCLUDES_ALL");
@@ -65,7 +69,7 @@ export function MultiIdEditor({
     isPlaceholderData,
     isFetching,
   } = useQuery({
-    queryKey: ["multi-id-selector", entityType, trimmedSearchText],
+    queryKey: ["multi-id-selector", entityType, trimmedSearchText, groupFilterHost],
     queryFn: async () => {
       // Tags, performers, studios and groups page by favorite-then-match-quality while searching so
       // the best match is on the first page. Without a search term "relevance" falls back to
@@ -94,10 +98,12 @@ export function MultiIdEditor({
           return (
             await studiosApi.find({ q: trimmedSearchText || undefined, perPage: 50, sort: nameSort, direction: "asc" })
           ).items;
-        case "groups":
-          return (
+        case "groups": {
+          const groups = (
             await groupsApi.find({ q: trimmedSearchText || undefined, perPage: 50, sort: nameSort, direction: "asc" })
           ).items;
+          return groupFilterHost ? groups.filter((group) => canFilterByGroup(group, groupFilterHost)) : groups;
+        }
         case "galleries":
           return (
             await galleriesApi.find({ q: trimmedSearchText || undefined, perPage: 50, sort: "title", direction: "asc" })

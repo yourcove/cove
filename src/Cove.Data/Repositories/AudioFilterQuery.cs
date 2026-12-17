@@ -44,6 +44,7 @@ public static class AudioFilterQuery
             performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
         query = FullTextSearchHelpers.ApplyFilePathMatch(query, audioBase, findFilter?.Q, audio => audio.Files);
         query = ApplyFilter(db, query, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
+        query = await GroupMembershipQuery.ApplyAsync(db, query, filter?.GroupsCriterion, GroupMembershipQuery.Audios, ct);
         query = includeRelatedFilters
             ? await RelatedFilterQuery.ApplyToAudiosAsync(db, query, filter?.PerformerFilterCriterion, ct)
             : query;
@@ -135,7 +136,6 @@ public static class AudioFilterQuery
         query = FilterHelpers.ApplyMultiId(query, filter.PerformersCriterion, audio => audio.AudioPerformers.Select(link => link.PerformerId));
         query = PerformerOccurrenceTagQuery.Apply(db, query, AffinityHostType.Audio, filter.PerformerTagsCriterion, GetIncludedPerformerIds(filter), performerTagGroups);
         query = FilterHelpers.ApplyStudioCriterion(query, filter.StudiosCriterion, audio => audio.StudioId, studioGroups, requiredStudioGroups);
-        query = FilterHelpers.ApplyMultiId(query, filter.GroupsCriterion, audio => db.GroupItems.Where(item => item.HostType == "audio" && item.HostId == audio.Id && item.Kind == GroupItemKind.Audio).Select(item => item.GroupId));
         query = FilterHelpers.ApplyTimestamp(query, filter.CreatedAtCriterion, audio => audio.CreatedAt);
         query = FilterHelpers.ApplyTimestamp(query, filter.UpdatedAtCriterion, audio => audio.UpdatedAt);
         return query.ApplyCustomFieldCriteria(db, CustomFieldEntityTypes.Audio, filter.CustomFieldCriterion, filter.CustomFieldCriteria);

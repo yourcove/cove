@@ -129,6 +129,7 @@ public class VideoRepository : IVideoRepository
             }
 
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
+            query = await GroupMembershipQuery.ApplyAsync(_db, query, leaf.GroupsCriterion, GroupMembershipQuery.Videos, ct);
             return includeRelatedFilters && applyPerformerCriterion
                 ? await RelatedFilterQuery.ApplyToVideosAsync(_db, query, leaf.PerformerFilterCriterion, ct)
                 : query;
@@ -384,7 +385,7 @@ public class VideoRepository : IVideoRepository
 
             query = FilterHelpers.ApplyStudioCriterion(query, filter.StudiosCriterion, s => s.StudioId, hierarchicalStudioGroups, requiredStudioGroups);
 
-            query = ApplyMultiIdCriterion(query, filter.GroupsCriterion, s => s.GroupItems.Select(item => item.GroupId));
+            // GroupsCriterion is applied by GroupMembershipQuery, which needs the database to resolve dynamic groups.
 
             if (filter.OrganizedCriterion != null)
                 query = query.Where(s => s.Organized == filter.OrganizedCriterion.Value);
