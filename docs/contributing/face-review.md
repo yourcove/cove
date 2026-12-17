@@ -1,0 +1,225 @@
+# Face review in Cove
+
+This reference describes how Cove shows candidates, saves performer links and restores faces after a merge. It also specifies the interfaces for face providers.
+
+| Question | Section |
+| --- | --- |
+| Why does a suggestion appear in only one list? | [Views and search limits](#choose-the-correct-view) |
+| How can I inspect the source before I link a face? | [Review procedure](#review-a-group-of-faces) |
+| Why did Cove skip a face? | [Save checks](#checks-during-a-save) |
+| Why are two faces still separate after a link? | [Automatic checks](#automatic-checks-after-a-link) |
+| How can I correct an error? | [Corrections and undo](#correct-a-face-or-a-merge) |
+
+## Design priorities
+
+Use this order when two requirements conflict.
+
+1. Keep different people separate. If the identity is uncertain, keep the faces separate.
+2. Identify the same person in different conditions. Different camera angles, ages or lighting can give one person several faces.
+3. Decrease the number of manual decisions. Give the reviewer the best evidence first.
+
+A performer can have 10 correct faces. Hundreds of almost identical faces can indicate a problem. Neither number is a limit or a reason to merge.
+
+## Data and operations
+
+| Term | Meaning in Cove |
+| --- | --- |
+| Face | A record that groups observations of a person. A face can have one performer link. |
+| Host | A video or an image. The media type and the record ID together identify a host. |
+| Appearance | A record that connects a face to a host. A host can have several appearances of the same face. |
+| Embedding | A vector that represents an observation. Cove uses compatible vectors to find similar faces. |
+| Suggestion | A possible performer for a face. A suggestion can refer to a local performer or an external reference. |
+| Link | A saved assignment of one face to one performer. A link keeps the face as a separate record. |
+| Merge | An operation that combines face records. The target remains visible. Cove hides the source. |
+| Local rejection | A decision by one reviewer about one face and one performer. Other reviewers have their own decisions. |
+
+## Choose the correct view
+
+| Task | View | Search scope |
+| --- | --- | --- |
+| Find unlinked faces throughout the library | **Faces** | The current list filters and saved suggestions |
+| Find people with a similar appearance | **Similar Faces** on a face | The nearest observations of one face |
+| Check possible links to a performer | **Review Faces** on a linked face | The performer and all eligible candidates for that performer |
+| Start a review without a linked face | **Faces** on a performer, then **Review faces** | The same performer review list |
+
+A saved suggestion can exist before the first link. A search for visual candidates needs a linked face with an embedding. The two searches can give different results.
+
+### Similar Faces
+
+Cove uses the most recent face embedding in the requested family. If the request omits the family, Cove uses the most recent face embedding. The search excludes all vectors of the source face before it applies the limit. Without a source vector, the result is empty.
+
+The API default for `k` is 80. The permitted range is 1 to 250. The face page requests 250 neighbors and shows 18 results per page by default.
+
+Several neighbors can belong to one face. Cove removes duplicates and excludes merged faces. Filters reduce this set. They do not increase the search limit. Use **Linked to another performer** to find faces with a different performer link.
+
+### Review Faces
+
+Cove starts in **Suggested**. The default page size is 18. The list excludes ignored faces, merged faces and faces with a performer link. A rejection for the target performer moves the face to **Rejected** for that reviewer.
+
+For a local suggestion, the saved first choice is active until this reviewer records a decision for that suggestion. A reference can resolve to a local performer. Cove uses the local performer ID to find suggestions for the target.
+
+| View | API category | Entry condition | Selection in the interface |
+| --- | --- | --- | --- |
+| Suggested | `suggested` | The active suggestion identifies the target. | Individual or group |
+| Strong matches | `supported` | The provider reports strong support and no shared media. | Individual or group |
+| Shared media | `shared` | The provider reports strong support and shared media. Two people can appear together. | Individual |
+| Limited evidence | `limited` | The provider reports weaker support. This group can include shared media. | Individual |
+| Visual candidates | `visual` | The face is a visual neighbor without an active suggestion. | Individual or group |
+| Conflicts | `conflicts` | The visual neighbor has an active suggestion for another performer or an unresolved external reference. | Individual |
+| Rejected | `rejected` | This reviewer rejected the target for this face. | Individual override |
+
+The three evidence groups are subsets of **Suggested**. A suggestion can fail all three checks and remain in **Suggested**. The selection limits for a group apply in that view. The reviewer can still select a group of faces in the parent list.
+
+For **Visual candidates** and **Conflicts**, Cove selects up to six active linked faces with the most appearances. It requests up to 250 neighbors per face. It keeps the shortest distance for each candidate. Cove applies the review filters before it divides the results into pages.
+
+## Review a group of faces
+
+1. Open **Review Faces** for the target performer.
+2. If available, open **Strong matches** under **Suggested**.
+3. Check each face before you select it.
+4. To inspect the source, open the image or video count on the face card.
+5. Select a thumbnail or a video row. Cove opens the source in a new tab. A video link includes the first appearance time when available.
+6. If the suggestion is uncertain, select **Check evidence**. Compare the saved suggestion with the current results.
+7. Select only the faces that you can identify. **Select all** applies to the page or to the items already loaded during continuous scrolling.
+8. Select the link action for the target performer.
+9. Check the counts for linked, rejected, skipped and failed faces.
+10. Review skipped faces again.
+11. Retry failed faces after you correct the cause.
+
+To reject a local match, select the face. Use **Mark** to reject the target performer for this face. To reverse that decision, select the face individually in **Rejected**. Link the face to the target performer. A range selection cannot reverse a rejection.
+
+## Saved suggestions and current evidence
+
+The [background service](../../src/Cove.Data/Services/FaceTopSuggestionMaterializerService.cs) starts after 10 seconds. It checks up to 200 unlinked, unmerged faces without a completed calculation per batch. It waits 5 seconds when idle and 30 seconds after a processing error.
+
+The [suggestion service](../../src/Cove.Data/Services/FaceTopSuggestionService.cs) requests up to three suggestions per face from each active [suggestion provider](../../src/Cove.Core/Interfaces/IFaceSuggester.cs). It includes reference matches. It groups results by performer ID and stores the first choice by confidence. The performer name breaks a tie between performers.
+
+A link clears the saved suggestion for that face. Cove does not recalculate every neighbor after each link. A provider can request a new calculation for specific faces or all unlinked faces. A saved suggestion can therefore differ from the current result.
+
+**Check evidence** requests current suggestions for one face. The default limit is five. The check does not change the link. A confidence score indicates rank. It does not give the probability that two people are the same person.
+
+### Provider and access requirements
+
+Cove requires `faces.read` for face requests. Performer review also requires `faces.write` and `performers.read`. The user must have access to the target performer. A path filter requires file access.
+
+For evidence groups, Cove also requires a user ID and the permissions `embeddings.read`, `videos.read` and `images.read`. A share link cannot request these groups. Read restrictions on videos, images or performers disable the comparison. A restriction can hide a competing performer or a shared host.
+
+The capabilities response sets `canGroupSuggestions` when the access checks pass and a provider is available. Cove uses the first available [evidence provider](../../src/Cove.Core/Interfaces/IFaceReviewEvidenceProvider.cs). Without a provider or sufficient access, the group check returns no matches. Ordinary suggestions remain available if a suggestion provider supplies them.
+
+| Field in `FaceReviewSupport` | Meaning |
+| --- | --- |
+| `Similarity` | The lowest of the best target scores for the candidate observations |
+| `CompetingSimilarity` | The highest score for a competing performer |
+| `SupportingAssets` | The smallest number of distinct supporting assets for any candidate observation |
+| `SharesMedia` | An indication that the candidate shares media with another relevant face |
+
+The provider defines the model, comparison method and thresholds. The group check is read-only. Cove requests weaker matches with `limitedOnly=true`. For strong matches, Cove uses `SharesMedia` to select the correct group.
+
+## Checks during a save
+
+The [review panel](../../ui/src/components/FaceReviewPanel.tsx) sends the category and face IDs to [the batch link action](../../src/Cove.Api/Controllers/FacesController.cs). A preview does not reserve a face.
+
+1. Cove verifies the performer and the request. It checks write access to the faces in all three input lists. The same face cannot be in both the link list and the rejection list.
+2. Cove saves rejections for the current user first. It reads the current links and rejection marks.
+3. Cove skips missing, merged, ignored and already linked faces. It skips a rejected face unless the request explicitly reverses the rejection.
+4. Cove applies the category checks in the table below.
+5. Cove records each link and updates the performer assignments on affected media.
+6. After each save, Cove publishes the link event and clears the saved suggestions for the linked faces.
+
+| Request category | Additional check |
+| --- | --- |
+| `supported`, `shared`, `limited` | Check the saved target and group again. Then apply the checks for `suggested`. These categories prohibit rejection overrides. |
+| `suggested` | Request up to five current suggestions. The first choice must resolve to the target. |
+| `visual` | Permit no current suggestion or a first choice that resolves to the target. |
+| `conflicts`, `rejected` | The explicit choice can override the ranking. The link and rejection checks still apply. |
+
+For the first three rows, Cove skips a face if the first choice has competing results in the same reference conflict group. Resolve that conflict on the face overview. A changed group or first choice can also cause a skip.
+
+### Local and external decisions
+
+An ordinary batch link does not create an explicit acceptance decision. A successful rejection override changes the applicable rejection to an acceptance. A separate suggestion decision can also record acceptance. Providers can distinguish these decisions from a link.
+
+Cove sends decisions about external references to a [decision handler](../../src/Cove.Core/Interfaces/IFaceSuggester.cs). The provider can apply a rejection to all reviewers. An external acceptance can create a performer link without a local acceptance decision.
+
+**Caution.** A provider can combine performer records when you resolve competing references. **Undo merge** on a face cannot reverse a performer merge.
+
+### Media updates and partial results
+
+The [propagation service](../../src/Cove.Data/Services/FacePerformerPropagationService.cs) uses distinct appearance hosts. If the face has no appearances, it uses detection hosts. It skips deleted media. It records which performer assignments it added. Removal of a link preserves independent assignments and assignments that another linked face still needs.
+
+Cove uses a limit of 2,500 host changes per save. If the next face exceeds the available capacity, Cove saves the current changes first. It then reads the other faces and rejection marks again. One face can exceed the limit. Cove does not divide one face between saves.
+
+Earlier saves can succeed before a later failure. A concurrent rejection can also arrive after the check for the current group. Check the current links before you repeat a request.
+
+## Automatic checks after a link
+
+Cove publishes `performer.faces-linked` for each affected performer after a save. The event contains only the IDs from that save that still have a link and remain active. To check all links, the provider must read the current faces for the performer.
+
+A provider can schedule a merge check. Each provider controls its delay, merge criteria and recovery procedure. If the event fails, the link stays in effect. A provider can also complete a check without a merge.
+
+The review panel checks for a new job every 2 seconds for up to 10 seconds. After it observes `waiting` or `running`, it checks every 5 seconds during activity. It ignores an old result until it observes activity. The status endpoint returns `idle` if no [status provider](../../src/Cove.Core/Interfaces/IFaceConsolidationStatusProvider.cs) reports a status.
+
+After a merge, Cove immediately requests new face and performer details. It delays the review list update during selection, evidence inspection or a save.
+
+An idle face page opens the merge target automatically when the target becomes available. If the page is busy, Cove shows a link to the target. The page stays open after the edit ends.
+
+## Correct a face or a merge
+
+| Condition | Action |
+| --- | --- |
+| The performer link is incorrect. | Correct the link on the face. Check the affected media. |
+| Only some appearances belong to a different person. | Open **Appears In**. Move the incorrect appearances or split the applicable tracks. |
+| The face does not occur in a source. | Use **Not present** for that source. This action corrects the occurrence on the source. |
+| A merge combined different people. | Use the procedure below. |
+
+**Caution.** A provider can move appearances on additional hosts or select an existing destination face. Check the affected hosts and performer links after the move.
+
+The [occurrence editor](../../src/Cove.Core/Interfaces/IFaceOccurrenceEditor.cs) supplies the track operations. Without an editor, the occurrence endpoints can return HTTP 501. A move can link and combine newly created faces in one request. Cove preserves the identity of an existing destination face.
+
+In a move request, omit `groupKeys` to move all occurrences on a host. Cove rejects an empty list. With specific keys, Cove first requests a split. If the split removes all source appearances, Cove uses **Not present** instead. It also uses **Not present** when the request omits the keys.
+
+### Undo a merge
+
+1. Open the surviving face.
+2. Open **Merged Faces** on the overview.
+3. If another merge absorbed the target, undo that later merge first.
+4. Select **Undo merge** for the required source.
+5. Confirm the action.
+6. Check both faces, their performer links and their appearances.
+7. If Cove reports an error, refresh both faces before you retry.
+
+A manual merge copies the source appearances to the target. An unlinked target can take the source link. Cove records the copies and the transferred link. Before restoration, Cove asks providers to keep the two face keys separate.
+
+For a provider merge, the [merge provider](../../src/Cove.Core/Interfaces/IFaceMergeUndoer.cs) must restore its own evidence. Undo can be unavailable if the record or the original evidence is missing. Separation can succeed before a later operation fails. Cove checks the saved state and refreshes the cover and suggestions after separation. A label or reference can remain on the target.
+
+## Recovery after an interruption
+
+| Symptom | Check | Action |
+| --- | --- | --- |
+| A suggestion has no result yet. | A calculation can still be in the queue. | Wait for the background service. Use **Check evidence** for a current comparison. |
+| A save stopped before the result appeared. | An earlier part of the batch can have a permanent result. | Refresh the list. Check the performer links before you retry. |
+| The merge check failed or no status appeared. | The provider can be absent, busy or unable to start the check. | Check **Jobs** and the provider log. Use the recovery procedure for that provider. |
+| A merge has no undo action. | The source can lack a record or recoverable evidence. | Check the merge order and the available provider. Do not assume that another analysis can restore the source. |
+
+## API and verification
+
+All paths below start with `/api/faces`. Use the source face ID for undo and the surviving face ID for the merge list.
+
+| Method and path | Function |
+| --- | --- |
+| `GET /capabilities` | Check the available suggestion, comparison and occurrence operations. |
+| `GET /{id}/similar` | Search from one face. |
+| `GET /review/performer/{performerId}` | Get a review list by category. |
+| `GET /{id}/suggestions` | Check current evidence. |
+| `POST /{id}/suggestions/decision` | Record a decision about a suggestion. |
+| `POST /batch/link` | Submit `faceIds`, `rejectFaceIds`, `overrideRejectFaceIds`, `performerId` and `reviewCategory`. |
+| `GET /review/performer/{performerId}/consolidation` | Get the current provider status. |
+| `GET /{id}/host-tracks` | Get the tracks on one host. |
+| `POST /{id}/split` | Separate selected tracks. |
+| `POST /{id}/not-present` | Correct the assignment on a host. |
+| `POST /{id}/move-appearances` | Move appearances and optionally link the new faces. |
+| `POST /{id}/merge-into` | Merge the source into the specified target. |
+| `GET /{id}/merged-faces` | List the merged sources and the available undo actions. |
+| `POST /{id}/undo-merge` | Restore a merged source when a record permits restoration. |
+
+For the category queries, see [FacesController.Review.cs](../../src/Cove.Api/Controllers/FacesController.Review.cs). For regression tests, see [FaceSuggestionControllerTests.cs](../../src/Cove.Tests/FaceSuggestionControllerTests.cs) and [FaceDetailPage.test.tsx](../../ui/src/test/FaceDetailPage.test.tsx).
