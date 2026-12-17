@@ -9,9 +9,11 @@ namespace Cove.Sdk;
 /// Authorization conventions for endpoints registered by <see cref="IApiExtension"/>.
 /// </summary>
 /// <remarks>
-/// For backward compatibility, an extension endpoint with none of these Cove authorization
-/// conventions allows anonymous access and Cove logs a warning when it registers the endpoint.
-/// New endpoints should explicitly declare their intended access with
+/// When Cove security is enabled, an extension endpoint with none of these Cove authorization
+/// conventions requires a signed-in Cove principal (any authenticated user, no specific permission)
+/// and rejects anonymous requests with 401. Cove logs a warning when it registers such an endpoint.
+/// Use <see cref="AllowCoveAnonymous{TBuilder}(TBuilder)"/> for an endpoint that must be reachable
+/// without signing in. New endpoints should explicitly declare their intended access with
 /// <see cref="RequireCovePermission{TBuilder}(TBuilder, string[])"/>,
 /// <see cref="RequireCoveEntityAccess{TBuilder}(TBuilder, string, string, string)"/>,
 /// <see cref="AllowWithoutCovePermission{TBuilder}(TBuilder)"/>, or
