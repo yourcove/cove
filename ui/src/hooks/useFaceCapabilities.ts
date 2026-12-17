@@ -20,5 +20,6 @@ export function useFaceCapabilities(enabled = true) {
   return {
     canEditOccurrences: data?.canEditOccurrences ?? false,
     canSuggest: data?.canSuggest ?? false,
+    canGroupSuggestions: data?.canGroupSuggestions ?? false,
   };
 }

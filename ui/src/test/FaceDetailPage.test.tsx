@@ -1120,6 +1120,49 @@ describe("FaceDetailPage", () => {
     ).toHaveTextContent("Linked 1 face to Jane Doe.");
   });
 
+  it("previews supported suggestions, lets the reviewer remove exceptions and keeps shared media individual", async () => {
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true });
+    mockFaces.review.mockImplementation(async (_id, { category }) => {
+      const items =
+        category === "suggested"
+          ? []
+          : [17, 18].map((id) => ({
+              ...similarFace({ id, label: "Candidate " + id }),
+              support: {
+                similarity: 0.62,
+                competingSimilarity: 0.32,
+                supportingAssets: 5,
+                sharesMedia: category === "shared",
+              },
+            }));
+      return { items, totalCount: items.length, page: 1, perPage: 18 };
+    });
+    mockFaces.batchLink.mockResolvedValue({ linked: [17], rejected: [], skipped: [], failed: [] });
+    window.history.replaceState(null, "", "/face/7?tab=review");
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Strong matches" }));
+    expect(await screen.findAllByText(/5 supporting files/)).toHaveLength(2);
+    expect(screen.queryByText(/selected$/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Select all 2 unlinked" }));
+    fireEvent.click(await findSelectButton("Candidate 18"));
+    expect(mockFaces.batchLink).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Link 1 face to Jane Doe" }));
+    await waitFor(() =>
+      expect(mockFaces.batchLink).toHaveBeenCalledWith(
+        expect.objectContaining({ performerId: 12, faceIds: [17], reviewCategory: "supported" }),
+      ),
+    );
+    const shared = screen.getByRole("button", { name: "Shared media" });
+    await waitFor(() => expect(shared).toBeEnabled());
+    fireEvent.click(shared);
+    await waitFor(() =>
+      expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "shared" })),
+    );
+    expect(screen.queryByText(/Select all/)).toBeNull();
+    expect(mockFaces.batchLink).toHaveBeenCalledTimes(1);
+  });
+
   it("separates conflicting suggestions and requires individual selection", async () => {
     mockLinkedFaceWithSimilar([]);
     mockFaces.review.mockImplementation(async (_id, { category }) => ({

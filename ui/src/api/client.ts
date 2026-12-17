@@ -1309,14 +1309,15 @@ export const faces: {
     request<FaceConsolidationStatus>(`/faces/review/performer/${performerId}/consolidation`),
   review: async (performerId, opts) => {
     const { page, perPage, q, ...filters } = opts;
-    const result = await request<PaginatedResponse<{ face: Face; distance?: number }>>(
-      `/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`,
-    );
+    const result = await request<
+      PaginatedResponse<{ face: Face; distance?: number; support?: FaceReviewCandidate["support"] }>
+    >(`/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`);
     return {
       ...result,
-      items: result.items.map(({ face, distance }) => ({
+      items: result.items.map(({ face, distance, support }) => ({
         ...face,
         distance,
+        support,
         rejectedForSourcePerformer: opts.category === "rejected",
       })),
     };

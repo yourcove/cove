@@ -1830,9 +1830,10 @@ export interface FaceBatchFailed {
   error: string;
 }
 
-export type FaceReviewCategory = "suggested" | "visual" | "conflicts" | "rejected";
+export type FaceReviewCategory = "suggested" | "supported" | "shared" | "visual" | "conflicts" | "rejected";
 
 export interface FaceReviewCandidate extends Face {
+  support?: { similarity: number; competingSimilarity: number; supportingAssets: number; sharesMedia: boolean };
   distance?: number;
   rejectedForSourcePerformer?: boolean;
 }
@@ -1956,6 +1957,7 @@ export interface FaceNotPresentResult {
  * IFaceOccurrenceEditor; with none installed the related actions are hidden rather than failing.
  */
 export interface FaceCapabilities {
+  canGroupSuggestions?: boolean;
   canEditOccurrences: boolean;
   canSuggest: boolean;
 }
