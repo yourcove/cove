@@ -1848,6 +1848,13 @@ export interface FaceBatchLinkRequest {
   overrideRejectFaceIds?: number[];
 }
 
+export interface FaceConsolidationStatus {
+  state: "idle" | "waiting" | "running" | "completed" | "failed";
+  quietSeconds?: number | null;
+  merged?: boolean;
+  keptForReview?: boolean;
+}
+
 export interface FaceBatchLinkResult {
   linked: number[];
   rejected: number[];

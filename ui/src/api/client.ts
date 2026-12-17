@@ -107,6 +107,7 @@ import type {
   FaceBatchLinkTopSuggestionRequest,
   FaceBatchLinkRequest,
   FaceBatchLinkResult,
+  FaceConsolidationStatus,
   FaceBatchDeleteRequest,
   FaceBatchOperationResult,
   FaceCreatePerformer,
@@ -1096,6 +1097,7 @@ export const faces: {
   mergedFaces: (id: number) => Promise<FaceMergedFace[]>;
   undoMerge: (id: number) => Promise<Face>;
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
+  consolidation: (performerId: number) => Promise<FaceConsolidationStatus>;
   review: (
     performerId: number,
     opts: {
@@ -1303,6 +1305,8 @@ export const faces: {
         },
       )}`,
     ),
+  consolidation: (performerId) =>
+    request<FaceConsolidationStatus>(`/faces/review/performer/${performerId}/consolidation`),
   review: async (performerId, opts) => {
     const { page, perPage, q, ...filters } = opts;
     const result = await request<PaginatedResponse<{ face: Face; distance?: number }>>(
