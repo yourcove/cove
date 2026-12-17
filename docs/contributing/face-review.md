@@ -72,6 +72,16 @@ The three evidence groups are subsets of **Suggested**. A suggestion can fail al
 
 For **Visual candidates** and **Conflicts**, Cove selects up to six active linked faces with the most appearances. It requests up to 250 neighbors per face. It keeps the shortest distance for each candidate. Cove applies the review filters before it divides the results into pages.
 
+### Suspicious assignments
+
+Open **Faces → Suspicious assignments** to see all pending findings. The button appears when there are findings for you. Open **Review Faces → Suspicious assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
+
+Compare the flagged appearance in the middle with examples of the assigned performer and a possible alternative. **Inspect source** opens the original image or video in another tab. **Keep assignment** dismisses this finding for you. When the provider supports editing, you can separate the appearance or move it to the suggested performer. Review the confirmation before proceeding. The provider can also move related appearances or reuse an existing face.
+
+The existing suggestion worker checks for changed evidence about once a minute. It matches linked appearances to embeddings by source, run, asset and track, then compares each observation with the remaining samples for that performer. It requires a consistent majority and support from at least three other media items for an alternative. It skips close ties. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
+
+The [assignment endpoints](../../src/Cove.Api/Controllers/FacesController.Assignments.cs) serve saved findings separately from unlinked candidates. They check the current links and source evidence again before a decision. A move requires an unambiguous track key on that face and host.
+
 ## Review a group of faces
 
 1. Open **Review Faces** for the target performer.
