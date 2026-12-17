@@ -1018,7 +1018,7 @@ function PerformerFaceSimilarityPanel({
   const similarFaceQueries = useQueries({
     queries: similaritySourceFaces.map((face) => ({
       queryKey: ["performer", performerId, "linked-face", face.id, "similar"],
-      queryFn: () => faces.similar(face.id, { k: 12 }),
+      queryFn: () => faces.similar(face.id, { k: 12, otherPerformer: true }),
       enabled: canReadFaces,
     })),
   });

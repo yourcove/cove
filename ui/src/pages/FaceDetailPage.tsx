@@ -22,7 +22,6 @@ import { FaceMatchesView } from "../components/FaceMatchesView";
 import { FaceReviewPanel } from "../components/FaceReviewPanel";
 import { faces, performers } from "../api/client";
 import type {
-  BoolCriterion,
   Face,
   FaceAppearance,
   FaceDeleteImpact,
@@ -30,7 +29,6 @@ import type {
   FaceSuggestion,
   FindFilter,
   PaginatedResponse,
-  StringCriterion,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
@@ -46,8 +44,6 @@ import { ListQueryState } from "../components/ListQueryState";
 import { FaceSuggestionsPanel } from "../components/FaceSuggestionsPanel";
 import { hasConflictingMatch } from "../utils/faceSuggestions";
 import { FaceSplitDialog } from "../components/FaceSplitDialog";
-import { FACE_PATH_CRITERION, FACE_PATH_MODIFIERS } from "../components/faceFilterCriteria";
-import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
 import { FaceCompareDialog, readReferenceLinkInfo } from "../components/FaceCompareDialog";
 import { buildFaceCarouselSampleImageUrls, buildFaceHeroImageUrls } from "../components/faceComparisonImages";
@@ -163,44 +159,18 @@ const SIMILAR_SORT_OPTIONS = [
   { value: "label", label: "Name" },
 ];
 
-const SIMILAR_FACE_CRITERIA: CriterionDefinition[] = [
-  { id: "linked", label: "Linked", type: "bool", filterKey: "linkedCriterion" },
-  { id: "other_performer", label: "Linked to another performer", type: "bool", filterKey: "otherPerformerCriterion" },
-  FACE_PATH_CRITERION,
-];
-
-/** The similar-faces endpoint takes flat params; keep only the criteria it understands. */
-function readSimilarFaceFilters(objectFilter: Record<string, unknown>) {
-  const other = objectFilter.otherPerformerCriterion as Partial<BoolCriterion> | undefined;
-  const linked = objectFilter.linkedCriterion as Partial<BoolCriterion> | undefined;
-  const path = objectFilter.pathCriterion as Partial<StringCriterion> | undefined;
-  const pathValue = typeof path?.value === "string" ? path.value.trim() : "";
-  return {
-    otherPerformer: typeof other?.value === "boolean" ? other.value : undefined,
-    linked: typeof linked?.value === "boolean" ? linked.value : undefined,
-    path: pathValue || undefined,
-    pathModifier:
-      pathValue && path?.modifier && FACE_PATH_MODIFIERS.includes(path.modifier) ? path.modifier : undefined,
-  };
-}
-
 const SIMILAR_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 18, sort: "distance", direction: "asc" };
 const APPEARANCE_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 24, sort: "last_seen", direction: "desc" };
 const GRID_OR_LIST = ["grid", "list"] as const;
 type GridOrList = (typeof GRID_OR_LIST)[number];
-const NO_SIMILAR_FACE_FILTERS = readSimilarFaceFilters({});
 
-function querySimilarFaces(
-  faceId: number,
-  similarFaceFilters: ReturnType<typeof readSimilarFaceFilters>,
-  nextFilter: FindFilter,
-) {
+function querySimilarFaces(faceId: number, nextFilter: FindFilter) {
   return faces.similar(faceId, {
     q: nextFilter.q?.trim() || undefined,
     sort: nextFilter.sort,
     direction: nextFilter.direction,
     seed: nextFilter.seed,
-    ...similarFaceFilters,
+    otherPerformer: true,
     page: nextFilter.page ?? 1,
     perPage: nextFilter.perPage ?? 18,
     k: 250,
@@ -238,39 +208,25 @@ function useFaceSimilarList(faceId: number) {
     allowedDisplayModes: GRID_OR_LIST,
     allowInfinitePageSize: true,
   });
-  const similarFaceFilters = useMemo(() => readSimilarFaceFilters(urlState.objectFilter), [urlState.objectFilter]);
   const [zoomLevel, setZoomLevel] = useState(0);
   const query = useDetailListQuery<FaceSimilar>({
-    queryKey: ["face", faceId, "similar", similarFaceFilters],
+    queryKey: ["face", faceId, "similar"],
     filter: urlState.filter,
-    queryFn: (nextFilter) => querySimilarFaces(faceId, similarFaceFilters, nextFilter),
+    queryFn: (nextFilter) => querySimilarFaces(faceId, nextFilter),
   });
 
-  return { ...urlState, similarFaceFilters, zoomLevel, setZoomLevel, query };
+  return { ...urlState, zoomLevel, setZoomLevel, query };
 }
 
 function SimilarFacesPanel({ id, onNavigate, canReadPerformers }: Props & { canReadPerformers: boolean }) {
-  const {
-    filter,
-    setFilter,
-    objectFilter,
-    setObjectFilter,
-    displayMode,
-    setDisplayMode,
-    zoomLevel,
-    setZoomLevel,
-    query,
-    similarFaceFilters,
-  } = useFaceSimilarList(id);
+  const { filter, setFilter, displayMode, setDisplayMode, zoomLevel, setZoomLevel, query } = useFaceSimilarList(id);
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Similar Faces</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Similar Performers</h2>
           <p className="mt-1 text-sm text-secondary">
-            {similarFaceFilters.otherPerformer
-              ? "One face per other performer. Distance compares combined samples from each face. Lower is closer."
-              : "Explore faces that look like this one."}
+            One face per other performer. Distance compares combined samples from each face. Lower is closer.
           </p>
         </div>
         <div className="text-xs text-muted">
@@ -284,9 +240,6 @@ function SimilarFacesPanel({ id, onNavigate, canReadPerformers }: Props & { canR
             onFilterChange={setFilter}
             totalCount={query.data.totalCount}
             sortOptions={SIMILAR_SORT_OPTIONS}
-            criteriaDefinitions={SIMILAR_FACE_CRITERIA}
-            objectFilter={objectFilter}
-            onObjectFilterChange={setObjectFilter}
             zoomLevel={zoomLevel}
             onZoomChange={setZoomLevel}
             cardSizeEntityType="faces"
@@ -303,15 +256,12 @@ function SimilarFacesPanel({ id, onNavigate, canReadPerformers }: Props & { canR
         loadError={query.loadError}
         isEmpty={query.data.totalCount === 0}
         onRetry={() => void query.retry()}
-        loading={<div className="text-sm text-secondary">Loading similar faces...</div>}
+        loading={<div className="text-sm text-secondary">Loading similar performers...</div>}
         empty={
           <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
-            {similarFaceFilters.linked !== undefined ||
-            similarFaceFilters.otherPerformer !== undefined ||
-            similarFaceFilters.path ||
-            filter.q?.trim()
-              ? "No similar faces match the current filters."
-              : "No similar faces are available for this cluster yet."}
+            {filter.q?.trim()
+              ? "No similar performers match your search."
+              : "No similar performers were found for this face."}
           </div>
         }
       >
@@ -447,9 +397,9 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   // that answer itself at the defaults, and at other settings a second similar-faces search would only feed
   // a badge. The appearance count is asked for only when the face does not report one.
   const { data: similarCountPage, hasData: hasSimilarCount } = useDetailListQuery<FaceSimilar>({
-    queryKey: ["face", id, "similar", NO_SIMILAR_FACE_FILTERS],
+    queryKey: ["face", id, "similar"],
     filter: SIMILAR_DEFAULT_FILTER,
-    queryFn: (nextFilter) => querySimilarFaces(id, NO_SIMILAR_FACE_FILTERS, nextFilter),
+    queryFn: (nextFilter) => querySimilarFaces(id, nextFilter),
     enabled: activeTab !== "similar",
   });
   const { data: appearancesCountPage } = useDetailListQuery<FaceAppearanceListItem>({
@@ -819,7 +769,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       { key: "appearances", label: "Appears In", count: face?.appearanceCount || appearancesCountPage.totalCount },
       {
         key: "similar",
-        label: "Similar Faces",
+        label: "Similar Performers",
         icon: <Sparkles className="h-4 w-4" />,
         // No count until there is an answer at the defaults: a list opened at other settings does not ask.
         count: hasSimilarCount ? similarCountPage.totalCount : undefined,

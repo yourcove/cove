@@ -229,7 +229,7 @@ describe("FaceDetailPage", () => {
       fireEvent.click(within(note).getByRole("button", { name: "Dismiss merge notice" }));
       expect(screen.queryByText(notice)).not.toBeInTheDocument();
       // Focus moves to the selected tab rather than being lost with the note.
-      expect(screen.getByRole("tab", { name: /Similar Faces/i })).toHaveFocus();
+      expect(screen.getByRole("tab", { name: /Similar Performers/i })).toHaveFocus();
 
       // A later, ordinary visit to the face says nothing.
       showFace(8);
@@ -453,18 +453,18 @@ describe("FaceDetailPage", () => {
     // A linked face shows the performer's name (faceDisplayName prefers performerName over label).
     expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Performers/i }));
 
-    expect(await screen.findByText("Explore faces that look like this one.")).toBeInTheDocument();
+    expect(await screen.findByText(/One face per other performer/)).toBeInTheDocument();
     expect(await screen.findByText("Similar Jane")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Page 2" })).toHaveLength(2);
     expect(screen.getByRole("navigation", { name: "Pagination above results" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Pagination" })).toBeInTheDocument();
-    expect(mockFaces.similar).toHaveBeenCalledWith(7, expect.objectContaining({ k: 250 }));
+    expect(mockFaces.similar).toHaveBeenCalledWith(7, expect.objectContaining({ k: 250, otherPerformer: true }));
     expect(screen.getByRole("option", { name: "Random" })).toBeInTheDocument();
     expect(screen.getAllByRole("combobox").length).toBeGreaterThanOrEqual(2);
 
-    // A similar face opens on its own Similar Faces tab, so a chain of similar faces stays one click apart.
+    // A similar face opens on its own Similar Performers tab, so a chain of similar faces stays one click apart.
     const similarLink = screen.getByRole("link", { name: "Open face Similar Jane" });
     expect(similarLink).toHaveAttribute("href", "/face/17?tab=similar");
     fireEvent.click(similarLink);
@@ -520,13 +520,25 @@ describe("FaceDetailPage", () => {
     mockEntityEngagement.get.mockResolvedValue(null);
   }
 
-  it("explains other performer profiles and shows the samples used", async () => {
-    const filters = encodeURIComponent(JSON.stringify({ otherPerformerCriterion: { value: true } }));
+  it("ignores obsolete filters and shows one profile per other performer", async () => {
+    const filters = encodeURIComponent(
+      JSON.stringify({
+        otherPerformerCriterion: { value: false },
+        linkedCriterion: { value: false },
+        pathCriterion: { value: "old" },
+      }),
+    );
     window.history.replaceState(null, "", `/face/7?tab=similar&filters=${filters}`);
     mockLinkedFaceWithSimilar([similarFace({ id: 17, performerId: 15, sourceSamples: 32, matchSamples: 3 })]);
     renderPage();
+    await waitFor(() =>
+      expect(mockFaces.similar).toHaveBeenCalledWith(7, expect.objectContaining({ otherPerformer: true })),
+    );
+    expect(mockFaces.similar.mock.calls[0][1].linked).toBeUndefined();
+    expect(mockFaces.similar.mock.calls[0][1].path).toBeUndefined();
     expect(await screen.findByText(/One face per other performer/)).toBeInTheDocument();
     expect(await screen.findByText("Samples · source 32 · match 3")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Filters\b/ })).toBeNull();
   });
 
   it("keeps look-alike browsing separate from performer-wide review", async () => {
@@ -543,7 +555,7 @@ describe("FaceDetailPage", () => {
       perPage: 18,
     });
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: /Similar Faces/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Similar Performers/ }));
     await screen.findByText("Lookalike");
     expect(selectButton("Lookalike")).toBeNull();
     expect(screen.queryByText(/Select all .* unlinked/)).toBeNull();
@@ -1392,7 +1404,7 @@ describe("FaceDetailPage", () => {
 
     renderPage();
     await screen.findByRole("heading", { name: "Unlinked lead" });
-    fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Performers/i }));
     await screen.findByText("Lookalike A");
 
     expect(screen.queryByRole("tab", { name: "Review Faces" })).toBeNull();
@@ -1657,7 +1669,7 @@ describe("FaceDetailPage", () => {
     }
     const urlParam = (key: string) => new URLSearchParams(window.location.search).get(key);
 
-    it("records the Similar Faces page and search in the URL", async () => {
+    it("records the Similar Performers page and search in the URL", async () => {
       window.history.replaceState(null, "", "/face/7?tab=similar");
       mockLinkedFaceWithManySimilar();
 
@@ -1670,7 +1682,7 @@ describe("FaceDetailPage", () => {
       expect(urlParam("tab")).toBe("similar");
     });
 
-    it("restores the Similar Faces list from a URL that carries its settings", async () => {
+    it("restores the Similar Performers list from a URL that carries its settings", async () => {
       window.history.replaceState(null, "", "/face/7?tab=similar&page=2&q=Jane&view=list");
       mockLinkedFaceWithManySimilar();
 
@@ -1718,7 +1730,7 @@ describe("FaceDetailPage", () => {
       await waitFor(() => expect(urlParam("tab")).toBeNull());
       expect(urlParam("page")).toBeNull();
 
-      fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
+      fireEvent.click(screen.getByRole("tab", { name: /Similar Performers/i }));
       await waitFor(() => expect(urlParam("page")).toBe("2"));
       expect(urlParam("q")).toBe("Jane");
       expect(screen.getByPlaceholderText("Search…")).toHaveValue("Jane");
@@ -1750,7 +1762,7 @@ describe("FaceDetailPage", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Rejected" }));
       await waitFor(() => expect(urlParam("searchMode")).toBe("rejected"));
       expect(urlParam("page")).toBeNull();
-      fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /Similar Performers/ }));
       await waitFor(() => expect(urlParam("page")).toBe("2"));
       expect(urlParam("searchMode")).toBeNull();
       fireEvent.click(screen.getByRole("tab", { name: /Review Faces/ }));
@@ -1922,17 +1934,17 @@ describe("FaceDetailPage", () => {
       expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
     });
 
-    it("shows no Similar Faces count, rather than 0, while no answer at the defaults exists", async () => {
+    it("shows no Similar Performers count, rather than 0, while no answer at the defaults exists", async () => {
       mockReviewableFace();
       mockFaces.similar.mockResolvedValue({ ...page([similarFace({ id: 17, label: "Keep" })]), totalCount: 40 });
       window.history.replaceState(null, "", "/face/7?tab=similar&page=2");
 
       renderPage();
       await screen.findByText("Keep");
-      expect(screen.getByRole("tab", { name: /Similar Faces/i })).not.toHaveTextContent(/\d/);
+      expect(screen.getByRole("tab", { name: /Similar Performers/i })).not.toHaveTextContent(/\d/);
 
       fireEvent.click(screen.getByRole("tab", { name: /Overview/i }));
-      await waitFor(() => expect(screen.getByRole("tab", { name: /Similar Faces/i })).toHaveTextContent("40"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Similar Performers/i })).toHaveTextContent("40"));
     });
 
     it("asks for the appearance count only when the face does not report one", async () => {
@@ -2032,8 +2044,8 @@ describe("FaceDetailPage", () => {
 
       renderPage();
 
-      expect(await screen.findByText("Explore faces that look like this one.")).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: /Similar Faces/i })).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByText(/One face per other performer/)).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /Similar Performers/i })).toHaveAttribute("aria-selected", "true");
     });
 
     it("records the selected tab in the URL and drops it for Overview", async () => {
@@ -2043,8 +2055,8 @@ describe("FaceDetailPage", () => {
       renderPage();
       await screen.findByRole("heading", { name: "Jane Doe" });
 
-      fireEvent.click(screen.getByRole("tab", { name: /Similar Faces/i }));
-      expect(await screen.findByText("Explore faces that look like this one.")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("tab", { name: /Similar Performers/i }));
+      expect(await screen.findByText(/One face per other performer/)).toBeInTheDocument();
       expect(new URLSearchParams(window.location.search).get("tab")).toBe("similar");
 
       fireEvent.click(screen.getByRole("tab", { name: /Overview/i }));
@@ -2060,7 +2072,7 @@ describe("FaceDetailPage", () => {
       mockLinkedFace();
 
       const { showFace } = renderPage();
-      expect(await screen.findByText("Explore faces that look like this one.")).toBeInTheDocument();
+      expect(await screen.findByText(/One face per other performer/)).toBeInTheDocument();
 
       act(() => {
         navigateToUrl("/face/8");
@@ -2070,7 +2082,7 @@ describe("FaceDetailPage", () => {
       await waitFor(() =>
         expect(screen.getByRole("tab", { name: /Overview/i })).toHaveAttribute("aria-selected", "true"),
       );
-      expect(screen.queryByText("Explore faces that look like this one.")).not.toBeInTheDocument();
+      expect(screen.queryByText(/One face per other performer/)).not.toBeInTheDocument();
     });
 
     it("falls back to Overview for a tab the page does not have", async () => {
@@ -2081,7 +2093,7 @@ describe("FaceDetailPage", () => {
       await screen.findByRole("heading", { name: "Jane Doe" });
 
       expect(screen.getByRole("tab", { name: /Overview/i })).toHaveAttribute("aria-selected", "true");
-      expect(screen.queryByText("Explore faces that look like this one.")).not.toBeInTheDocument();
+      expect(screen.queryByText(/One face per other performer/)).not.toBeInTheDocument();
     });
   });
 

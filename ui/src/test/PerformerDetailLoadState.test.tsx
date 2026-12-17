@@ -23,7 +23,11 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     performers: { ...actual.performers, ...mockPerformers },
-    faces: { ...actual.faces, performerFaces: vi.fn().mockResolvedValue([]) },
+    faces: {
+      ...actual.faces,
+      similar: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
+      performerFaces: vi.fn().mockResolvedValue([]),
+    },
     videos: { ...actual.videos, aggregate: vi.fn().mockResolvedValue({ count: 0, fileSize: 1024, duration: 60 }) },
     images: { ...actual.images, aggregate: vi.fn().mockResolvedValue({ count: 0, fileSize: 1024 }) },
     galleries: { ...actual.galleries, aggregate: vi.fn().mockResolvedValue({ count: 0, fileSize: 1024 }) },
@@ -164,6 +168,28 @@ describe("PerformerDetailPage load state", () => {
     mockSfwMode.current = false;
     mockPageState.activeTab = undefined;
     mockPageState.canWriteFaces = true;
+  });
+
+  it("searches only other performers before limiting similar faces", async () => {
+    mockPageState.activeTab = "similar";
+    mockPerformers.get.mockResolvedValue({ ...buildPerformer(), faceCount: 1 });
+    vi.mocked(faces.performerFaces).mockResolvedValueOnce([
+      {
+        id: 33,
+        performerId: 17,
+        ignored: false,
+        detectionCount: 1,
+        videoCount: 1,
+        imageCount: 0,
+        appearanceCount: 1,
+        frameSampleCount: 1,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]);
+    renderPage();
+    await screen.findByText("No similar performers were found for the linked faces yet.");
+    expect(faces.similar).toHaveBeenCalledWith(33, expect.objectContaining({ otherPerformer: true }));
   });
 
   it.each([
