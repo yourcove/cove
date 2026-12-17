@@ -1,3 +1,4 @@
+using System.Net;
 using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.DTOs;
@@ -8,6 +9,25 @@ public sealed class FaceReviewAndSimilarityApiTests(
     ITestOutputHelper output,
     CoveApiTestFixture fixture) : ApiTest(output, fixture)
 {
+    [Fact]
+    [CoversEndpoint("GET", "/api/faces/review/assignments")]
+    [CoversEndpoint("POST", "/api/faces/review/performer/{performerId:int}/assignments/{findingId:int}/keep")]
+    [CoversEndpoint("POST", "/api/faces/{id:int}/assignments/{findingId:int}/move")]
+    public async Task AssignmentReview_WithoutEvidenceProvider_BlocksReadsAndDecisions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = AsUser();
+        var performer = await client.CreatePerformerAsync(new PerformerBuilder().Build(), ct);
+        var face = await client.CreateFaceAsync(new FaceCreateDto("Linked face", performer.Id, false, null), ct);
+
+        (await client.SendStatusAsync(HttpMethod.Get, "/api/faces/review/assignments", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/review/performer/{performer.Id}/assignments/1/keep", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/{face.Id}/assignments/1/move?unlink=false", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+    }
+
     [Fact]
     [CoversEndpoint("GET", "/api/faces/review/performer/{performerId:int}/consolidation")]
     public async Task PerformerReview_ReportsIdleWithoutAConsolidationProvider()
