@@ -22,7 +22,7 @@ namespace Cove.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("Npgsql:CollationDefinition:cove_natural", "und-u-kn,und-u-kn,icu,True")
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
@@ -1675,6 +1675,125 @@ namespace Cove.Data.Migrations
                     b.ToTable("embeddings", (string)null);
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchRejection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int?>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RemoteId")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int?>("StudioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TagId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PerformerId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.HasIndex("StudioId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.HasIndex("TagId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.ToTable("entity_match_rejections", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_entity_match_rejections_one_entity", "num_nonnulls(\"PerformerId\", \"StudioId\", \"TagId\") = 1");
+                        });
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchResult", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AppliedRemoteId")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("AppliedSource")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<double?>("BestConfidence")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("CandidatesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("EvaluatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int?>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int?>("StudioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TagId")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("Threshold")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PerformerId")
+                        .IsUnique();
+
+                    b.HasIndex("RunId");
+
+                    b.HasIndex("StudioId")
+                        .IsUnique();
+
+                    b.HasIndex("TagId")
+                        .IsUnique();
+
+                    b.HasIndex("Outcome", "BestConfidence");
+
+                    b.ToTable("entity_match_results", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_entity_match_results_one_entity", "num_nonnulls(\"PerformerId\", \"StudioId\", \"TagId\") = 1");
+                        });
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.ExtensionData", b =>
                 {
                     b.Property<string>("ExtensionId")
@@ -2035,6 +2154,271 @@ namespace Cove.Data.Migrations
                     b.HasIndex("Type", "Value");
 
                     b.ToTable("file_fingerprints", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthCheckState", b =>
+                {
+                    b.Property<string>("CheckId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("CoverageJson")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("CheckId");
+
+                    b.ToTable("file_health_check_states", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthIssue", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.PrimitiveCollection<string[]>("ApplicableFixes")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("CheckId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("DataJson")
+                        .HasMaxLength(8000)
+                        .HasColumnType("character varying(8000)");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<int>("EntityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EntityKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("FileId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FirstSeenRunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FixJobId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime?>("IgnoredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("LastFixAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastFixError")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("LastFixId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("LastFixStatus")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTime>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LastSeenRunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Path")
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ResolvedReason")
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("SubjectKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FileId");
+
+                    b.HasIndex("LastSeenRunId");
+
+                    b.HasIndex("Status", "CheckId");
+
+                    b.HasIndex("CheckId", "EntityKind", "SubjectKey")
+                        .IsUnique()
+                        .HasFilter("\"SubjectKey\" IS NOT NULL");
+
+                    b.HasIndex("EntityKind", "EntityId", "Status");
+
+                    b.HasIndex("CheckId", "EntityKind", "EntityId", "FileId", "Code")
+                        .IsUnique()
+                        .HasFilter("\"SubjectKey\" IS NULL");
+
+                    b.ToTable("file_health_issues", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthProbe", b =>
+                {
+                    b.Property<int>("FileId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ModTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ProbedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Readable")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("FileId");
+
+                    b.ToTable("file_health_probes", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<string[]>("CheckIds")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.PrimitiveCollection<string[]>("IncludePaths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("OptionsJson")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("OwnerKey")
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("OwnerKey", "CreatedAt");
+
+                    b.ToTable("file_health_runs", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthRunCheck", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CheckId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<int>("NewCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ResolvedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Scanned")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<int>("StillPresentCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunId", "CheckId")
+                        .IsUnique();
+
+                    b.ToTable("file_health_run_checks", (string)null);
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.Folder", b =>
@@ -5060,6 +5444,95 @@ namespace Cove.Data.Migrations
                     b.ToTable("video_galleries", (string)null);
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.VideoMatchRejection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("RemoteId")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("VideoId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VideoId", "Endpoint", "RemoteId")
+                        .IsUnique();
+
+                    b.ToTable("video_match_rejections", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.VideoMatchResult", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AppliedRemoteId")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("AppliedSource")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<double?>("BestConfidence")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("CandidatesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("EvaluatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<double>("Threshold")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("VideoId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunId");
+
+                    b.HasIndex("VideoId")
+                        .IsUnique();
+
+                    b.HasIndex("Outcome", "BestConfidence");
+
+                    b.ToTable("video_match_results", (string)null);
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.VideoPerformer", b =>
                 {
                     b.Property<int>("VideoId")
@@ -5845,6 +6318,54 @@ namespace Cove.Data.Migrations
                     b.Navigation("Video");
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchRejection", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Performer", "Performer")
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Studio", "Studio")
+                        .WithMany()
+                        .HasForeignKey("StudioId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Tag", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Performer");
+
+                    b.Navigation("Studio");
+
+                    b.Navigation("Tag");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.EntityMatchResult", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Performer", "Performer")
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Studio", "Studio")
+                        .WithMany()
+                        .HasForeignKey("StudioId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Tag", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Performer");
+
+                    b.Navigation("Studio");
+
+                    b.Navigation("Tag");
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.Face", b =>
                 {
                     b.HasOne("Cove.Core.Entities.Detection", null)
@@ -5912,6 +6433,26 @@ namespace Cove.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("File");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthProbe", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.BaseFileEntity", null)
+                        .WithMany()
+                        .HasForeignKey("FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthRunCheck", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.FileHealthRun", "Run")
+                        .WithMany("Checks")
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Run");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.Folder", b =>
@@ -6629,6 +7170,28 @@ namespace Cove.Data.Migrations
                     b.Navigation("Video");
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.VideoMatchRejection", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Video", "Video")
+                        .WithMany()
+                        .HasForeignKey("VideoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Video");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.VideoMatchResult", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Video", "Video")
+                        .WithMany()
+                        .HasForeignKey("VideoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Video");
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.VideoPerformer", b =>
                 {
                     b.HasOne("Cove.Core.Entities.Performer", "Performer")
@@ -6835,6 +7398,11 @@ namespace Cove.Data.Migrations
                     b.Navigation("Appearances");
 
                     b.Navigation("MergedFaces");
+                });
+
+            modelBuilder.Entity("Cove.Core.Entities.FileHealthRun", b =>
+                {
+                    b.Navigation("Checks");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.Folder", b =>

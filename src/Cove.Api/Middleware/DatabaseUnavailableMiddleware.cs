@@ -155,14 +155,6 @@ public sealed class DatabaseUnavailableMiddleware
 
 public static class DatabaseUnavailableExceptionClassifier
 {
-    // Npgsql has no exception type for a command that outlives its CommandTimeout. It throws an
-    // NpgsqlException wrapping a TimeoutException with this message, and marks it transient. On a healthy
-    // server it cancels the query and the connection stays usable; when the server stops answering it throws
-    // the same exception but breaks the connection, which DatabaseConnectionFailure records. Timeouts while
-    // opening a connection or waiting for a pooled one carry "Timeout during connection attempt" or
-    // "The operation has timed out" instead.
-    private const string NpgsqlCommandTimeoutMessage = "Timeout during reading attempt";
-
     public static bool IsTransientDatabaseConnectionFailure(Exception exception)
     {
         if (IsCommandTimeout(exception))
@@ -197,19 +189,8 @@ public static class DatabaseUnavailableExceptionClassifier
         return false;
     }
 
-    public static bool IsCommandTimeout(Exception exception)
-    {
-        if (DatabaseConnectionFailure.ConnectionBroke(exception))
-            return false;
-
-        for (var current = exception; current is not null; current = current.InnerException)
-        {
-            if (current is NpgsqlException { InnerException: TimeoutException { Message: NpgsqlCommandTimeoutMessage } })
-                return true;
-        }
-
-        return false;
-    }
+    /// <summary>Whether the failure is a command that outlived its timeout on a connection that still works.</summary>
+    public static bool IsCommandTimeout(Exception exception) => DatabaseConnectionFailure.IsCommandTimeout(exception);
 
     private static bool IsTransientSocketError(SocketError socketError) => socketError switch
     {

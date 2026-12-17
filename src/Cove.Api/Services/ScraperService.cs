@@ -204,6 +204,13 @@ public partial class ScraperService
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// True when the scraper takes this URL only through a pattern that takes any URL: it was not
+    /// written for the site, so what it returns says little about the page.
+    /// </summary>
+    public bool IsCatchAllForUrl(string url, ScraperSummaryDto scraper)
+        => !string.IsNullOrWhiteSpace(url) && GetMatchTier(url.Trim().ToLowerInvariant(), scraper) == CatchAllTier;
+
     private static int GetMatchTier(string loweredUrl, ScraperSummaryDto scraper)
     {
         if (scraper.Urls.Any(pattern => !IsCatchAllPattern(pattern) && UrlMatchesPattern(loweredUrl, pattern)))

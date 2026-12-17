@@ -239,6 +239,8 @@ describe("FaceAppearanceBreakdown", () => {
     expect(screen.getByRole("button", { name: "Right Person" })).toBe(firstResult);
     expect(firstResult).toBeDisabled();
     expect(firstResult.parentElement).toHaveAttribute("aria-busy", "true");
+    // Nor do they dim, or the list blinks on every keystroke.
+    expect(firstResult.className).not.toMatch(/opacity/);
 
     finishSearch();
     expect(await screen.findByRole("button", { name: "Rightmost Person" })).toBeEnabled();

@@ -2,10 +2,12 @@
   "$schema": "./schema.json",
   "schemaVersion": 1,
   "id": "explore-your-library",
-  "title": "Explore your library",
-  "description": "Tour Cove's home page, open a media item, and follow the relationships that connect your library.",
+  "title": "Browse your library",
+  "description": "Tour the home page, open an item, and follow the links between the things in your library.",
   "order": 30,
-  "pages": ["home"],
+  "pages": [
+    "home"
+  ],
   "sections": [
     {
       "id": "start-from-home",
@@ -13,18 +15,18 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Start after Cove contains at least a few scanned or imported items. Select the Cove wordmark in the upper-left corner to return home from anywhere in the application."
+          "text": "You need at least a few scanned or imported items. Select the Cove wordmark in the upper-left corner to return home from anywhere."
         },
         {
           "type": "list",
           "items": [
-            "Videos, Images, Audios, Texts, and Galleries contain the primary media records.",
-            "Segments, Performers, Tags, Groups, and Studios let you browse relationships and organization shared by those records."
+            "Videos, Images, Audios, Texts, and Galleries hold the media records.",
+            "Segments, Performers, Tags, Groups, and Studios let you browse what those records have in common."
           ]
         },
         {
           "type": "paragraph",
-          "text": "The home page brings useful parts of both together. Its rows can include recently released media, recently added performers or studios, groups, and personal rows such as Continue Watching. Select View All beside a row for its complete list."
+          "text": "The home page shows both. Its rows can include recently released media, recently added performers or studios, groups, and personal rows such as Continue Watching. Select View All beside a row for its complete list."
         },
         {
           "type": "image",
@@ -35,7 +37,11 @@
         {
           "type": "links",
           "items": [
-            { "label": "Media types", "href": "/docs/user/library/media-types/", "topicId": "media-types" }
+            {
+              "label": "Media types",
+              "href": "/docs/user/library/media-types/",
+              "topicId": "media-types"
+            }
           ]
         }
       ]
@@ -45,17 +51,8 @@
       "title": "Open one item",
       "blocks": [
         {
-          "type": "steps",
-          "items": [
-            "Select Videos in the navigation bar.",
-            "Open any video card whose title you recognize. If you have only one scanned item, use that one.",
-            "Play a few seconds, then pause. Cove can use that progress for Continue Watching.",
-            "Look through the details beside the player before changing anything."
-          ]
-        },
-        {
           "type": "paragraph",
-          "text": "A detail page combines descriptive details and file quality; tags, performers, groups, galleries, and source URLs; your rating, favorite, like, and playback state; and tabs for segments, playback filters, file information, history, and editing."
+          "text": "Select Videos in the navigation bar and open a card. The detail page has the player, the item's tags, performers, groups and studio, your rating and favorite, and tabs for segments, file information, history and editing."
         },
         {
           "type": "image",
@@ -65,7 +62,17 @@
         },
         {
           "type": "paragraph",
-          "text": "File details describe the source Cove can play. Tags, groups, people, studios, and descriptive fields make that source easier to understand and find. Playback progress and favorites belong to your user rather than changing the shared description for everyone."
+          "text": "Play a few seconds and pause. Cove uses that progress for Continue Watching. Progress and favorites belong to your account and do not change what other people see."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Use detail pages",
+              "href": "/docs/user/library/detail-pages/",
+              "topicId": "detail-pages"
+            }
+          ]
         }
       ]
     },
@@ -75,42 +82,41 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Select one tag, performer, studio, or group shown on the item. Cove opens that record so you can see the other library items connected to it. Use Back to return to the item."
-        },
-        {
-          "type": "steps",
-          "items": [
-            "Start from a media item you know.",
-            "Follow a meaningful relationship.",
-            "Discover another relevant item.",
-            "Return or keep following the library's connections."
-          ]
+          "text": "Select a tag, performer, studio, or group shown on the item. Cove opens that record and lists the other library items connected to it. Use Back to return to the item, or keep following links from there."
         },
         {
           "type": "links",
           "items": [
-            { "label": "Organizing your library", "href": "/docs/user/library/organizing/", "topicId": "organizing" }
+            {
+              "label": "Organizing your library",
+              "href": "/docs/user/library/organizing/",
+              "topicId": "organizing"
+            }
           ]
         }
       ]
     },
     {
       "id": "leave-one-personal-breadcrumb",
-      "title": "Leave one personal breadcrumb",
+      "title": "Save one for later",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Return to Videos and choose the bookmark control on a card to add it to Save for Later. Then open Groups → Save for Later and confirm the item appears. This built-in group is personal and updates automatically; it does not change the item's shared metadata."
-        },
-        {
-          "type": "paragraph",
-          "text": "You now know how to move from home to an item, understand its detail page, and browse or save a relationship. Continue by learning when to use global search and when to narrow a single list."
+          "text": "Return to Videos and choose the bookmark control on a card to add it to Save for Later. Then open Groups → Save for Later and confirm the item appears. This built-in group is personal and updates automatically. It does not change the item's shared metadata."
         },
         {
           "type": "links",
           "items": [
-            { "label": "Find anything", "href": "/docs/tutorial/find-anything/", "topicId": "find-anything" },
-            { "label": "Dynamic and built-in groups", "href": "/docs/user/library/dynamic-groups/", "topicId": "dynamic-groups" }
+            {
+              "label": "Search and filters",
+              "href": "/docs/user/library/search-and-filters/",
+              "topicId": "search-and-filters"
+            },
+            {
+              "label": "Dynamic and built-in groups",
+              "href": "/docs/user/library/dynamic-groups/",
+              "topicId": "dynamic-groups"
+            }
           ]
         }
       ]

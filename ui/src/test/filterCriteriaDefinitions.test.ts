@@ -9,6 +9,7 @@ import {
   STUDIO_CRITERIA,
   TAG_CRITERIA,
   TEXT_CRITERIA,
+  getRelatedCriteria,
 } from "../components/filterCriteriaCatalogs";
 import { filterToExpression, sanitizeFilterCriteria } from "../components/filterCriterionState";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
@@ -227,6 +228,23 @@ describe("filter criteria definitions", () => {
       },
       audioFilterCriterion: { performerOccurrenceTagsCriterion: ownOccurrenceTags },
     });
+  });
+
+  it("offers a Has Image condition for performers, including as a related performer condition", () => {
+    const expected = { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" };
+    expect(PERFORMER_CRITERIA).toContainEqual(expected);
+    expect(getRelatedCriteria("performers")).toContainEqual(expected);
+
+    // Saved filters keep the condition, both values included.
+    for (const value of [true, false]) {
+      expect(sanitizeFilterCriteria({ hasImageCriterion: { value } }, PERFORMER_CRITERIA)).toEqual({
+        hasImageCriterion: { value },
+      });
+      expect(filterToExpression({ hasImageCriterion: { value } }, PERFORMER_CRITERIA)).toEqual({
+        operator: "AND",
+        children: [{ filter: { hasImageCriterion: { value } } }],
+      });
+    }
   });
 
   it("does not expose unsupported performer path filtering", () => {

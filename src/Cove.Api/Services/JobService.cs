@@ -21,8 +21,11 @@ public class JobService : IJobService, IHostedService
     private readonly ICurrentPrincipalAccessor? _principalAccessor;
     private readonly JobRequestCapture? _requestCapture;
     private readonly IJobHistoryStore? _historyStore;
+    private readonly IJobOutageGuard? _outageGuard;
     private readonly Dictionary<string, string> _lateFailures = new(StringComparer.OrdinalIgnoreCase);
     private Task? _processorTask;
+
+    public IJobOutageGuard? OutageGuard => _outageGuard;
     private CancellationTokenSource? _cts;
     private const int MaxHistory = JobHistoryStore.Capacity;
 
@@ -32,8 +35,10 @@ public class JobService : IJobService, IHostedService
         ILogger<JobService> logger,
         ICurrentPrincipalAccessor? principalAccessor = null,
         JobRequestCapture? requestCapture = null,
-        IJobHistoryStore? historyStore = null)
+        IJobHistoryStore? historyStore = null,
+        IJobOutageGuard? outageGuard = null)
     {
+        _outageGuard = outageGuard;
         _eventBus = eventBus;
         _hubContext = hubContext;
         _logger = logger;

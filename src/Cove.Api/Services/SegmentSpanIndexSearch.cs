@@ -174,7 +174,7 @@ public sealed class SegmentSpanIndexSearch(CoveContext db)
                 Count = group.Count(),
                 Duration = group.Sum(row => row.Span.DurationSec > 0 ? row.Span.DurationSec : 0),
             })
-            .FirstOrDefaultAsync(ct);
+            .SingleOrDefaultAsync(ct);
         return new SegmentSpanCountResponseDto(aggregate?.Count ?? 0, aggregate?.Duration ?? 0d);
     }
 

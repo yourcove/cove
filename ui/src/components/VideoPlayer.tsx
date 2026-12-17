@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { usePersistedFlag } from "../hooks/usePersistedFlag";
@@ -30,6 +31,7 @@ import {
 } from "lucide-react";
 import { videos } from "../api/client";
 import { supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
+import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import type { Detection, Face, Segment, VrDescriptor } from "../api/types";
 import { EnterVrButton } from "./EnterVrButton";
 import { FLAT_VR } from "../vr/immersiveVideo";
@@ -168,6 +170,7 @@ export function VideoPlayer({
   audioCodec,
   duration,
   resumeTime,
+  resumeTimeLoaded = false,
   seekTo: navigationSeekTo,
   videoId,
   fileId,
@@ -193,6 +196,7 @@ export function VideoPlayer({
   onPrev,
   onNext,
   extensionSurface,
+  fullscreenTargetRef,
   interactionResetKey,
   suspended = false,
   keyboardShortcutsEnabled = true,
@@ -209,6 +213,13 @@ export function VideoPlayer({
   /** Explicit navigation timestamp. Takes precedence over saved resume state. */
   seekTo?: number;
   resumeTime?: number;
+  /**
+   * True once the caller has read the saved resume time, even when there is none. Without it, a resume time
+   * that first appears later is taken to be the slow-loading saved one and applied; with it, an absent resume
+   * time is final, so a position saved by this very playback (e.g. when the tab is hidden and the data is
+   * refetched on return) cannot seek the player back.
+   */
+  resumeTimeLoaded?: boolean;
   videoId: number;
   fileId?: number;
   detections?: Detection[];
@@ -240,6 +251,11 @@ export function VideoPlayer({
   onPrev?: () => void;
   onNext?: () => void;
   extensionSurface?: MediaPlayerSurface;
+  /**
+   * The element that goes full screen instead of the player itself. A host that swaps this player for
+   * other content (a playlist moving on to an image) passes its own stage, so full screen survives.
+   */
+  fullscreenTargetRef?: RefObject<HTMLElement | null>;
   interactionResetKey?: unknown;
   suspended?: boolean;
   /** Keeps media lifecycle active while declining global player shortcut ownership. */
@@ -353,6 +369,10 @@ export function VideoPlayer({
   const playbackTracker = useRef(createPlaybackTracker());
   const sourceRef = useRef<HTMLSourceElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(null);
+  // A mouse resting on the timeline or the button row keeps the controls up: hiding them there
+  // would turn the viewer's next click into a pause instead of the seek or button they aimed at.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const playTriggered = useRef(false);
   const sourceRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const lastLoadedSourceRef = useRef<string | null>(null);
@@ -685,6 +705,31 @@ export function VideoPlayer({
       selectedQuality === "Direct" ? absoluteTime : Math.max(0, absoluteTime - transcodeStartSec),
     [selectedQuality, transcodeStartSec],
   );
+
+  // Sidecar caption cues are in file time; a transcode started at an offset needs them shifted.
+  const captionOffsetSec = selectedQuality === "Direct" ? 0 : transcodeStartSec;
+  const captionOffsetRef = useRef(captionOffsetSec);
+  const captionCueOriginalsRef = useRef<CueOriginalTimes>(new WeakMap());
+  useEffect(() => {
+    captionOffsetRef.current = captionOffsetSec;
+    const v = videoRef.current;
+    if (!v) return;
+    for (let i = 0; i < v.textTracks.length; i++) {
+      shiftTextTrackCues(v.textTracks[i], captionOffsetSec, captionCueOriginalsRef.current);
+    }
+  }, [captionOffsetSec]);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    // A track's cues arrive when it loads, which may be long after the offset last changed.
+    // `load` does not bubble, so catch it from the <track> children in the capture phase.
+    const onTrackLoad = (e: Event) => {
+      if (!(e.target instanceof HTMLTrackElement)) return;
+      shiftTextTrackCues(e.target.track, captionOffsetRef.current, captionCueOriginalsRef.current);
+    };
+    v.addEventListener("load", onTrackLoad, true);
+    return () => v.removeEventListener("load", onTrackLoad, true);
+  }, []);
 
   const handleRecoveryPlayFailed = useCallback(() => {
     setPlaying(false);
@@ -1045,7 +1090,9 @@ export function VideoPlayer({
     // A change in this key is a legitimate moment to (re)apply the resume/initial seek: a new video, a quality
     // switch, a new stream, or a clip change. Apply on a new source, or the FIRST time a resume target arrives
     // for the current source (engagement loads async). A later resumeTime change for the SAME source — e.g.
-    // the engagement cache being rewritten when you rate/favorite mid-playback — must NOT re-seek.
+    // the engagement cache being rewritten when you rate/favorite mid-playback — must NOT re-seek. Once the
+    // caller reports the resume time loaded, a missing one is final: a resume time arriving after that was saved
+    // by this playback, and seeking to it would jump back to where the tab was hidden.
     const sourceKey = `${videoId}|${selectedQuality}|${streamUrl}|${clip?.start ?? ""}|${clip?.end ?? ""}|${clip?.loop ?? ""}|${navigationSeekTo ?? ""}`;
     const isNewSource = sourceKey !== resumeSourceKeyRef.current;
     const shouldSeek =
@@ -1053,8 +1100,8 @@ export function VideoPlayer({
       (navigationSeekTo == null && (isNewSource || (!resumeSettledRef.current && effectiveStartTime != null)));
     if (isNewSource) {
       resumeSourceKeyRef.current = sourceKey;
-      resumeSettledRef.current = effectiveStartTime != null;
-    } else if (shouldSeek) {
+      resumeSettledRef.current = effectiveStartTime != null || resumeTimeLoaded;
+    } else if (shouldSeek || resumeTimeLoaded) {
       resumeSettledRef.current = true;
     }
 
@@ -1127,6 +1174,7 @@ export function VideoPlayer({
     recordMediaUserPause,
     recordMediaUserPlay,
     recordMediaUserSeek,
+    resumeTimeLoaded,
     selectedQuality,
     streamUrl,
     videoId,
@@ -1364,7 +1412,10 @@ export function VideoPlayer({
 
   useEffect(() => {
     const handler = () => {
-      const ownsFullscreen = document.fullscreenElement === containerRef.current;
+      // Fullscreen moves the viewport under a pointer that has not moved, so its last position is stale.
+      lastPointerRef.current = null;
+      const target = fullscreenTargetRef?.current ?? containerRef.current;
+      const ownsFullscreen = target != null && document.fullscreenElement === target;
       if (ownsFullscreen) playerWasFullscreenRef.current = true;
       if (!ownsFullscreen && playerWasFullscreenRef.current) {
         playerWasFullscreenRef.current = false;
@@ -1374,28 +1425,60 @@ export function VideoPlayer({
       // Leaving fullscreen always restores the cursor (windowed mode never hides it).
       if (!ownsFullscreen) setShowCursor(true);
     };
+    // A player mounted into a stage that is already full screen starts out that way.
+    if (fullscreenTargetRef?.current != null && document.fullscreenElement === fullscreenTargetRef.current) {
+      playerWasFullscreenRef.current = true;
+      setFullscreen(true);
+    }
     document.addEventListener("fullscreenchange", handler);
     return () => document.removeEventListener("fullscreenchange", handler);
-  }, [resetInteractionModes]);
+  }, [fullscreenTargetRef, resetInteractionModes]);
+
+  // Asked of the page when the idle timeout ends rather than tracked from enter/leave events: a
+  // menu pick removes the item under the pointer and a resize moves the bar away from it, and
+  // neither reliably sends a leave.
+  const pointerRestsOnControls = useCallback(() => {
+    const pointer = lastPointerRef.current;
+    if (!pointer) return false;
+    const element = document.elementFromPoint?.(pointer.x, pointer.y);
+    if (!element) return false;
+    // The bar's own box is the shaded padding above the timeline, which does not hold it.
+    const controls = controlsRef.current;
+    if (controls && element !== controls && controls.contains(element)) return true;
+    return mobileOptionsMenuRef.current?.contains(element) === true;
+  }, []);
 
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
     setShowCursor(true);
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (interactionSnapshotRef.current.active) return;
-    hideTimer.current = setTimeout(() => {
-      if (interactionSnapshotRef.current.active) {
-        setShowControls(true);
-        setShowCursor(true);
-        return;
-      }
-      const video = videoRef.current;
-      if (video && !video.paused) {
+    const scheduleHide = () => {
+      hideTimer.current = setTimeout(() => {
+        if (interactionSnapshotRef.current.active) {
+          setShowControls(true);
+          setShowCursor(true);
+          return;
+        }
+        const video = videoRef.current;
+        if (!video || video.paused) return;
+        // Still resting on the controls: look again later, since the pointer can leave them
+        // without moving (a click that closes a menu or resizes the player).
+        if (pointerRestsOnControls()) {
+          scheduleHide();
+          return;
+        }
         setShowControls(false);
         // Only hide the cursor in fullscreen; windowed mode keeps the pointer visible.
         if (document.fullscreenElement) setShowCursor(false);
-      }
-    }, 3000);
+      }, 3000);
+    };
+    scheduleHide();
+  }, [pointerRestsOnControls]);
+
+  const trackPointer = useCallback((e: React.PointerEvent) => {
+    // Only a mouse rests on the controls; a touch or pen can leave without telling the player.
+    lastPointerRef.current = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null;
   }, []);
 
   useEffect(() => {
@@ -1550,7 +1633,7 @@ export function VideoPlayer({
       return;
     }
 
-    const container = containerRef.current;
+    const container = fullscreenTargetRef?.current ?? containerRef.current;
     if (typeof container?.requestFullscreen === "function") {
       void container.requestFullscreen();
       return;
@@ -1562,7 +1645,7 @@ export function VideoPlayer({
         })
       | null;
     video?.webkitEnterFullscreen?.();
-  }, [currentTime, trackPlayerInteraction]);
+  }, [currentTime, fullscreenTargetRef, trackPlayerInteraction]);
 
   const playerKeyboardBindings = useMemo(() => {
     const runWithPlayer = (action: (video: HTMLVideoElement) => void) => {
@@ -2121,8 +2204,12 @@ export function VideoPlayer({
       ref={containerRef}
       className="relative group w-full h-full flex items-center justify-center bg-black"
       style={{ cursor: showCursor ? undefined : "none" }}
+      onPointerMoveCapture={trackPointer}
       onMouseMove={resetHideTimer}
-      onMouseLeave={() => playing && !interactionSnapshotRef.current.active && setShowControls(false)}
+      onMouseLeave={() => {
+        lastPointerRef.current = null;
+        if (playing && !interactionSnapshotRef.current.active) setShowControls(false);
+      }}
     >
       <video
         ref={videoRef}
@@ -2368,6 +2455,7 @@ export function VideoPlayer({
       ) : null}
 
       <div
+        ref={controlsRef}
         className={`absolute bottom-0 left-0 right-0 z-[5] bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity ${
           showControls && !interactionSnapshot.hideNativeControls ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}

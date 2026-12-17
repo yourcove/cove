@@ -1,3 +1,4 @@
+import { CardSelectionToggle } from "../components/RouteCardLinkOverlay";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -78,10 +79,13 @@ vi.mock("../components/EntityCards", () => ({
     body: React.ReactNode;
     media: React.ReactNode;
   }) => (
-    <button type="button" aria-label={label} onClick={onClick}>
-      {media}
-      {body}
-    </button>
+    <div>
+      <button type="button" aria-label={label} onClick={onClick}>
+        {media}
+        {body}
+      </button>
+      <MockCardCorner />
+    </div>
   ),
   GroupTile: ({ group, onClick }: { group: { name: string }; onClick: () => void }) => (
     <button type="button" onClick={onClick}>
@@ -109,11 +113,19 @@ vi.mock("../components/EntityCards", () => ({
     </div>
   ),
   VideoCard: ({ video, onClick }: { video: { title?: string; id: number }; onClick: () => void }) => (
-    <button type="button" onClick={onClick}>
-      {video.title || `Video #${video.id}`}
-    </button>
+    <div>
+      <button type="button" onClick={onClick}>
+        {video.title || `Video #${video.id}`}
+      </button>
+      <MockCardCorner />
+    </div>
   ),
 }));
+
+// The real cards show their list's extra corner button (the reorder handle) beside the selection toggle.
+function MockCardCorner() {
+  return <CardSelectionToggle onToggle={() => {}} />;
+}
 
 vi.mock("../components/QuickViewDialog", () => ({
   QuickViewDialog: () => null,
@@ -362,7 +374,14 @@ describe("GroupDetailPage", () => {
     expect(screen.queryByRole("tab", { name: /metadata/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /^edit$/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId("compilation-player")).not.toBeInTheDocument();
-    expect(screen.getByTitle("Standalone Compilation")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Play/ })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^Play the items of this group back to back/),
+    );
+    // Adding items, sub-groups included, is one entry in the actions menu.
+    fireEvent.click(screen.getByTitle("More actions"));
+    expect(await screen.findByRole("menuitem", { name: "Add items" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /add sub-group/i })).not.toBeInTheDocument();
     expect(screen.getByText("example.com")).toBeInTheDocument();
     expect(screen.getByText("Kind")).toBeInTheDocument();
     expect(screen.getByText("Static")).toBeInTheDocument();
@@ -396,7 +415,7 @@ describe("GroupDetailPage", () => {
     });
   });
 
-  it("only offers group item drag handles in list view", async () => {
+  it("offers group item drag handles in both the card view and the list view", async () => {
     mockGroups.get.mockResolvedValue(buildGroup());
     mockGroups.items.list.mockResolvedValue([
       { id: 21, orderIndex: 0, videoId: 10, title: "Clip One", kind: "videoRange", startSec: 1, endSec: 5 },
@@ -420,7 +439,7 @@ describe("GroupDetailPage", () => {
     const grid = renderPage();
     await screen.findByRole("heading", { name: "Summer Compilation" });
     await screen.findByText("Clip One");
-    expect(screen.queryByRole("button", { name: "Pick up item to reorder" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Pick up item to reorder" })).toHaveLength(2);
     grid.unmountPage();
 
     window.history.replaceState(null, "", "/group/4?view=list");
@@ -531,7 +550,7 @@ describe("GroupDetailPage", () => {
 
     const { onNavigate } = renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Use random group sort" }));
-    fireEvent.click(screen.getByTitle("Standalone Compilation"));
+    fireEvent.click(screen.getByTitle(/^Play the items of this group back to back/));
 
     const expectedOrder = sortSeededRandom(items, (item) => `item-${item.id}`, 2468).map((item) => `item:${item.id}`);
     await waitFor(() =>
@@ -604,7 +623,7 @@ describe("GroupDetailPage", () => {
     expect(await screen.findByRole("dialog", { name: "Edit Group Modal" })).toBeInTheDocument();
   });
 
-  it("adds a subgroup from the search results", async () => {
+  it("adds a subgroup picked in the Add items dialog", async () => {
     mockGroups.get.mockResolvedValue(buildGroup({ subGroupCount: 0 }));
     mockGroups.items.list.mockResolvedValue([]);
     mockGroups.items.page.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 40 });
@@ -623,9 +642,10 @@ describe("GroupDetailPage", () => {
     renderPage();
 
     fireEvent.click(await screen.findByTitle("More actions"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /add sub-group/i }));
-    fireEvent.change(screen.getByPlaceholderText("Search groups to add..."), { target: { value: "Nested" } });
-    fireEvent.click(await screen.findByRole("button", { name: /nested group/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add items" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Search groups" }), { target: { value: "Nested" } });
+    fireEvent.click(await screen.findByRole("option", { name: /nested group/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add 1" }));
 
     await waitFor(() => expect(mockGroups.addSubGroup).toHaveBeenCalledWith(4, 8));
   });

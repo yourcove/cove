@@ -10,6 +10,7 @@ import {
   entityImages,
   fileOps,
   galleries,
+  groups as groupsApi,
 } from "../api/client";
 import {
   formatDuration,
@@ -40,12 +41,12 @@ import {
   Image,
   Merge,
   ExternalLink,
+  AlertTriangle,
   Download,
   X,
   Sparkles,
   Volume2,
   Scissors,
-  AlertTriangle,
   FileVideoCamera,
   CloudUpload,
   Glasses,
@@ -54,6 +55,8 @@ import { useState, useRef, useEffect, useCallback, Fragment, useMemo, lazy, Susp
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { MoveVideoFileDialog } from "../components/MoveVideoFileDialog";
 import { VideoAlignmentDialog } from "../components/VideoAlignmentDialog";
+import { DuplicateCompareDialog } from "../components/duplicates/DuplicateCompareDialog";
+import { fileCopy } from "../components/duplicates/duplicateModel";
 import { NarrativeText } from "../components/NarrativeText";
 import { FaceSplitDialog } from "../components/FaceSplitDialog";
 import { IsoDateInput } from "../components/IsoDateInput";
@@ -66,7 +69,7 @@ import type {
   TagProvenance,
   VideoFilterCriteria,
 } from "../api/types";
-import type { Route } from "../router/location";
+import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
 import { InteractiveRating } from "../components/Rating";
@@ -331,6 +334,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     currentId: queueCurrentId,
     hasPrev,
     hasNext,
+    nextId: queueNextId,
     currentPosition,
     queueLength,
     queueItems,
@@ -338,6 +342,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     goPrevious,
     goNext,
     clearQueue,
+    removeVideo: removeVideoFromQueue,
     autoplay: queueAutoplay,
     toggleAutoplay,
   } = useVideoQueue();
@@ -372,6 +377,8 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     setPrevId(id);
     // A draft goes to an external server, so never let an open dialog carry over to the next video in the queue.
     setShowSubmitDraft(false);
+    // A delete confirmation names the video it was opened on; confirming it on the next one would delete that.
+    setConfirmDelete(false);
     setAlternateFileId(null);
     setSegmentFilter(EMPTY_SEGMENT_FILTER);
   }
@@ -422,6 +429,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   });
   const {
     engagement: videoEngagement,
+    engagementLoaded: videoEngagementLoaded,
     favorite: videoFavorite,
     rating: videoRating,
     setFavorite: setVideoFavorite,
@@ -503,11 +511,49 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     };
   }, [videoFilters]);
 
+  // The video this page shows right now, or null once it has unmounted. A delete still finishing reads it to tell
+  // whether the user has since moved on, to another video or off the page, so it must not navigate.
+  const shownVideoIdRef = useRef<number | null>(id);
+  useEffect(() => {
+    shownVideoIdRef.current = id;
+    return () => {
+      shownVideoIdRef.current = null;
+    };
+  }, [id]);
+
   const deleteMut = useMutation({
-    mutationFn: (deleteFile?: boolean) => videos.delete(id, deleteFile),
-    onSuccess: () => {
+    // The video travels with the mutation: onSuccess sees the latest render, which may be of another video.
+    mutationFn: ({ videoId, deleteFile }: { videoId: number; deleteFile?: boolean }) =>
+      videos.delete(videoId, deleteFile),
+    onSuccess: async (_result, { videoId }) => {
       queryClient.invalidateQueries({ queryKey: ["videos"] });
-      goToOrigin();
+      const stillShowingDeleted = () => shownVideoIdRef.current === videoId;
+      // In a queue, deleting moves on to the next video rather than leaving the queue. Not when the deleted video is
+      // the only one loaded: taking it out ends the queue.
+      const advance =
+        stillShowingDeleted() &&
+        queueCurrentId === videoId &&
+        hasNext &&
+        (queueNextId != null || (queue?.videoIds.length ?? 0) > 1);
+      // The deleted video leaves the queue first, so Previous and the position count no longer include it. That
+      // moves the queue onto the following video when it is loaded. When it is not, the queue rests on the one
+      // before, and goNext loads the next page onto the deleted video's place; the total that page reports
+      // already leaves the deleted video out, so it is not taken off twice.
+      removeVideoFromQueue(videoId);
+      if (!stillShowingDeleted()) return;
+      const nextVideoId = advance ? (queueNextId ?? (await goNext())) : null;
+      // The user may have moved on while the next page loaded.
+      if (!stillShowingDeleted()) return;
+      // The page stays mounted when it moves to the next video, so the confirmation must not stay open on it. It
+      // stays open until now so the deleted video's page cannot be used while the next one loads.
+      setConfirmDelete(false);
+      if (nextVideoId == null) {
+        goToOrigin();
+        return;
+      }
+      // The next video takes the deleted one's history entry, so browser Back does not return to it.
+      const nextRoute: Route = { page: "video", id: nextVideoId, videoTab: activeTab };
+      if (navigateToUrl(buildRouteUrl(nextRoute), { state: nextRoute, replace: true })) window.scrollTo(0, 0);
     },
   });
 
@@ -943,6 +989,21 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         </span>
       ) : null}
 
+      {(video.openHealthIssueCount ?? 0) > 0 ? (
+        <a
+          href={`/file-health?entityKind=video&entityId=${video.id}`}
+          onClick={(event) => {
+            event.preventDefault();
+            navigateToUrl(`/file-health?entityKind=video&entityId=${video.id}`, { state: { page: "file-health" } });
+          }}
+          className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-xs text-amber-300 transition hover:bg-amber-500/25"
+          title="Open file health issues for this video"
+        >
+          <AlertTriangle className="h-4 w-4" />
+          {video.openHealthIssueCount} {video.openHealthIssueCount === 1 ? "issue" : "issues"}
+        </a>
+      ) : null}
+
       {file && video.parentVideoId == null ? (
         <a
           href={streamUrl}
@@ -1029,7 +1090,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               }}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground hover:bg-surface"
             >
-              <Search className="h-3.5 w-3.5" /> Identify…
+              <Search className="h-3.5 w-3.5" /> Research…
             </button>
           ) : null}
           {canSubmitDraft ? (
@@ -1278,6 +1339,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               videoCodec={file.videoCodec}
               audioCodec={file.audioCodec}
               resumeTime={alternateFileId == null ? effectiveVideoResumeTime : undefined}
+              resumeTimeLoaded={videoEngagementLoaded}
               seekTo={alternateFileId == null ? initialSeekTo : undefined}
               clip={
                 alternateFileId == null && video.parentVideoId != null
@@ -1427,7 +1489,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
             open={showGenerate}
             onClose={() => setShowGenerate(false)}
             videoIds={[id]}
-            title={`Generate for "${video.title || "Untitled"}"`}
+            title={`Generate for "${video.title || video.files[0]?.basename || "Untitled"}"`}
           />
         ) : null}
         {showConvert ? (
@@ -1511,8 +1573,8 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       <ConfirmDialog
         open={confirmDelete}
         title="Delete Video"
-        message={`Are you sure you want to delete "${video.title || "Untitled"}"? This cannot be undone.`}
-        onConfirm={(opts) => deleteMut.mutate(opts?.deleteFile)}
+        message={`Are you sure you want to delete "${video.title || video.files[0]?.basename || "Untitled"}"? This cannot be undone.`}
+        onConfirm={(opts) => deleteMut.mutate({ videoId: id, deleteFile: opts?.deleteFile })}
         onCancel={() => setConfirmDelete(false)}
         isPending={deleteMut.isPending}
         showDeleteFile={canDeleteVideoFiles}
@@ -1950,10 +2012,29 @@ export function FileInfoTab({
   const [movingFile, setMovingFile] = useState<Video["files"][number] | null>(null);
   const [splittingFileId, setSplittingFileId] = useState<number | null>(null);
   const [aligningFileId, setAligningFileId] = useState<number | null>(null);
+  const [comparing, setComparing] = useState<{ primaryFileId: number; fileId: number } | null>(null);
+  // The video narrowed to each compared file, the way the duplicate finder compares the files of one video.
+  const compareCopies = useMemo(() => {
+    if (!comparing || !sourceVideo || videoId == null) return null;
+    const video: Video = { ...sourceVideo, id: videoId, files, primaryFileId };
+    const copies = [comparing.primaryFileId, comparing.fileId]
+      .map((id) => files.find((file) => file.id === id))
+      .filter((file): file is Video["files"][number] => file != null)
+      .map((file) => fileCopy(video, file));
+    return copies.length === 2
+      ? { videos: copies, pair: [comparing.primaryFileId, comparing.fileId] as [number, number] }
+      : null;
+  }, [comparing, sourceVideo, videoId, files, primaryFileId]);
+  // A compared file can leave this list (another video loads, or the file is moved or deleted); drop the
+  // comparison then, so it neither keeps the player suspended nor reopens if the file comes back.
+  if (comparing && !compareCopies) setComparing(null);
+  const comparisonOpen = compareCopies != null;
   useEffect(() => {
-    onAlignmentDialogOpenChange?.(aligningFileId != null || splittingFileId != null || movingFile != null);
+    onAlignmentDialogOpenChange?.(
+      aligningFileId != null || splittingFileId != null || movingFile != null || comparisonOpen,
+    );
     return () => onAlignmentDialogOpenChange?.(false);
-  }, [aligningFileId, splittingFileId, movingFile, onAlignmentDialogOpenChange]);
+  }, [aligningFileId, splittingFileId, movingFile, comparisonOpen, onAlignmentDialogOpenChange]);
   const revealMutation = useMutation({ mutationFn: (fileId: number) => fileOps.reveal(fileId) });
   const deleteMutation = useMutation({
     mutationFn: ({ fileId, fromDisk }: { fileId: number; fromDisk: boolean }) => fileOps.delete(fileId, fromDisk),
@@ -1993,6 +2074,20 @@ export function FileInfoTab({
           targetFileId={aligningFileId}
           onClose={() => setAligningFileId(null)}
           onApplied={onChanged ?? (() => {})}
+          onCompare={
+            sourceVideo ? (primary) => setComparing({ primaryFileId: primary, fileId: aligningFileId }) : undefined
+          }
+        />
+      )}
+      {compareCopies && (
+        <DuplicateCompareDialog
+          open
+          videos={compareCopies.videos}
+          initialPair={compareCopies.pair}
+          onClose={() => setComparing(null)}
+          title="Compare with the primary file"
+          subtitle="Drag the divider or play both files in sync to spot shifts, cuts and watermarks. To judge sharpness, zoom to 1:1."
+          layer={aligningFileId != null ? "top" : "base"}
         />
       )}
       {files.map((file, index) => {
@@ -2033,6 +2128,18 @@ export function FileInfoTab({
                   Set as primary
                 </button>
               )}
+              {file.id !== primaryFileId &&
+                primaryFileId != null &&
+                sourceVideo &&
+                videoId != null &&
+                files.some((candidate) => candidate.id === primaryFileId) && (
+                  <button
+                    className="rounded border border-border px-2 py-1 text-xs hover:bg-surface"
+                    onClick={() => setComparing({ primaryFileId, fileId: file.id })}
+                  >
+                    Compare with primary
+                  </button>
+                )}
               {file.id !== primaryFileId && (
                 <button
                   className="rounded border border-border px-2 py-1 text-xs hover:bg-surface"
@@ -2440,6 +2547,8 @@ function VideoEditPanel({
   const [selectedGroups, setSelectedGroups] = useState<{ groupId: number; videoIndex: number }[]>(
     video.groups.map((g) => ({ groupId: g.id, videoIndex: g.videoIndex })),
   );
+  const [groupsAwaitingPlacement, setGroupsAwaitingPlacement] = useState<number[]>([]);
+  const [groupPlacementError, setGroupPlacementError] = useState<string | null>(null);
   const [contextTagIdsByPerformer, setContextTagIdsByPerformer] = useState<Record<number, number[]>>(() =>
     buildVideoEditPerformerContextTagIds(video),
   );
@@ -2553,12 +2662,37 @@ function VideoEditPanel({
   const setPerformerContextTagIds = (performerId: number, tagIds: number[]) => {
     setContextTagIdsByPerformer((current) => ({ ...current, [performerId]: Array.from(new Set(tagIds)) }));
   };
+  // A video's place in a group is set on the group page. A group picked here gets the video at its end, so
+  // the end has to be known before saving; until then the group is held back from the save.
   const setSelectedGroupIds = (groupIds: number[]) => {
+    const added = groupIds.filter((groupId) => !selectedGroups.some((group) => group.groupId === groupId));
+    setGroupPlacementError(null);
     setSelectedGroups(
       groupIds.map(
         (groupId) => selectedGroups.find((group) => group.groupId === groupId) ?? { groupId, videoIndex: 0 },
       ),
     );
+    if (added.length === 0) return;
+    setGroupsAwaitingPlacement((current) => [...current, ...added]);
+    for (const groupId of added) {
+      groupsApi
+        .get(groupId)
+        .then((group) => {
+          if (group.itemCount == null) throw new Error("The group did not report how many items it has.");
+          const endIndex = group.itemCount;
+          setSelectedGroups((current) =>
+            current.map((entry) => (entry.groupId === groupId ? { ...entry, videoIndex: endIndex } : entry)),
+          );
+        })
+        .catch((error: unknown) => {
+          // Without the group's length the video cannot be placed at its end, so the group is not added.
+          setSelectedGroups((current) => current.filter((entry) => entry.groupId !== groupId));
+          setGroupPlacementError(
+            `Could not add the group: ${error instanceof Error ? error.message : "it could not be loaded."}`,
+          );
+        })
+        .finally(() => setGroupsAwaitingPlacement((current) => current.filter((pending) => pending !== groupId)));
+    }
   };
 
   const lockedTagIds = getLockedTagIds(video.tags);
@@ -2773,46 +2907,22 @@ function VideoEditPanel({
       {/* Groups */}
       <div className="space-y-1">
         <span className="text-xs text-secondary">Groups</span>
-        <div className="space-y-1 mb-1">
-          {selectedGroups.map((sg) => {
-            return (
-              <div key={sg.groupId} className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-orange-900 text-orange-300">
-                  <EntityReferenceValue entityType="group" value={sg.groupId} />
-                  <button
-                    onClick={() => setSelectedGroups(selectedGroups.filter((g) => g.groupId !== sg.groupId))}
-                    className="hover:text-white"
-                  >
-                    ×
-                  </button>
-                </span>
-                <label className="flex items-center gap-1 text-xs text-muted">
-                  Video #
-                  <input
-                    type="number"
-                    min={0}
-                    value={sg.videoIndex}
-                    onChange={(e) =>
-                      setSelectedGroups(
-                        selectedGroups.map((g) =>
-                          g.groupId === sg.groupId ? { ...g, videoIndex: Number(e.target.value) || 0 } : g,
-                        ),
-                      )
-                    }
-                    className="w-16 bg-surface border border-border rounded px-2 py-0.5 text-xs text-foreground focus:outline-none focus:border-accent"
-                  />
-                </label>
-              </div>
-            );
-          })}
-        </div>
         <EntityReferenceMultiSelector
           entityType="group"
           values={selectedGroups.map((group) => group.groupId)}
+          excludeDynamicGroups
           onChange={setSelectedGroupIds}
           placeholder="Search groups..."
           inputClassName={inputCls}
         />
+        <p className="text-xs text-muted">
+          A group added here gets this video at its end. Change the order on the group's page.
+        </p>
+        {groupPlacementError ? (
+          <p role="alert" className="text-xs text-red-400">
+            {groupPlacementError}
+          </p>
+        ) : null}
       </div>
 
       <div className="space-y-1">
@@ -2845,7 +2955,7 @@ function VideoEditPanel({
         </button>
         <button
           onClick={handleSave}
-          disabled={mutation.isPending || !customFieldsValid}
+          disabled={mutation.isPending || !customFieldsValid || groupsAwaitingPlacement.length > 0}
           className={`px-4 py-2 text-sm ${saveButtonTone(hasChanges)} rounded disabled:opacity-50`}
         >
           {mutation.isPending ? "Saving…" : "Save"}

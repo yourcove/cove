@@ -700,6 +700,8 @@ function MultiIdBulkEditor({
         placeholder={`Search ${entityType}...`}
         inputClassName={INPUT_CLASS}
         resultsMaxHeight={160}
+        // Add, Remove and Overwrite all write fixed group items, which a dynamic group never shows.
+        excludeDynamicGroups={entityType === "groups"}
       />
     </div>
   );

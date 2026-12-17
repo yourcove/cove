@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "id": "troubleshooting",
   "title": "Troubleshooting",
-  "description": "Locate Cove logs, run safe deployment checks, resolve common failures, and prepare a useful report.",
+  "description": "Where the logs are, checks for common problems, and what to put in a bug report.",
   "order": 120,
   "pages": ["settings"],
   "contexts": ["settings-tab:logs", "route:/settings/system-info/logs"],
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Reproduce the narrowest failing action once, note the time, and inspect the matching job and log entries. Avoid repeatedly queueing full scans or imports while diagnosing a failure."
+          "text": "Make the problem happen once, with the smallest action that shows it, and note the time. Then look at the job and the log entries from that moment. Do not keep queuing full scans or imports while you investigate."
         },
         {
           "type": "image",
@@ -24,11 +24,11 @@
         },
         {
           "type": "paragraph",
-          "text": "Use Filter and Component to narrow the rows shown in the browser. Server log level changes what Cove records. Trace is a temporary 15-minute diagnostic session and then returns to the saved level automatically; other levels remain selected until changed."
+          "text": "Filter and Component only hide rows on this page. Server log level changes what Cove writes to the log. Trace, the most detailed level, switches back to your saved level after 15 minutes. Other levels stay until you change them."
         },
         {
           "type": "note",
-          "text": "Trace may include local paths, URLs, and library metadata. Enable it only long enough to reproduce the problem once, then review and sanitize any excerpt before sharing it."
+          "text": "Trace logs include file paths, URLs and library metadata. Turn it on only while you reproduce the problem, and remove anything private before you share an excerpt."
         },
         {
           "type": "heading",
@@ -38,7 +38,7 @@
         {
           "type": "list",
           "items": [
-            "Provided Docker setup: container path /config/logs; default host path ${COVE_DATA_DIR}/config/logs.",
+            "Provided Docker setup: container path /config/logs, default host path ${COVE_DATA_DIR}/config/logs.",
             "Native app: the logs directory under the current Cove Instance Manager instance home.",
             "Source run: $COVE_HOME/logs when COVE_HOME is set, or logs under the platform-local Cove data directory."
           ]
@@ -111,11 +111,11 @@
         },
         {
           "type": "paragraph",
-          "text": "The ls command reports mode and numeric ownership, but those values alone do not prove effective access. Each test command checks access as the Cove user without creating or deleting a file: -r reads /media, -w writes the requested path, and -x traverses it. No output with status 0 means access is available; a nonzero status identifies the failed path."
+          "text": "ls shows each directory's permissions and owner, but that alone does not tell you whether Cove can use it. The test commands check as the Cove user, without creating or deleting anything: -r checks that Cove can read, -w that it can write, and -x that it can open the directory. A command that prints nothing and exits with 0 passed. A nonzero exit status shows which path failed."
         },
         {
           "type": "note",
-          "text": "A deliberately read-only media mount is expected to fail test -w /media. Do not apply recursive ownership changes blindly; compare the Cove user, mount mode, and affected host directory first, then correct only that directory."
+          "text": "If you mounted /media read-only on purpose, test -w /media is meant to fail. Do not run a recursive chown over everything. Find the directory that fails and fix the ownership or mount of that one."
         }
       ]
     },
@@ -130,7 +130,7 @@
             "If Cove cannot write its config/data directory, inspect ownership of the host directory mounted at /config.",
             "If the separate database is unhealthy, check the db logs and confirm Cove and PostgreSQL use matching credentials.",
             "If Cove runs but http://localhost:5073 does not open on the host, confirm the compose file publishes 5073:5073. From another computer, use the server address and check the host firewall or reverse proxy.",
-            "If an upgrade is applying migrations, wait for completion. Do not start another migration or restore concurrently."
+            "If an upgrade is applying migrations, wait for it to finish. Do not start another migration or restore concurrently."
           ]
         }
       ]
@@ -158,10 +158,10 @@
         {
           "type": "list",
           "items": [
-            "Check whether the signed-in user's roles and content rules hide the expected result.",
-            "Remove filters one at a time and refresh a saved filter after major metadata changes.",
-            "Review provenance when a provider or scraper changed a field unexpectedly.",
-            "Verify the item exists on its media-type page before treating the problem as search-only."
+            "Check whether your roles or content rules hide the item.",
+            "Remove filters one at a time to find the one that excludes it.",
+            "If a scraper or metadata server changed a field unexpectedly, check where the value came from.",
+            "Check that the item appears on its own list page, such as Videos. If it does not, the problem is not search."
           ]
         },
         {
@@ -192,7 +192,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings → Extensions → Installed Extensions and confirm the extension is enabled and compatible. Check Settings → System Info → Logs for its identifier near the failure. Disable one suspected extension at a time, reproduce once, and re-enable unrelated extensions after isolation."
+          "text": "Open Settings → Extensions → Installed Extensions and check that the extension is enabled and compatible with your Cove version. Look in Settings → System Info → Logs for its identifier around the time of the failure. Then disable the extension you suspect and try again. If you suspect several, disable one at a time, and turn them back on afterwards."
         }
       ]
     },
@@ -209,7 +209,7 @@
             "exact steps, expected result, and actual result",
             "failure timestamp and time zone",
             "job name, state, progress message, and error when applicable",
-            "a short sanitized log excerpt covering the action",
+            "a short log excerpt from that moment, with private details removed",
             "container-side mount paths and numeric ownership for filesystem issues",
             "whether the issue still occurs with the suspected extension disabled"
           ]

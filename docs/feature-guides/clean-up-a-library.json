@@ -1,0 +1,160 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "clean-up-a-library",
+  "title": "Clean up a library",
+  "description": "Find duplicate videos, merge records, convert files to save space, and remove entries for files that are gone.",
+  "order": 16,
+  "sections": [
+    {
+      "id": "find-duplicates",
+      "title": "Find duplicates",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open Settings → Operations → Duplicates and select Open. Pick what counts as a duplicate:"
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Mode",
+            "Finds",
+            "Needs"
+          ],
+          "rows": [
+            [
+              "Identical files",
+              "Byte-for-byte copies.",
+              "Nothing extra. It uses the oshash from every scan, and MD5 checksums if you generated them."
+            ],
+            [
+              "Looks the same",
+              "Re-encodes, other resolutions and trimmed copies.",
+              "Perceptual hashes (phash), from Scan or Generate."
+            ],
+            [
+              "Same title",
+              "Videos whose titles match, ignoring case and extra spaces.",
+              "Nothing."
+            ],
+            [
+              "Same scene ID",
+              "Videos linked to the same scene on a metadata server.",
+              "Videos that Research or the Tagger has matched."
+            ],
+            [
+              "Files on one video",
+              "Videos with more than one file attached.",
+              "Nothing."
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Start with Identical files. Looks the same has an accuracy setting that starts on High. Lower it and you get more groups, some of them not duplicates."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Select Find duplicates.",
+            "In each group, check which copy is marked to keep. Keep this instead moves the choice, and Compare shows the copies side by side.",
+            "Select the group's resolve button. Its label says what will happen, such as Merge & remove 1.",
+            "If a group is not a duplicate at all, select Not duplicates. It moves to the Not duplicates tab."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The resolve dialog asks how. The recommended choice merges the metadata into the kept copy and removes the others. Delete the files from disk is off unless you tick it, so by default the extra files stay on disk and only the library records go."
+        },
+        {
+          "type": "paragraph",
+          "text": "Once you trust the choices, Auto-select keepers and Resolve all save you going group by group."
+        }
+      ]
+    },
+    {
+      "id": "merge-records",
+      "title": "Merge two records of the same thing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Select both records on their list page and select Merge in the selection bar. This works for videos, performers and studios. For a tag, open the tag and use Merge... on its page."
+        },
+        {
+          "type": "paragraph",
+          "text": "You choose which one to keep. Its values win where both have one, empty fields are filled from the other, and lists such as tags, performers, groups, ratings and play history are combined. For videos, the merged video's files are attached to the kept one unless you choose to remove them."
+        }
+      ]
+    },
+    {
+      "id": "convert-files",
+      "title": "Convert files to save space",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Select videos and choose Convert, or Convert… from a video's ⋮ menu. The defaults are HEVC (H.265) in MP4 at High quality (GPU). Each video's primary file is converted into a new file beside it and added to the same video. Files already in that format are skipped, and so are conversions that would come out larger."
+        },
+        {
+          "type": "paragraph",
+          "text": "The original stays unless you tick Replace the originals. With that on, each new file is decoded in full and compared with the original footage first, and if either check fails the original is kept."
+        }
+      ]
+    },
+    {
+      "id": "remove-missing-files",
+      "title": "Remove entries for files that are gone",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "If you deleted or moved files outside Cove, the library still lists them. Open Settings → Operations → Maintenance and expand Clean."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Leave Dry run (report only, don't delete) ticked and select Run. The job reports what it would remove.",
+            "If the list is what you expect, untick Dry run and run it again."
+          ]
+        },
+        {
+          "type": "note",
+          "text": "If a drive is unplugged or a network share is down, every file on it looks missing. Check the dry run before the real one."
+        },
+        {
+          "type": "paragraph",
+          "text": "Clean only removes library entries and their generated files. It never deletes media from disk. Clean Generated Files on the same page removes previews, sprites and transcodes that nothing uses any more."
+        }
+      ]
+    },
+    {
+      "id": "find-unfinished",
+      "title": "Find what is unfinished",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Each video has an Organized flag, the tick next to its rating. Cove never sets it unless you ask, so it works as your own done mark. Filter the Videos page by Organized set to false to list what is left, and save that filter."
+        },
+        {
+          "type": "image",
+          "src": "assets/video-detail-actions.webp",
+          "alt": "Video page with the rating, favorite and Organized controls labelled",
+          "caption": "Organized sits beside the rating and favorite controls."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Use saved filters",
+              "href": "/docs/user/library/search-and-filters/saved/",
+              "topicId": "saved-filters"
+            },
+            {
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

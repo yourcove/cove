@@ -1,0 +1,180 @@
+using System.Text.Json;
+using Cove.Core.DTOs;
+using Cove.Core.Entities;
+using Cove.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Cove.Api.Services.Matching;
+
+/// <summary>
+/// Gathers what the library knows about a video that the scorer can weigh against a candidate, and
+/// keeps the stored outcome of research runs. Reads and writes through the context it is given, so it
+/// lives as long as that context does.
+/// </summary>
+public sealed class MatchEvidenceService(CoveContext db)
+{
+    /// <summary>How many candidates a stored result keeps.</summary>
+    public const int StoredCandidateLimit = 5;
+
+    /// <summary>
+    /// How sure face recognition has to be, 0 to 100, before its suggestion for an unconfirmed face
+    /// counts as knowing who is in the video.
+    /// </summary>
+    public const float FaceSuggestionMinimumConfidence = 60;
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// The video must have its files (with fingerprints), URLs and remote ids loaded.
+    /// </summary>
+    public async Task<MatchLocalVideo> BuildAsync(Video video, CancellationToken ct)
+    {
+        var rejected = await db.VideoMatchRejections.AsNoTracking()
+            .Where(rejection => rejection.VideoId == video.Id)
+            .Select(rejection => new { rejection.Endpoint, rejection.RemoteId })
+            .ToListAsync(ct);
+
+        // A face is either confirmed as a performer or carries what recognition suggests for it. A
+        // suggestion a person refused for that face is not one.
+        var faces = await db.FaceAppearances.AsNoTracking()
+            .Where(appearance => appearance.HostType == FaceAppearanceHostType.Video && appearance.HostId == video.Id)
+            .Where(appearance => appearance.Face != null && !appearance.Face.Ignored)
+            .Where(appearance => appearance.Face!.PerformerId != null
+                || (appearance.Face.TopSuggestionLocalPerformerId != null
+                    && appearance.Face.TopSuggestionConfidence >= FaceSuggestionMinimumConfidence
+                    && !db.FaceSuggestionDecisions.Any(decision => decision.FaceId == appearance.FaceId
+                        && decision.PerformerId == appearance.Face.TopSuggestionLocalPerformerId
+                        && decision.Decision == FaceSuggestionDecisionValues.Reject)))
+            .Select(appearance => new { appearance.Face!.PerformerId, Suggested = appearance.Face.TopSuggestionLocalPerformerId })
+            .Distinct()
+            .ToListAsync(ct);
+        var facePerformerIds = faces.Where(face => face.PerformerId != null).Select(face => face.PerformerId!.Value).ToHashSet();
+        var suggestedPerformerIds = faces
+            .Where(face => face.PerformerId == null && face.Suggested != null)
+            .Select(face => face.Suggested!.Value)
+            .Where(id => !facePerformerIds.Contains(id))
+            .ToHashSet();
+
+        // Only a video that has performers or recognised faces pays for this.
+        var knownPerformerIds = video.PerformerIds.Concat(facePerformerIds).Concat(suggestedPerformerIds).Distinct().ToList();
+        var performerNames = knownPerformerIds.Count == 0
+            ? []
+            : await db.Performers.AsNoTracking()
+                .Where(performer => knownPerformerIds.Contains(performer.Id))
+                .Select(performer => new { performer.Id, performer.Name, Aliases = performer.Aliases.Select(alias => alias.Alias).ToList() })
+                .ToListAsync(ct);
+
+        // The studio most of the folder's already-linked videos share is evidence for a candidate from
+        // that studio. It reflects how the library is organised, so it only ever counts in favour.
+        var folderIds = video.Files.Select(file => file.ParentFolderId).Distinct().ToList();
+        var siblingStudios = folderIds.Count == 0
+            ? []
+            : await db.Videos.AsNoTracking()
+                .Where(sibling => sibling.Id != video.Id
+                    && sibling.RemoteIds.Any()
+                    && sibling.Files.Any(file => folderIds.Contains(file.ParentFolderId)))
+                .GroupBy(sibling => sibling.StudioId)
+                .Select(group => new { StudioId = group.Key, Count = group.Count() })
+                .ToListAsync(ct);
+
+        return new MatchLocalVideo
+        {
+            VideoId = video.Id,
+            Files = video.Files
+                .Select(file => new MatchLocalFile(
+                    file.Duration,
+                    string.IsNullOrWhiteSpace(file.Path) ? file.Basename : file.Path,
+                    file.Fingerprints.Select(fingerprint => new MatchLocalFingerprint(fingerprint.Type, fingerprint.Value)).ToList()))
+                .ToList(),
+            Urls = video.Urls.Select(url => url.Url).Where(url => !string.IsNullOrWhiteSpace(url)).ToList(),
+            LinkedKeys = video.RemoteIds.Select(remote => MatchScorer.CandidateKey(remote.Endpoint, remote.RemoteId)).ToHashSet(),
+            RejectedKeys = rejected.Select(rejection => MatchScorer.CandidateKey(rejection.Endpoint, rejection.RemoteId)).ToHashSet(),
+            AssignedPerformerIds = video.PerformerIds.ToHashSet(),
+            FacePerformerIds = facePerformerIds,
+            SuggestedFacePerformerIds = suggestedPerformerIds,
+            PerformerNames = performerNames.ToDictionary(
+                performer => performer.Id,
+                performer => (IReadOnlyList<string>)performer.Aliases.Prepend(performer.Name).ToList()),
+            LinkedSiblingCount = siblingStudios.Sum(group => group.Count),
+            SiblingStudioCounts = siblingStudios
+                .Where(group => group.StudioId != null)
+                .ToDictionary(group => group.StudioId!.Value, group => group.Count),
+        };
+    }
+
+    /// <summary>Scores the candidates against the video, best first.</summary>
+    public async Task<IReadOnlyList<ScoredMatch>> ScoreAsync(Video video, IReadOnlyList<MetadataServerVideoMatchDto> candidates, CancellationToken ct)
+    {
+        if (candidates.Count == 0)
+            return [];
+
+        var local = await BuildAsync(video, ct);
+        return MatchScorer.Score(local, candidates);
+    }
+
+    /// <summary>Replaces the video's stored result with this run's. Saves on its own.</summary>
+    public async Task SaveResultAsync(
+        int videoId,
+        string runId,
+        string outcome,
+        double threshold,
+        IReadOnlyList<ScoredMatch> scored,
+        string? appliedSource,
+        string? appliedRemoteId,
+        string? error,
+        CancellationToken ct)
+    {
+        var result = await db.VideoMatchResults.FirstOrDefaultAsync(existing => existing.VideoId == videoId, ct);
+        if (result == null)
+        {
+            result = new VideoMatchResult { VideoId = videoId };
+            db.VideoMatchResults.Add(result);
+        }
+
+        var best = scored.FirstOrDefault(candidate => !candidate.Rejected);
+        result.RunId = runId;
+        result.EvaluatedAt = DateTime.UtcNow;
+        result.Outcome = outcome;
+        result.Threshold = threshold;
+        result.BestConfidence = best?.Confidence;
+        result.CandidatesJson = JsonSerializer.Serialize(
+            scored.Where(candidate => !candidate.Rejected).Take(StoredCandidateLimit).Select(ToStoredCandidate).ToList(),
+            JsonOptions);
+        result.AppliedSource = appliedSource;
+        result.AppliedRemoteId = appliedRemoteId;
+        result.Error = error;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<VideoMatchResultDto?> GetResultAsync(int videoId, CancellationToken ct)
+    {
+        var result = await db.VideoMatchResults.AsNoTracking().FirstOrDefaultAsync(existing => existing.VideoId == videoId, ct);
+        return result == null ? null : ToDto(result);
+    }
+
+    public static VideoMatchResultDto ToDto(VideoMatchResult result) => new()
+    {
+        VideoId = result.VideoId,
+        RunId = result.RunId,
+        EvaluatedAt = result.EvaluatedAt,
+        Outcome = result.Outcome,
+        BestConfidence = result.BestConfidence,
+        Threshold = result.Threshold,
+        Candidates = JsonSerializer.Deserialize<List<VideoMatchResultCandidateDto>>(result.CandidatesJson, JsonOptions) ?? [],
+        AppliedSource = result.AppliedSource,
+        AppliedRemoteId = result.AppliedRemoteId,
+        Error = result.Error,
+    };
+
+    private static VideoMatchResultCandidateDto ToStoredCandidate(ScoredMatch scored) => new()
+    {
+        Endpoint = scored.Match.Endpoint,
+        SourceName = scored.Match.MetadataServerName,
+        Id = scored.Match.Id,
+        Title = scored.Match.Title,
+        StudioName = scored.Match.StudioName,
+        Date = scored.Match.Date,
+        Confidence = scored.Confidence,
+        Signals = scored.Signals.ToList(),
+    };
+}

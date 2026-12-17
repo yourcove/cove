@@ -44,6 +44,25 @@ public sealed class VideoAlignmentExtractor(CoveConfiguration config)
         finally { slots.Release(); }
     }
 
+    /// <summary>
+    /// Samples one stretch of a file every <paramref name="step"/> seconds, timed from the file's start.
+    /// Used by the timeline check, which reads a few short stretches instead of the alignment windows.
+    /// </summary>
+    public async Task<List<AlignmentSample>> ExtractRangeAsync(string path, AlignedRange range, double step, CancellationToken ct)
+    {
+        if (!double.IsFinite(range.StartSec) || !double.IsFinite(range.EndSec) || range.StartSec < 0 || range.EndSec <= range.StartSec
+            || !double.IsFinite(step) || step <= 0)
+            throw new ArgumentOutOfRangeException(nameof(range), "The sampled range and step must be positive and finite.");
+        await slots.WaitAsync(ct);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            return await ExtractWindowAsync(ResolveFfmpeg(), path, range, 0, step, timeout.Token);
+        }
+        finally { slots.Release(); }
+    }
+
     public async Task<string> ExtractColorFrameAsync(string path, double timeSec, CancellationToken ct)
     {
         await slots.WaitAsync(ct);

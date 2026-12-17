@@ -72,6 +72,63 @@ describe("media recovery state machine", () => {
     expect(retry.commands).toEqual([{ type: "load" }, { type: "schedule-recovery-watchdog" }]);
   });
 
+  it("resumes at the failure position after a recovery load also fails", () => {
+    let result = apply(createMediaRecoveryState(), {
+      type: "network-error",
+      position: 1600,
+      playIntent: "play",
+      serverAvailable: true,
+    });
+    result = apply(result.state, { type: "retry-timer" });
+    // The recovery load resets the element, so a failure of that load reports position 0.
+    result = apply(result.state, { type: "network-error", position: 0, playIntent: "play", serverAvailable: true });
+    expect(result.state).toMatchObject({ phase: "retrying", resumeAt: 1600 });
+
+    result = apply(result.state, { type: "retry-timer" });
+    result = apply(result.state, { type: "metadata-loaded", serverAvailable: true });
+    expect(result.commands).toContainEqual({ type: "seek", position: 1600 });
+  });
+
+  it("keeps a seek made during recovery when the next recovery load fails", () => {
+    let result = apply(createMediaRecoveryState(), {
+      type: "network-error",
+      position: 1600,
+      playIntent: "play",
+      serverAvailable: true,
+    });
+    result = apply(result.state, { type: "user-seek", position: 1700 });
+    result = apply(result.state, { type: "retry-timer" });
+    result = apply(result.state, { type: "network-error", position: 0, playIntent: "play", serverAvailable: true });
+    result = apply(result.state, { type: "retry-timer" });
+    result = apply(result.state, { type: "metadata-loaded", serverAvailable: true });
+
+    expect(result.commands).toContainEqual({ type: "seek", position: 1700 });
+  });
+
+  it("resumes at the stall position after the stall reload fails", () => {
+    let result = apply(createMediaRecoveryState(), { type: "waiting", position: 24, playIntent: "play" });
+    result = apply(result.state, { type: "stall-timeout", serverAvailable: true });
+    result = apply(result.state, { type: "network-error", position: 0, playIntent: "play", serverAvailable: true });
+    result = apply(result.state, { type: "retry-timer" });
+    result = apply(result.state, { type: "metadata-loaded", serverAvailable: true });
+
+    expect(result.commands).toContainEqual({ type: "seek", position: 24 });
+  });
+
+  it("keeps the failure position through retry exhaustion and an explicit retry", () => {
+    let state = createMediaRecoveryState();
+    state = apply(state, { type: "network-error", position: 1600, playIntent: "play", serverAvailable: true }).state;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      state = apply(state, { type: "retry-timer" }).state;
+      state = apply(state, { type: "network-error", position: 0, playIntent: "play", serverAvailable: true }).state;
+    }
+    expect(state.phase).toBe("exhausted");
+
+    state = apply(state, { type: "manual-retry" }).state;
+    const loaded = apply(state, { type: "metadata-loaded", serverAvailable: true });
+    expect(loaded.commands).toContainEqual({ type: "seek", position: 1600 });
+  });
+
   it("keeps retrying when a recovery load produces no further media event", () => {
     let result = apply(createMediaRecoveryState(), {
       type: "network-error",

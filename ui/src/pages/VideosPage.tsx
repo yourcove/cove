@@ -27,6 +27,7 @@ import {
   type MultiSelectToggleOptions,
 } from "../hooks/useMultiSelect";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import { formatDuration } from "../components/shared";
 import { VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
@@ -96,6 +97,7 @@ import { getDefaultFilter, resolveSavedDisplayMode } from "../components/SavedFi
 import { VIDEO_MULTI_SORT_KEYS } from "../components/entityMultiSortKeys";
 import { listKey, vrOnlyFilter, type VrListSource } from "../vr/vrListRegistry";
 import { LoadedImage } from "../components/LoadedImage";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 const VideoDownloadDialog = lazy(() =>
   import("../components/VideoDownloadDialog").then((module) => ({ default: module.VideoDownloadDialog })),
@@ -335,17 +337,7 @@ export function VideosPage({ onNavigate }: Props) {
     };
   }, [displayMode, verticalFullscreen]);
 
-  useEffect(() => {
-    if (!verticalFullscreen) {
-      return;
-    }
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [verticalFullscreen]);
+  useBodyScrollLock(verticalFullscreen);
 
   const wakeVerticalAutoScroll = useCallback(() => setVerticalAutoScrollAwake(true), []);
 
@@ -773,6 +765,10 @@ export function VideosPage({ onNavigate }: Props) {
     verticalItemHeight,
   ]);
   const { engagementById } = useEntityEngagementBatch(
+    "video",
+    items.map((item) => item.id),
+  );
+  usePrefetchBookmarkStates(
     "video",
     items.map((item) => item.id),
   );
@@ -1354,7 +1350,6 @@ function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate:
           hostType="group"
           hostId={group.id}
           compact
-          deferUntilHover
           className="absolute left-1 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
         />
         {group.frontImagePath ? (
@@ -1561,7 +1556,6 @@ function VideoFeedCard({
           hostType="video"
           hostId={video.id}
           compact
-          deferUntilHover
           className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
         />
       )}
@@ -1916,7 +1910,6 @@ function VideoVerticalViewerCard({
             hostType="video"
             hostId={video.id}
             compact
-            deferUntilHover
             className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
           />
         )}

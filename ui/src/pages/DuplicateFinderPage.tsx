@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -64,6 +64,7 @@ import {
   type KeyboardActionRegistration,
 } from "../keyboard/KeyboardShortcutProvider";
 import { COVE_KEYBOARD_ACTIONS } from "../keyboard/catalog";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 interface Props {
   onNavigate: (route: any) => void;
@@ -119,12 +120,10 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
 
   const [url, setUrl] = useState<UrlState>(readUrlState);
   const updateUrl = useCallback((patch: Partial<UrlState>) => {
-    setUrl((current) => {
-      const next = { ...current, ...patch };
-      writeUrlState(next);
-      return next;
-    });
+    setUrl((current) => ({ ...current, ...patch }));
   }, []);
+  // Written before anything else can run, so a navigation that follows never has its URL overwritten.
+  useLayoutEffect(() => writeUrlState(url), [url]);
   const searchId = url.search;
 
   const [preferences, setPreferencesState] = useState<SearchPreferences>(readSearchPreferences);
@@ -179,6 +178,9 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
     setPinned(new Map());
     setFocusedIndex(0);
     setReviewGroupId(null);
+    // Dialogs about one group cannot outlive the view that showed the group.
+    setCompare(null);
+    setResolveTarget((current) => (current?.scope === "group" ? null : current));
   }
 
   const searchQuery = useQuery({
@@ -276,6 +278,32 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
     }
     return merged;
   }, [serverGroups, pinned, statusOverrides, pinnedQuery.data]);
+
+  const totalCount = groupsQuery.data?.totalCount ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalCount / preferences.pageSize));
+  // Reviewing the last page empties it, so the page in the URL can end up past the end. As the other lists
+  // do, pull it back to the last page that has groups. This leaves the cards of the groups just handled
+  // behind, which would otherwise keep the reviewer on a page that no longer exists. A group that is still
+  // being resolved, or that failed, holds the page: its card is the only place its outcome is shown.
+  const [pageCorrections, setPageCorrections] = useState(0);
+  if (
+    groupsQuery.isSuccess &&
+    !groupsQuery.isPlaceholderData &&
+    url.page > totalPages &&
+    displayedGroups.every((group) => group.status === "resolved" || group.status === "ignored")
+  ) {
+    updateUrl({ page: totalPages });
+    setPageCorrections((count) => count + 1);
+  }
+  useEffect(() => {
+    if (pageCorrections === 0) return;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // The page just left is cached as empty. It can fill again, after an undo for one, and that cached
+    // result would send the reviewer straight back here; so would any other page loaded before the change.
+    queryClient.removeQueries({ queryKey: ["duplicate-search-groups"], type: "inactive" });
+  }, [pageCorrections, queryClient]);
+  // An empty page kept on screen while another one loads says nothing about what is coming.
+  const awaitingGroups = groupsQuery.isLoading || (groupsQuery.isPlaceholderData && displayedGroups.length === 0);
 
   const keepersFor = useCallback(
     (group: DuplicateSearchGroup) => keeperOverrides.get(group.id) ?? new Set(group.keepVideoIds),
@@ -607,6 +635,8 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
     reviewGroup?.videos.filter(
       (video) => !reviewKeepers.has(video.id) && !reviewGroup.keptElsewhereVideoIds?.includes(video.id),
     ) ?? [];
+  const mergeReviewOpen = reviewGroup != null && reviewKept != null && reviewRemoved.length > 0;
+  useBodyScrollLock(mergeReviewOpen);
   const confirmReviewedMerge = async (group: DuplicateSearchGroup, choices: VideoMergeChoices) => {
     pin(group, "resolve");
     // The files decision made here is the one "resolve straight away" and "resolve all" then repeat. It is
@@ -673,8 +703,6 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
   ];
   useRegisterKeyboardActions(keyboardActions);
 
-  const totalCount = groupsQuery.data?.totalCount ?? 0;
-  const totalPages = Math.max(1, Math.ceil(totalCount / preferences.pageSize));
   const compareGroup = compare ? displayedGroups.find((group) => group.id === compare.groupId) : undefined;
   const targetGroup =
     resolveTarget?.scope === "group" ? displayedGroups.find((group) => group.id === resolveTarget.groupId) : undefined;
@@ -914,6 +942,15 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
                       </button>
                     ) : null}
                   </label>
+                  {url.q.trim() && groupsQuery.isSuccess ? (
+                    // Kept in place while another result loads, so the controls beside it do not shift.
+                    <span
+                      className={`text-sm tabular-nums text-secondary ${groupsQuery.isPlaceholderData ? "invisible" : ""}`}
+                    >
+                      {totalCount.toLocaleString()} matching{" "}
+                      {filesSearch ? (totalCount === 1 ? "video" : "videos") : totalCount === 1 ? "group" : "groups"}
+                    </span>
+                  ) : null}
                   <select
                     value={url.sort}
                     onChange={(event) => updateUrl({ sort: event.target.value as DuplicateGroupSort, page: 1 })}
@@ -978,7 +1015,7 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
                 </div>
               ) : null}
 
-              {groupsQuery.isLoading ? (
+              {awaitingGroups ? (
                 <div className="flex items-center justify-center gap-2 py-16 text-sm text-secondary">
                   <Loader2 className="h-4 w-4 animate-spin text-accent" /> Loading groups…
                 </div>
@@ -1021,7 +1058,8 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
                 </div>
               )}
 
-              {totalPages > 1 ? (
+              {/* A page held past the end by a group still being resolved keeps its way back. */}
+              {totalPages > 1 || url.page > 1 ? (
                 <nav className="flex items-center justify-center gap-1 py-2" aria-label="Group pages">
                   <PaginationControls
                     page={url.page}

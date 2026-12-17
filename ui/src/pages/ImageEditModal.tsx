@@ -505,6 +505,7 @@ function ImageMetadataModal({
           <EntityReferenceMultiSelector
             entityType="group"
             values={form.selectedGroups.map((group) => group.groupId)}
+            excludeDynamicGroups
             onChange={setSelectedGroupIds}
             placeholder="Search groups..."
           />

@@ -69,7 +69,10 @@ const missing = [];
 
 for (const htmlFile of htmlFiles) {
   const route = outputPathToRoute(htmlFile);
-  const { title, description } = getPageMetadata(parse(await readFile(htmlFile, 'utf8')));
+  const html = await readFile(htmlFile, 'utf8');
+  // Redirect stubs for moved pages carry no metadata of their own.
+  if (/<meta http-equiv="refresh"/i.test(html)) continue;
+  const { title, description } = getPageMetadata(parse(html));
 
   if (!title) missing.push({ route, field: 'title' });
   else routesByTitle.set(title, [...(routesByTitle.get(title) ?? []), route]);

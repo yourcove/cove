@@ -78,6 +78,7 @@ import { useExtensions } from "../extensions/ExtensionLoader";
 import {
   ActiveObjectFilterChips,
   countActiveObjectFilters,
+  type ExtraFilterChip,
   getFilterChipTargetKey,
   removeObjectFilterChipTarget,
 } from "./ActiveObjectFilterChips";
@@ -177,6 +178,8 @@ export interface ListPageProps {
   customFilterSections?: FilterDialogCustomSection[];
   showClearAllObjectFilters?: boolean;
   supportsFilterExpressions?: boolean;
+  /** Restrictions the page applies outside the object filter, shown as removable chips beside its chips. */
+  extraFilterChips?: ExtraFilterChip[];
 }
 const DEFAULT_ZOOM_LEVEL = 1;
 function createExtensionSortOption(contribution: ExtensionListSortContribution) {
@@ -264,6 +267,7 @@ export function ListPage({
   customFilterSections,
   showClearAllObjectFilters = true,
   supportsFilterExpressions = false,
+  extraFilterChips,
 }: ListPageProps) {
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [filterDialogPreselect, setFilterDialogPreselect] = useState<FilterDialogPreselection | undefined>();
@@ -937,7 +941,10 @@ export function ListPage({
               {/* Filter button */}
               {mergedCriteriaDefinitions && onObjectFilterChange && (
                 <FilterButton
-                  activeCount={countActiveObjectFilters(mergedCriteriaDefinitions, editorObjectFilter)}
+                  activeCount={
+                    countActiveObjectFilters(mergedCriteriaDefinitions, editorObjectFilter) +
+                    (extraFilterChips?.length ?? 0)
+                  }
                   onClick={() => {
                     setFilterDialogPreselect(undefined);
                     setFilterDialogExpressionPath(undefined);
@@ -1144,9 +1151,10 @@ export function ListPage({
             {objectFilter &&
               onObjectFilterChange &&
               mergedCriteriaDefinitions &&
-              Object.keys(editorObjectFilter).length > 0 && (
+              (Object.keys(editorObjectFilter).length > 0 || (extraFilterChips?.length ?? 0) > 0) && (
                 <ActiveObjectFilterChips
                   criteriaDefinitions={mergedCriteriaDefinitions}
+                  extraChips={extraFilterChips}
                   objectFilter={editorObjectFilter}
                   customFilterSections={mergedCustomFilterSections}
                   onEdit={(target) => {
@@ -1209,6 +1217,7 @@ export function ListPage({
                               meta: { pageKey, source: "filterChip", clearedAll: true },
                             });
                           }
+                          extraFilterChips?.forEach((chip) => chip.onRemove());
                           onObjectFilterChange({});
                           onFilterChange({ ...filter, page: 1 });
                         }

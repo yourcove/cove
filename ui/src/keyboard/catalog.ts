@@ -115,6 +115,19 @@ export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
   { id: "duplicates.group.resolve", group: "Duplicate Finder", label: "Resolve group", defaultBindings: ["r"] },
   { id: "duplicates.group.ignore", group: "Duplicate Finder", label: "Mark as not duplicates", defaultBindings: ["x"] },
   { id: "duplicates.group.compare", group: "Duplicate Finder", label: "Compare copies", defaultBindings: ["c"] },
+  { id: "compilation.loop", group: "Group Player", label: "Toggle loop", defaultBindings: ["l"] },
+  {
+    id: "compilation.removeItem",
+    group: "Group Player",
+    label: "Remove playing item from the group",
+    defaultBindings: ["x"],
+  },
+  {
+    id: "compilation.organized",
+    group: "Group Player",
+    label: "Toggle organized on playing item",
+    defaultBindings: ["z"],
+  },
   { id: "player.playPause", group: "Video Player", label: "Play or pause", defaultBindings: ["Space", "k"] },
   {
     id: "player.seekBackward",

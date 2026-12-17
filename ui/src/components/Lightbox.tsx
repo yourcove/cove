@@ -1206,6 +1206,7 @@ export function Lightbox({
         ) : null}
       </div>
     </div>,
-    document.body,
+    // Only what is inside a full-screen element is drawn, so the viewer opens inside it.
+    document.fullscreenElement ?? document.body,
   );
 }

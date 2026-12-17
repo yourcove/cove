@@ -5,16 +5,16 @@ prev:
   link: ../install/
   label: Choose an installation
 next:
-  link: ../first-run-setup/
-  label: Complete first-run setup
+  link: ../../walkthroughs/first-library/
+  label: Set up your first library
 ---
 
-The macOS native release is for Apple silicon (`arm64`). Cove does not currently publish a native Intel (`x64`) macOS archive. Use [Docker](../install-docker/) on a supported container host if the native package does not match your Mac.
+The macOS release is for Apple silicon (`arm64`). There is currently no native Intel (`x64`) macOS archive. If the native package does not match your Mac, use [Docker](../install-docker/) on a supported container host.
 
 ## Download and extract Cove
 
 1. Open the [latest Cove release](https://github.com/yourcove/cove/releases/latest).
-2. Download `cove-osx-arm64.tar.gz`. You can also download its `.sha256` file if you want to verify the archive against the published checksum.
+2. Download `cove-osx-arm64.tar.gz`. Download its `.sha256` file too if you want to check the archive against the published checksum.
 3. In Terminal, change to the directory containing the download and extract it:
 
    ```bash
@@ -22,42 +22,42 @@ The macOS native release is for Apple silicon (`arm64`). Cove does not currently
    chmod u+x Cove Cove.InstanceManager
    ```
 
-4. Keep `Cove` and `Cove.InstanceManager` together in a directory that will remain in place.
+4. Keep `Cove` and `Cove.InstanceManager` together in a directory that will stay where it is.
 5. Start the manager from that directory:
 
    ```bash
    ./Cove.InstanceManager
    ```
 
-On the first start, Cove may download managed PostgreSQL and FFmpeg components. Keep the Mac online and allow additional startup time.
+On the first start, Cove may download managed PostgreSQL and FFmpeg components. Stay online and expect startup to take longer.
 
-If macOS prevents the downloaded executable from opening, first confirm that the archive came from Cove's official GitHub release. Then use macOS **Privacy & Security** settings to review and allow that specific app. Do not broadly disable macOS security controls.
+If macOS will not open the downloaded executable, first check that the archive came from Cove's official GitHub release. Then allow that specific app in macOS **Privacy & Security** settings. Do not turn off macOS security controls more broadly.
 
 ## Start an instance
 
-1. Use the provided **Default** instance unless you need multiple isolated Cove libraries.
+1. Use the **Default** instance unless you need multiple isolated Cove libraries.
 2. Select **Start**.
 3. Wait for its status to change from **Starting** to **Running**.
 4. Select **Open**. The Cove setup wizard opens in your browser.
 
-The manager gives every instance its own home directory, database, configuration, generated assets, backups, and logs. It displays the home path for each instance. Use the manager to start and stop the instance instead of launching `Cove` separately.
+Every instance has its own home directory, database, configuration, generated assets, backups, and logs. The manager shows each instance's home path. Start and stop the instance from the manager instead of launching `Cove` yourself.
 
 ## Use a custom data directory
 
-For a directly launched Cove server, set `COVE_HOME` before starting it:
+If you launch the Cove server directly, set `COVE_HOME` before starting it:
 
 ```bash
 COVE_HOME="/absolute/path/cove-data" ./Cove
 ```
 
-Choose a writable directory and use the same setting on every launch. Cove stores its configuration, managed PostgreSQL installation and database, logs, and default generated assets there. Existing data is not moved automatically; changing the home directory starts a separate instance unless you first move the existing data while Cove is stopped. Explicitly configured storage and backup paths continue to use their configured locations.
+Pick a writable directory and use the same setting on every launch. Cove stores its configuration, managed PostgreSQL installation and database, logs, and default generated assets there. Existing data is not moved for you. Changing the home directory starts a separate instance unless you first move the existing data while Cove is stopped. Storage and backup paths you configured explicitly stay where they are.
 
-This example launches Cove directly. For an instance managed by Cove Instance Manager, use that instance's home path instead of starting a second copy of Cove against the same data.
+For an instance managed by Cove Instance Manager, use that instance's home path. Do not start a second copy of Cove against the same data.
 
-If PostgreSQL initialization fails, inspect `pg-initdb.log` in the managed PostgreSQL root (normally your Cove home directory). `pg.log` records the later PostgreSQL server startup and may not exist when initialization fails.
+If PostgreSQL initialization fails, read `pg-initdb.log` in the managed PostgreSQL root, normally your Cove home directory. `pg.log` records the later PostgreSQL server startup and may not exist when initialization fails.
 
 ## Verify the native installation
 
-Keep Cove Instance Manager open and confirm that **Default** remains **Running**. If the instance stops during first startup, open its logs from the manager and follow [startup troubleshooting](../../troubleshooting/#startup-or-browser-problems).
+Keep Cove Instance Manager open and check that **Default** stays **Running**. If the instance stops during first startup, open its logs from the manager and follow [startup troubleshooting](../../troubleshooting/#startup-or-browser-problems).
 
-Once the setup wizard appears, continue with [Complete first-run setup](../first-run-setup/).
+When the setup wizard appears, continue with [Set up your first library](../../walkthroughs/first-library/).

@@ -1972,45 +1972,49 @@ public class ThumbnailService(
     {
         return jobService.Enqueue("generate_thumbnails", "Generating thumbnails", async (progress, ct) =>
         {
-            using var scope = scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
-
-            var videoIds = await db.Videos
-                .Where(video => string.IsNullOrEmpty(video.ImageBlobId))
-                .Select(video => video.Id)
-                .ToListAsync(ct);
-            var total = videoIds.Count;
-            var processed = 0;
-            var generated = 0;
-            var alreadyPresent = 0;
-            var failed = 0;
-
-            foreach (var videoId in videoIds)
+            List<int> videoIds;
+            using (var scope = scopeFactory.CreateScope())
             {
-                ct.ThrowIfCancellationRequested();
-                processed++;
-                progress.Report((double)processed / total, $"Video {processed}/{total}");
-
-                var thumbPath = GetThumbnailPath(videoId);
-                if (File.Exists(thumbPath))
-                {
-                    alreadyPresent++;
-                    continue;
-                }
-
-                await GenerateVideoThumbnailAsync(videoId, null, ct);
-                if (File.Exists(thumbPath))
-                    generated++;
-                else
-                    failed++;
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                videoIds = await db.Videos
+                    .Where(video => string.IsNullOrEmpty(video.ImageBlobId))
+                    .Select(video => video.Id)
+                    .ToListAsync(ct);
             }
+
+            // Each video is its own unit: one that fails is recorded and the rest go on, and a database
+            // restart is waited out. A video whose thumbnail is already there is skipped, so running one
+            // again is safe.
+            var batch = await jobService.RunItemsAsync(
+                videoIds,
+                async (videoId, unit, token) =>
+                {
+                    var thumbPath = GetThumbnailPath(videoId);
+                    if (File.Exists(thumbPath))
+                    {
+                        unit.Complete(JobUnitOutcome.Skipped, "The thumbnail is already there");
+                        return;
+                    }
+
+                    await GenerateVideoThumbnailAsync(videoId, null, token);
+                    if (!File.Exists(thumbPath))
+                        unit.Complete(JobUnitOutcome.Failed, "No thumbnail could be made for this video");
+                },
+                progress,
+                new JobItemsOptions<int>
+                {
+                    UnitId = (videoId, _) => videoId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Label = videoId => $"Video {videoId}",
+                    ProgressLabel = "Video",
+                },
+                ct);
 
             logger.LogInformation(
                 "Thumbnail generation finished: {Generated} generated, {AlreadyPresent} already present, {Failed} failed of {Total} videos",
-                generated,
-                alreadyPresent,
-                failed,
-                total);
+                batch.SucceededUnits,
+                batch.SkippedUnits,
+                batch.FailedUnits,
+                batch.TotalUnits);
         });
     }
 

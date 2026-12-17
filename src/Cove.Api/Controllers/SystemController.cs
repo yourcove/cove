@@ -209,7 +209,7 @@ public class SystemController(
                 TotalDerivedLikes = group.Sum(affinity => (long?)affinity.DerivedLikeCount) ?? 0L,
                 TotalFavorites = group.Sum(affinity => affinity.IsFavorite ? 1L : 0L),
             })
-            .FirstOrDefaultAsync(ct);
+            .SingleOrDefaultAsync(ct);
 
         var videoEngagement = GetEngagementStats(AffinityHostType.Video);
         var audioEngagement = GetEngagementStats(AffinityHostType.Audio);
@@ -333,8 +333,9 @@ public class SystemController(
     public async Task<ActionResult<CoveConfigDto>> SaveConfig([FromBody] CoveConfigDto config)
     {
         // Update settings (including automatic updates) belong to system.update and are saved through
-        // PUT /api/updates/settings. Ignoring them here also stops a stale settings page from reverting them.
-        await configService.SaveConfigAsync(config with { Updates = null });
+        // PUT /api/updates/settings, and File Health settings through PUT /api/file-health/settings. Ignoring them
+        // here also stops a stale settings page from reverting them.
+        await configService.SaveConfigAsync(config with { Updates = null, FileHealth = null });
         return Ok(WithoutStoredPasswords(configService.GetConfig()));
     }
 

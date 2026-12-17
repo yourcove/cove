@@ -12,64 +12,61 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The User Guide covers day-to-day work after Cove is running: browsing and playing media, finding things quickly, organizing content, managing metadata workflows, controlling access, and keeping the installation healthy."
+          "text": "The walkthroughs follow the jobs most people do first, in order. After that there is a page per feature."
         },
         {
           "type": "image",
           "src": "assets/user-guide-overview.png",
           "alt": "Cove User Guide with a searchable topic list and a shared article",
-          "caption": "On desktop, browse every topic in the sidebar or narrow the list with search. On mobile, focus the search field to browse the same formatted topic list."
-        },
-        {
-          "type": "paragraph",
-          "text": "For a new installation, begin with Get Started instead. It connects the supported installation paths, shared first-run setup, first scan, and introductory library tutorials."
-        },
-        {
-          "type": "links",
-          "items": [
-            {
-              "label": "Get Started",
-              "href": "/docs/get-started/"
-            },
-            {
-              "label": "Your first hour with Cove",
-              "href": "/docs/tutorial/",
-              "topicId": "getting-started"
-            }
-          ]
+          "caption": "On desktop the topics are in the sidebar. On mobile, tap the search field to see the same list."
         }
       ]
     },
     {
-      "id": "guided-tutorials",
-      "title": "Guided tutorials",
+      "id": "walkthroughs",
+      "title": "Walkthroughs",
       "blocks": [
-        {
-          "type": "paragraph",
-          "text": "Use these focused tutorials individually after first-run setup, or follow them in order from Your first hour with Cove."
-        },
         {
           "type": "links",
           "items": [
             {
-              "label": "Scan your first library",
-              "href": "/docs/user/getting-started/first-scan/",
-              "topicId": "scan-your-first-library"
+              "label": "Install Cove",
+              "href": "/docs/user/getting-started/install/"
             },
             {
-              "label": "Explore your library",
-              "href": "/docs/tutorial/explore-your-library/",
-              "topicId": "explore-your-library"
+              "label": "Set up your first library",
+              "href": "/docs/user/walkthroughs/first-library/",
+              "topicId": "getting-started"
             },
             {
-              "label": "Find anything",
-              "href": "/docs/tutorial/find-anything/",
-              "topicId": "find-anything"
+              "label": "Move from Stash",
+              "href": "/docs/user/walkthroughs/move-from-stash/",
+              "topicId": "move-from-stash"
             },
             {
-              "label": "Organize a collection",
-              "href": "/docs/tutorial/organize-a-collection/",
-              "topicId": "organize-a-collection"
+              "label": "Match your library",
+              "href": "/docs/user/walkthroughs/match-your-library/",
+              "topicId": "match-your-library"
+            },
+            {
+              "label": "Add new content",
+              "href": "/docs/user/walkthroughs/add-new-content/",
+              "topicId": "add-new-content"
+            },
+            {
+              "label": "Clean up a library",
+              "href": "/docs/user/walkthroughs/clean-up-a-library/",
+              "topicId": "clean-up-a-library"
+            },
+            {
+              "label": "Mark moments and build compilations",
+              "href": "/docs/user/walkthroughs/mark-moments-and-build-compilations/",
+              "topicId": "mark-moments-and-build-compilations"
+            },
+            {
+              "label": "Share with other people",
+              "href": "/docs/user/walkthroughs/share-with-other-people/",
+              "topicId": "share-with-other-people"
             }
           ]
         }
@@ -82,6 +79,11 @@
         {
           "type": "links",
           "items": [
+            {
+              "label": "Browse your library",
+              "href": "/docs/user/library/browse/",
+              "topicId": "explore-your-library"
+            },
             {
               "label": "Media types",
               "href": "/docs/user/library/media-types/",

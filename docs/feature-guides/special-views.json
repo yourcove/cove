@@ -4,7 +4,7 @@
   "id": "special-views",
   "title": "Use feed, vertical, and graph views",
   "parentTopicId": "explore-your-library",
-  "description": "Choose a continuous playback layout or explore how tags connect.",
+  "description": "Feed and Vertical views for watching one item after another, and the tag graph.",
   "order": 34,
   "pages": ["feed", "graph"],
   "sections": [
@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Feed view stacks playable items in one scrolling column. Pair it with the Infinite page size when you want an uninterrupted browsing session."
+          "text": "Feed puts items in one column that plays as you scroll. Set page size to Infinite so it does not stop at the end of a page."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Vertical view gives one item most of the viewport and moves through the result set item by item. Use it for short-form media when a dense grid would distract from playback."
+          "text": "Vertical shows one item at a time, filling the screen, and moves to the next one as you scroll. It suits short clips."
         },
         {
           "type": "image",
@@ -44,7 +44,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The tag graph visualizes tag relationships. Use it to find clusters, notice overlapping labels, and open a tag directly from the graph."
+          "text": "The tag graph draws your tag hierarchy, with a line from each parent tag to its children. Use it to spot tags that overlap or sit under the wrong parent. Select a tag to open it."
         },
         {
           "type": "image",
@@ -53,7 +53,7 @@
         },
         {
           "type": "note",
-          "text": "A graph is most useful after tags have been applied consistently. Clean up duplicate or overly broad tags before drawing conclusions from the clusters."
+          "text": "The graph is only as tidy as your tags. Merge duplicates and give tags parents before you read much into it."
         }
       ]
     }

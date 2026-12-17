@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,6 +26,7 @@ import {
   entityImages,
 } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { AddToGroupAction, type GroupableHostType } from "./AddToGroupAction";
 import { canDeleteEntity, canWriteEntity } from "../auth/visibility";
 import type {
   Audio,
@@ -62,6 +63,7 @@ import { BatchDownloadOptionsDialog } from "./BatchDownloadOptionsDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { GenerateDialog } from "./GenerateDialog";
 import { IdentifyDialog } from "./IdentifyDialog";
+import { MetadataServerBatchDialog } from "./MetadataServerBatchDialog";
 import { VideoQueue } from "./VideoQueue";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
 import { MediaScrapeDialog } from "./MediaScrapeDialog";
@@ -463,6 +465,16 @@ export function BulkSelectionActions({
   const isAudios = entityType === "audios";
   const isTexts = entityType === "texts";
   const canIdentify = isVideos && hasPermission("library.identify") && canWrite;
+  // Performers, studios and tags are researched on metadata servers too; the run needs only their write permission.
+  const researchEntity =
+    entityType === "performers"
+      ? ("performer" as const)
+      : entityType === "studios"
+        ? ("studio" as const)
+        : entityType === "tags"
+          ? ("tag" as const)
+          : null;
+  const canResearchEntity = !!researchEntity && canWrite;
   const mergeable = isVideos || entityType === "performers" || entityType === "studios";
   const selectedItemsForMerge = useMemo(() => {
     if (!mergeable) return [];
@@ -534,6 +546,29 @@ export function BulkSelectionActions({
             : null;
   const canGenerate = !!generateScope && hasPermission("jobs.run") && canWrite;
 
+  const groupHostType: GroupableHostType | null =
+    entityType === "videos"
+      ? "video"
+      : entityType === "images"
+        ? "image"
+        : isAudios
+          ? "audio"
+          : isTexts
+            ? "text"
+            : null;
+  const groupableIds = useMemo(() => [...selectedIds], [selectedIds]);
+  const groupItemLabel = useCallback(
+    (id: number) => {
+      const loaded = isAudios
+        ? audioItems?.find((item) => item.id === id)
+        : isTexts
+          ? textItems?.find((item) => item.id === id)
+          : videoItems?.find((item) => item.id === id);
+      return loaded?.title ?? undefined;
+    },
+    [audioItems, isAudios, isTexts, textItems, videoItems],
+  );
+
   useEffect(() => {
     if (batchDownloadStorageKey) {
       // oxlint-disable-next-line react/set-state-in-effect -- re-reads the stored download options from localStorage when the storage key changes; storage reads stay out of render
@@ -583,13 +618,13 @@ export function BulkSelectionActions({
           Edit
         </button>
       )}
-      {canIdentify && (
+      {(canIdentify || canResearchEntity) && (
         <button
           onClick={() => setShowIdentify(true)}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
         >
           <Search className="w-3 h-3" />
-          Identify
+          Research
         </button>
       )}
       {mergeable && canWrite && canDelete && selectedIds.size >= 2 && (
@@ -671,6 +706,15 @@ export function BulkSelectionActions({
           {removeFromParentAction.label}
         </button>
       )}
+      {groupHostType ? (
+        <AddToGroupAction
+          hostType={groupHostType}
+          ids={groupableIds}
+          labelFor={groupItemLabel}
+          onAdded={onDone}
+          className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
+        />
+      ) : null}
       <ExtensionSelectionActions entityType={entityType} selectedIds={selectedIds} />
       {canDelete && (
         <button
@@ -696,6 +740,14 @@ export function BulkSelectionActions({
       )}
       {showIdentify && canIdentify && (
         <IdentifyDialog open onClose={() => setShowIdentify(false)} videoIds={[...selectedIds]} />
+      )}
+      {showIdentify && canResearchEntity && researchEntity && (
+        <MetadataServerBatchDialog
+          open
+          entityType={researchEntity}
+          selectedIds={[...selectedIds]}
+          onClose={() => setShowIdentify(false)}
+        />
       )}
       {showMerge && (
         <MergeDialog

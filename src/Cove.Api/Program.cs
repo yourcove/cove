@@ -13,6 +13,9 @@ using Serilog;
 using Serilog.Events;
 using Cove.Api.Hubs;
 using Cove.Api.Services;
+using Cove.Api.Services.Health;
+using Cove.Api.Services.Health.Checks;
+using Cove.Api.Services.Health.Fixes;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities.Auth;
@@ -333,7 +336,10 @@ try
     var connectionString = pgSection.GetValue<string>("ConnectionString");
     if (string.IsNullOrEmpty(connectionString))
     {
-        // Build from individual settings (managed or external)
+        // Build from individual settings (managed or external). Maximum Pool Size must stay comfortably
+        // below the server's max_connections, which also has to cover Cove's unpooled connections and
+        // PostgreSQL's reserved superuser slots: managed Postgres sets 150 (PostgresManagerService).
+        // The all-in-one image does not use this string; it sets its own in docker/Dockerfile (#864).
         var pgPort = pgSection.GetValue<int?>("Port") ?? 5433;
         var pgDb = pgSection.GetValue<string>("Database") ?? "cove";
         connectionString = $"Host=127.0.0.1;Port={pgPort};Database={pgDb};Username=postgres;Trust Server Certificate=true;Minimum Pool Size=2;Maximum Pool Size=100;Timeout=15;Command Timeout=30";
@@ -351,6 +357,7 @@ try
     builder.Services.AddSingleton<JobHistoryStore>();
     builder.Services.AddSingleton<IJobHistoryStore>(sp => sp.GetRequiredService<JobHistoryStore>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<JobHistoryStore>());
+    builder.Services.AddSingleton<IJobOutageGuard, DatabaseOutageGuard>();
     builder.Services.AddSingleton<JobService>();
     builder.Services.AddSingleton<IJobService>(sp => sp.GetRequiredService<JobService>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<JobService>());
@@ -367,6 +374,16 @@ try
     builder.Services.AddSingleton<FileFingerprintWriter>();
     builder.Services.AddSingleton<NonVideoGenerationService>();
     builder.Services.AddSingleton<GenerateJobService>();
+    // Forwarded rather than registered as the implementation, so in-repo callers keep resolving the
+    // concrete type while extensions, which can bind only Cove.Core, resolve the interface and get this
+    // same host instance.
+    builder.Services.AddSingleton<IGenerateService>(sp => sp.GetRequiredService<GenerateJobService>());
+    builder.Services.AddSingleton<IdentifyJobService>();
+    builder.Services.AddSingleton<EntityResearchJobService>();
+    // Forwarded rather than registered as the implementation, so the controller keeps resolving the
+    // concrete type while extensions, which can bind only Cove.Core, resolve the interface and get
+    // this same host instance.
+    builder.Services.AddSingleton<IIdentifyService>(sp => sp.GetRequiredService<IdentifyJobService>());
     builder.Services.AddScoped<GenerateEstimateService>();
     builder.Services.AddSingleton<IMediaProbeService, FfprobeMediaProbeService>();
     builder.Services.AddSingleton<IVideoSourceHealthProbe, VideoSourceHealthProbe>();
@@ -420,12 +437,33 @@ try
     builder.Services.AddScoped<DuplicateSearchExecutionService>();
     builder.Services.AddScoped<DuplicateResolutionService>();
     builder.Services.AddScoped<VideoMergeService>();
+    builder.Services.AddSingleton(provider => new HealthCheckRegistry(provider.GetServices<IHealthCheck>(), provider.GetServices<IHealthFix>()));
+    builder.Services.AddSingleton<IHealthCheck, MissingFilesHealthCheck>();
+    builder.Services.AddSingleton<IHealthCheck, UnreadableMediaHealthCheck>();
+    builder.Services.AddSingleton<IHealthCheck, MissingAssetsHealthCheck>();
+    builder.Services.AddSingleton<IHealthFix, IgnoreFix>();
+    builder.Services.AddSingleton<IHealthFix, RelinkFileFix>();
+    builder.Services.AddSingleton<IHealthFix, RemoveRecordFix>();
+    builder.Services.AddSingleton<IHealthFix, ReprobeFix>();
+    builder.Services.AddSingleton<IHealthFix, RegenerateAssetsFix>();
+    builder.Services.AddSingleton<IHealthFix, RescanLibraryFix>();
+    builder.Services.AddScoped<FileHealthRunService>();
+    builder.Services.AddScoped<FileHealthExecutionService>();
+    builder.Services.AddScoped<FileHealthFixService>();
+    builder.Services.AddScoped<FileHealthDiagnostics>();
+    builder.Services.AddScoped<FileHealthIssueRecorder>();
     builder.Services.AddSingleton<VideoAlignmentExtractor>();
+    builder.Services.AddSingleton<VideoTimelineConfirmation>();
     builder.Services.AddScoped<IFieldProvenanceService, FieldProvenanceService>();
     builder.Services.AddScoped<IFieldProvenanceBatchRecorder, FieldProvenanceService>();
     builder.Services.AddScoped<TagApplicationService>();
     builder.Services.AddSingleton<CustomFieldJsonIndexReconciler>();
     builder.Services.AddSingleton<CustomFieldJsonIndexJobService>();
+    // Asset-level HNSW indexes over embeddings, built once a library has rows for them (the V1_0
+    // migration only creates them when embeddings already exist at migration time).
+    builder.Services.AddSingleton<EmbeddingAnnIndexReconciler>();
+    if (!isIntegrationStartupTest)
+        builder.Services.AddHostedService<EmbeddingAnnIndexMaintenanceService>();
     builder.Services.AddScoped<CustomFieldService>();
     builder.Services.AddSingleton<TextExtractionService>();
     builder.Services.AddScoped<AiDataPurgeService>();
@@ -521,6 +559,7 @@ try
     // Recovery touches the database during startup, so it must run after the managed PostgreSQL
     // service has made that database reachable.
     builder.Services.AddHostedService<DuplicateSearchRecoveryService>();
+    builder.Services.AddHostedService<FileHealthRecoveryService>();
     builder.Services.AddHostedService<PhysicalFileDeletionRecoveryService>();
 
     // Auth bootstrap (must run AFTER PostgresManagerService so the DB is reachable).

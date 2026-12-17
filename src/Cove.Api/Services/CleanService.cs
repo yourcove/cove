@@ -1,4 +1,3 @@
-using Cove.Core.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -12,15 +11,6 @@ public class CleanService(
     IServiceScopeFactory scopeFactory,
     ILogger<CleanService> logger) : ICleanService
 {
-    private sealed record CleanFileInfo(int Id, string Path, int? ZipFileId);
-    private sealed record CleanFolderInfo(string Path, int? ZipFileId);
-    private sealed class CleanEntity
-    {
-        public int Id { get; init; }
-        public List<CleanFileInfo> Files { get; init; } = [];
-        public CleanFolderInfo? Folder { get; init; }
-    }
-
     public string StartClean(bool dryRun = false, IReadOnlyList<string>? paths = null)
     {
         var scopedPaths = GeneratePathFilter.Normalize(paths);
@@ -29,20 +19,27 @@ public class CleanService(
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
             await using var plan = await CleanPlan.CreateAsync(ct);
+            // Records under a library folder that is missing, empty or unreadable (an unplugged drive, an unmounted share)
+            // are unknown, not missing.
+            // Without this guard one clean with a drive disconnected would delete everything that lives on it.
+            var roots = LibraryRootAvailability.FromConfiguration(scope.ServiceProvider.GetService<CoveConfiguration>() ?? new CoveConfiguration());
+            var offlineRoots = roots.UnreachableRoots()
+                .Where(root => scopedPaths.Count == 0 || GeneratePathFilter.Contains(root.Path, scopedPaths) || scopedPaths.Any(path => roots.RootFor(path) == root))
+                .Select(root => root.Path)
+                .ToList();
+            if (offlineRoots.Count > 0)
+                logger.LogWarning("Clean is skipping {Count} library folder(s) that are missing, empty or cannot be read: {Roots}", offlineRoots.Count, string.Join(", ", offlineRoots));
 
-            // Clips use their parent's file; a fileless clip must never be classified as an orphan.
-            await InspectAsync(db, plan, "video", db.Videos.AsNoTracking().Where(video => video.ParentVideoId == null)
-                .Select(video => new CleanEntity { Id = video.Id, Files = video.Files.Select(file => new CleanFileInfo(file.Id, file.Path, file.ZipFileId)).ToList() }), scopedPaths, progress, ct);
-            await InspectAsync(db, plan, "image", db.Images.AsNoTracking()
-                .Select(image => new CleanEntity { Id = image.Id, Files = image.Files.Select(file => new CleanFileInfo(file.Id, file.Path, file.ZipFileId)).ToList() }), scopedPaths, progress, ct);
-            await InspectAsync(db, plan, "audio", db.Audios.AsNoTracking()
-                .Select(audio => new CleanEntity { Id = audio.Id, Files = audio.Files.Select(file => new CleanFileInfo(file.Id, file.Path, file.ZipFileId)).ToList() }), scopedPaths, progress, ct);
-            await InspectAsync(db, plan, "text", db.TextDocuments.AsNoTracking()
-                .Select(text => new CleanEntity { Id = text.Id, Files = text.Files.Select(file => new CleanFileInfo(file.Id, file.Path, file.ZipFileId)).ToList() }), scopedPaths, progress, ct);
-            await InspectAsync(db, plan, "gallery", db.Galleries.AsNoTracking()
-                .Select(gallery => new CleanEntity { Id = gallery.Id,
-                    Files = gallery.Files.Select(file => new CleanFileInfo(file.Id, file.Path, file.ZipFileId)).ToList(),
-                    Folder = gallery.Folder == null ? null : new CleanFolderInfo(gallery.Folder.Path, gallery.Folder.ZipFileId) }), scopedPaths, progress, ct);
+            foreach (var kind in LibraryFileInspector.Kinds)
+            {
+                await LibraryFileInspector.InspectAsync(db, kind, scopedPaths, roots, async batch =>
+                {
+                    await plan.AddAsync("files", batch.Entities.SelectMany(entity => entity.MissingFiles.Select(file => file.Id)), ct);
+                    await plan.AddAsync(kind, batch.Entities.Where(entity => entity.Orphan).Select(entity => entity.Entity.Id), ct);
+                    var refresh = batch.Entities.Where(entity => entity.Refresh).Select(entity => entity.Entity.Id).ToList();
+                    if (refresh.Count > 0) await plan.AddAsync($"refresh-{kind}", refresh, ct);
+                }, progress, ct);
+            }
 
             var missing = await plan.CountAsync("files", ct);
             var videos = await plan.CountAsync("video", ct);
@@ -52,9 +49,25 @@ public class CleanService(
             var texts = await plan.CountAsync("text", ct);
             logger.LogInformation("Clean found {MissingFiles} missing files, {Videos} orphaned videos, {Images} orphaned images, {Galleries} orphaned galleries, {Audios} orphaned audios, {Texts} orphaned texts",
                 missing, videos, images, galleries, audios, texts);
+            var skippedNote = offlineRoots.Count == 0 ? null
+                : offlineRoots.Count == 1 ? $"Skipped {offlineRoots[0]} because it is missing, empty or cannot be read."
+                : $"Skipped {offlineRoots.Count} library folders that are missing, empty or cannot be read: {string.Join(", ", offlineRoots)}.";
             if (dryRun)
             {
                 logger.LogInformation("Dry run - no changes made");
+                if (skippedNote is not null) progress.SetSummary($"Dry run, no changes made. {skippedNote}");
+                return;
+            }
+
+            // Inspection can take a long time. A folder disconnected meanwhile made its records look missing after it
+            // was checked, so the folders are checked again before anything is deleted, and nothing is deleted if one
+            // of them was lost.
+            var recheck = LibraryRootAvailability.FromConfiguration(scope.ServiceProvider.GetService<CoveConfiguration>() ?? new CoveConfiguration());
+            var lostRoots = roots.Roots.Where(root => roots.IsReachable(root) && !recheck.IsReachable(root)).Select(root => root.Path).ToList();
+            if (lostRoots.Count > 0)
+            {
+                logger.LogWarning("Clean removed nothing: {Count} library folder(s) became missing, empty or unreadable while it was checking them: {Roots}", lostRoots.Count, string.Join(", ", lostRoots));
+                progress.SetSummary($"Nothing was removed: {string.Join(", ", lostRoots)} became missing, empty or unreadable while Clean was checking it. Reconnect it and run Clean again.");
                 return;
             }
 
@@ -75,100 +88,22 @@ public class CleanService(
             // replaced or lost, and nothing here can tell which.
             var pruned = 0;
             await foreach (var ids in plan.ReadAsync("files", ct))
-                pruned += await db.Set<BaseFileEntity>().Where(file => ids.Contains(file.Id)).ExecuteDeleteAsync(ct);
+                pruned += await LibraryRecordRemover.DeleteFilesAsync(db, ids, ct);
+            foreach (var kind in new[] { "audio", "text" })
+                await foreach (var ids in plan.ReadAsync($"refresh-{kind}", ct))
+                    await LibraryRecordRemover.RefreshSummariesAsync(db, kind, ids, ct);
 
-            await foreach (var ids in plan.ReadAsync("refresh-audio", ct))
-            {
-                var affected = await db.Audios.Include(audio => audio.Files).Where(audio => ids.Contains(audio.Id)).ToListAsync(ct);
-                foreach (var audio in affected) ScanAudioProcessor.RefreshAudioSummary(audio);
-                await db.SaveChangesAsync(ct);
-                db.ChangeTracker.Clear();
-            }
-            await foreach (var ids in plan.ReadAsync("refresh-text", ct))
-            {
-                var affected = await db.TextDocuments.Include(text => text.Files).Where(text => ids.Contains(text.Id)).ToListAsync(ct);
-                foreach (var text in affected) ScanTextProcessor.RefreshTextSummary(text);
-                await db.SaveChangesAsync(ct);
-                db.ChangeTracker.Clear();
-            }
-
-            var dangling = await DeleteDanglingAsync(db.VideoFiles.Where(file => file.VideoId == null), scopedPaths, ct)
-                + await DeleteDanglingAsync(db.ImageFiles.Where(file => file.ImageId == null), scopedPaths, ct)
-                + await DeleteDanglingAsync(db.GalleryFiles.Where(file => file.GalleryId == null), scopedPaths, ct)
-                + await DeleteDanglingAsync(db.AudioFiles.Where(file => file.AudioId == null), scopedPaths, ct)
-                + await DeleteDanglingAsync(db.TextFiles.Where(file => file.TextDocumentId == null), scopedPaths, ct);
+            var dangling = await LibraryRecordRemover.DeleteDanglingAsync(db, scopedPaths, ct);
             var recomputed = 0;
             if (pruned + removal.Removed + dangling > 0)
-            {
-                progress.Report(1d, "Recomputing library counts");
-                recomputed = await db.RecomputeAllDerivedCountsAsync(cancellationToken: ct);
-            }
+                recomputed = await LibraryRecordRemover.RecomputeCountsAsync(db, progress, ct);
             logger.LogInformation("Clean completed: removed {Removed} of {Orphans} orphaned items ({Failed} failed), {Files} missing files of surviving items, {DanglingFiles} dangling files; recomputed {Recomputed} entity counts",
                 removal.Removed, removal.Total, removal.Failed, pruned, dangling, recomputed);
             if (removal.Failed > 0)
-                progress.SetSummary($"Removed {removal.Removed} of {removal.Total} orphaned items; {removal.Failed} could not be removed (see log)");
+                progress.SetSummary($"Removed {removal.Removed} of {removal.Total} orphaned items; {removal.Failed} could not be removed (see log)" + (skippedNote is null ? "" : $". {skippedNote}"));
+            else if (skippedNote is not null)
+                progress.SetSummary($"Removed {removal.Removed} orphaned items and {pruned} missing files. {skippedNote}");
         }, exclusive: false);
-    }
-
-    private static async Task InspectAsync(CoveContext db, CleanPlan plan, string kind, IQueryable<CleanEntity> query,
-        IReadOnlyList<string> paths, IJobProgress progress, CancellationToken ct)
-    {
-        int? afterId = null;
-        var checkedCount = 0;
-        var total = await query.CountAsync(ct);
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            var batch = await query.Where(entity => afterId == null || entity.Id > afterId)
-                .OrderBy(entity => entity.Id).Take(CleanPlan.BatchSize).ToListAsync(ct);
-            if (batch.Count == 0) break;
-            afterId = batch[^1].Id;
-            var archiveIds = batch.SelectMany(entity => entity.Files.Select(file => file.ZipFileId).Append(entity.Folder?.ZipFileId))
-                .OfType<int>().Distinct().ToArray();
-            var archives = new Dictionary<int, string>();
-            foreach (var ids in archiveIds.Chunk(CleanPlan.BatchSize))
-                foreach (var archive in await db.Set<BaseFileEntity>().AsNoTracking().Where(file => ids.Contains(file.Id))
-                    .Select(file => new { file.Id, file.Path }).ToListAsync(ct))
-                    archives[archive.Id] = archive.Path;
-            // Cache only this batch's checks, including shared archive backing paths.
-            var existence = new Dictionary<string, bool>(StringComparer.Ordinal);
-            bool Exists(string path)
-            {
-                if (string.IsNullOrEmpty(path)) return false;
-                if (!existence.TryGetValue(path, out var found)) existence[path] = found = File.Exists(path);
-                return found;
-            }
-            string PhysicalPath(string path, int? archiveId) => archiveId is int id && archives.TryGetValue(id, out var archive) ? archive : path;
-            bool InScope(string path, int? archiveId) => GeneratePathFilter.Contains(PhysicalPath(path, archiveId), paths);
-            bool FileExists(CleanFileInfo file) => file.ZipFileId is int id ? archives.TryGetValue(id, out var archive) && Exists(archive) : Exists(file.Path);
-            var missingFiles = new List<int>();
-            var orphans = new List<int>();
-            var refresh = new List<int>();
-            foreach (var entity in batch)
-            {
-                ct.ThrowIfCancellationRequested();
-                var missingIds = entity.Files.Where(file => InScope(file.Path, file.ZipFileId) && !FileExists(file)).Select(file => file.Id).ToHashSet();
-                missingFiles.AddRange(missingIds);
-                var orphan = (paths.Count == 0 || missingIds.Count > 0) && entity.Files.All(file => missingIds.Contains(file.Id));
-                if (kind == "gallery")
-                {
-                    if (entity.Folder is { } folder)
-                    {
-                        orphan = InScope(folder.Path, folder.ZipFileId)
-                            && !(folder.ZipFileId is int id ? archives.TryGetValue(id, out var archive) && Exists(archive) : Directory.Exists(folder.Path));
-                    }
-                    else
-                        orphan = entity.Files.Count > 0 && missingIds.Count > 0 && entity.Files.All(file => missingIds.Contains(file.Id));
-                }
-                if (orphan) orphans.Add(entity.Id);
-                else if (missingIds.Count > 0 && kind is "audio" or "text") refresh.Add(entity.Id);
-            }
-            await plan.AddAsync("files", missingFiles, ct);
-            await plan.AddAsync(kind, orphans, ct);
-            if (refresh.Count > 0) await plan.AddAsync($"refresh-{kind}", refresh, ct);
-            checkedCount += batch.Count;
-            progress.Report((double)checkedCount / Math.Max(total, 1), $"Checking {kind} records ({checkedCount}/{total})");
-        }
     }
 
     private sealed class OrphanRemoval(int total)
@@ -185,60 +120,21 @@ public class CleanService(
     {
         await foreach (var ids in plan.ReadAsync(kind, ct))
         {
-            // A fresh scope per batch keeps the change tracker bounded across large cleans.
-            using var scope = scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
-            var deletion = scope.ServiceProvider.GetRequiredService<BulkEntityDeletionService>();
-            if (BulkEntityDeletionService.SupportsBatchDeletion(entityKind))
+            var result = await LibraryRecordRemover.DeleteEntitiesAsync(scopeFactory, kind, ids, removal.Context, logger, count =>
             {
-                // One transaction for the whole page, so the queries and the commit are paid per page
-                // instead of per orphan. Cancellation is still only observed between saves.
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    var deleted = await deletion.DeleteBatchAsync(entityKind, ids, removal.Context, deleteFiles: false, deleteGenerated: true, CancellationToken.None);
-                    // An id left out of the result was removed concurrently since inspection.
-                    removal.Removed += deleted.Count;
-                    removal.Processed += ids.Length;
-                    progress.Report((double)removal.Processed / Math.Max(removal.Total, 1),
-                        $"Removing orphaned items ({removal.Processed}/{removal.Total})");
-                    continue;
-                }
-                catch (Exception ex)
-                {
-                    // Nothing in the page was deleted. Removing its orphans one at a time below isolates the
-                    // one that fails and resolves a race with a concurrent deletion.
-                    logger.LogInformation(ex, "Clean could not remove a page of {Count} orphaned {Kind} items together; removing them one at a time", ids.Length, kind);
-                }
-            }
-            foreach (var id in ids)
-            {
-                // Cancel only between entities: each deletion runs its post-commit cleanup to completion.
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    // The files are already gone from disk, but their generated files are now useless.
-                    // False means the entity was removed concurrently since inspection.
-                    if (await deletion.DeleteAsync(entityKind, id, removal.Context, deleteFiles: false, deleteGenerated: true, CancellationToken.None))
-                        removal.Removed++;
-                }
-                catch (Exception ex)
-                {
-                    removal.Failed++;
-                    // A failed save leaves its staged changes tracked, and the next deletion's save in this
-                    // scope would replay them, deleting this entity without its cleanup.
-                    db.ChangeTracker.Clear();
-                    logger.LogWarning(ex, "Clean could not remove orphaned {Kind} {Id}", kind, id);
-                    // Keep the failed entity's file rows so the next clean still classifies it as an orphan
-                    // (a fileless entity is never an orphan in a path-scoped clean).
-                    using var lookupScope = scopeFactory.CreateScope();
-                    var lookupDb = lookupScope.ServiceProvider.GetRequiredService<CoveContext>();
-                    await plan.RemoveAsync("files", await OwnedFileIds(lookupDb, entityKind, id).ToListAsync(ct), ct);
-                }
-                removal.Processed++;
+                removal.Processed += count;
                 progress.Report((double)removal.Processed / Math.Max(removal.Total, 1),
                     $"Removing orphaned items ({removal.Processed}/{removal.Total})");
-            }
+            }, ct);
+            removal.Removed += result.Removed.Count;
+            removal.Failed += result.Failed.Count;
+            if (result.Failed.Count == 0) continue;
+            // Keep the failed entities' file rows so the next clean still classifies them as orphans
+            // (a fileless entity is never an orphan in a path-scoped clean).
+            using var lookupScope = scopeFactory.CreateScope();
+            var lookupDb = lookupScope.ServiceProvider.GetRequiredService<CoveContext>();
+            foreach (var id in result.Failed)
+                await plan.RemoveAsync("files", await OwnedFileIds(lookupDb, entityKind, id).ToListAsync(ct), ct);
         }
     }
 
@@ -251,21 +147,4 @@ public class CleanService(
         BulkDeletionEntityKind.Text => db.TextFiles.AsNoTracking().Where(file => file.TextDocumentId == id).Select(file => file.Id),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
-
-    private static async Task<int> DeleteDanglingAsync<TFile>(IQueryable<TFile> query, IReadOnlyList<string> paths, CancellationToken ct)
-        where TFile : BaseFileEntity
-    {
-        if (paths.Count == 0) return await query.ExecuteDeleteAsync(ct);
-        var deleted = 0;
-        int? afterId = null;
-        while (true)
-        {
-            var page = await query.AsNoTracking().Where(file => afterId == null || file.Id > afterId)
-                .OrderBy(file => file.Id).Take(CleanPlan.BatchSize).Select(file => new { file.Id, file.Path }).ToListAsync(ct);
-            if (page.Count == 0) return deleted;
-            afterId = page[^1].Id;
-            var ids = page.Where(file => GeneratePathFilter.Contains(file.Path, paths)).Select(file => file.Id).ToArray();
-            if (ids.Length > 0) deleted += await query.Where(file => ids.Contains(file.Id)).ExecuteDeleteAsync(ct);
-        }
-    }
 }

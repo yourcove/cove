@@ -7,23 +7,37 @@ import { WallMediaCard } from "./WallMediaCard";
 const control = "rounded border border-border bg-input px-3 py-2 text-sm disabled:opacity-50";
 const seconds = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padStart(5, "0")}`;
 
+/** Why an equivalent file can keep the current timestamps. */
+function matchExplanation(match: AlignmentAssessment["match"]) {
+  if (match === "identical")
+    return "Both files have the same size and content hash, so Cove treats them as the same file and timestamps can be kept.";
+  if (match === "timeline")
+    return "The pHashes and durations match, and frames sampled at the same timestamps line up, so timestamps can be kept.";
+  if (match === "unverified")
+    return "The pHashes and durations match, so timestamps will be kept. Cove could not confirm this from sampled frames, because the footage is too static or dark or a file could not be read, so check the timed content afterwards.";
+  return "The pHashes and durations match within tolerance, so timestamps can be kept.";
+}
+
 export function VideoAlignmentDialog({
   videoId,
   targetFileId = 0,
   onClose,
   onApplied = () => {},
+  onCompare,
 }: {
   videoId: number;
   targetFileId?: number;
   onClose: () => void;
   onApplied?: () => void;
+  /** Opens a side-by-side comparison of the current primary file and the selected file; no button without it. */
+  onCompare?: (primaryFileId: number) => void;
 }) {
   const [assessment, setAssessment] = useState<AlignmentAssessment>();
   const [anchors, setAnchors] = useState<AlignmentAnchor[]>([]);
   const [preview, setPreview] = useState<AlignmentPreview>();
   const [deletions, setDeletions] = useState<Set<string>>(new Set());
   const [activeComparison, setActiveComparison] = useState("");
-  const [busy, setBusy] = useState("Checking fingerprints and affected content…");
+  const [busy, setBusy] = useState("Comparing the files and checking affected content…");
   const [error, setError] = useState("");
   const operation = useRef<AbortController | undefined>(undefined);
 
@@ -114,7 +128,9 @@ export function VideoAlignmentDialog({
           ? "The selected file matches the current primary file, so existing timestamps can be kept."
           : assessment.dependencyCount === 0
             ? "The selected file does not match the current primary file, but this video has no timed content to adjust."
-            : "The selected file does not match the current primary file. The affected timed content uses the current primary timeline, so choose how Cove should handle its timestamps.";
+            : assessment.match === "misaligned"
+              ? "The selected file looks like the same footage, but frames sampled at the same timestamps show that its timeline is shifted from the current primary file. The affected timed content uses the current primary timeline, so choose how Cove should handle its timestamps."
+              : "The selected file does not match the current primary file. The affected timed content uses the current primary timeline, so choose how Cove should handle its timestamps.";
   async function approveAlignment(signal: AbortSignal) {
     const deletedClips = unresolved.filter(
       (dependency) => dependency.kind === "clip" && deletions.has(`clip:${dependency.id}`),
@@ -147,9 +163,16 @@ export function VideoAlignmentDialog({
             </h2>
             <p className="mt-1 max-w-3xl text-sm text-secondary">{dialogIntroduction}</p>
           </div>
-          <button className={control} onClick={close}>
-            Cancel
-          </button>
+          <div className="flex shrink-0 gap-2">
+            {onCompare && assessment?.sourceFileId != null && (
+              <button disabled={!!busy} className={control} onClick={() => onCompare(assessment.sourceFileId!)}>
+                Compare with primary
+              </button>
+            )}
+            <button className={control} onClick={close}>
+              Cancel
+            </button>
+          </div>
         </div>
         {assessment && (assessment.equivalent || assessment.dependencyCount === 0) && (
           <div className="my-4 rounded border border-border bg-surface p-3 text-sm">
@@ -164,8 +187,8 @@ export function VideoAlignmentDialog({
                 : "Affected timed content will keep the same timestamps."}
             </p>
             {assessment.equivalent && (
-              <p className="mt-1 text-green-400">
-                The pHashes and durations match within tolerance, so timestamps can be kept.
+              <p className={`mt-1 ${assessment.match === "unverified" ? "text-amber-300" : "text-green-400"}`}>
+                {matchExplanation(assessment.match)}
               </p>
             )}
           </div>

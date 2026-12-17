@@ -1,3 +1,4 @@
+using Cove.Api.Services.Health;
 using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
@@ -362,6 +363,8 @@ public sealed class BulkEntityDeletionService(
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
         };
 
+        if (deleted)
+            await ResolveFileHealthIssuesAsync(kind, [id], ct);
         if (deleted && publishEvent && kind != BulkDeletionEntityKind.Face)
             PublishDeleted(kind, id);
         return deleted;
@@ -414,6 +417,7 @@ public sealed class BulkEntityDeletionService(
                 db.ChangeTracker.Clear();
                 throw;
             }
+            await ResolveFileHealthIssuesAsync(kind, deletedVideoIds, ct);
             if (publishEvent)
             {
                 foreach (var videoId in deletedVideoIds)
@@ -494,6 +498,7 @@ public sealed class BulkEntityDeletionService(
         // A gallery's covers are always removed with their generated files, as in DeleteGalleryAsync.
         foreach (var blobId in staged.OwnedBlobIds)
             await CleanupBlobBestEffortAsync(blobId, deleteGenerated || kind == BulkDeletionEntityKind.Gallery, ct);
+        await ResolveFileHealthIssuesAsync(kind, staged.EntityIds, ct);
         if (publishEvent)
         {
             foreach (var entityId in staged.EntityIds)
@@ -546,6 +551,30 @@ public sealed class BulkEntityDeletionService(
         string[] PhysicalPaths,
         string[] OwnedBlobIds,
         EntityHostDependencyCleanup HostCleanup);
+
+    /// <summary>A deleted entity cannot have open file health issues; failing to clear them must not fail the deletion.</summary>
+    private async Task ResolveFileHealthIssuesAsync(BulkDeletionEntityKind kind, IReadOnlyCollection<int> ids, CancellationToken ct)
+    {
+        var entityKind = kind switch
+        {
+            BulkDeletionEntityKind.Video => HealthEntityKinds.Video,
+            BulkDeletionEntityKind.Image => HealthEntityKinds.Image,
+            BulkDeletionEntityKind.Audio => HealthEntityKinds.Audio,
+            BulkDeletionEntityKind.Text => HealthEntityKinds.Text,
+            BulkDeletionEntityKind.Gallery => HealthEntityKinds.Gallery,
+            _ => null,
+        };
+        if (ids.Count == 0) return;
+        if (entityKind is null) return;
+        try
+        {
+            await FileHealthIssueStore.ResolveForEntitiesAsync(db, entityKind, ids, null, FileHealthIssueStore.RecordRemovedReason, DateTime.UtcNow, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogDebug(ex, "Could not resolve file health issues for deleted {Kind} entities {Ids}.", kind, ids);
+        }
+    }
 
     private async Task<bool> DeleteVideoAsync(
         int id,

@@ -119,6 +119,40 @@ describe("BulkEditDialog", () => {
     });
   });
 
+  it("does not offer dynamic groups, whose pages never show fixed items, in any mode", async () => {
+    const user = userEvent.setup();
+    mocks.groupsFind.mockResolvedValue({
+      items: [
+        { id: 5, name: "Series One", kind: "static" },
+        { id: 6, name: "Series Saved Search", kind: "dynamic" },
+        { id: 7, name: "Series Legacy" },
+      ],
+    });
+
+    renderDialog(
+      <BulkEditDialog
+        open
+        onClose={vi.fn()}
+        title="Edit Videos"
+        selectedCount={2}
+        fields={VIDEO_BULK_FIELDS}
+        onApply={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("checkbox", { name: "Groups" }));
+
+    for (const mode of ["Add", "Remove", "Overwrite"]) {
+      await user.click(within(screen.getByRole("group", { name: "Groups mode" })).getByRole("button", { name: mode }));
+      const search = screen.getByPlaceholderText("Search groups...");
+      await user.clear(search);
+      await user.type(search, "Series");
+      await waitFor(() => expect(screen.getByRole("option", { name: /Series One/i })).toBeInTheDocument());
+      expect(screen.getByRole("option", { name: /Series Legacy/i })).toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: /Series Saved Search/i })).not.toBeInTheDocument();
+    }
+  });
+
   it.each([
     ["videos", VIDEO_BULK_FIELDS],
     ["images", IMAGE_BULK_FIELDS],

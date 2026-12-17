@@ -411,6 +411,8 @@ public class VideoFilter
     public BoolCriterion? IsMissingCriterion { get; set; }
     public StringCriterion? DuplicatedCriterion { get; set; }
     public StringCriterion? OrientationCriterion { get; set; }
+    /// <summary>The outcome the last Research run stored for the video, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public StringCriterion? CodeCriterion { get; set; }
     public StringCriterion? DetailsCriterion { get; set; }
@@ -433,6 +435,8 @@ public class VideoFilter
 public class PerformerFilter
 {
     public string? Name { get; set; }
+    /// <summary>The outcome the last Research run stored for the performer, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public bool? Favorite { get; set; }
     public int? Rating { get; set; }
     public List<int>? TagIds { get; set; }
@@ -461,6 +465,8 @@ public class PerformerFilter
     public IntCriterion? WeightCriterion { get; set; }
     public IntCriterion? HeightCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the performer has a stored image or an image override.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public StringCriterion? RemoteIdCriterion { get; set; }
     public StringCriterion? RemoteIdValueCriterion { get; set; }
     public IntCriterion? RemoteIdCountCriterion { get; set; }
@@ -492,6 +498,8 @@ public class PerformerFilter
 public class TagFilter
 {
     public string? Name { get; set; }
+    /// <summary>The outcome the last Research run stored for the tag, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public bool? Favorite { get; set; }
     public int? Rating { get; set; }
     // Advanced criteria
@@ -541,6 +549,8 @@ public sealed class ExtensionFilterCriterion
 public class StudioFilter
 {
     public string? Name { get; set; }
+    /// <summary>The outcome the last Research run stored for the studio, one of VideoMatchOutcomes.</summary>
+    public StringCriterion? ResearchOutcomeCriterion { get; set; }
     public bool? Favorite { get; set; }
     public int? ParentId { get; set; }
     public List<int>? TagIds { get; set; }

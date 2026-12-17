@@ -37,7 +37,6 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
         public int OwnerId { get; init; }
         public int VideoId { get; init; }
     }
-    private bool IsPostgres => db.Database.IsNpgsql();
 
     internal static async Task<VideoTextSearch> CreateAsync(CoveContext db, string search, CancellationToken ct,
         int memberSubqueryThreshold = MemberSubqueryThreshold, int pathSubqueryThreshold = PathSubqueryThreshold)
@@ -152,18 +151,8 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
 
     private Expression<Func<Video, bool>> TextMatch(string token)
     {
-        if (IsPostgres)
-        {
-            var prefix = token + ":*";
-            return video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefix));
-        }
-        return video => (video.Title != null && video.Title.ToLower().Contains(token))
-            || (video.Code != null && video.Code.ToLower().Contains(token))
-            || (video.Details != null && video.Details.ToLower().Contains(token))
-            || (video.Director != null && video.Director.ToLower().Contains(token))
-            || (video.Captions != null && video.Captions.ToLower().Contains(token))
-            || (video.FileSearchText != null && video.FileSearchText.ToLower().Contains(token))
-            || (video.SearchText != null && video.SearchText.ToLower().Contains(token));
+        var prefix = token + ":*";
+        return video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefix));
     }
 
     internal IQueryable<Video> Order(IQueryable<Video> query)
@@ -188,21 +177,12 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
             score = Add(score, Points(Related(term, true), 20));
             score = Add(score, Points(And(Related(term, false), Not(Related(term, true))), 8));
             var token = term.Text;
-            if (IsPostgres)
-            {
-                var high = token + ":*A";
-                var medium = token + ":*B";
-                var any = token + ":*";
-                score = Add(score, video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", high)) ? 8
-                    : EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", medium)) ? 2
-                    : EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", any)) ? 1 : 0);
-            }
-            else
-            {
-                score = Add(score, video => (video.Title != null && video.Title.ToLower().Contains(token)) || (video.Code != null && video.Code.ToLower().Contains(token)) ? 8
-                    : (video.Details != null && video.Details.ToLower().Contains(token)) || (video.Director != null && video.Director.ToLower().Contains(token)) ? 2
-                    : (video.Captions != null && video.Captions.ToLower().Contains(token)) || (video.FileSearchText != null && video.FileSearchText.ToLower().Contains(token)) || (video.SearchText != null && video.SearchText.ToLower().Contains(token)) ? 1 : 0);
-            }
+            var high = token + ":*A";
+            var medium = token + ":*B";
+            var any = token + ":*";
+            score = Add(score, video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", high)) ? 8
+                : EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", medium)) ? 2
+                : EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", any)) ? 1 : 0);
         }
         return query.OrderByDescending(score).ThenByDescending(video => video.UpdatedAt).ThenBy(video => video.Id);
     }
@@ -216,11 +196,9 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
         var groups = exact ? term.ExactGroups : term.PartialGroups;
         Expression<Func<Video, bool>> result = video => false;
         if (tags.Length > 0)
-            result = Or(result, IsPostgres ? video => video.TagIds.Any(id => tags.Contains(id))
-                : video => video.VideoTags.Any(link => tags.Contains(link.TagId)));
+            result = Or(result, video => video.TagIds.Any(id => tags.Contains(id)));
         if (performers.Length > 0)
-            result = Or(result, IsPostgres ? video => video.PerformerIds.Any(id => performers.Contains(id))
-                : video => video.VideoPerformers.Any(link => performers.Contains(link.PerformerId)));
+            result = Or(result, video => video.PerformerIds.Any(id => performers.Contains(id)));
         if (studios.Length > 0)
             result = Or(result, video => video.StudioId != null && studios.Contains(video.StudioId.Value));
         if (galleries.Length > 0)

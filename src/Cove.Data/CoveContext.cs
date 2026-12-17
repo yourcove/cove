@@ -91,6 +91,11 @@ public partial class CoveContext : DbContext
     public DbSet<DuplicateIgnoredPair> DuplicateIgnoredPairs => Set<DuplicateIgnoredPair>();
     public DbSet<DuplicateSearchFileItem> DuplicateSearchFileItems => Set<DuplicateSearchFileItem>();
     public DbSet<DuplicateIgnoredFilePair> DuplicateIgnoredFilePairs => Set<DuplicateIgnoredFilePair>();
+    public DbSet<FileHealthRun> FileHealthRuns => Set<FileHealthRun>();
+    public DbSet<FileHealthRunCheck> FileHealthRunChecks => Set<FileHealthRunCheck>();
+    public DbSet<FileHealthIssue> FileHealthIssues => Set<FileHealthIssue>();
+    public DbSet<FileHealthProbe> FileHealthProbes => Set<FileHealthProbe>();
+    public DbSet<FileHealthCheckState> FileHealthCheckStates => Set<FileHealthCheckState>();
     public DbSet<PendingPhysicalFileDeletion> PendingPhysicalFileDeletions => Set<PendingPhysicalFileDeletion>();
     public DbSet<VideoDeletionCommitMarker> VideoDeletionCommitMarkers => Set<VideoDeletionCommitMarker>();
     public DbSet<CustomFieldDefinition> CustomFieldDefinitions => Set<CustomFieldDefinition>();
@@ -122,6 +127,10 @@ public partial class CoveContext : DbContext
     public DbSet<SavedFilter> SavedFilters => Set<SavedFilter>();
     public DbSet<GalleryChapter> GalleryChapters => Set<GalleryChapter>();
     public DbSet<ScrapeAttempt> ScrapeAttempts => Set<ScrapeAttempt>();
+    public DbSet<VideoMatchResult> VideoMatchResults => Set<VideoMatchResult>();
+    public DbSet<VideoMatchRejection> VideoMatchRejections => Set<VideoMatchRejection>();
+    public DbSet<EntityMatchResult> EntityMatchResults => Set<EntityMatchResult>();
+    public DbSet<EntityMatchRejection> EntityMatchRejections => Set<EntityMatchRejection>();
 
     // Users / Auth / Permissions / Audit
     public DbSet<User> Users => Set<User>();

@@ -86,6 +86,8 @@ Renames and moves must preserve the media identity and remove the stale path. Co
 
 Test both an in-place overwrite and an atomic replacement of a known path. Start a scan during the in-place write, then another after completion. The changing version must not be treated as a completed refresh. After completion, Cove must preserve the path's media identity while refreshing size, technical metadata, fingerprints, and requested generated assets.
 
+An in-place overwrite does not change its directory's modified time. If the directory was already verified unchanged, an ordinary scan skips it with or without asset options, so run the follow-up scans with **Force rescan (ignore mtime)**, or overwrite before the directory completes its verification cycle.
+
 If the replacement has the same size and a restored or older modification time, record that condition explicitly. Neither an ordinary scan nor **Force rescan (ignore mtime)** distinguishes that replacement from unchanged immutable media: a forced scan re-reads technical metadata but keeps existing fingerprints and generated assets. Advance the file's modification time before expecting a changed-content refresh.
 
 ### Reach final convergence
@@ -119,7 +121,7 @@ Exercise directory skipping as a state transition, not as one isolated scan:
 7. Scan again and confirm Cove still retries and imports the completed file.
 8. Complete another verification pass and confirm skipping resumes.
 
-Also change one scan-policy input, such as the selected root, media exclusions, supported extensions, ignore policy, selective scope, forced-rescan option, or asset-generation option. The changed policy must invalidate an otherwise reusable directory state.
+Also change one scan-policy input, such as the selected root, media exclusions, supported extensions, ignore policy, selective scope, or forced-rescan option. The changed policy must invalidate or bypass an otherwise reusable directory state. Asset-generation options are not part of the policy: confirm that ticking them still lets a verified directory be skipped.
 
 ## Check every campaign invariant
 

@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Merge, Loader2, X, ArrowRight } from "lucide-react";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
 import { LoadedImage } from "./LoadedImage";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 interface MergeItem {
   id: number;
@@ -30,6 +31,8 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
   const [targetId, setTargetId] = useState<number | null>(items[0]?.id ?? null);
   const qc = useQueryClient();
   const [review, setReview] = useState(false);
+  useBodyScrollLock(open && items.length >= 2);
+  const titleId = useId();
 
   const mutation = useMutation({
     meta: { suppressGlobalError: true },
@@ -60,9 +63,14 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center">
       <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div className="relative bg-surface rounded-lg shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col mx-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative bg-surface rounded-lg shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col mx-4"
+      >
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <h2 className="text-lg font-semibold flex items-center gap-2">
+          <h2 id={titleId} className="text-lg font-semibold flex items-center gap-2">
             <Merge className="w-5 h-5" />
             Merge {entityType.charAt(0).toUpperCase() + entityType.slice(1)}s
           </h2>

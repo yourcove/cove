@@ -572,8 +572,20 @@ function CountryFilterChipDisplay({ value, fallback }: { value: unknown; fallbac
   );
 }
 
+/**
+ * A restriction the page applies outside its object filter, shown in the same chip row so it is never silent.
+ * It has no editor: the chip can only be removed.
+ */
+export interface ExtraFilterChip {
+  key: string;
+  label: string;
+  value: string;
+  onRemove: () => void;
+}
+
 interface ActiveObjectFilterChipsProps {
   criteriaDefinitions: CriterionDefinition[];
+  extraChips?: ExtraFilterChip[];
   objectFilter: Record<string, unknown>;
   onRemove: (target: FilterChipTarget) => void;
   onEdit: (target: FilterChipTarget) => void;
@@ -772,7 +784,7 @@ export function ActiveObjectFilterChips(props: ActiveObjectFilterChipsProps) {
     return { activeEntityTypes: types, lookupIds, hasRemoteId };
   }, [criteriaDefinitions, objectFilter]);
 
-  if (Object.keys(objectFilter).length === 0) return null;
+  if (Object.keys(objectFilter).length === 0 && !props.extraChips?.length) return null;
 
   if (dependencies.hasRemoteId) {
     return (
@@ -1786,6 +1798,7 @@ function RelatedExpressionLeafDisplay({
 
 function ActiveObjectFilterChipsContent({
   criteriaDefinitions,
+  extraChips,
   objectFilter,
   onRemove,
   onEdit,
@@ -2202,6 +2215,33 @@ function ActiveObjectFilterChipsContent({
           </div>
         );
       })}
+      {extraChips?.map((chip) => (
+        <div
+          key={`extra-${chip.key}`}
+          data-extra-filter-key={chip.key}
+          className="group flex min-h-[26px] max-w-full items-stretch overflow-hidden rounded-md border border-border bg-card text-xs text-foreground"
+        >
+          <span
+            className="flex min-w-0 max-w-full flex-wrap items-center gap-1 px-2 text-left"
+            title={`${chip.label}: ${chip.value}`}
+          >
+            <span className="text-muted">{chip.label}:</span>
+            <span className="flex min-w-0 max-w-full flex-wrap items-center">{chip.value}</span>
+          </span>
+          {removable ? (
+            <button
+              type="button"
+              tabIndex={managesRovingKeyboard ? -1 : undefined}
+              onClick={chip.onRemove}
+              className="flex w-7 items-center justify-center border-l border-border text-muted hover:bg-red-500/10 hover:text-red-300"
+              title={`Remove filter: ${chip.label}`}
+              aria-label={`Remove filter: ${chip.label}`}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          ) : null}
+        </div>
+      ))}
       {onClearAll ? (
         <button
           type="button"

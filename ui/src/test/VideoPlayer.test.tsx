@@ -316,6 +316,103 @@ describe("VideoPlayer source lifecycle", () => {
     expect(video.currentTime).toBe(0);
   });
 
+  it("applies a saved resume time that arrives after the player opened", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 2;
+
+    rerender(renderPlayer(40));
+
+    expect(video.currentTime).toBe(40);
+  });
+
+  it("does not jump back to a resume time saved during playback when none was saved at open", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        resumeTimeLoaded
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    // Playback continued while the tab was hidden; the position flushed on hide comes back on refocus.
+    video.currentTime = 53;
+
+    rerender(renderPlayer(7));
+
+    expect(video.currentTime).toBe(53);
+  });
+
+  it("does not jump back to a resume time saved during playback once the saved one loaded empty", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined, resumeTimeLoaded: boolean) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        resumeTimeLoaded={resumeTimeLoaded}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined, false));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    rerender(renderPlayer(undefined, true));
+    video.currentTime = 53;
+
+    rerender(renderPlayer(7, true));
+
+    expect(video.currentTime).toBe(53);
+  });
+
+  it("applies a saved resume time that loads after the player opened", () => {
+    mockUiConfig.alwaysResumeOnPlayback = true;
+    const renderPlayer = (resumeTime: number | undefined, resumeTimeLoaded: boolean) => (
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        resumeTime={resumeTime}
+        resumeTimeLoaded={resumeTimeLoaded}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+    const { container, rerender } = render(renderPlayer(undefined, false));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 2;
+
+    rerender(renderPlayer(40, true));
+
+    expect(video.currentTime).toBe(40);
+  });
+
   it("applies a new timestamp intent to an already-loaded player", () => {
     mockUiConfig.alwaysResumeOnPlayback = true;
     const { container, rerender } = render(
@@ -660,6 +757,72 @@ describe("VideoPlayer source lifecycle", () => {
     expect(container).toHaveTextContent("0:42 / 2:00");
     expect(playMock).not.toHaveBeenCalled();
     expect(pauseMock).toHaveBeenCalled();
+  });
+
+  it("keeps sidecar caption cues in sync with a transcode restarted at a seek offset", async () => {
+    fetchMock.mockImplementation((input) =>
+      String(input).includes("/resolutions")
+        ? Promise.resolve(
+            new Response(JSON.stringify(["720p"]), { status: 200, headers: { "Content-Type": "application/json" } }),
+          )
+        : Promise.resolve(new Response(null, { status: 200 })),
+    );
+    const { container } = render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+        captions={[{ id: 7, languageCode: "en", captionType: "vtt", filename: "video.en.vtt" }]}
+      />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const trackElement = container.querySelector("track") as HTMLTrackElement;
+    // jsdom does not parse WebVTT, so stand in the cue list the browser would build from the file.
+    const cues = [
+      { startTime: 20, endTime: 24 },
+      { startTime: 50, endTime: 53 },
+    ];
+    const textTrack = { mode: "hidden", cues } as unknown as TextTrack;
+    const textTracks: TextTrack[] = [];
+    Object.defineProperty(video, "textTracks", { configurable: true, value: textTracks });
+    Object.defineProperty(trackElement, "track", { configurable: true, value: textTrack });
+    fireEvent.loadedMetadata(video);
+
+    // Start a transcode from 0:15, so its media time 0 is 0:15 of the file.
+    video.currentTime = 15;
+    fireEvent.click(await screen.findByTitle("Video quality"));
+    fireEvent.click(screen.getByRole("button", { name: "720p" }));
+    await waitFor(() => expect(container.querySelector("source")?.getAttribute("src")).toContain("start=15"));
+
+    // The track loads only after the offset was applied; its cues are still shifted on load.
+    textTracks.push(textTrack);
+    fireEvent.load(trackElement);
+    expect(cues).toEqual([
+      { startTime: 5, endTime: 9 },
+      { startTime: 35, endTime: 38 },
+    ]);
+
+    // Seeking restarts the transcode at the target; cues move to the new offset, not compounded.
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 0;
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => expect(container.querySelector("source")?.getAttribute("src")).toContain("start=20"));
+    expect(cues).toEqual([
+      { startTime: 0, endTime: 4 },
+      { startTime: 30, endTime: 33 },
+    ]);
+
+    // Direct playback is in file time again, so the cues get their original times back.
+    fireEvent.click(screen.getByTitle("Video quality"));
+    fireEvent.click(screen.getByRole("button", { name: "Direct" }));
+    await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/1"));
+    expect(cues).toEqual([
+      { startTime: 20, endTime: 24 },
+      { startTime: 50, endTime: 53 },
+    ]);
   });
 
   it("reloads network-failed media after the server recovers", () => {
@@ -2427,5 +2590,161 @@ describe("VideoPlayer seek-bar preview", () => {
     const { seekBar: plainSeekBar } = renderWithSeekBar({ seekPreviewSprites: null });
     fireEvent.pointerMove(plainSeekBar, { pointerType: "mouse", clientX: 300 });
     expect(screen.queryByTestId("seek-preview")).not.toBeInTheDocument();
+  });
+});
+
+describe("VideoPlayer idle controls", () => {
+  // jsdom does no layout, so each test says what sits under the pointer.
+  let underPointer: Element | null = null;
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    underPointer = null;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: vi.fn(() => underPointer),
+    });
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  function renderPlaying() {
+    const result = render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={120}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />,
+    );
+    const video = result.container.querySelector("video")!;
+    const seekBar = result.container.querySelector(".group\\/seek")!;
+    const controls = seekBar.closest(".transition-opacity")!;
+    const speedButton = screen.getByRole("button", { name: "1x" });
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    fireEvent.play(video);
+    // A browser sends both events for every mouse move over the player.
+    const movePointer = (target: Element, pointerType = "mouse") => {
+      underPointer = target;
+      fireEvent.pointerMove(target, { pointerType, clientX: 300, clientY: 500 });
+      fireEvent.mouseMove(target);
+    };
+    return { ...result, video, seekBar, controls, speedButton, movePointer };
+  }
+
+  it("keeps playing controls visible while the pointer rests on the timeline or the buttons", () => {
+    const { video, seekBar, controls, speedButton, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+    expect(document.elementFromPoint).toHaveBeenLastCalledWith(300, 500);
+
+    movePointer(speedButton);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+
+    movePointer(video);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("does not hold the controls over the shaded area above them", () => {
+    const { controls, movePointer } = renderPlaying();
+
+    movePointer(controls);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("hides the controls after a menu pick leaves a still pointer over the picture", () => {
+    const { video, controls, speedButton, movePointer } = renderPlaying();
+
+    fireEvent.click(speedButton);
+    const faster = screen.getByRole("button", { name: "1.5x" });
+    movePointer(faster);
+    fireEvent.click(faster);
+    expect(faster).not.toBeInTheDocument();
+
+    // The menu closed under the pointer, which sends no leave and no move.
+    underPointer = video;
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("hides the controls once the layout moves them away from a still pointer", () => {
+    const { video, seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-100");
+
+    underPointer = video;
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it.each(["touch", "pen"])("does not hold the controls for a %s that lands on them", (pointerType) => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar, pointerType);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("holds the controls beside the ends of the timeline", () => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar.parentElement!);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+  });
+
+  it("keeps the controls of a paused video visible wherever the pointer is", () => {
+    const { video, controls, movePointer } = renderPlaying();
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+
+    movePointer(video);
+    act(() => vi.advanceTimersByTime(7000));
+    expect(controls).toHaveClass("opacity-100");
+  });
+
+  it("forgets the pointer once it leaves the player", () => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    fireEvent.mouseLeave(seekBar.closest(".group")!);
+    // A keyboard shortcut shows the controls again without a pointer over them.
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(controls).toHaveClass("opacity-100");
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("forgets the pointer position when fullscreen moves the player under it", () => {
+    const { seekBar, controls, movePointer } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => document.dispatchEvent(new Event("fullscreenchange")));
+    act(() => vi.advanceTimersByTime(3000));
+    expect(controls).toHaveClass("opacity-0");
+  });
+
+  it("stops checking for a resting pointer once the player unmounts", () => {
+    const { seekBar, movePointer, unmount } = renderPlaying();
+
+    movePointer(seekBar);
+    act(() => vi.advanceTimersByTime(3000));
+    unmount();
+    const elementFromPoint = vi.mocked(document.elementFromPoint);
+    elementFromPoint.mockClear();
+    act(() => vi.advanceTimersByTime(30000));
+    expect(elementFromPoint).not.toHaveBeenCalled();
   });
 });

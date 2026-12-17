@@ -9,6 +9,7 @@ import { RouteRegistryProvider, useRouteRegistry } from "./router/RouteRegistry"
 import { AppConfigProvider, useAppConfig } from "./state/AppConfigContext";
 import { ExtensionLoaderProvider, useExtensions } from "./extensions/ExtensionLoader";
 import { ExtensionLoadNotice } from "./extensions/ExtensionLoadStatus";
+import { InstallAppPrompt } from "./components/InstallAppPrompt";
 import { UpdateAvailableBanner } from "./components/UpdateAvailableBanner";
 import { canAccessExtensionContribution } from "./extensions/extension-permissions";
 import { VideoQueueProvider } from "./state/VideoQueueContext";
@@ -22,6 +23,7 @@ import { claimServerPageRedirect, getPostLoginRedirectUrl, isServerPage } from "
 import { auth, database, jobs } from "./api/client";
 import { useExtensionNames } from "./components/useExtensionNames";
 import { dashboardPrincipalKey, prefetchDashboardPage } from "./pages/dashboardPageQuery";
+import { useResetBookmarkStatesOnUserChange } from "./state/bookmarkStates";
 import { useKeySequence } from "./hooks/useKeySequence";
 import { KeyboardShortcutProvider, useKeyboardShortcuts } from "./keyboard/KeyboardShortcutProvider";
 import { KeyboardShortcutsDialog } from "./components/KeyboardShortcutsDialog";
@@ -41,7 +43,6 @@ import {
   syncRouteHistory,
 } from "./router/location";
 import { DetailListStateCacheProvider } from "./hooks/useDetailListUrlState";
-import { SimilarReviewChoicesProvider } from "./components/similarReviewChoices";
 import { AppFloatingUI } from "./components/AppFloatingUI";
 import { ServerAvailabilityBanner } from "./components/ServerAvailabilityBanner";
 import { MutationFailureNotice } from "./components/MutationFailureNotice";
@@ -149,6 +150,7 @@ const BUILTIN_ROUTE_PERMISSIONS: Partial<Record<Route["page"], string>> = {
   faces: "faces.read",
   videoparser: "videos.read",
   duplicates: "videos.read",
+  "file-health": "system.read",
   stats: "system.read",
 };
 
@@ -190,6 +192,7 @@ const SegmentsPlayPage = lazy(() => import("./pages/SegmentsPlayPage").then((m) 
 const ImageDetailPage = lazy(() => import("./pages/ImageDetailPage").then((m) => ({ default: m.ImageDetailPage })));
 const FacesPage = lazy(() => import("./pages/FacesPage").then((m) => ({ default: m.FacesPage })));
 const FaceDetailRoute = lazy(() => import("./pages/FaceDetailPage").then((m) => ({ default: m.FaceDetailRoute })));
+const FileHealthPage = lazy(() => import("./pages/FileHealthPage").then((m) => ({ default: m.FileHealthPage })));
 const DuplicateFinderPage = lazy(() =>
   import("./pages/DuplicateFinderPage").then((m) => ({ default: m.DuplicateFinderPage })),
 );
@@ -283,11 +286,12 @@ export default function App() {
           <AuthGate>
             <ExtensionLoaderProvider>
               <ExtensionLoadNotice />
+              <InstallAppPrompt />
               <UpdateAvailableBanner />
               <ThemeGate>
                 <KeyboardShortcutProvider>
-                  <AppFloatingUI />
                   <VideoQueueProvider>
+                    <AppFloatingUI />
                     <AppKeyboardShortcuts navigate={navigate} />
                     <ExtensionKeyboardActions route={route} />
                     <AppShell route={route} navigate={navigate} />
@@ -426,6 +430,7 @@ function AuthGateInner({ children }: { children: React.ReactNode }) {
 
   // After the redirect above, so the destination it reads is the one shown.
   useFirstScreenPrefetch(user, loading);
+  useResetBookmarkStatesOnUserChange(user?.id);
 
   if (window.location.pathname === "/auth/bootstrap") {
     return <AuthBootstrapPage />;
@@ -662,10 +667,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
               )
             }
           >
-            {/* Above the routes, so a face's similar-faces review survives leaving the face and coming back. */}
-            <SimilarReviewChoicesProvider>
-              <AppRoutes route={route} navigate={navigate} />
-            </SimilarReviewChoicesProvider>
+            <AppRoutes route={route} navigate={navigate} />
           </Suspense>
         </ErrorBoundary>
       </main>
@@ -839,6 +841,7 @@ export function AppRoutes({ route, navigate }: { route: Route; navigate: (r: Rou
       {route.page === "settings" && <SettingsPage />}
       {route.page === "stats" && <StatsPage onNavigate={navigate} />}
       {route.page === "duplicates" && <DuplicateFinderPage onNavigate={navigate} />}
+      {route.page === "file-health" && <FileHealthPage onNavigate={navigate} />}
       {route.page === "videoparser" && <VideoFilenameParserPage onNavigate={navigate} />}
     </>
   );

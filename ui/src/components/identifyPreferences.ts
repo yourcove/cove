@@ -1,6 +1,6 @@
 import { PERFORMER_GENDER_OPTIONS, normalizeGenderKey } from "../utils/performerGenders";
 
-// The Identify dialog's last-used sources and options, kept per browser so it reopens the way it was last
+// The Research dialog's last-used sources and options, kept per browser so it reopens the way it was last
 // run instead of with every source switched on (#703).
 
 export const IDENTIFY_PREFERENCES_STORAGE_KEY = "cove.identify.preferences";
@@ -22,9 +22,10 @@ export interface IdentifyPreferences {
   sources: { id: string; enabled: boolean }[];
   setCoverImage: boolean;
   markOrganized: boolean;
-  skipMultipleMatches: boolean;
   skipSingleNamePerformers: boolean;
-  // Unset until a run has been made, so the server's Identify Defaults apply until then.
+  // Percent. Unset until the user changes it, so the configured default applies until then.
+  minConfidence?: number;
+  // Unset until a run has been made, so the server's Research Defaults apply until then.
   createTags?: boolean;
   createPerformers?: boolean;
   createStudios?: boolean;
@@ -36,8 +37,6 @@ export const DEFAULT_IDENTIFY_PREFERENCES: IdentifyPreferences = {
   sources: [],
   setCoverImage: true,
   markOrganized: false,
-  // Applying the top candidate of several is a guess; skipping leaves the video for the tagger instead.
-  skipMultipleMatches: true,
   skipSingleNamePerformers: true,
   fieldStrategies: {},
   performerGenders: [...PERFORMER_GENDER_OPTIONS],
@@ -45,6 +44,8 @@ export const DEFAULT_IDENTIFY_PREFERENCES: IdentifyPreferences = {
 
 const bool = (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback);
 const optionalBool = (value: unknown) => (typeof value === "boolean" ? value : undefined);
+const optionalPercent = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100 ? value : undefined;
 
 /**
  * Restores the last-used choices, keeping only well-formed values. A stored value can outlive the build
@@ -86,11 +87,11 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
       sources,
       setCoverImage: bool(stored.setCoverImage, DEFAULT_IDENTIFY_PREFERENCES.setCoverImage),
       markOrganized: bool(stored.markOrganized, DEFAULT_IDENTIFY_PREFERENCES.markOrganized),
-      skipMultipleMatches: bool(stored.skipMultipleMatches, DEFAULT_IDENTIFY_PREFERENCES.skipMultipleMatches),
       skipSingleNamePerformers: bool(
         stored.skipSingleNamePerformers,
         DEFAULT_IDENTIFY_PREFERENCES.skipSingleNamePerformers,
       ),
+      minConfidence: optionalPercent(stored.minConfidence),
       createTags: optionalBool(stored.createTags),
       createPerformers: optionalBool(stored.createPerformers),
       createStudios: optionalBool(stored.createStudios),
@@ -144,4 +145,45 @@ export function rememberedSources(
     ...shown.map((source) => ({ id: source.id, enabled: source.enabled })),
     ...saved.filter((source) => !shownIds.has(source.id)),
   ];
+}
+
+const METADATA_SERVER_SOURCE_PREFIX = "metadata-server:";
+
+/**
+ * The metadata servers as the Tagger offers them: in the remembered order with their remembered on/off
+ * state. A server never seen before is on, because the Tagger has always searched the configured servers.
+ */
+export function metadataServerSources(
+  servers: { endpoint: string; name?: string | null }[],
+  saved: IdentifyPreferences["sources"],
+): IdentifySource[] {
+  const known = new Set(saved.map((source) => source.id));
+  const available = servers
+    .filter((server) => server.endpoint)
+    .map((server) => ({
+      id: `${METADATA_SERVER_SOURCE_PREFIX}${server.endpoint}`,
+      name: server.name || server.endpoint,
+      type: "metadata-server" as const,
+      enabled: true,
+    }));
+  return applySavedSources(available, saved).map((source) =>
+    known.has(source.id) ? source : { ...source, enabled: true },
+  );
+}
+
+export const metadataServerSourceEndpoint = (source: IdentifySource) =>
+  source.id.slice(METADATA_SERVER_SOURCE_PREFIX.length);
+
+/**
+ * Remembers a new order and state for some of the sources without moving the others: each remembered
+ * slot that held one of them takes the next of them in the new order.
+ */
+export function mergeSourceOrder(
+  saved: IdentifyPreferences["sources"],
+  changed: IdentifySource[],
+): IdentifyPreferences["sources"] {
+  const changedIds = new Set(changed.map((source) => source.id));
+  const queue = changed.map((source) => ({ id: source.id, enabled: source.enabled }));
+  const merged = saved.map((entry) => (changedIds.has(entry.id) ? queue.shift()! : entry));
+  return [...merged, ...queue];
 }

@@ -1,5 +1,5 @@
 import { useCallback, useState, useRef } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { studios } from "../api/client";
 import type {
   Studio,
@@ -26,6 +26,22 @@ import {
   TaggerToolbar,
   cleanTaggerQueryString,
 } from "./TaggerShared";
+import {
+  ALL_METADATA_SERVERS,
+  ApplyAllNotice,
+  ConfidenceBadge,
+  ServerOrderMenu,
+  UnlikelyMatchesToggle,
+  alsoOnLabel,
+  applyAllCandidate,
+  hiddenBelowConfidence,
+  isUnlikelyMatch,
+  runWithConcurrency,
+  sourceErrorsWarning,
+  useApplyAll,
+  useApplyMinConfidence,
+  useServerChoices,
+} from "./EntityResearchShared";
 import { Search, Loader2, Check, AlertCircle, Fingerprint, CloudUpload } from "lucide-react";
 import { toggleOptionsFromEvent, withOrderedToggle, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
 import { LoadedImage } from "./LoadedImage";
@@ -50,26 +66,29 @@ interface StudioSearchState {
   error?: string;
   selectedIndex?: number;
   saved?: boolean;
+  /** Servers the search could not ask, so an incomplete result is not read as a complete one. */
+  searchWarning?: string;
+  /** What an apply could not do in full, such as another server's record that could not be added. */
+  warning?: string;
   fieldStrategies?: Record<string, StudioFieldStrategy>;
   collectionModes?: Record<string, CollectionMode>;
 }
 
 const CONCURRENCY_LIMIT = 5;
-async function runWithConcurrency<T>(
-  items: T[],
-  fn: (item: T) => Promise<void>,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<void> {
-  let index = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (index < items.length) {
-      if (signal?.aborted) return;
-      const i = index++;
-      await fn(items[i]);
-    }
-  });
-  await Promise.all(workers);
+const STUDIO_TAGGER_CONFIG_KEY = "cove.studioTaggerConfig";
+
+function loadStudioTaggerConfig(): TaggerConfig {
+  const fallback: TaggerConfig = {
+    selectedEndpoint: ALL_METADATA_SERVERS,
+    showTagged: true,
+    denylist: [...DEFAULT_TAGGER_DENYLIST],
+  };
+  try {
+    const raw = window.localStorage.getItem(STUDIO_TAGGER_CONFIG_KEY);
+    return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<TaggerConfig>) } : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 // The logo is handled separately as a cover panel, not a text scalar.
@@ -155,6 +174,17 @@ function buildStudioFieldStrategies(studio: Studio, result: MetadataServerStudio
   };
 }
 
+/** Applies a server's record to the studio, with the same studio's records on the other servers. */
+function importStudioMatch(studio: Studio, result: MetadataServerStudioMatch, state?: StudioSearchState) {
+  const importReq: MetadataServerStudioImportRequest = {
+    endpoint: result.endpoint,
+    studioId: result.id,
+    fieldStrategies: buildStudioFieldStrategies(studio, result, state),
+    alsoOn: result.alsoOn,
+  };
+  return studios.importFromMetadataServer(studio.id, importReq);
+}
+
 export function StudioTagger({
   studios: studioList,
   selectedIds,
@@ -165,11 +195,28 @@ export function StudioTagger({
   const { config } = useAppConfig();
   const metadataServers = config?.scraping?.metadataServers ?? [];
 
-  const [taggerConfig, setTaggerConfig] = useState<TaggerConfig>({
-    selectedEndpoint: metadataServers[0]?.endpoint ?? "",
-    showTagged: true,
-    denylist: [...DEFAULT_TAGGER_DENYLIST],
-  });
+  const queryClient = useQueryClient();
+  const [taggerConfig, _setTaggerConfig] = useState<TaggerConfig>(loadStudioTaggerConfig);
+  const setTaggerConfig = useCallback((updater: (current: TaggerConfig) => TaggerConfig) => {
+    _setTaggerConfig((current) => {
+      const next = updater(current);
+      try {
+        window.localStorage.setItem(STUDIO_TAGGER_CONFIG_KEY, JSON.stringify(next));
+      } catch {
+        // The choice still holds for this visit.
+      }
+      return next;
+    });
+  }, []);
+  const serverChoices = useServerChoices(metadataServers);
+  // A remembered server that is no longer configured falls back to asking them all.
+  const selectedEndpoint = metadataServers.some((server) => server.endpoint === taggerConfig.selectedEndpoint)
+    ? taggerConfig.selectedEndpoint
+    : ALL_METADATA_SERVERS;
+  const allServers = selectedEndpoint === ALL_METADATA_SERVERS;
+  const [applyMinConfidence, setApplyMinConfidence] = useApplyMinConfidence();
+  // For this visit only: a list that opens already narrowed would look as if rows were missing.
+  const [onlyConfident, setOnlyConfident] = useState(false);
 
   const [searchStates, setSearchStates] = useState<Record<number, StudioSearchState>>({});
   const [queryOverrides, setQueryOverrides] = useState<Record<number, string>>({});
@@ -181,15 +228,32 @@ export function StudioTagger({
 
   const searchStudio = useCallback(
     async (studio: Studio) => {
-      const query = queryOverrides[studio.id] ?? cleanTaggerQueryString(studio.name, taggerConfig.denylist);
-      updateSearchState(studio.id, { loading: true, error: undefined, results: undefined, saved: false });
+      const defaultQuery = cleanTaggerQueryString(studio.name, taggerConfig.denylist);
+      const query = queryOverrides[studio.id] ?? defaultQuery;
+      updateSearchState(studio.id, {
+        loading: true,
+        error: undefined,
+        warning: undefined,
+        searchWarning: undefined,
+        results: undefined,
+        saved: false,
+        fieldStrategies: undefined,
+        collectionModes: undefined,
+      });
       try {
-        const endpoint = taggerConfig.selectedEndpoint || undefined;
-        const results = await studios.searchMetadataServer(studio.id, query, endpoint);
+        const endpoints = allServers ? serverChoices.endpoints : [selectedEndpoint];
+        if (endpoints.length === 0) throw new Error("Switch on at least one metadata server to search.");
+        // Research as a run would do it: the record the studio is linked to, otherwise its name. Words
+        // typed over the name are searched for as they are.
+        const preview = await studios.research(studio.id, {
+          term: query.trim() && query.trim() !== defaultQuery.trim() ? query.trim() : undefined,
+          endpoints,
+        });
         updateSearchState(studio.id, {
           loading: false,
-          results,
-          selectedIndex: results.length > 0 ? 0 : undefined,
+          results: preview.candidates,
+          selectedIndex: preview.candidates.length > 0 ? 0 : undefined,
+          searchWarning: sourceErrorsWarning(preview.sourceErrors),
         });
       } catch (err) {
         updateSearchState(studio.id, {
@@ -198,7 +262,59 @@ export function StudioTagger({
         });
       }
     },
-    [queryOverrides, taggerConfig.denylist, taggerConfig.selectedEndpoint, updateSearchState],
+    [allServers, queryOverrides, selectedEndpoint, serverChoices.endpoints, taggerConfig.denylist, updateSearchState],
+  );
+
+  const setMatchRejected = useCallback(
+    async (studioId: number, result: MetadataServerStudioMatch, rejected: boolean) => {
+      if (rejected) await studios.rejectMatch(studioId, result.endpoint, result.id);
+      else await studios.restoreRejectedMatch(studioId, result.endpoint, result.id);
+      setSearchStates((prev) => ({
+        ...prev,
+        [studioId]: {
+          ...prev[studioId],
+          results: prev[studioId]?.results?.map((candidate) =>
+            candidate.endpoint === result.endpoint && candidate.id === result.id
+              ? { ...candidate, rejected }
+              : candidate,
+          ),
+        },
+      }));
+    },
+    [],
+  );
+
+  // The rows on the list before any narrowing by confidence. Search all and Apply all act on these and
+  // no others: a row the list is hiding must not be searched, counted or applied behind the user's back.
+  const listedStudios =
+    mode === "detail" || taggerConfig.showTagged
+      ? studioList
+      : studioList.filter((s) => !s.remoteIds || s.remoteIds.length === 0);
+  const applyAllTargets = listedStudios.filter((studio) =>
+    applyAllCandidate(searchStates[studio.id], applyMinConfidence),
+  );
+  const applyAll = useApplyAll(
+    useCallback(
+      async (studio: Studio) => {
+        const state = searchStates[studio.id];
+        const result = applyAllCandidate(state, applyMinConfidence);
+        if (!result) return;
+        try {
+          const imported = await importStudioMatch(studio, result, state);
+          updateSearchState(studio.id, {
+            saved: true,
+            error: undefined,
+            warning: imported.importWarnings?.length ? imported.importWarnings.join(" ") : undefined,
+          });
+          void queryClient.invalidateQueries({ queryKey: ["studios"] });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "The import failed.";
+          updateSearchState(studio.id, { error: message });
+          throw new Error(`${studio.name}: ${message}`);
+        }
+      },
+      [applyMinConfidence, queryClient, searchStates, updateSearchState],
+    ),
   );
 
   const [batchSearching, setBatchSearching] = useState(false);
@@ -207,11 +323,11 @@ export function StudioTagger({
     setBatchSearching(true);
     const controller = new AbortController();
     abortRef.current = controller;
-    const toSearch = studioList.filter((s) => !searchStates[s.id]?.saved);
+    const toSearch = listedStudios.filter((s) => !searchStates[s.id]?.saved);
     await runWithConcurrency(toSearch, (s) => searchStudio(s), CONCURRENCY_LIMIT, controller.signal);
     setBatchSearching(false);
     abortRef.current = null;
-  }, [studioList, searchStates, searchStudio]);
+  }, [listedStudios, searchStates, searchStudio]);
 
   const cancelBatchSearch = useCallback(() => {
     abortRef.current?.abort();
@@ -233,20 +349,59 @@ export function StudioTagger({
   // Detail mode was opened for this specific studio, so always show it (the bulk "hide tagged"
   // convenience filter would otherwise leave the dialog empty for an already-tagged studio).
   const visibleStudios =
-    mode === "detail" || taggerConfig.showTagged
-      ? studioList
-      : studioList.filter((s) => !s.remoteIds || s.remoteIds.length === 0);
+    mode === "detail" || !onlyConfident
+      ? listedStudios
+      : listedStudios.filter((studio) => !hiddenBelowConfidence(searchStates[studio.id], applyMinConfidence));
   const visibleStudioIds = visibleStudios.map((studio) => studio.id);
 
   return (
     <div className="space-y-0">
       <TaggerToolbar
-        sources={metadataServers.map((server) => ({ value: server.endpoint, label: server.name || server.endpoint }))}
-        selectedSource={taggerConfig.selectedEndpoint}
+        sources={[
+          { value: ALL_METADATA_SERVERS, label: "All metadata servers" },
+          ...metadataServers.map((server) => ({ value: server.endpoint, label: server.name || server.endpoint })),
+        ]}
+        selectedSource={selectedEndpoint}
+        sourceExtras={
+          allServers ? (
+            <ServerOrderMenu
+              record="studio"
+              choices={serverChoices.choices}
+              onChange={(next) => {
+                serverChoices.save(next);
+                // Results from the previous servers and order describe a search that is no longer the one made.
+                setSearchStates({});
+                applyAll.clearNotice();
+              }}
+            />
+          ) : undefined
+        }
         onSourceChange={(value) => {
           setTaggerConfig((current) => ({ ...current, selectedEndpoint: value }));
+          setSearchStates({});
           setQueryOverrides({});
+          applyAll.clearNotice();
         }}
+        itemNoun="studio"
+        applyAll={
+          mode === "bulk"
+            ? {
+                onApply: () => void applyAll.apply(applyAllTargets),
+                onCancel: applyAll.cancel,
+                busy: applyAll.busy,
+                count: applyAllTargets.length,
+                minConfidence: {
+                  value: applyMinConfidence,
+                  onChange: setApplyMinConfidence,
+                  onlyThese: {
+                    value: onlyConfident,
+                    onChange: setOnlyConfident,
+                    hidden: listedStudios.length - visibleStudios.length,
+                  },
+                },
+              }
+            : undefined
+        }
         showToggle={
           mode === "bulk"
             ? {
@@ -271,6 +426,7 @@ export function StudioTagger({
           onDenylistChange={(items) => setTaggerConfig((current) => ({ ...current, denylist: items }))}
         />
       )}
+      <ApplyAllNotice notice={applyAll.notice} onDismiss={applyAll.clearNotice} />
 
       {/* Studio list */}
       <div className="divide-y divide-border">
@@ -288,8 +444,11 @@ export function StudioTagger({
             onQueryChange={(q) => setQueryOverrides((prev) => ({ ...prev, [studio.id]: q }))}
             onSearch={() => searchStudio(studio)}
             onUpdateState={(update) => updateSearchState(studio.id, update)}
-            endpoint={taggerConfig.selectedEndpoint}
+            endpoint={allServers ? "" : selectedEndpoint}
             metadataServers={metadataServers}
+            minConfidence={applyMinConfidence / 100}
+            onSetRejected={(result, rejected) => setMatchRejected(studio.id, result, rejected)}
+            locked={applyAll.busy}
             detailMode={mode === "detail"}
             selected={selectedIds?.has(studio.id) ?? false}
             selecting={selecting}
@@ -310,6 +469,9 @@ function StudioTaggerRow({
   onUpdateState,
   endpoint,
   metadataServers,
+  minConfidence,
+  onSetRejected,
+  locked = false,
   detailMode = false,
   selected,
   selecting,
@@ -321,8 +483,14 @@ function StudioTaggerRow({
   onQueryChange: (q: string) => void;
   onSearch: () => void;
   onUpdateState: (update: Partial<StudioSearchState>) => void;
+  /** The one server chosen as the source; empty when every server is asked. */
   endpoint: string;
   metadataServers: MetadataServer[];
+  /** 0 to 1: the confidence at which Apply all applies a row. */
+  minConfidence: number;
+  onSetRejected: (result: MetadataServerStudioMatch, rejected: boolean) => Promise<void>;
+  /** Apply all is applying rows: this row's Save waits for it. */
+  locked?: boolean;
   detailMode?: boolean;
   selected: boolean;
   selecting: boolean;
@@ -330,11 +498,19 @@ function StudioTaggerRow({
 }) {
   const imageUrl = studio.imagePath;
   const [refreshBusyEndpoint, setRefreshBusyEndpoint] = useState<string | null>(null);
+  const [showUnlikely, setShowUnlikely] = useState(false);
 
   const refreshFromRemote = useCallback(
     async (refreshEndpoint: string, remoteId: string) => {
       setRefreshBusyEndpoint(refreshEndpoint);
-      onUpdateState({ loading: true, error: undefined, results: undefined, saved: false });
+      onUpdateState({
+        loading: true,
+        error: undefined,
+        warning: undefined,
+        searchWarning: undefined,
+        results: undefined,
+        saved: false,
+      });
       try {
         const results = await studios.findMetadataServerByIds({ endpoint: refreshEndpoint, ids: [remoteId] });
         onUpdateState({
@@ -356,22 +532,20 @@ function StudioTaggerRow({
     mutationFn: () => {
       const selectedResult = state?.results?.[state.selectedIndex ?? 0];
       if (!selectedResult) throw new Error("No result selected");
-      const importReq: MetadataServerStudioImportRequest = {
-        endpoint: selectedResult.endpoint,
-        studioId: selectedResult.id,
-        fieldStrategies: buildStudioFieldStrategies(studio, selectedResult, state),
-      };
-      return studios.importFromMetadataServer(studio.id, importReq);
+      return importStudioMatch(studio, selectedResult, state);
     },
-    onSuccess: () => {
-      onUpdateState({ saved: true });
+    onSuccess: (imported) => {
+      onUpdateState({
+        saved: true,
+        warning: imported.importWarnings?.length ? imported.importWarnings.join(" ") : undefined,
+      });
     },
   });
 
   const submitDraftMut = useMutation<{ draftId: string | null }, Error>({
     meta: { suppressGlobalError: true },
     mutationFn: () => {
-      if (!endpoint) throw new Error("Select a metadata-server source first.");
+      if (!endpoint) throw new Error("Choose one metadata server as the source to submit a draft to it.");
       return studios.submitMetadataServerDraft(studio.id, endpoint);
     },
   });
@@ -478,40 +652,63 @@ function StudioTaggerRow({
             </p>
           )}
 
+          {state?.searchWarning && (
+            <p className="text-xs text-amber-300 mb-2">
+              <AlertCircle className="w-3 h-3 inline mr-1" />
+              {state.searchWarning}
+            </p>
+          )}
+          {state?.warning && (
+            <p className="text-xs text-amber-300 mb-2">
+              <AlertCircle className="w-3 h-3 inline mr-1" />
+              Saved with warnings: {state.warning}
+            </p>
+          )}
+
           {state?.results && state.results.length === 0 && <p className="text-xs text-muted">No matches found.</p>}
 
           {state?.results && state.results.length > 0 && (
-            <div className="space-y-1">
-              {state.results.map((result, i) => (
-                <StudioResultRow
-                  key={`${result.endpoint}-${result.id}`}
-                  studio={studio}
-                  result={result}
-                  metadataServers={metadataServers}
-                  isSelected={i === (state.selectedIndex ?? 0)}
-                  showSelector={state.results!.length > 1}
-                  fieldStrategies={getStudioFieldStrategies(studio, result, state)}
-                  collectionModes={getStudioCollectionModes(result, state)}
-                  onFieldStrategyChange={(field, strategy) =>
-                    onUpdateState({
-                      fieldStrategies: { ...getStudioFieldStrategies(studio, result, state), [field]: strategy },
-                    })
-                  }
-                  onCollectionModeChange={(field, mode) =>
-                    onUpdateState({ collectionModes: { ...getStudioCollectionModes(result, state), [field]: mode } })
-                  }
-                  onClick={() =>
-                    onUpdateState(
-                      i === (state.selectedIndex ?? 0)
-                        ? { selectedIndex: i }
-                        : { selectedIndex: i, fieldStrategies: undefined, collectionModes: undefined },
-                    )
-                  }
-                  onSave={i === (state.selectedIndex ?? 0) ? () => importMut.mutate() : undefined}
-                  saving={i === (state.selectedIndex ?? 0) ? importMut.isPending : false}
-                  saved={state.saved}
-                />
-              ))}
+            <div className="flex flex-col gap-1">
+              {state.results.map((result, i) =>
+                !showUnlikely && isUnlikelyMatch(result) ? null : (
+                  <StudioResultRow
+                    key={`${result.endpoint}-${result.id}`}
+                    studio={studio}
+                    result={result}
+                    metadataServers={metadataServers}
+                    isSelected={i === (state.selectedIndex ?? 0)}
+                    showSelector={state.results!.length > 1}
+                    fieldStrategies={getStudioFieldStrategies(studio, result, state)}
+                    collectionModes={getStudioCollectionModes(result, state)}
+                    onFieldStrategyChange={(field, strategy) =>
+                      onUpdateState({
+                        fieldStrategies: { ...getStudioFieldStrategies(studio, result, state), [field]: strategy },
+                      })
+                    }
+                    onCollectionModeChange={(field, mode) =>
+                      onUpdateState({ collectionModes: { ...getStudioCollectionModes(result, state), [field]: mode } })
+                    }
+                    onClick={() => {
+                      if (locked) return;
+                      onUpdateState(
+                        i === (state.selectedIndex ?? 0)
+                          ? { selectedIndex: i }
+                          : { selectedIndex: i, fieldStrategies: undefined, collectionModes: undefined },
+                      );
+                    }}
+                    onSave={i === (state.selectedIndex ?? 0) && !locked ? () => importMut.mutate() : undefined}
+                    saving={i === (state.selectedIndex ?? 0) ? importMut.isPending : false}
+                    saved={state.saved}
+                    minConfidence={minConfidence}
+                    onSetRejected={(rejected) => onSetRejected(result, rejected)}
+                  />
+                ),
+              )}
+              <UnlikelyMatchesToggle
+                count={state.results.filter(isUnlikelyMatch).length}
+                shown={showUnlikely}
+                onToggle={() => setShowUnlikely((value) => !value)}
+              />
             </div>
           )}
 
@@ -541,6 +738,8 @@ function StudioResultRow({
   onSave,
   saving,
   saved,
+  minConfidence,
+  onSetRejected,
 }: {
   studio: Studio;
   result: MetadataServerStudioMatch;
@@ -555,11 +754,15 @@ function StudioResultRow({
   onSave?: () => void;
   saving?: boolean;
   saved?: boolean;
+  minConfidence: number;
+  onSetRejected: (rejected: boolean) => Promise<void>;
 }) {
   // Accept-all is the common case, so the review opens as a list of facts; the full side-by-side
   // rows are one click away.
   const [adjusting, setAdjusting] = useState(false);
-  const sourceName = result.serverName || metadataServerLabel(result.endpoint, metadataServers);
+  const sourceName =
+    result.metadataServerName || result.serverName || metadataServerLabel(result.endpoint, metadataServers);
+  const alsoOn = alsoOnLabel(result);
   const reviewInput: StudioReviewInput = {
     sourceName,
     scalars: studioScalarFields
@@ -655,10 +858,19 @@ function StudioResultRow({
           </p>
           {/* Expanded, the rows below say what happens to each fact, so the header names the source instead. */}
           {isSelected ? (
-            <p className="text-sm text-secondary">{sourceName}</p>
-          ) : facts ? (
-            <p className="truncate text-[11px] text-muted">{facts}</p>
-          ) : null}
+            <p className="text-sm text-secondary">{[sourceName, alsoOn].filter(Boolean).join(" · ")}</p>
+          ) : (
+            <p className="truncate text-[11px] text-muted">{[sourceName, alsoOn, facts].filter(Boolean).join(" · ")}</p>
+          )}
+          {/* A result fetched by its id (a refresh) is not a guess, so it carries no confidence. */}
+          {result.confidence != null && (
+            <ConfidenceBadge
+              result={result}
+              subject="studio"
+              minConfidence={minConfidence}
+              onSetRejected={onSetRejected}
+            />
+          )}
         </div>
       </div>
 

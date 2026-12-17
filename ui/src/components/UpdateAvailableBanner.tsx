@@ -21,7 +21,9 @@ function readDismissed(key: string) {
 
 /**
  * A non-blocking notice for users who can install updates: a new version is available, or the last
- * update failed and was rolled back. Each is dismissible per version.
+ * update failed and was rolled back. Each is dismissible per version. The panel is the themed
+ * dropdown surface, so a glass theme does not leave it see-through; its border colour is forced so
+ * that surface cannot replace it.
  */
 export function UpdateAvailableBanner() {
   const { hasPermission } = useAuth();
@@ -59,8 +61,8 @@ export function UpdateAvailableBanner() {
   return (
     <div
       role={kind === "rollback" ? "alert" : "status"}
-      className={`fixed bottom-4 left-4 right-4 z-[18990] rounded-lg border bg-card p-4 shadow-xl sm:right-auto sm:max-w-md ${
-        kind === "rollback" ? "border-red-500/40" : "border-accent/40"
+      className={`styled-dropdown-panel fixed bottom-4 left-4 right-4 z-[18990] rounded-lg border bg-card p-4 shadow-xl sm:right-auto sm:max-w-md ${
+        kind === "rollback" ? "border-red-500/40!" : "border-accent/40!"
       }`}
     >
       <p className="font-semibold">

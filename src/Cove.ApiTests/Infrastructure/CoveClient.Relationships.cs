@@ -355,6 +355,16 @@ public sealed partial class CoveClient
             $"PUT {requestUri} returned {(int)response.StatusCode} ({response.StatusCode}). Response: {body}");
     }
 
+    public Task ReorderGroupContentsAsync(
+        int groupId,
+        GroupContentsReorderDto request,
+        CancellationToken cancellationToken = default)
+        => SendForOkAsync(
+            HttpMethod.Put,
+            $"/api/groups/{groupId}/contents/reorder",
+            request,
+            cancellationToken);
+
     public Task<GroupPlaybackManifestDto> GetGroupPlaybackManifestAsync(
         int groupId,
         CancellationToken cancellationToken = default)

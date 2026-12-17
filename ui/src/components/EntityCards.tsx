@@ -60,6 +60,7 @@ import {
   Box,
   Images as ImagesIcon,
   Heart,
+  AlertTriangle,
   Eye,
   ThumbsUp,
   Mic2,
@@ -133,6 +134,8 @@ interface EntityTileFrameProps {
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
   selectable?: boolean;
+  /** Names the item in the selection toggle's accessible name. */
+  selectionLabel?: string;
   mediaClassName?: string;
   bodyClassName?: string;
   extensionClassName?: string;
@@ -174,6 +177,7 @@ export function EntityTileFrame({
   onSelect,
   selecting,
   selectable = true,
+  selectionLabel,
   mediaClassName = "aspect-video bg-gradient-to-br from-surface to-card",
   bodyClassName = "p-2.5",
   extensionClassName = "px-2 py-1.5",
@@ -204,7 +208,7 @@ export function EntityTileFrame({
       >
         {media}
         {selectable && (selected !== undefined || selecting) ? (
-          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
+          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} label={selectionLabel} />
         ) : null}
       </div>
       <div className={`card-body flex flex-1 flex-col gap-1 border-t border-border/50 ${bodyClassName}`}>{body}</div>
@@ -1330,7 +1334,6 @@ export function VideoCard({
   onNavigate,
   selecting,
   onQuickView,
-  bookmarkInitiallySaved,
 }: {
   video: Video;
   engagement?: EntityEngagement;
@@ -1340,7 +1343,6 @@ export function VideoCard({
   selecting?: boolean;
   onNavigate?: (r: any) => void;
   onQuickView?: () => void;
-  bookmarkInitiallySaved?: boolean;
 }) {
   const appConfig = useOptionalAppConfig();
   const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
@@ -1386,8 +1388,6 @@ export function VideoCard({
             hostType="video"
             hostId={video.id}
             compact
-            deferUntilHover
-            initialSaved={bookmarkInitiallySaved}
             className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
           />
         )}
@@ -1424,6 +1424,16 @@ export function VideoCard({
           <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/40 z-[6]">
             <div className="h-full bg-accent" style={{ width: `${progressPercent}%` }} />
           </div>
+        )}
+        {(video.openHealthIssueCount ?? 0) > 0 && (
+          <span
+            data-testid="health-badge"
+            className="absolute right-1.5 top-1.5 z-[6] inline-flex items-center gap-0.5 rounded bg-amber-500/90 px-1 py-0.5 text-[10px] font-semibold text-black shadow"
+            title={`${video.openHealthIssueCount} open file health ${video.openHealthIssueCount === 1 ? "issue" : "issues"}`}
+          >
+            <AlertTriangle className="h-3 w-3" />
+            {video.openHealthIssueCount}
+          </span>
         )}
         <RatingBanner rating={engagement?.rating} />
       </VideoPreviewThumbnail>
@@ -1498,7 +1508,7 @@ export function VideoTile({ video, onClick }: VideoTileProps) {
       </div>
       <div className="pt-2">
         <p className="card-title font-medium text-foreground line-clamp-2 group-hover:text-accent">
-          {video.title || "Untitled"}
+          {video.title || file?.basename || "Untitled"}
         </p>
         <p className="mt-0.5 truncate text-xs text-secondary">{video.date || video.studioName || ""}</p>
       </div>
@@ -2044,7 +2054,6 @@ interface ImageTileProps {
   selected?: boolean;
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
-  bookmarkInitiallySaved?: boolean;
 }
 
 export function ImageTile({
@@ -2058,7 +2067,6 @@ export function ImageTile({
   selected,
   onSelect,
   selecting,
-  bookmarkInitiallySaved,
 }: ImageTileProps & { engagement?: EntityEngagement }) {
   const imageFit = useConfiguredImageFit();
   const likeCount = engagement?.likeCount ?? 0;
@@ -2116,8 +2124,6 @@ export function ImageTile({
             hostType="image"
             hostId={image.id}
             compact
-            deferUntilHover
-            initialSaved={bookmarkInitiallySaved}
             className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
           />
         )}
@@ -2268,7 +2274,6 @@ interface GalleryTileProps {
   selected?: boolean;
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
-  bookmarkInitiallySaved?: boolean;
 }
 
 export function GalleryTile({
@@ -2279,7 +2284,6 @@ export function GalleryTile({
   selected,
   onSelect,
   selecting,
-  bookmarkInitiallySaved,
 }: GalleryTileProps & { engagement?: EntityEngagement }) {
   const scrubThumbnailRef = useRef<GalleryScrubThumbnailHandle>(null);
   const imageFit = useConfiguredImageFit();
@@ -2336,8 +2340,6 @@ export function GalleryTile({
               hostType="gallery"
               hostId={gallery.id}
               compact
-              deferUntilHover
-              initialSaved={bookmarkInitiallySaved}
               className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
             />
           ) : null}
@@ -2578,7 +2580,6 @@ interface GroupTileProps {
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
   selectable?: boolean;
-  bookmarkInitiallySaved?: boolean;
   dragHandleProps?: EntityTileDragHandleProps;
   isDragging?: boolean;
   isOver?: boolean;
@@ -2593,7 +2594,6 @@ export function GroupTile({
   onSelect,
   selecting,
   selectable,
-  bookmarkInitiallySaved,
   dragHandleProps,
   isDragging,
   isOver,
@@ -2714,8 +2714,6 @@ export function GroupTile({
               hostType="group"
               hostId={group.id}
               compact
-              deferUntilHover
-              initialSaved={bookmarkInitiallySaved}
               className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
             />
           ) : null}
@@ -2906,7 +2904,6 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
             hostType="audio"
             hostId={audio.id}
             compact
-            deferUntilHover
             className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
           />
         ) : null}
@@ -3037,7 +3034,6 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
             hostType="text"
             hostId={text.id}
             compact
-            deferUntilHover
             className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
           />
         ) : null}
@@ -3296,10 +3292,13 @@ export function FaceTile({
   selected,
   onSelect,
   selecting,
+  selectionLabel,
   children,
 }: {
   face: Face;
   onClick: (options?: MultiSelectToggleOptions) => void;
+  /** Names the face in the selection toggle's accessible name. */
+  selectionLabel?: string;
   /** The face page tab the tile opens; defaults to the page's first tab. */
   detailTab?: string;
   selected?: boolean;
@@ -3317,6 +3316,7 @@ export function FaceTile({
       selected={selected}
       onSelect={onSelect}
       selecting={selecting}
+      selectionLabel={selectionLabel}
       mediaClassName="aspect-square bg-surface/80"
       bodyClassName="p-2.5"
       extensionClassName="border-t border-border/50 p-2.5"

@@ -449,58 +449,52 @@ public class FingerprintService(
             logger.LogInformation("Generating pHashes for {Count} video files (parallelism={Parallelism})",
                 workItems.Count, parallelism);
 
-            var completed = 0;
-            var failed = 0;
-            // Coarse progress milestone (~ every 10%) for diagnostic progress without
-            // adding per-file noise to the default Information log.
-            var milestoneEvery = Math.Max(1, workItems.Count / 10);
-
-            await Parallel.ForEachAsync(workItems, new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = ct }, async (item, token) =>
-            {
-                try
+            // Each file is its own unit, so one that fails is recorded and the rest go on, and a database
+            // restart is waited out. The work takes its own scope and checks for an existing pHash first,
+            // which makes it safe to run a file again.
+            var batch = await jobService.RunItemsAsync(
+                workItems,
+                async (item, unit, token) =>
                 {
                     logger.LogTrace("Computing pHash for file {FileId}: {Path} (duration={Duration:F1}s)",
                         item.FileId, item.Path, item.Duration);
 
                     var phash = await ComputeVideoPhashAsync(item.Path, item.Duration, token);
-
-                    if (!string.IsNullOrWhiteSpace(phash))
+                    if (string.IsNullOrWhiteSpace(phash))
                     {
-                        logger.LogTrace("Computed pHash for file {FileId}: {Phash}", item.FileId, phash);
-                        using var innerScope = scopeFactory.CreateScope();
-                        var innerDb = innerScope.ServiceProvider.GetRequiredService<CoveContext>();
-                        var existing = await innerDb.FileFingerprints.FirstOrDefaultAsync(fp => fp.FileId == item.FileId && fp.Type == "phash", token);
-                        if (existing == null)
-                        {
-                            innerDb.FileFingerprints.Add(new FileFingerprint { FileId = item.FileId, Type = "phash", Value = phash });
-                            await innerDb.SaveChangesAsync(token);
-                            logger.LogTrace("Saved pHash for file {FileId}", item.FileId);
-                        }
-                    }
-                    else
-                    {
-                        Interlocked.Increment(ref failed);
                         logger.LogTrace("No pHash produced for file {FileId}: {Path}", item.FileId, item.Path);
+                        unit.Complete(JobUnitOutcome.Failed, "No pHash could be computed for this file");
+                        return;
                     }
 
-                    var done = Interlocked.Increment(ref completed);
-                    if (done % milestoneEvery == 0 || done == workItems.Count)
-                        logger.LogDebug("Video pHash progress: {Done}/{Total} files processed", done, workItems.Count);
-                    progress.Report((double)done / workItems.Count, $"({done}/{workItems.Count}) {Path.GetFileName(item.Path)}");
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    logger.LogTrace("Computed pHash for file {FileId}: {Phash}", item.FileId, phash);
+                    await SavePhashIfMissingAsync(item.FileId, phash, token);
+                },
+                progress,
+                new JobItemsOptions<(int FileId, string Path, double Duration)>
                 {
-                    // Job was cancelled mid-item. Swallow quietly so Parallel.ForEachAsync ends the loop via
-                    // its own CancellationToken (raising a single OperationCanceledException) rather than
-                    // surfacing this as an unobserved per-worker exception. The inner scope/DbContext above is
-                    // disposed by its `using` even on this path.
-                    logger.LogTrace("Video pHash computation cancelled for file {FileId}", item.FileId);
-                }
-            });
+                    MaxInFlight = parallelism,
+                    UnitId = (item, _) => item.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Label = item => Path.GetFileName(item.Path),
+                    ProgressLabel = "Generating video pHash",
+                },
+                ct);
 
             logger.LogInformation("Video pHash generation finished: {Total} files processed, {Failed} without a pHash",
-                workItems.Count, failed);
+                batch.TotalUnits, batch.FailedUnits);
         });
+    }
+
+    private async Task SavePhashIfMissingAsync(int fileId, string phash, CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+        if (await db.FileFingerprints.AnyAsync(fp => fp.FileId == fileId && fp.Type == "phash", ct))
+            return;
+
+        db.FileFingerprints.Add(new FileFingerprint { FileId = fileId, Type = "phash", Value = phash });
+        await db.SaveChangesAsync(ct);
+        logger.LogTrace("Saved pHash for file {FileId}", fileId);
     }
 
     public string StartGenerateImagePhashes()
@@ -534,41 +528,31 @@ public class FingerprintService(
 
             var parallelism = ResolveMaxParallelism();
             logger.LogInformation("Generating image pHashes for {Count} files (parallelism={Parallelism})", workItems.Count, parallelism);
-            var completed = 0;
-            var milestoneEvery = Math.Max(1, workItems.Count / 10);
-
-            await Parallel.ForEachAsync(workItems, new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = ct }, async (item, token) =>
-            {
-                try
+            var batch = await jobService.RunItemsAsync(
+                workItems,
+                async (item, unit, token) =>
                 {
                     var phash = await ComputeImagePhashAsync(item.Path, token);
-                    if (!string.IsNullOrWhiteSpace(phash))
+                    if (string.IsNullOrWhiteSpace(phash))
                     {
-                        using var innerScope = scopeFactory.CreateScope();
-                        var innerDb = innerScope.ServiceProvider.GetRequiredService<CoveContext>();
-                        var existing = await innerDb.FileFingerprints.FirstOrDefaultAsync(fp => fp.FileId == item.FileId && fp.Type == "phash", token);
-                        if (existing == null)
-                        {
-                            innerDb.FileFingerprints.Add(new FileFingerprint { FileId = item.FileId, Type = "phash", Value = phash });
-                            await innerDb.SaveChangesAsync(token);
-                        }
+                        unit.Complete(JobUnitOutcome.Failed, "No pHash could be computed for this file");
+                        return;
                     }
 
-                    var done = Interlocked.Increment(ref completed);
-                    if (done % milestoneEvery == 0 || done == workItems.Count)
-                        logger.LogDebug("Image pHash progress: {Done}/{Total} files processed", done, workItems.Count);
-                    progress.Report((double)done / workItems.Count, $"({done}/{workItems.Count}) {Path.GetFileName(item.Path)}");
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    await SavePhashIfMissingAsync(item.FileId, phash, token);
+                },
+                progress,
+                new JobItemsOptions<(int FileId, string Path)>
                 {
-                    // Job cancelled mid-item: swallow so the loop ends via its own CancellationToken rather
-                    // than as an unobserved per-worker exception. The inner scope/DbContext is disposed by
-                    // its `using` even on this path.
-                    logger.LogTrace("Image pHash computation cancelled for file {FileId}", item.FileId);
-                }
-            });
+                    MaxInFlight = parallelism,
+                    UnitId = (item, _) => item.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Label = item => Path.GetFileName(item.Path),
+                    ProgressLabel = "Generating image pHash",
+                },
+                ct);
 
-            logger.LogInformation("Finished generating image pHashes for {Count} files", workItems.Count);
+            logger.LogInformation("Finished generating image pHashes: {Total} files processed, {Failed} without a pHash",
+                batch.TotalUnits, batch.FailedUnits);
         });
     }
 

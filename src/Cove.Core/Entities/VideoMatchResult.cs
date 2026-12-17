@@ -1,0 +1,58 @@
+namespace Cove.Core.Entities;
+
+/// <summary>Well-known values for <see cref="VideoMatchResult.Outcome"/>.</summary>
+public static class VideoMatchOutcomes
+{
+    /// <summary>The best candidate cleared the threshold and was applied.</summary>
+    public const string Applied = "Applied";
+    /// <summary>A dry run: the best candidate cleared the threshold and would have been applied.</summary>
+    public const string WouldApply = "WouldApply";
+    /// <summary>Candidates were found, none sure enough to apply without a person looking.</summary>
+    public const string BelowThreshold = "BelowThreshold";
+    public const string NoCandidates = "NoCandidates";
+    /// <summary>
+    /// The video is linked to a scene, and on the evidence alone it is another one. Nothing was
+    /// applied: the stored candidates are scored without the link, for a person to decide.
+    /// </summary>
+    public const string LinkQuestioned = "LinkQuestioned";
+    /// <summary>A source could not be queried, so the video was neither matched nor ruled out.</summary>
+    public const string Failed = "Failed";
+}
+
+/// <summary>
+/// What the latest research run found for one video: the outcome and the best candidates with their
+/// confidence and the evidence behind it. One row per video; a later run replaces it.
+/// </summary>
+public class VideoMatchResult
+{
+    public int Id { get; set; }
+    public int VideoId { get; set; }
+    /// <summary>Shared by every video of one run, so a run can be listed as a whole.</summary>
+    public string RunId { get; set; } = string.Empty;
+    public DateTime EvaluatedAt { get; set; } = DateTime.UtcNow;
+    public string Outcome { get; set; } = VideoMatchOutcomes.NoCandidates;
+    /// <summary>0 to 1; null when there were no candidates.</summary>
+    public double? BestConfidence { get; set; }
+    /// <summary>The confidence a candidate had to reach in this run, 0 to 1.</summary>
+    public double Threshold { get; set; }
+    /// <summary>The top candidates, as a JSON array of VideoMatchResultCandidateDto.</summary>
+    public string CandidatesJson { get; set; } = "[]";
+    /// <summary>The metadata server endpoint or "scraper:&lt;id&gt;" whose record was applied.</summary>
+    public string? AppliedSource { get; set; }
+    public string? AppliedRemoteId { get; set; }
+    public string? Error { get; set; }
+
+    public Video? Video { get; set; }
+}
+
+/// <summary>A candidate a person marked "not a match" for a video. Later runs and searches honour it.</summary>
+public class VideoMatchRejection
+{
+    public int Id { get; set; }
+    public int VideoId { get; set; }
+    public string Endpoint { get; set; } = string.Empty;
+    public string RemoteId { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public Video? Video { get; set; }
+}

@@ -337,11 +337,15 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
             .Include(r => r.SubGroup!).ThenInclude(g => g.GroupTags).ThenInclude(gt => gt.Tag).ThenInclude(tag => tag!.TagGroup)
             .Include(r => r.SubGroup!).ThenInclude(g => g.GroupItems)
             .ToListAsync(ct);
-        var groups = relations.Where(r => r.SubGroup != null).Select(r => r.SubGroup!).ToList();
+        var subGroupRelations = relations.Where(r => r.SubGroup != null).ToList();
+        var groups = subGroupRelations.Select(r => r.SubGroup!).ToList();
         var customFieldValues = await _customFields.GetValuesAsync(CustomFieldEntityTypes.Group, groups.Select(group => group.Id), ct);
         var dynamicCounts = await GetDynamicCountsAsync(groups, ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
-        return Ok(groups.Select(group => MapToDto(group, favorites, GetCustomFields(customFieldValues, group.Id), dynamicCounts.GetValueOrDefault(group.Id))).ToList());
+        return Ok(subGroupRelations
+            .Select(relation => MapToDto(relation.SubGroup!, favorites, GetCustomFields(customFieldValues, relation.SubGroupId), dynamicCounts.GetValueOrDefault(relation.SubGroupId))
+                with { OrderIndexInParent = relation.OrderIndex })
+            .ToList());
     }
 
     [HttpGet("{id:int}/containinggroups")]
@@ -398,7 +402,8 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
         if (existing.Any(r => r.SubGroupId == dto.SubGroupId))
             return Conflict("Sub-group already exists");
 
-        var maxOrder = existing.Count > 0 ? existing.Max(r => r.OrderIndex) + 1 : 0;
+        // A new sub-group goes after everything in the group: sub-groups share the items' sequence.
+        var maxOrder = await GroupContentOrder.NextIndexAsync(db, id, ct);
         db.Set<GroupRelation>().Add(new GroupRelation
         {
             ContainingGroupId = id,
@@ -432,17 +437,16 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsWrite, ActionArgumentName = "dto", PropertyName = "SubGroupIds")]
     public async Task<IActionResult> ReorderSubGroups(int id, [FromBody] ReorderSubGroupsDto dto, CancellationToken ct)
     {
-        var relations = await db.Set<GroupRelation>()
-            .Where(r => r.ContainingGroupId == id)
-            .ToListAsync(ct);
-
-        for (var i = 0; i < dto.SubGroupIds.Count; i++)
-        {
-            var rel = relations.FirstOrDefault(r => r.SubGroupId == dto.SubGroupIds[i]);
-            if (rel != null) rel.OrderIndex = i;
-        }
+        // Sub-groups move among the places sub-groups hold; the items between them stay where they are.
+        var contents = await GroupContentOrder.LoadAsync(db, id, ct);
+        var slotsBySubGroupId = contents.Where(slot => slot.SubGroup is not null).ToDictionary(slot => slot.SubGroup!.SubGroupId);
+        var listed = dto.SubGroupIds.Distinct()
+            .Where(slotsBySubGroupId.ContainsKey)
+            .Select(subGroupId => slotsBySubGroupId[subGroupId])
+            .ToList();
+        GroupContentOrder.Rearrange(contents, listed);
         await db.SaveChangesAsync(ct);
-        if (relations.Count > 0)
+        if (slotsBySubGroupId.Count > 0)
             PublishGroupUpdate(id);
         return Ok();
     }

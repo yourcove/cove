@@ -15,6 +15,7 @@ export function DuplicateDialog({
   footer,
   size = "md",
   dismissible = true,
+  layer = "base",
 }: {
   open: boolean;
   title: ReactNode;
@@ -24,6 +25,8 @@ export function DuplicateDialog({
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
   dismissible?: boolean;
+  /** `top` stacks the dialog above full-screen dialogs such as set-as-primary, which sit at z-[120]. */
+  layer?: "base" | "top";
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -72,7 +75,9 @@ export function DuplicateDialog({
   }[size];
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
+    <div
+      className={`fixed inset-0 ${layer === "top" ? "z-[130]" : "z-50"} flex items-center justify-center p-3 sm:p-6`}
+    >
       <div
         className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
         onClick={() => {

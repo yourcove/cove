@@ -1499,7 +1499,7 @@ function MetadataMock() {
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
           <Database className="h-4 w-4 text-accent" /> Metadata
         </div>
-        {["Scrape", "Identify", "Apply fields"].map((label, index) => (
+        {["Scrape", "Research", "Apply fields"].map((label, index) => (
           <div
             key={label}
             className={`mb-2 rounded px-3 py-2 text-sm ${index === 0 ? "bg-accent text-white" : "bg-background text-secondary"}`}

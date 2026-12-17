@@ -56,42 +56,41 @@
 }
 
 :root {
-  --cove-bg: #071019;
-  --cove-surface: #0d1824;
-  --cove-panel: #152334;
+  --cove-bg: #0c1117;
+  --cove-surface: #131a22;
+  --cove-panel: #1a232d;
   --cove-border: rgba(164, 185, 212, 0.18);
   --cove-wordmark: #13b8c2;
   --cove-text: #f3f7fb;
   --cove-muted: #9fb0c3;
-  --cove-pink: #ff2f9a;
   --cove-teal: #13b8c2;
   --cove-link: #8ff3f8;
   --cove-link-hover: #ffffff;
-  --cove-shadow: 0 24px 80px rgba(0, 0, 0, 0.3);
+  --cove-shadow: none;
   --content-width: 1180px;
-  --sl-color-accent-low: #2a1238;
-  --sl-color-accent: #ff2f9a;
-  --sl-color-accent-high: #ffd4ea;
-  --sl-color-bg-nav: #0d1824;
-  --sl-color-bg-sidebar: #0d1824;
-  --sl-color-bg: #071019;
+  --sl-color-accent-low: #0b2e33;
+  --sl-color-accent: #13b8c2;
+  --sl-color-accent-high: #c9f3f6;
+  --sl-color-bg-nav: #131a22;
+  --sl-color-bg-sidebar: #131a22;
+  --sl-color-bg: #0c1117;
   --sl-color-text: #f3f7fb;
-  --sl-color-text-accent: #ff6db8;
+  --sl-color-text-accent: #5fd6de;
   --sl-color-hairline: rgba(164, 185, 212, 0.18);
   --sl-color-hairline-light: rgba(164, 185, 212, 0.12);
 }
 
 :root[data-theme='light'] {
   --cove-wordmark: #0f92a7;
-  --sl-color-accent-low: #fde7f2;
-  --sl-color-accent: #b91062;
-  --sl-color-accent-high: #45172f;
+  --sl-color-accent-low: #dff4f6;
+  --sl-color-accent: #0b7285;
+  --sl-color-accent-high: #0a3f49;
   --sl-color-bg: #fbfcfe;
   --sl-color-bg-nav: #ffffff;
   --sl-color-bg-sidebar: #f5f8fb;
   --sl-color-bg-inline-code: #eef4f8;
   --sl-color-text: #172231;
-  --sl-color-text-accent: #a50f59;
+  --sl-color-text-accent: #0b6677;
   --sl-color-hairline: #d9e3ec;
   --sl-color-hairline-light: #e9eff5;
   --sl-color-gray-1: #172231;
@@ -117,10 +116,7 @@ samp {
 .marketing-body {
   min-height: 100vh;
   color: var(--cove-text);
-  background:
-    radial-gradient(circle at top left, rgba(19, 184, 194, 0.18), transparent 30%),
-    radial-gradient(circle at top right, rgba(255, 47, 154, 0.2), transparent 35%),
-    linear-gradient(180deg, #08111a 0%, #071019 28%, #091421 100%);
+  background: var(--cove-bg);
 }
 
 .marketing-body main a:not(:where(.button, .button-ghost, .media-shot-link)) {
@@ -151,7 +147,7 @@ samp {
   z-index: 10;
   border-bottom: 1px solid var(--cove-border);
   backdrop-filter: blur(18px);
-  background: rgba(7, 16, 25, 0.82);
+  background: rgba(12, 17, 23, 0.92);
 }
 
 .site-header-inner,
@@ -393,8 +389,8 @@ samp {
 }
 
 .button {
-  color: #071019;
-  background: linear-gradient(135deg, #ff2f9a, #13b8c2);
+  color: #0c1117;
+  background: var(--cove-teal);
 }
 
 .button-ghost {
@@ -440,7 +436,7 @@ samp {
   min-width: 0;
   border: 1px solid var(--cove-border);
   border-radius: 0.5rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.02));
+  background: var(--cove-surface);
   box-shadow: var(--cove-shadow);
 }
 
@@ -459,10 +455,7 @@ samp {
 .placeholder-media {
   padding: 1.2rem;
   min-height: 280px;
-  background:
-    radial-gradient(circle at top right, rgba(255, 47, 154, 0.18), transparent 30%),
-    radial-gradient(circle at bottom left, rgba(19, 184, 194, 0.16), transparent 35%),
-    linear-gradient(180deg, rgba(13, 24, 36, 0.95), rgba(21, 35, 52, 0.96));
+  background: var(--cove-panel);
 }
 
 /* Card headings size themselves from the class, not from the heading level, so a
@@ -570,7 +563,7 @@ samp {
   height: 0.55rem;
   margin-right: 0.55rem;
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--cove-pink), var(--cove-teal));
+  background: var(--cove-teal);
 }
 
 .link-list strong {
@@ -631,7 +624,7 @@ samp {
 .expectation-card {
   border: 1px solid var(--cove-border);
   border-radius: 0.5rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.02));
+  background: var(--cove-surface);
   box-shadow: var(--cove-shadow);
 }
 
@@ -808,7 +801,7 @@ theme-reel:not([data-theme-reel-state='running']) .theme-reel-frame:not(:first-c
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 999px;
   color: #ffffff;
-  background: rgba(7, 16, 25, 0.72);
+  background: rgba(12, 17, 23, 0.8);
   box-shadow: 0 12px 38px rgba(0, 0, 0, 0.32);
   font-size: 0.82rem;
   font-weight: 800;
@@ -823,6 +816,7 @@ theme-reel:not([data-theme-reel-state='running']) .theme-reel-frame:not(:first-c
 .feature-section-copy {
   display: grid;
   gap: 0.7rem;
+  align-content: center;
 }
 
 .feature-section-copy p {
@@ -897,7 +891,7 @@ theme-reel:not([data-theme-reel-state='running']) .theme-reel-frame:not(:first-c
   display: block;
   height: 0.8rem;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.08));
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .placeholder-bars span:nth-child(1) { width: 72%; }
@@ -910,7 +904,7 @@ theme-reel:not([data-theme-reel-state='running']) .theme-reel-frame:not(:first-c
   padding: 1rem;
   border: 1px solid var(--cove-border);
   border-radius: 0.5rem;
-  background: #071019;
+  background: #0c1117;
 }
 
 .code-block pre {
@@ -919,7 +913,7 @@ theme-reel:not([data-theme-reel-state='running']) .theme-reel-frame:not(:first-c
 
 .site-footer {
   border-top: 1px solid var(--cove-border);
-  background: rgba(7, 16, 25, 0.9);
+  background: rgba(12, 17, 23, 0.9);
 }
 
 .site-footer-inner {

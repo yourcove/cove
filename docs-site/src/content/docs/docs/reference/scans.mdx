@@ -46,13 +46,15 @@ On subsequent ordinary scans, Cove can skip direct-file enumeration while the cu
 
 The verification includes a short timestamp safety window, and changes to supported extensions, exclusion patterns, library roots, per-root media exclusions, or the active selective-scan scope invalidate the stored scan-policy signature. This prevents a narrow selective scan from hiding media during a later broader scan. Directories controlled by `.coveignore`, `.stashignore`, `.forcegallery`, or `.nogallery` files remain on the conservative full-enumeration path. A library root that is itself a symbolic link, or a directory containing symbolic-link media files, is also not cached because the target can change without updating the link's directory entry.
 
-Directory skipping is disabled when **Force rescan (ignore mtime)** or any generated-asset option is selected. Asset scans therefore still inspect known files for missing covers, previews, sprites, thumbnails, or fingerprints.
+Directory skipping is disabled when **Force rescan (ignore mtime)** is selected. Selecting generated-asset options does not disable it: an ordinary scan makes covers, previews, sprites, thumbnails, and fingerprints only for new and changed files, and those files keep their directory out of the skipped set until a later scan verifies it again. To fill in generated files that are missing for unchanged media, use **Generate** instead. A file rewritten at the same path inside a verified directory is not noticed by an ordinary scan, whichever asset options are selected; see [In-place edits](#in-place-edits).
 
 ### Copies that overlap a scan
 
 Creating, deleting, moving, or renaming a directory entry normally updates that directory's modified time. Copying directly to a final filename has one important wrinkle: creating the destination updates the directory, but continuing to write that existing destination changes only the file's size and modified time.
 
 If a scan encounters that partial file, Cove defers it or rejects its incomplete container and leaves the directory unverified. The next scan enumerates the directory again even though the directory modified time did not advance while the copy finished. After the completed file is imported, one later unchanged pass is required before the directory can be skipped again.
+
+A copy or download that stalls is the case Cove cannot see. If a partial file stays untouched long enough to pass the readiness checks, Cove imports it as it is, and a second unchanged scan verifies its directory. When the writer later resumes and finishes without creating, deleting, or renaming anything in that directory, ordinary scans keep skipping it. Run a selective scan with **Force rescan (ignore mtime)** on that folder to pick up the finished file.
 
 When possible, copy to a temporary filename or unsupported extension and atomically rename it to the final media filename after the copy completes. Cove also supports direct-to-final-name copies, but the temporary-name pattern keeps partial files out of every media scanner.
 

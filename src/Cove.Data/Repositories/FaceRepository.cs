@@ -29,11 +29,7 @@ public class FaceRepository : IFaceRepository
             .Include(face => face.Performer)
             .AsQueryable();
 
-        var query = FullTextSearchHelpers.Apply(_db, baseQuery, search,
-            face => face.Label,
-            face => face.PrimarySourceKey,
-            face => face.SearchText,
-            face => face.Performer != null ? face.Performer.Name : null);
+        var query = FullTextSearchHelpers.Apply(_db, baseQuery, search);
 
         // Postgres full-text matches only the face's own SearchVector, which does not include a *linked*
         // performer's name — so a search by performer name wouldn't surface that performer's faces (and
@@ -67,6 +63,7 @@ public class FaceRepository : IFaceRepository
         query = FilterHelpers.ApplyStudioCriterion(query, filter.PerformersCriterion, face => face.PerformerId);
         query = FilterHelpers.ApplyBool(query, filter.LinkedCriterion, face => face.PerformerId != null);
         query = FilterHelpers.ApplyBool(query, filter.IgnoredCriterion, face => face.Ignored);
+        query = await RelatedFilterQuery.ApplyToFacesAsync(_db, query, filter.PerformerFilterCriterion, ct);
 
         // A merged face is absorbed into its surviving target, so it must never surface in the faces list
         // — regardless of IsMerged / MergedIntoFaceId. Otherwise a cluster appears twice (the merged

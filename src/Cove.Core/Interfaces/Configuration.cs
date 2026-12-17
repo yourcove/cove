@@ -70,6 +70,7 @@ public class CoveConfiguration
     public AuthConfig Auth { get; set; } = new();
     public PostgresConfig Postgres { get; set; } = new();
     public UpdatesConfig Updates { get; set; } = new();
+    public FileHealthConfig FileHealth { get; set; } = new();
     public List<string> ExtensionPaths { get; set; } = [CoveDefaultPaths.GetDataSubdirectory("plugins")];
     public Dictionary<string, Dictionary<string, object?>> PluginConfigurations { get; set; } = [];
     public HashSet<string> DisabledPlugins { get; set; } = [];
@@ -82,6 +83,28 @@ public class CovePath
     public bool ExcludeImage { get; set; }
     public bool ExcludeAudio { get; set; }
     public bool ExcludeText { get; set; }
+    /// <summary>
+    /// The folder lives on an external or network drive that is regularly disconnected. File Health does not
+    /// report the folder as a problem while it cannot be reached.
+    /// </summary>
+    public bool MayBeOffline { get; set; }
+}
+
+/// <summary>Which File Health checks run and where their issues show.</summary>
+public class FileHealthConfig
+{
+    /// <summary>Per-check settings keyed by check id. A check without an entry is enabled and shown on videos.</summary>
+    public Dictionary<string, FileHealthCheckConfig> Checks { get; set; } = [];
+}
+
+public class FileHealthCheckConfig
+{
+    /// <summary>The check can be run, and scans and generation record its findings.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>Open issues of the check appear on video cards and video pages. Has no effect while the check is disabled.</summary>
+    public bool ShowOnVideos { get; set; } = true;
+    /// <summary>When the check was last turned back on. Its issues not seen since then are stale.</summary>
+    public DateTime? EnabledAt { get; set; }
 }
 
 public class DownloaderPathOverride
@@ -345,15 +368,34 @@ public class IdentifyDefaultsConfig
     public bool CreateTags { get; set; } = true;
     public bool CreatePerformers { get; set; } = true;
     public bool CreateStudios { get; set; } = true;
-    // Minimum number of matching fingerprint submissions (oshash, md5, or phash incl. close
-    // phash) required to auto-apply a match. Primary confidence signal; works for servers
-    // without phashes. Blank disables this requirement.
+    // The confidence, in percent, a candidate must reach before a research run applies it without a
+    // person looking. One number replaces the three guards below.
+    public int AutoApplyMinConfidence { get; set; } = 95;
+    // What a research run does when the same scene is found on several metadata servers, which are
+    // tried in the order they are configured or selected: IdentifyMultipleServerModes.
+    public string MultipleServers { get; set; } = IdentifyMultipleServerModes.FillGaps;
+    // No longer read. Kept so saved configuration still loads and shipped extensions still bind;
+    // confidence (AutoApplyMinConfidence) decides instead.
     public int? AutoApplyMinFingerprintMatches { get; set; } = 4;
-    // Secondary guard: only rejects when both local and remote durations are known and
-    // disagree by more than this. A missing duration never blocks a fingerprint match.
     public int? AutoApplyMaxDurationDifferenceSeconds { get; set; } = 5;
-    // Optional phash tightness guard: only applies when a phash distance is computable.
     public int? AutoApplyMaxPhashDistance { get; set; }
+}
+
+public static class IdentifyMultipleServerModes
+{
+    /// <summary>Everything from the first server that has the scene; the others are only linked.</summary>
+    public const string First = "first";
+    /// <summary>The first server's record, with fields it leaves empty filled from the next.</summary>
+    public const string FillGaps = "fill-gaps";
+    /// <summary>As fill-gaps, and tags, performers and URLs from every server are combined.</summary>
+    public const string Merge = "merge";
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        First => First,
+        Merge => Merge,
+        _ => FillGaps,
+    };
 }
 
 public class ScrapeApplyDefaultsConfig

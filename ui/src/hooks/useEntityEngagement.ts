@@ -17,7 +17,7 @@ export function useEntityEngagement(hostType: AffinityHostType, hostId: number, 
   const queryKey = engagementKey(hostType, hostId, queryScope);
   const batchQueryKey = ["engagement", hostType, "batch"] as const;
 
-  const { data } = useQuery({
+  const { data, isFetchedAfterMount } = useQuery({
     queryKey,
     queryFn: () => entityEngagement.get(hostType, hostId),
     enabled: options?.enabled ?? true,
@@ -72,6 +72,8 @@ export function useEntityEngagement(hostType: AffinityHostType, hostId: number, 
 
   return {
     engagement: data,
+    /** True once the engagement has been read on this mount (or that read failed), so an absent field is known to be absent; an older cached copy does not count. */
+    engagementLoaded: isFetchedAfterMount,
     favorite: data?.isFavorite ?? options?.fallbackFavorite ?? false,
     rating: data?.rating ?? options?.fallbackRating,
     setFavorite,

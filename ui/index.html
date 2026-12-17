@@ -22,6 +22,18 @@
     </style>
     <!--cove-theme-boot-->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!--
+      Installing Cove to a phone's home screen. Opened from there it runs as its own full-screen app,
+      and unlike a browser tab on iOS it honours the zoom lock in the viewport below, which is the only
+      way to stop an accidental pinch from zooming the interface. background_color and theme_color in
+      the manifest match the first-paint background above; pinned by the contract test.
+    -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Cove" />
+    <meta name="theme-color" content="#16181d" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"

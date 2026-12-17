@@ -6,6 +6,8 @@ export type { VrDescriptor };
 
 export interface Video {
   id: number;
+  /** Open file health issues recorded for the video. */
+  openHealthIssueCount?: number;
   title?: string;
   code?: string;
   details?: string;
@@ -121,6 +123,8 @@ export interface VideoUpdate extends Partial<VideoCreate> {
 
 export interface Performer {
   id: number;
+  /** Set on the reply to an import: what it could not do in full. */
+  importWarnings?: string[];
   name: string;
   imagePath?: string;
   disambiguation?: string;
@@ -510,6 +514,8 @@ export interface TagUpdate extends Partial<TagCreate> {
 
 export interface Studio {
   id: number;
+  /** Set on the reply to an import: what it could not do in full. */
+  importWarnings?: string[];
   name: string;
   imagePath?: string;
   parentId?: number;
@@ -1082,6 +1088,8 @@ export interface Group {
   isCompilation?: boolean;
   subGroupCount: number;
   containingGroupCount: number;
+  /** Where the group sits among the contents of the group it was listed under; set on sub-group listings. */
+  orderIndexInParent?: number | null;
   customFields?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -1213,6 +1221,11 @@ export interface GroupPlaybackManifestItem {
   title?: string;
   format?: string | null;
   hasVideoTrack: boolean;
+  /** The sub-group this item is played from; absent for the group's own items. */
+  sourceGroupId?: number | null;
+  sourceGroupName?: string | null;
+  /** The direct sub-group of the played group this item is reached through, however deep it is nested. */
+  sourceTopGroupId?: number | null;
 }
 
 export interface GroupPlaybackManifest {
@@ -1820,7 +1833,7 @@ export interface FaceBatchFailed {
 export interface FaceBatchLinkRequest {
   performerId: number;
   faceIds: number[];
-  // Faces the reviewer skipped as not being this performer; each is remembered as a reject decision.
+  // Faces the reviewer marked as not being this performer; each is remembered as a reject decision.
   rejectFaceIds?: number[];
   // Faces marked "not this performer" that the reviewer chose to link after all. Without this, the server leaves
   // such a face in faceIds alone.
@@ -2551,9 +2564,10 @@ export interface IdentifyDefaultsConfig {
   createTags: boolean;
   createPerformers: boolean;
   createStudios: boolean;
-  autoApplyMinFingerprintMatches?: number;
-  autoApplyMaxDurationDifferenceSeconds?: number;
-  autoApplyMaxPhashDistance?: number;
+  /** Percent. A candidate at or above it is applied without a person looking. */
+  autoApplyMinConfidence: number;
+  /** What happens when several servers hold the same scene. */
+  multipleServers: "first" | "fill-gaps" | "merge";
 }
 
 export interface MetadataBatchDefaultsConfig {
@@ -2628,6 +2642,8 @@ export interface CoveConfig {
   security: SecurityConfig;
   scraping: ScrapingConfig;
   customFieldDefinitions: CustomFieldDefinition[];
+  /** File Health settings; changed only through the File Health settings endpoint. */
+  fileHealth?: FileHealthConfig | null;
 }
 
 /** Verified ffmpeg hardware capabilities reported by the server (GET /system/ffmpeg-capabilities). */
@@ -2647,6 +2663,8 @@ export interface CovePathConfig {
   excludeImage: boolean;
   excludeAudio: boolean;
   excludeText: boolean;
+  /** On a drive that is often disconnected; File Health does not report it while it cannot be reached. */
+  mayBeOffline?: boolean;
 }
 
 export interface DownloaderPathOverrideConfig {
@@ -2986,6 +3004,8 @@ export interface MetadataServerValidationResult {
 export interface MetadataServerPerformerMatch {
   endpoint: string;
   serverName: string;
+  /** The configured name of the server, as the server sends it. */
+  metadataServerName?: string;
   id: string;
   name: string;
   disambiguation?: string;
@@ -2999,6 +3019,13 @@ export interface MetadataServerPerformerMatch {
   mergedIntoId?: string;
   aliases: string[];
   urls: string[];
+  /** 0 to 1; present when the record came from Research. */
+  confidence?: number;
+  signals?: MatchSignal[];
+  /** A person marked this record as not this performer. */
+  rejected?: boolean;
+  /** The same performer's records on other servers. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerPerformerImportRequest {
@@ -3007,6 +3034,8 @@ export interface MetadataServerPerformerImportRequest {
   fieldStrategies?: Record<string, "ignore" | "merge" | "overwrite">;
   /** The source image to store; must be one of the performer's images at the source. Defaults to the first. */
   imageUrl?: string;
+  /** The same performer's records on other servers, added the way a Research run adds them. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerFindByIdsRequest {
@@ -3015,7 +3044,12 @@ export interface MetadataServerFindByIdsRequest {
 }
 
 export interface MetadataServerPerformerBatchTagRequest {
-  endpoint: string;
+  /** One server. A Research run names its servers in `sources` instead. */
+  endpoint?: string;
+  /** Servers by endpoint or name, in order of preference; every configured server when empty. */
+  sources?: string[];
+  /** Percent a candidate has to reach to be applied; the configured default when absent. */
+  minConfidence?: number;
   ids?: number[];
   filter?: PerformerFilterCriteria;
   selectAll?: boolean;
@@ -3026,22 +3060,38 @@ export interface MetadataServerPerformerBatchTagRequest {
 export interface MetadataServerStudioMatch {
   endpoint: string;
   serverName: string;
+  /** The configured name of the server, as the server sends it. */
+  metadataServerName?: string;
   id: string;
   name: string;
   imageUrl?: string;
   aliases: string[];
   urls: string[];
   parentName?: string;
+  /** 0 to 1; present when the record came from Research. */
+  confidence?: number;
+  signals?: MatchSignal[];
+  /** A person marked this record as not this studio. */
+  rejected?: boolean;
+  /** The same studio's records on other servers. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerStudioImportRequest {
   endpoint: string;
   studioId: string;
   fieldStrategies?: Record<string, string>;
+  /** The same studio's records on other servers, added the way a Research run adds them. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerStudioBatchTagRequest {
-  endpoint: string;
+  /** One server. A Research run names its servers in `sources` instead. */
+  endpoint?: string;
+  /** Servers by endpoint or name, in order of preference; every configured server when empty. */
+  sources?: string[];
+  /** Percent a candidate has to reach to be applied; the configured default when absent. */
+  minConfidence?: number;
   ids?: number[];
   filter?: StudioFilterCriteria;
   selectAll?: boolean;
@@ -3057,15 +3107,29 @@ export interface MetadataServerTagMatch {
   name: string;
   description?: string;
   aliases: string[];
+  /** 0 to 1; present when the record came from Research. */
+  confidence?: number;
+  signals?: MatchSignal[];
+  /** A person marked this record as not this tag. */
+  rejected?: boolean;
+  /** The same tag's records on other servers. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerTagImportRequest {
   endpoint: string;
   tagId: string;
+  /** The same tag's records on other servers, added the way a Research run adds them. */
+  alsoOn?: MatchServerRecord[];
 }
 
 export interface MetadataServerTagBatchTagRequest {
-  endpoint: string;
+  /** One server. A Research run names its servers in `sources` instead. */
+  endpoint?: string;
+  /** Servers by endpoint or name, in order of preference; every configured server when empty. */
+  sources?: string[];
+  /** Percent a candidate has to reach to be applied; the configured default when absent. */
+  minConfidence?: number;
   ids?: number[];
   filter?: TagFilterCriteria;
   selectAll?: boolean;
@@ -3114,12 +3178,123 @@ export interface MetadataServerVideoMatch {
   studioCandidate?: MetadataServerEntityCandidate;
   performerCandidates: MetadataServerEntityCandidate[];
   tagCandidates: MetadataServerEntityCandidate[];
+  /** 0 to 1: how sure Cove is that this is the video. Absent when the candidate was not scored. */
+  confidence?: number;
+  /** The evidence behind the confidence, strongest first. */
+  signals?: MatchSignal[];
+  /** The user has said this is not the video. */
+  rejected?: boolean;
+  /** The same scene's records on other servers. */
+  alsoOn?: MatchServerRecord[];
+  /** Records the video is linked to that the evidence says are another scene; applying this one takes their place. */
+  replacesLinks?: MatchServerRecord[];
+}
+
+/** One server's record of a scene. */
+export interface MatchServerRecord {
+  endpoint: string;
+  serverName: string;
+  remoteId: string;
+  confidence?: number;
+}
+
+/** What Research finds for one video right now; nothing is applied or stored. */
+export interface VideoResearchPreview {
+  /** 0 to 1: the confidence at which a run applies a candidate. */
+  threshold: number;
+  /** Each scene once, best first. */
+  candidates: MetadataServerVideoMatch[];
+  /** Servers that could not be asked. */
+  sourceErrors: { source: string; message: string }[];
+}
+
+/** What Research finds right now for one performer, studio or tag; nothing is applied or stored. */
+export interface EntityResearchPreview<TMatch> {
+  /** 0 to 1: the confidence at which a run applies a candidate. */
+  threshold: number;
+  /** Each record once, best first. */
+  candidates: TMatch[];
+  /** Servers that could not be asked. */
+  sourceErrors: { source: string; message: string }[];
+}
+
+export interface EntityMatchResultCandidate {
+  endpoint: string;
+  sourceName: string;
+  id: string;
+  name: string;
+  disambiguation?: string;
+  confidence: number;
+  signals: MatchSignal[];
+}
+
+/** What the last Research run found for one performer, studio or tag. */
+export interface EntityMatchResult {
+  entityType: "performer" | "studio" | "tag";
+  entityId: number;
+  runId: string;
+  evaluatedAt: string;
+  outcome: string;
+  bestConfidence?: number;
+  threshold: number;
+  appliedSource?: string;
+  appliedRemoteId?: string;
+  error?: string;
+  candidates: EntityMatchResultCandidate[];
+}
+
+export interface EntityResearchQueued {
+  jobId: string;
+  runId: string;
+  itemCount: number;
+}
+
+export interface MatchSignal {
+  key: string;
+  label: string;
+  detail?: string;
+  /** Positive supports the match, negative counts against it. */
+  weight: number;
 }
 
 export interface MetadataServerFingerprint {
   algorithm: string;
   hash: string;
   duration?: number;
+  submissions?: number;
+}
+
+export type VideoMatchOutcome =
+  | "Applied"
+  | "WouldApply"
+  | "BelowThreshold"
+  | "LinkQuestioned"
+  | "NoCandidates"
+  | "Failed";
+
+export interface VideoMatchResultCandidate {
+  endpoint: string;
+  serverName: string;
+  remoteId: string;
+  title?: string;
+  studioName?: string;
+  date?: string;
+  confidence: number;
+  signals: MatchSignal[];
+}
+
+/** What the last Research run found for one video. */
+export interface VideoMatchResult {
+  videoId: number;
+  runId: string;
+  evaluatedAt: string;
+  outcome: string;
+  bestConfidence?: number;
+  threshold: number;
+  appliedSource?: string;
+  appliedRemoteId?: string;
+  error?: string;
+  candidates: VideoMatchResultCandidate[];
 }
 
 /**
@@ -3145,6 +3320,10 @@ export interface VideoCoverComparison {
 export interface MetadataServerVideoImportRequest {
   endpoint: string;
   videoId: string;
+  /** The same scene's records on other servers, linked and used as the "several servers" setting says. */
+  sameSceneOn?: MatchServerRecord[];
+  /** Links to another scene that this record takes the place of; removed once it is applied. */
+  replacesLinks?: MatchServerRecord[];
   setCoverImage?: boolean;
   // When true, replace even an explicitly set cover; otherwise only an auto-generated frame is replaced.
   overwriteExplicitCover?: boolean;
@@ -3330,6 +3509,7 @@ export interface VideoFilterCriteria {
   duplicatedPhashCriterion?: BoolCriterion;
   duplicatedTitleCriterion?: BoolCriterion;
   duplicatedRemoteIdCriterion?: BoolCriterion;
+  researchOutcomeCriterion?: StringCriterion;
   urlCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
   productionDateCriterion?: DateCriterion;
@@ -3374,6 +3554,8 @@ export interface VideoAggregate {
 
 export interface PerformerFilterCriteria {
   name?: string;
+  /** The outcome of the last Research run: one of VideoMatchOutcome. */
+  researchOutcomeCriterion?: StringCriterion;
   favorite?: boolean;
   rating?: number;
   tagIds?: number[];
@@ -3400,6 +3582,8 @@ export interface PerformerFilterCriteria {
   weightCriterion?: IntCriterion;
   heightCriterion?: IntCriterion;
   isMissingCriterion?: BoolCriterion;
+  /** Whether the performer has a stored image or an image override. */
+  hasImageCriterion?: BoolCriterion;
   remoteIdCriterion?: StringCriterion;
   remoteIdValueCriterion?: StringCriterion;
   remoteIdCountCriterion?: IntCriterion;
@@ -3430,6 +3614,8 @@ export interface PerformerFilterCriteria {
 
 export interface TagFilterCriteria {
   name?: string;
+  /** The outcome of the last Research run: one of VideoMatchOutcome. */
+  researchOutcomeCriterion?: StringCriterion;
   favorite?: boolean;
   rating?: number;
   favoriteCriterion?: BoolCriterion;
@@ -3475,6 +3661,8 @@ export interface ExtensionFilterCriterion {
 
 export interface StudioFilterCriteria {
   name?: string;
+  /** The outcome of the last Research run: one of VideoMatchOutcome. */
+  researchOutcomeCriterion?: StringCriterion;
   favorite?: boolean;
   parentId?: number;
   tagIds?: number[];
@@ -4496,4 +4684,286 @@ export interface HttpsStatus {
   port?: number | null;
   hostNames: string[];
   certificateAuthorityUrl?: string | null;
+}
+
+// ===== File health =====
+export type FileHealthRunStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+export type FileHealthIssueStatus = "open" | "ignored" | "resolved";
+export type FileHealthFixStatus = "queued" | "processing" | "succeeded" | "failed";
+
+export interface FileHealthCheckInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  entityKinds: string[];
+  supportedFixes: string[];
+}
+
+export interface FileHealthFixInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  destructive: boolean;
+  runsInBackground: boolean;
+  requiredPermission: string;
+  requiresInput: boolean;
+}
+
+export interface FileHealthCatalog {
+  checks: FileHealthCheckInfo[];
+  fixes: FileHealthFixInfo[];
+}
+
+export interface FileHealthRunRequest {
+  checkIds?: string[];
+  includePaths?: string[];
+  options?: Record<string, string>;
+}
+
+export interface FileHealthRunStarted {
+  runId: string;
+  jobId: string;
+}
+
+export interface FileHealthRunCheckInfo {
+  checkId: string;
+  status: FileHealthRunStatus;
+  error?: string | null;
+  scanned: number;
+  newCount: number;
+  stillPresentCount: number;
+  resolvedCount: number;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface FileHealthRunInfo {
+  id: string;
+  jobId?: string | null;
+  status: FileHealthRunStatus;
+  error?: string | null;
+  checkIds: string[];
+  includePaths: string[];
+  options: Record<string, string>;
+  createdAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  checks: FileHealthRunCheckInfo[];
+}
+
+export interface FileHealthLastFix {
+  fixId: string;
+  status: FileHealthFixStatus;
+  error?: string | null;
+  at?: string | null;
+  jobId?: string | null;
+}
+
+export interface FileHealthIssue {
+  id: number;
+  checkId: string;
+  entityKind: string;
+  entityId: number;
+  fileId?: number | null;
+  entityTitle?: string | null;
+  code: string;
+  path?: string | null;
+  detail?: string | null;
+  data?: string | null;
+  applicableFixes: string[];
+  status: FileHealthIssueStatus;
+  resolvedReason?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt?: string | null;
+  ignoredAt?: string | null;
+  lastFix?: FileHealthLastFix | null;
+  /** The check was turned back on after this issue was last seen; it may no longer apply until the check runs again. */
+  stale?: boolean;
+}
+
+export interface FileHealthStatusCounts {
+  open: number;
+  ignored: number;
+  resolved: number;
+  fixFailed: number;
+}
+
+export interface FileHealthIssuePage {
+  items: FileHealthIssue[];
+  totalCount: number;
+  page: number;
+  perPage: number;
+  counts: FileHealthStatusCounts;
+}
+
+export interface FileHealthCheckCoverage {
+  checked: number;
+  total: number;
+  /** When a run last counted these; files added or changed since are not in them. */
+  countedAt?: string | null;
+  /** The same numbers split by kind of file ("video", "audio", "image"). */
+  kinds?: FileHealthCoverageCount[] | null;
+}
+
+export interface FileHealthCoverageCount {
+  kind: string;
+  checked: number;
+  total: number;
+  /** What each probed file of this kind adds to a full probe; null until one has measured it. */
+  probePace?: FileHealthPace | null;
+  /** What each file skipped as unchanged adds: skipping still reads its size and modified time. */
+  skipPace?: FileHealthPace | null;
+}
+
+export interface FileHealthPace {
+  secondsPerFile: number;
+  /** How many files the pace was measured over. */
+  files: number;
+}
+
+export interface FileHealthCheckSummary {
+  checkId: string;
+  open: number;
+  ignored: number;
+  fixFailed: number;
+  openByCode: Record<string, number>;
+  enabled?: boolean;
+  showOnVideos?: boolean;
+  /** When the check last finished a run over the whole library since it was last turned on; absent when it has not. */
+  lastCheckedAt?: string | null;
+  /** How many of the files the check covers it has checked since they last changed, for a check that keeps track. */
+  coverage?: FileHealthCheckCoverage | null;
+}
+
+export interface FileHealthSummary {
+  open: number;
+  ignored: number;
+  fixFailed: number;
+  checks: FileHealthCheckSummary[];
+  lastRun?: FileHealthRunInfo | null;
+  activeRun?: FileHealthRunInfo | null;
+}
+
+export interface FileHealthIssueFilter {
+  checkId?: string;
+  status?: FileHealthIssueStatus;
+  code?: string;
+  entityKind?: string;
+  entityId?: number;
+  query?: string;
+  fixable?: boolean;
+  fixId?: string;
+  fixFailed?: boolean;
+  /** Also list issues of checks turned off in the settings. */
+  includeDisabledChecks?: boolean;
+}
+
+export interface FileHealthIssueQuery extends FileHealthIssueFilter {
+  page?: number;
+  perPage?: number;
+  sort?: "lastSeen" | "firstSeen" | "path" | "code";
+}
+
+export interface FileHealthFixRequest {
+  issueIds?: number[];
+  all?: boolean;
+  filter?: FileHealthIssueFilter;
+  input?: string;
+}
+
+export interface FileHealthSkippedIssue {
+  issueId: number;
+  reason: string;
+}
+
+export interface FileHealthFixResult {
+  queued: number;
+  applied: number;
+  skipped: FileHealthSkippedIssue[];
+  jobId?: string | null;
+}
+
+export interface FileHealthCheckSettings {
+  checkId: string;
+  enabled: boolean;
+  showOnVideos: boolean;
+  enabledAt?: string | null;
+}
+
+export interface FileHealthSettings {
+  checks: FileHealthCheckSettings[];
+}
+
+export interface FileHealthSettingsUpdate {
+  checks?: { checkId: string; enabled?: boolean; showOnVideos?: boolean }[];
+}
+
+/** The File Health section of the server configuration (read-only here; saved through the File Health settings). */
+export interface FileHealthConfig {
+  checks: Record<string, { enabled: boolean; showOnVideos: boolean; enabledAt?: string | null }>;
+}
+
+export interface FileHealthContainerBox {
+  index: number;
+  type: string;
+  offset: number;
+  declaredSize: number;
+  headerSize: number;
+  end: number;
+  missingBytes: number;
+  note?: string | null;
+}
+
+export interface FileHealthDiagnosticsReport {
+  generatedAt: string;
+  coveVersion: string;
+  operatingSystem: string;
+  ffprobeVersion?: string | null;
+  includesNames: boolean;
+  issue: { checkId: string; code: string; entityKind: string; imported: boolean; detail?: string | null };
+  file: {
+    name: string;
+    path?: string | null;
+    extension: string;
+    mediaKind: string;
+    exists: boolean;
+    sizeBytes?: number | null;
+    modifiedAt?: string | null;
+  };
+  verdict?: {
+    status: string;
+    reason?: string | null;
+    rejectedBy?: string | null;
+    containerCheck?: string | null;
+  } | null;
+  container?: {
+    format: string;
+    fileSize: number;
+    majorBrand?: string | null;
+    boxes: FileHealthContainerBox[];
+    totalBoxes: number;
+    hasMovie: boolean;
+    hasMediaData: boolean;
+    isFragmented: boolean;
+    trailingBytes: number;
+    summary: string;
+  } | null;
+  ffprobe?: {
+    status: string;
+    exitCode?: number | null;
+    formatName?: string | null;
+    formatLongName?: string | null;
+    durationSeconds?: number | null;
+    bitRate?: number | null;
+    streamCount?: number | null;
+    streams: unknown[];
+    formatTags: Record<string, string>;
+    errors: string[];
+  } | null;
+}
+
+export interface FileHealthDiagnostics {
+  report: FileHealthDiagnosticsReport;
+  markdown: string;
 }

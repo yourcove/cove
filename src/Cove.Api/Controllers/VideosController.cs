@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Cove.Api.Services;
+using Cove.Api.Services.Matching;
 using Cove.Api.Helpers;
 using Cove.Core.Auth;
 using Cove.Core.Common;
@@ -24,7 +25,7 @@ namespace Cove.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [RequiresPermission(Permissions.VideosRead)]
-public partial class VideosController(IVideoRepository videoRepo, Data.CoveContext db, MetadataServerService metadataServerService, IThumbnailService thumbnailService, IScanService scanService, IMemoryCache memoryCache, IBlobService blobService, IStreamService streamService, IUserEngagementService engagementService, CustomFieldService customFields, IEventBus eventBus, ITagProvenanceService? tagProvenanceService = null, ICurrentPrincipalAccessor? principalAccessor = null, IFieldProvenanceService? fieldProvenanceService = null, BulkDeletionJobService? bulkDeletionJobService = null, DuplicateSearchJobService? duplicateSearchJobService = null, BulkEntityDeletionService? bulkEntityDeletionService = null, PhysicalFileDeletionRecoverySignal? physicalFileDeletionRecoverySignal = null, IAuthorizationService? authorizationService = null, DuplicateResolutionService? duplicateResolutionService = null, ExtensionEntityFilterService? extensionFilters = null, VideoMergeService? videoMergeService = null, VideoCoverComparisonService? coverComparisonService = null, LibraryWriteSignal? libraryWriteSignal = null) : ControllerBase
+public partial class VideosController(IVideoRepository videoRepo, Data.CoveContext db, MetadataServerService metadataServerService, IThumbnailService thumbnailService, IScanService scanService, IMemoryCache memoryCache, IBlobService blobService, IStreamService streamService, IUserEngagementService engagementService, CustomFieldService customFields, IEventBus eventBus, ITagProvenanceService? tagProvenanceService = null, ICurrentPrincipalAccessor? principalAccessor = null, IFieldProvenanceService? fieldProvenanceService = null, BulkDeletionJobService? bulkDeletionJobService = null, DuplicateSearchJobService? duplicateSearchJobService = null, BulkEntityDeletionService? bulkEntityDeletionService = null, PhysicalFileDeletionRecoverySignal? physicalFileDeletionRecoverySignal = null, IAuthorizationService? authorizationService = null, DuplicateResolutionService? duplicateResolutionService = null, ExtensionEntityFilterService? extensionFilters = null, VideoMergeService? videoMergeService = null, VideoCoverComparisonService? coverComparisonService = null, LibraryWriteSignal? libraryWriteSignal = null, CoveConfiguration? coveConfiguration = null, Services.Health.HealthCheckRegistry? healthCheckRegistry = null) : ControllerBase
 {
     // The candidate pass projects ids only, so this just bounds how much of the library one
     // extension-filtered query walks; it is not a page size.
@@ -73,7 +74,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList();
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
         return Ok(new PaginatedResponse<VideoDto>(dtos, totalCount, page, perPage));
     }
 
@@ -142,18 +143,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         if (organized.HasValue || groupId.HasValue || galleryId.HasValue)
             compilationQuery = compilationQuery.Where(_ => false);
 
-        videoQuery = FullTextSearchHelpers.Apply(db, videoQuery, q,
-            video => video.Title,
-            video => video.Details,
-            video => video.Code,
-            video => video.FileSearchText,
-            video => video.SearchText);
-        compilationQuery = FullTextSearchHelpers.Apply(db, compilationQuery, q,
-            group => group.Name,
-            group => group.Aliases,
-            group => group.Synopsis,
-            group => group.Director,
-            group => group.SearchText);
+        videoQuery = FullTextSearchHelpers.Apply(db, videoQuery, q);
+        compilationQuery = FullTextSearchHelpers.Apply(db, compilationQuery, q);
 
         var videoRows = videoQuery.Select(video => new VideoListEntryKey
         {
@@ -314,7 +305,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList();
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
         var result = new PaginatedResponse<VideoDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage);
 
         if (canCache)
@@ -445,7 +436,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
         var engagement = (await engagementService.GetVideoSnapshotsAsync([id], ct)).GetValueOrDefault(id);
-        return Ok(await MapToDtoWithProvenanceAsync(video, engagement, HasUserScopedEngagement, ct));
+        return Ok((await AttachHealthAsync([await MapToDtoWithProvenanceAsync(video, engagement, HasUserScopedEngagement, ct)], ct))[0]);
     }
 
     [HttpPost]
@@ -454,6 +445,13 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "Groups.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<VideoDto>> Create([FromBody] VideoCreateDto dto, CancellationToken ct)
     {
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.Groups?.Select(group => group.GroupId), [], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.Groups), groupError);
+            return ValidationProblem(ModelState);
+        }
+
         Video? parentVideo = null;
         if (dto.ParentVideoId.HasValue)
         {
@@ -542,6 +540,12 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
+        var groupError = await DynamicGroupItemGuard.ValidateAsync(db, dto.Groups?.Select(group => group.GroupId), [WholeVideoGroupIds(video)], ct);
+        if (groupError != null)
+        {
+            ModelState.AddModelError(nameof(dto.Groups), groupError);
+            return ValidationProblem(ModelState);
+        }
         var previousTagIds = dto.TagIds != null ? video.VideoTags.Select(videoTag => videoTag.TagId).ToArray() : [];
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
@@ -741,7 +745,103 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         if (!TryParseMetadataSearchStrategy(strategy, out var parsedStrategy))
             return BadRequest(new { message = $"Unknown metadata search strategy '{strategy}'." });
 
-        return Ok(await metadataServerService.SearchVideosAsync(video, term, endpoint, parsedStrategy, ct));
+        // Every candidate comes back scored against this video, best first, including those a research
+        // run would not apply: this is where a person decides what the run left alone.
+        var matches = await metadataServerService.SearchVideosAsync(video, term, endpoint, parsedStrategy, ct);
+        var scored = await new MatchEvidenceService(db).ScoreAsync(video, matches, ct);
+        return Ok(scored.Select(candidate => candidate.Match).ToList());
+    }
+
+    /// <summary>
+    /// What Research finds for the video right now, without applying or storing anything: the same
+    /// candidates, grouping and confidence a run uses. With a term, a text search for those words.
+    /// The endpoints, in order of preference, limit and order the servers; all configured ones otherwise.
+    /// </summary>
+    [HttpGet("{id:int}/research")]
+    public async Task<ActionResult<VideoResearchPreviewDto>> ResearchPreview(int id, [FromQuery] string? term, [FromQuery] string[]? endpoint, CancellationToken ct)
+    {
+        var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
+        if (video == null) return NotFound();
+
+        var endpoints = (endpoint ?? [])
+            .Select(value => value.Trim())
+            .Where(value => value.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var unknown = endpoints.FirstOrDefault(value => !metadataServerService.ConfiguredEndpoints.Contains(value, StringComparer.OrdinalIgnoreCase));
+        if (unknown != null)
+            return BadRequest(new { message = $"Configured metadata-server endpoint not found: {unknown}" });
+
+        var order = endpoints.Count > 0 ? endpoints : metadataServerService.ConfiguredEndpoints.ToList();
+        var gathered = await metadataServerService.GatherResearchCandidatesAsync(video, order, term, ct);
+        var scored = await new MatchEvidenceService(db).ScoreAsync(video, gathered.Candidates, ct);
+        var threshold = metadataServerService.DefaultResearchThreshold;
+        var groups = ResearchPlanner.Group(
+            scored,
+            match => order.FindIndex(value => string.Equals(value, match.Endpoint, StringComparison.OrdinalIgnoreCase)) is var index and >= 0 ? index : int.MaxValue,
+            threshold);
+        return Ok(new VideoResearchPreviewDto
+        {
+            Threshold = threshold,
+            Candidates = groups.Select(ResearchPlanner.ToDto).ToList(),
+            SourceErrors = gathered.SourceErrors.ToList(),
+        });
+    }
+
+    /// <summary>What the last research run found for the video; no content when it has not been researched.</summary>
+    [HttpGet("{id:int}/match-result")]
+    public async Task<ActionResult<VideoMatchResultDto>> GetMatchResult(int id, CancellationToken ct)
+    {
+        if (!await db.Videos.AsNoTracking().AnyAsync(video => video.Id == id, ct))
+            return NotFound();
+
+        var result = await new MatchEvidenceService(db).GetResultAsync(id, ct);
+        return result == null ? NoContent() : Ok(result);
+    }
+
+    /// <summary>Marks a candidate as not a match for the video. Later research runs and searches honour it.</summary>
+    [HttpPost("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.VideosWrite)]
+    [RequiresEntityAccess(EntityKinds.Video, Permissions.VideosWrite)]
+    public async Task<IActionResult> RejectMatch(int id, [FromBody] VideoMatchRejectionDto dto, CancellationToken ct)
+    {
+        var endpoint = dto.Endpoint.Trim();
+        var remoteId = dto.RemoteId.Trim();
+        if (endpoint.Length == 0 || remoteId.Length == 0)
+            return BadRequest(new { message = "A rejection needs the candidate's endpoint and id." });
+        if (!await db.Videos.AsNoTracking().AnyAsync(video => video.Id == id, ct))
+            return NotFound();
+
+        var exists = await db.VideoMatchRejections.AnyAsync(
+            rejection => rejection.VideoId == id && rejection.Endpoint == endpoint && rejection.RemoteId == remoteId, ct);
+        if (!exists)
+        {
+            db.VideoMatchRejections.Add(new VideoMatchRejection { VideoId = id, Endpoint = endpoint, RemoteId = remoteId });
+            await db.SaveChangesAsync(ct);
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>Takes back a "not a match".</summary>
+    [HttpDelete("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.VideosWrite)]
+    [RequiresEntityAccess(EntityKinds.Video, Permissions.VideosWrite)]
+    public async Task<IActionResult> RestoreRejectedMatch(int id, [FromQuery] string endpoint, [FromQuery] string remoteId, CancellationToken ct)
+    {
+        if (!await db.Videos.AsNoTracking().AnyAsync(video => video.Id == id, ct))
+            return NotFound();
+
+        var rejections = await db.VideoMatchRejections
+            .Where(rejection => rejection.VideoId == id && rejection.Endpoint == endpoint && rejection.RemoteId == remoteId)
+            .ToListAsync(ct);
+        if (rejections.Count > 0)
+        {
+            db.VideoMatchRejections.RemoveRange(rejections);
+            await db.SaveChangesAsync(ct);
+        }
+
+        return NoContent();
     }
 
     // An absent strategy parses to null and leaves the service to infer one from whether a term was sent.
@@ -802,6 +902,41 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 if (!imported.Imported) return NotFound();
                 await db.SaveChangesAsync(ct);
                 importWarnings = imported.Warnings;
+
+                // The same scene on other servers, as a research run would add it. The reviewed record
+                // is already saved, so a failure here is reported and does not undo it.
+                if (dto.SameSceneOn is { Count: > 0 })
+                {
+                    var warnings = importWarnings.ToList();
+                    var primary = await metadataServerService.GetVideoMatchAsync(dto.Endpoint, dto.VideoId, ct);
+                    if (primary == null)
+                    {
+                        warnings.Add("The other servers' records were not added: the applied record could not be read again.");
+                    }
+                    else
+                    {
+                        var added = await metadataServerService.ApplySameSceneRecordsAsync(db, video, primary, dto.SameSceneOn, dto, ct);
+                        warnings.AddRange(added.Warnings);
+                        if (added.Failure is { } failure)
+                            warnings.Add($"{failure.Source}'s record was not added: {failure.Message}");
+                    }
+                    importWarnings = warnings;
+                }
+
+                // Links to another scene that the applied record takes the place of. The applied
+                // record's own server already holds the new id.
+                if (ResearchPlanner.RemoveReplacedLinks(video, dto) > 0)
+                    await db.SaveChangesAsync(ct);
+
+                // The stored Research result described the video before a person applied this record.
+                var stored = await db.VideoMatchResults.FirstOrDefaultAsync(result => result.VideoId == id, ct);
+                if (stored != null)
+                {
+                    stored.Outcome = VideoMatchOutcomes.Applied;
+                    stored.AppliedSource = dto.Endpoint;
+                    stored.AppliedRemoteId = dto.VideoId;
+                    await db.SaveChangesAsync(ct);
+                }
                 break;
             }
             catch (Exception exception) when (exception is EntityNameConflictException or TagNameConflictException
@@ -929,6 +1064,21 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
 
         PublishVideoEvent(EventType.VideoUpdated, id);
         return Ok(new { success = true });
+    }
+
+    /// <summary>Adds the open file health issue count to list and detail responses with one grouped query.</summary>
+    private async Task<List<VideoDto>> AttachHealthAsync(List<VideoDto> dtos, CancellationToken ct)
+    {
+        if (dtos.Count == 0) return dtos;
+        var ids = dtos.Select(dto => dto.Id).Distinct().ToArray();
+        // Checks that are turned off, or set not to show on videos, do not count here.
+        var hidden = Services.Health.FileHealthSettings.HiddenOnVideosCheckIds(coveConfiguration, healthCheckRegistry?.CheckIds ?? []);
+        var counts = await db.FileHealthIssues.AsNoTracking()
+            .Where(issue => issue.EntityKind == "video" && issue.Status == FileHealthIssueStatus.Open && ids.Contains(issue.EntityId) && !hidden.Contains(issue.CheckId))
+            .GroupBy(issue => issue.EntityId)
+            .Select(group => new { group.Key, Count = group.Count() })
+            .ToDictionaryAsync(group => group.Key, group => group.Count, ct);
+        return counts.Count == 0 ? dtos : dtos.Select(dto => counts.TryGetValue(dto.Id, out var count) ? dto with { OpenHealthIssueCount = count } : dto).ToList();
     }
 
     private async Task<VideoDto> MapToDtoWithProvenanceAsync(Video video, UserEngagementSnapshot? engagement = null, bool preferUserSnapshot = false, CancellationToken cancellationToken = default)
@@ -1473,12 +1623,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             .Include(s => s.Studio)
             .AsNoTracking();
 
-        query = FullTextSearchHelpers.Apply(db, query, q,
-            video => video.Title,
-            video => video.Details,
-            video => video.Code,
-            video => video.FileSearchText,
-            video => video.SearchText);
+        query = FullTextSearchHelpers.Apply(db, query, q);
 
         var videos = await query.OrderBy(_ => EF.Functions.Random()).Take(count).ToListAsync(ct);
         var engagement = await engagementService.GetVideoSnapshotsAsync(videos.Select(video => video.Id), ct);
@@ -1503,6 +1648,22 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             .Include(s => s.GroupItems)
             .Where(s => dto.Ids.Contains(s.Id))
             .ToListAsync(ct);
+
+        // Removing is allowed: it is how a stray fixed item already stored in a dynamic group gets cleaned up.
+        if (dto.GroupIds != null && dto.GroupMode is BulkUpdateMode.Add or BulkUpdateMode.Set)
+        {
+            var groupError = await DynamicGroupItemGuard.ValidateAsync(
+                db,
+                dto.GroupIds.Select(group => group.GroupId),
+                videos.Select(video => (IReadOnlyCollection<int>)WholeVideoGroupIds(video)),
+                ct);
+            if (groupError != null)
+            {
+                ModelState.AddModelError(nameof(dto.GroupIds), groupError);
+                return ValidationProblem(ModelState);
+            }
+        }
+
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
         var customFieldChangedIds = new HashSet<int>();
 
@@ -1620,6 +1781,9 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             .OrderBy(item => item.OrderIndex)
             .Select(item => new GroupSummaryDto(item.Group!.Id, item.Group.Name, item.OrderIndex))
             .ToList();
+
+    private static HashSet<int> WholeVideoGroupIds(Video video)
+        => video.GroupItems.Where(item => item.Kind == GroupItemKind.Video).Select(item => item.GroupId).ToHashSet();
 
     private bool ReplaceWholeVideoGroupItems(Video video, IEnumerable<VideoGroupInputDto> groups)
     {

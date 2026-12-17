@@ -293,6 +293,13 @@ public sealed class MetadataServiceSimulator : IAsyncDisposable
             return;
         }
 
+        if (request.Query.Contains("query SearchTag", StringComparison.Ordinal)
+            && request.Query.Contains("searchTag(term: $term)", StringComparison.Ordinal))
+        {
+            await HandleTagSearchAsync(context, request, tags);
+            return;
+        }
+
         if (request.Query.Contains("query SearchStudio", StringComparison.Ordinal)
             && request.Query.Contains("searchStudio(term: $term)", StringComparison.Ordinal))
         {
@@ -661,6 +668,22 @@ public sealed class MetadataServiceSimulator : IAsyncDisposable
         else if (request.Variables.TryGetProperty("name", out var name) && !string.IsNullOrWhiteSpace(name.GetString()))
             tag = tags.Values.FirstOrDefault(candidate => string.Equals(candidate.Name, name.GetString(), StringComparison.OrdinalIgnoreCase));
         await context.Response.WriteAsJsonAsync(new { data = new { findTag = tag is null ? null : ToRemoteTag(tag) } }, ApiJson.Options, context.RequestAborted);
+    }
+
+    private static async Task HandleTagSearchAsync(HttpContext context, GraphQlRequest request, ConcurrentDictionary<string, MetadataServiceRemoteTag> tags)
+    {
+        if (!request.Variables.TryGetProperty("term", out var term) || string.IsNullOrWhiteSpace(term.GetString()))
+        {
+            await WriteGraphQlErrorAsync(context, "SearchTag requires a term variable.");
+            return;
+        }
+        var matches = tags.Values
+            .Where(tag => tag.Name.Contains(term.GetString()!, StringComparison.OrdinalIgnoreCase)
+                || tag.Aliases.Any(alias => alias.Contains(term.GetString()!, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(ToRemoteTag)
+            .ToArray();
+        await context.Response.WriteAsJsonAsync(new { data = new { searchTag = matches } }, ApiJson.Options, context.RequestAborted);
     }
 
     private static async Task HandleTagDraftSubmissionAsync(HttpContext context, GraphQlRequest request, MetadataServiceSubmissionLog submissions)

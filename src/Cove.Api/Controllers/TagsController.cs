@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.EntityFrameworkCore;
 using Cove.Api.Services;
+using Cove.Api.Services.Matching;
 using Cove.Api.Helpers;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -635,9 +636,12 @@ public class TagsController(
         {
             return Conflict(new { code = "TAG_NAME_CONFLICT", message = exception.Message, exception.ConflictingName });
         }
+        // The same tag on other servers, as a research run would add it.
+        var importWarnings = imported.Warnings.Concat(await EntityResearchEndpoints.CompleteManualApplyAsync(
+            this, db, metadataServerService, TagResearchAdapter.Instance, tag, dto.Endpoint, dto.TagId, dto.AlsoOn, ct)).ToList();
         eventBus?.Publish(new EntityEvent(EventType.TagUpdated, "Tag", tag.Id));
         var updated = await tagRepo.GetByIdWithRelationsAsync(id, ct);
-        return Ok((await MapToDetailDtoAsync(updated!, ct)) with { ImportWarnings = imported.Warnings });
+        return Ok((await MapToDetailDtoAsync(updated!, ct)) with { ImportWarnings = importWarnings });
     }
 
     [HttpPost("{id:int}/metadata-server/submit-draft")]
@@ -653,6 +657,46 @@ public class TagsController(
         return Ok(new { draftId });
     }
 
+    /// <summary>
+    /// What Research finds for the tag right now, without applying or storing anything: the same
+    /// candidates, grouping and confidence a run uses. With a term, a search for those words. The
+    /// endpoints, in order of preference, limit and order the servers; all configured ones otherwise.
+    /// </summary>
+    [HttpGet("{id:int}/research")]
+    public async Task<ActionResult<EntityResearchPreviewDto<MetadataServerTagMatchDto>>> ResearchPreview(int id, [FromServices] MetadataServerService metadataServerService, [FromQuery] string? term, [FromQuery] string[]? endpoint, CancellationToken ct)
+        => await EntityResearchEndpoints.PreviewAsync(this, db, metadataServerService, TagResearchAdapter.Instance, await TagResearchAdapter.Instance.LoadAsync(db, id, ct), term, endpoint, ct);
+
+    /// <summary>What the last research run found for the tag; no content when it has not been researched.</summary>
+    [HttpGet("{id:int}/match-result")]
+    public async Task<ActionResult<EntityMatchResultDto>> GetMatchResult(int id, [FromServices] MetadataServerService metadataServerService, CancellationToken ct)
+        => await EntityResearchEndpoints.MatchResultAsync(this, db, metadataServerService, TagResearchAdapter.Instance, id, ct);
+
+    /// <summary>Marks a candidate as not a match for the tag. Later research runs and searches honour it.</summary>
+    [HttpPost("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.TagsWrite)]
+    [RequiresEntityAccess(EntityKinds.Tag, Permissions.TagsWrite)]
+    public async Task<IActionResult> RejectMatch(int id, [FromServices] MetadataServerService metadataServerService, [FromBody] VideoMatchRejectionDto dto, CancellationToken ct)
+        => await EntityResearchEndpoints.RejectAsync(this, db, metadataServerService, TagResearchAdapter.Instance, id, dto, ct);
+
+    /// <summary>Takes back a "not a match".</summary>
+    [HttpDelete("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.TagsWrite)]
+    [RequiresEntityAccess(EntityKinds.Tag, Permissions.TagsWrite)]
+    public async Task<IActionResult> RestoreRejectedMatch(int id, [FromServices] MetadataServerService metadataServerService, [FromQuery] string endpoint, [FromQuery] string remoteId, CancellationToken ct)
+        => await EntityResearchEndpoints.RestoreAsync(this, db, metadataServerService, TagResearchAdapter.Instance, id, endpoint, remoteId, ct);
+
+    /// <summary>
+    /// Queues a research run of the selected tags: each one's candidates from the chosen metadata
+    /// servers are scored, and the best is applied when it reaches the confidence asked for.
+    /// </summary>
+    [HttpPost("research")]
+    [RequiresPermission(Permissions.TagsWrite)]
+    [RequiresEntityAccess(EntityKinds.Tag, Permissions.TagsWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
+    public async Task<ActionResult<EntityResearchQueuedDto>> Research([FromBody] MetadataServerTagBatchTagRequestDto dto, CancellationToken ct)
+        => await EntityResearchEndpoints.QueueAsync(
+            this, TagResearchAdapter.Instance, await ResolveSelectedTagIdsAsync(dto, ct), Permissions.TagsWrite,
+            dto.Sources, dto.Endpoint, dto.MinConfidence, dto.RefreshAlreadyTagged, dto.ExcludeFields, true, ct);
+
     [HttpPost("metadata-server/batch-tag")]
     [RequiresPermission(Permissions.TagsWrite)]
     [RequiresEntityAccess(EntityKinds.Tag, Permissions.TagsWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
@@ -665,34 +709,10 @@ public class TagsController(
         if (ids.Count == 0)
             return BadRequest(new { message = "No tags selected for batch tagging" });
 
-        var principal = principalAccessor.Current;
-        if (principal == null)
-            return Forbid();
-
-        foreach (var id in ids)
-        {
-            var result = await authorizationService.AuthorizeAsync(
-                principal,
-                Permissions.TagsWrite,
-                new EntityRef(EntityKinds.Tag, id.ToString()),
-                ct);
-
-            if (!result.Allowed)
-                return Forbid();
-        }
-
-        var jobId = jobService.EnqueueFor(
-            JobOwner.FromPrincipal(principal),
-            "metadata-server:tags",
-            $"Tagging {ids.Count} tags from {dto.Endpoint}",
-            async (progress, jobCt) =>
-            {
-                using var scope = scopeFactory.CreateScope();
-                var metadataServerService = scope.ServiceProvider.GetRequiredService<MetadataServerService>();
-                await metadataServerService.BatchTagTagsAsync(dto.Endpoint, ids, dto.RefreshAlreadyTagged, dto.ExcludeFields, progress, jobCt);
-            });
-
-        return Ok(new { jobId, itemCount = ids.Count });
+        // One server's worth of a research run: the same scoring and the same confidence threshold.
+        return (await EntityResearchEndpoints.QueueAsync(
+            this, TagResearchAdapter.Instance, ids, Permissions.TagsWrite,
+            [dto.Endpoint], null, dto.MinConfidence, dto.RefreshAlreadyTagged, dto.ExcludeFields, true, ct)).Result!;
     }
 
     [HttpDelete("{id:int}")]

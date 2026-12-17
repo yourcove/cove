@@ -142,7 +142,7 @@ public partial class VideosController
                 .Select(videoId => db.VideoFiles.Where(file => file.VideoId == videoId).Sum(file => (long?)file.Size))
                 .GroupBy(_ => 1)
                 .Select(sizes => new { Count = sizes.Count(), Bytes = sizes.Sum() })
-                .FirstOrDefaultAsync(ct);
+                .SingleOrDefaultAsync(ct);
             removableCount = totals?.Count ?? 0;
             reclaimableBytes = totals?.Bytes ?? 0;
         }
@@ -156,7 +156,7 @@ public partial class VideosController
                 Bytes = rows.Sum(group => group.RemovedBytes),
                 Attached = rows.Sum(group => group.AttachFiles ? group.RemovedVideoCount : 0),
             })
-            .FirstOrDefaultAsync(ct);
+            .SingleOrDefaultAsync(ct);
 
         return Ok(new DuplicateSearchSummary(
             search.Id,

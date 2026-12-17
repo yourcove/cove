@@ -114,6 +114,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
   const trackAudioActivity = canEngageAudio && trackingEnabled;
   const {
     engagement: audioEngagement,
+    engagementLoaded: audioEngagementLoaded,
     favorite: audioFavorite,
     setFavorite: setAudioFavorite,
     favoritePending: audioFavoritePending,
@@ -276,6 +277,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
           format={primaryFile.format}
           duration={audio.maxDuration || primaryFile.duration}
           resumeTime={audioEngagement?.resumeTime}
+          resumeTimeLoaded={audioEngagementLoaded}
           videoId={audio.id}
           trackingEnabled={trackAudioActivity}
           playbackTracking={{ hostType: "audio", hostId: audio.id, surface: "detail", scopeKey: `audio:${audio.id}` }}

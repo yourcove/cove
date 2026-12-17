@@ -199,14 +199,19 @@ export function toReviewGroup(group: DuplicateSearchGroup): DuplicateSearchGroup
   const copies = group.fileIds
     .map((fileId) => video.files.find((file) => file.id === fileId))
     .filter((file): file is VideoFile => file != null)
-    .map((file): DuplicateCopy => ({
-      ...video,
-      files: [file],
-      primaryFileId: file.id,
-      copyKey: file.id,
-      isPrimaryFile: file.id === video.primaryFileId,
-    }));
+    .map((file) => fileCopy(video, file));
   return { ...group, videos: copies, keepVideoIds: group.keepFileIds ?? [] };
+}
+
+/** The video narrowed to one of its files, keyed by the file id, so the compare views read that file. */
+export function fileCopy(video: Video, file: VideoFile): DuplicateCopy {
+  return {
+    ...video,
+    files: [file],
+    primaryFileId: file.id,
+    copyKey: file.id,
+    isPrimaryFile: file.id === video.primaryFileId,
+  };
 }
 
 export function primaryFile(video: Video): VideoFile | undefined {

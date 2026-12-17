@@ -14,11 +14,11 @@
   "sections": [
     {
       "id": "find-shortcuts",
-      "title": "Find shortcuts and their current bindings",
+      "title": "Find a shortcut",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings, choose My Settings, then Keyboard Shortcuts to search every action or change the active setup."
+          "text": "Open Settings, choose My Settings, then Keyboard Shortcuts."
         },
         {
           "type": "image",
@@ -26,32 +26,25 @@
           "alt": "Keyboard Shortcuts settings with the preset selector, Cove source tab, and current bindings"
         },
         {
-          "type": "steps",
+          "type": "list",
           "items": [
-            "Use the search box to find an action by its label, group, or action ID.",
-            "Choose Cove to see Cove's actions, or choose an extension tab to see shortcuts contributed by that extension."
+            "Search for an action by its label, group, or action ID.",
+            "Choose Cove for Cove's actions, or an extension tab for the shortcuts that extension adds."
           ]
         }
       ]
     },
     {
       "id": "choose-preset",
-      "title": "Choose a starting preset",
+      "title": "Choose a preset",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Select a preset at the top of Keyboard Shortcuts. Cove Native uses Cove's default mappings, the Stash-compatible preset uses familiar mappings for equivalent actions, and Disabled turns configurable shortcuts off."
-        },
-        {
-          "type": "steps",
-          "items": [
-            "Select the preset whose behavior is closest to what you want.",
-            "Try a few global, list, and player shortcuts before deciding whether to customize it."
-          ]
+          "text": "Select a preset at the top of Keyboard Shortcuts. Cove Native uses Cove's default mappings. The Stash-compatible preset uses familiar mappings for equivalent actions. Disabled turns configurable shortcuts off. Pick the closest one and try a few global, list, and player shortcuts before you customize it."
         },
         {
           "type": "note",
-          "text": "Built-in and extension presets are read-only so an update cannot overwrite your changes."
+          "text": "Built-in and extension presets are read-only, so an update cannot overwrite your changes."
         }
       ]
     },
@@ -61,19 +54,19 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Choose Edit a copy to create a personal preset from the active preset. Personal presets can be renamed, edited, and deleted."
+          "text": "Choose Edit a copy to make a personal preset from the active one. You can rename, edit, and delete personal presets."
         },
         {
           "type": "steps",
           "items": [
-            "Find the action you want to change and remove any binding you no longer want.",
+            "Find the action and remove any binding you no longer want.",
             "Choose Add binding, press up to three keys or modifier chords, then press Enter to save.",
-            "Turn on Show chord hints if you want Cove to show valid next keys while a multi-key shortcut is in progress."
+            "Turn on Show chord hints to see the valid next keys while a multi-key shortcut is in progress."
           ]
         },
         {
           "type": "note",
-          "text": "Cove rejects ambiguous bindings that would make one action impossible to distinguish from another in the same context."
+          "text": "Cove rejects a binding that would make two actions in the same context impossible to tell apart."
         }
       ]
     },
@@ -83,14 +76,14 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Shortcut presets are portable JSON files. Export the effective preset to keep a copy or share it, and import a preset file to add it to your account."
+          "text": "A preset exports as a JSON file that you can keep as a copy or share."
         },
         {
           "type": "steps",
           "items": [
             "Choose Export to download the preset you currently use.",
-            "On another account, choose Import and select the exported JSON file.",
-            "Select the imported preset and confirm its bindings in the shortcut reference."
+            "On another account, choose Import and select the exported JSON file. The preset is added to that account.",
+            "Select the imported preset and check its bindings in the shortcut reference."
           ]
         }
       ]

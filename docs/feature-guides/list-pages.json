@@ -4,38 +4,38 @@
   "id": "list-pages",
   "title": "Use list pages",
   "parentTopicId": "explore-your-library",
-  "description": "Sort, filter, change views, and act on cards with the controls shared by Cove's media lists.",
+  "description": "The toolbar and card controls that every media list shares.",
   "order": 31,
   "pages": ["videos", "images", "galleries", "performers", "studios", "audios", "texts"],
   "sections": [
     {
       "id": "shared-toolbar",
-      "title": "Learn one toolbar for every media list",
+      "title": "Use the list toolbar",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The media lists use the same core toolbar. Search the current type, choose a sort and direction, open filters, switch layouts, set the page size, and adjust card size without learning a different workflow for each page."
+          "text": "Every media list has the same toolbar: search, sort, filters, view, page size and card size."
         },
         {
           "type": "image",
           "src": "assets/list-page-anatomy.webp",
           "alt": "Video list with view, sort, filter, page-size, card-size, and create controls identified",
-          "caption": "The exact view choices vary by media type, but the toolbar positions and behavior stay consistent."
+          "caption": "The view choices vary by media type. The toolbar positions and behavior do not."
         }
       ]
     },
     {
       "id": "shape-results",
-      "title": "Shape the result set before browsing",
+      "title": "Narrow and arrange the results",
       "blocks": [
         {
           "type": "list",
           "items": [
-            "Search narrows the current media type; global search in the navigation searches across types.",
-            "Sort controls choose both the field and direction.",
-            "Filters can be combined and saved for reuse.",
-            "Page size controls how many items load. Infinite removes page-by-page navigation for a continuous list.",
-            "Card size trades detail for density without changing the result set."
+            "Search looks only in the current list. To search everything, use the search field in the navigation bar.",
+            "Sort picks the field. The button next to it flips the direction.",
+            "Filters narrow the list. You can combine several and save them.",
+            "Page size is how many items show per page. Infinite drops pages and keeps loading as you scroll.",
+            "Card size makes cards bigger or smaller. It does not change which items are shown."
           ]
         },
         {
@@ -49,11 +49,11 @@
     },
     {
       "id": "card-actions",
-      "title": "Use the actions attached to each card",
+      "title": "Use card actions",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A card is also a launch point. Its menu exposes actions such as Save for Later and Quick View, while linked chips open related performers, tags, studios, or groups without first opening the item."
+          "text": "Each card has a menu with actions such as Save for Later and Quick View. The performer, tag, studio and group chips on a card are links, so you can go straight to them."
         },
         {
           "type": "image",
@@ -62,7 +62,7 @@
         },
         {
           "type": "note",
-          "text": "Quick View keeps your place in the list. Open the full detail page when you need every relationship, playback control, or edit field."
+          "text": "Quick View opens the item over the list, so you keep your place. Open the item's full page to edit it or see everything on it."
         }
       ]
     }

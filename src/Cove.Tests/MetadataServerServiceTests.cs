@@ -467,6 +467,95 @@ public sealed class MetadataServerServiceTests
         Assert.Equal("another-remote-performer", Assert.Single(existing.RemoteIds).RemoteId);
     }
 
+    // Issue #1133: two remote performers on one video can resolve to the same library performer, for
+    // example two server entries with the same name, or one entry listed twice. The tagger's review
+    // sends both as "existing" with that performer's local id. The link the first one adds holds only
+    // its Performer until changes are detected, so its PerformerId is still 0, and the second must
+    // still see it: two links with the same key fail the whole import at DetectChanges.
+    [Theory]
+    [RequiresPostgres]
+    [InlineData("merge", false, "remote-performer-2", "existing,existing")]
+    [InlineData("merge", false, "remote-performer-1", "existing,existing")]
+    [InlineData("merge", false, "remote-performer-2", "auto,existing")]
+    [InlineData("merge", true, "remote-performer-2", "existing,existing")]
+    [InlineData("overwrite", false, "remote-performer-2", "existing,existing")]
+    [InlineData("overwrite", true, "remote-performer-2", "existing,existing")]
+    [InlineData("overwrite", true, "remote-performer-2", "auto,existing")]
+    [InlineData("merge", false, "remote-performer-2", "auto,auto")]
+    [InlineData("merge", false, "remote-performer-1", "auto,auto")]
+    [InlineData("merge", true, "remote-performer-2", "auto,auto")]
+    [InlineData("overwrite", false, "remote-performer-2", "auto,auto")]
+    [InlineData("overwrite", true, "remote-performer-2", "auto,auto")]
+    [InlineData("overwrite", true, "remote-performer-1", "auto,auto")]
+    public async Task MergeVideoWithWarningsAsync_LinksALibraryPerformerOnceWhenTwoRemotePerformersResolveToIt(string strategy, bool alreadyLinked, string secondRemoteId, string reviewActions)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var existing = new Performer { Name = "Jane Doe" };
+        var video = new Video { Title = "Original Video" };
+        if (alreadyLinked)
+            video.VideoPerformers.Add(new VideoPerformer { Performer = existing });
+        context.AddRange(existing, video);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var secondAppearance = $$"""
+            {
+              "performer": {
+                "id": "{{secondRemoteId}}",
+                "name": "Jane Doe",
+                "disambiguation": null,
+                "aliases": [],
+                "gender": "FEMALE",
+                "deleted": false,
+                "merged_into_id": null,
+                "urls": [],
+                "images": [],
+                "tattoos": [],
+                "piercings": []
+              }
+            }
+            """;
+        // The fixture's performer list closes on the last ']' before "fingerprints".
+        var listEnd = RemoteVideoJson.LastIndexOf(']', RemoteVideoJson.IndexOf("\"fingerprints\"", StringComparison.Ordinal));
+        var remoteVideo = RemoteVideoJson.Insert(listEnd, "," + secondAppearance);
+        using var httpClient = new HttpClient(new FixtureMetadataServerHandler(_ => GraphQlData($$"""
+            "findVideo": {{remoteVideo}}
+            """)));
+        var service = CreateService(context, httpClient, fieldProvenance: new FieldProvenanceService(context));
+        // What the review sends for each remote performer, in remote order: "existing" is the tagger's
+        // match to the library performer, "auto" sends nothing and lets the import find it.
+        var overrides = reviewActions.Split(',')
+            .Zip(new[] { "remote-performer-1", secondRemoteId })
+            .Where(pair => pair.First == "existing")
+            .Select(pair => new MetadataServerVideoEntityOverrideDto { RemoteId = pair.Second, Name = "Jane Doe", Action = "existing", LocalId = existing.Id })
+            .ToList();
+
+        var result = await service.MergeVideoWithWarningsAsync(
+            video,
+            Endpoint,
+            "remote-video-1",
+            new MetadataServerVideoImportRequestDto
+            {
+                SetCoverImage = false,
+                SetStudio = false,
+                SetTags = false,
+                FieldStrategies = new Dictionary<string, string> { ["performers"] = strategy },
+                PerformerOverrides = overrides,
+            },
+            CancellationToken.None);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(result.Imported);
+        Assert.Equal(existing.Id, Assert.Single(video.VideoPerformers).PerformerId);
+        Assert.Equal(1, await context.Performers.CountAsync(TestContext.Current.CancellationToken));
+        context.ChangeTracker.Clear();
+        var saved = await context.Set<VideoPerformer>()
+            .Where(link => link.VideoId == video.Id)
+            .Select(link => link.PerformerId)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([existing.Id], saved);
+    }
+
     [Fact]
     [RequiresPostgres]
     public async Task MergeVideoWithWarningsAsync_KeepsExistingPerformersWhenTheGenderFilterAdmitsNothing()

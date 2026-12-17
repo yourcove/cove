@@ -17,11 +17,7 @@ public class PerformerRepository : IPerformerRepository
 
     private IQueryable<Performer> ApplyPerformerSearch(IQueryable<Performer> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            p => p.Name,
-            p => p.Disambiguation,
-            p => p.Details,
-            p => p.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
@@ -466,6 +462,9 @@ public class PerformerRepository : IPerformerRepository
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, p => p.ImagePerformers.Count);
             query = FilterHelpers.ApplyInt(query, filter.GalleryCountCriterion, p => p.GalleryPerformers.Count);
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, p => p.RemoteIds.Count);
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, p =>
+                (p.ImageBlobId != null && p.ImageBlobId != string.Empty)
+                || (p.ImageOverrideBlobId != null && p.ImageOverrideBlobId != string.Empty));
 
             // Age criterion — computed at death for deceased performers, otherwise today.
             if (filter.AgeCriterion != null && filter.AgeCriterion.Value > 0)
@@ -591,6 +590,15 @@ public class PerformerRepository : IPerformerRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Performer, filter.FavoriteCriterion);
+
+            // What the last Research run found for the performer.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(performer => !_db.EntityMatchResults.Any(result => result.PerformerId == performer.Id && result.Outcome == outcome))
+                    : query.Where(performer => _db.EntityMatchResults.Any(result => result.PerformerId == performer.Id && result.Outcome == outcome));
+            }
 
             // Multi-ID criteria
             query = FilterHelpers.ApplyMultiId(query, filter.TagsCriterion, p => p.PerformerTags.Select(pt => pt.TagId), expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups);
@@ -945,11 +953,7 @@ public class TagRepository : ITagRepository
 
     private IQueryable<Tag> ApplyTagSearch(IQueryable<Tag> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            t => t.Name,
-            t => t.SortName,
-            t => t.Description,
-            t => t.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
@@ -1047,6 +1051,15 @@ public class TagRepository : ITagRepository
             // Advanced criteria
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Tag, filter.FavoriteCriterion);
+
+            // What the last Research run found for the tag.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(tag => !_db.EntityMatchResults.Any(result => result.TagId == tag.Id && result.Outcome == outcome))
+                    : query.Where(tag => _db.EntityMatchResults.Any(result => result.TagId == tag.Id && result.Outcome == outcome));
+            }
 
             // Multi-ID criteria
             query = FilterHelpers.ApplyMultiId(query, parentsCriterion, t => t.ParentRelations.Select(tp => tp.ParentId), expandedParents?.ValueGroups, expandedParents?.RequiredIdGroups);
@@ -1529,10 +1542,7 @@ public class StudioRepository : IStudioRepository
 
     private IQueryable<Studio> ApplyStudioSearch(IQueryable<Studio> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            s => s.Name,
-            s => s.Details,
-            s => s.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
@@ -1618,6 +1628,15 @@ public class StudioRepository : IStudioRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Studio, filter.FavoriteCriterion);
+
+            // What the last Research run found for the studio.
+            if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
+            {
+                var outcome = filter.ResearchOutcomeCriterion.Value;
+                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
+                    ? query.Where(studio => !_db.EntityMatchResults.Any(result => result.StudioId == studio.Id && result.Outcome == outcome))
+                    : query.Where(studio => _db.EntityMatchResults.Any(result => result.StudioId == studio.Id && result.Outcome == outcome));
+            }
 
             // Multi-ID criteria
             query = FilterHelpers.ApplyMultiId(query, filter.TagsCriterion, s => s.StudioTags.Select(st => st.TagId), expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups);
@@ -1942,12 +1961,7 @@ public class GalleryRepository : IGalleryRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Gallery, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var galleryBase = query;
-        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q,
-            g => g.Title,
-            g => g.Code,
-            g => g.Details,
-            g => g.Photographer,
-            g => g.SearchText);
+        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q);
         query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, findFilter?.Q,
             tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
             performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
@@ -1979,7 +1993,7 @@ public class GalleryRepository : IGalleryRepository
             .Select(group => new GalleryAggregate(
                 group.Count(),
                 group.SelectMany(gallery => gallery.Files).Sum(file => file.Size)))
-            .FirstOrDefaultAsync(ct)
+            .SingleOrDefaultAsync(ct)
             ?? new GalleryAggregate(0, 0);
     }
 
@@ -2489,13 +2503,7 @@ public class ImageRepository : IImageRepository
 
     internal IQueryable<Image> ApplyImageSearch(IQueryable<Image> query, string? search)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search,
-            image => image.Title,
-            image => image.Details,
-            image => image.Code,
-            image => image.Photographer,
-            image => image.FileSearchText,
-            image => image.SearchText);
+        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized))
@@ -3235,12 +3243,7 @@ public class GroupRepository : IGroupRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Group, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var groupBase = query;
-        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q,
-            g => g.Name,
-            g => g.Aliases,
-            g => g.Director,
-            g => g.Synopsis,
-            g => g.SearchText);
+        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q);
         query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, findFilter?.Q,
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
 

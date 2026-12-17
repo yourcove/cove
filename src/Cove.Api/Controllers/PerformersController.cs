@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.EntityFrameworkCore;
 using Cove.Api.Services;
+using Cove.Api.Services.Matching;
 using Cove.Api.Helpers;
 using Cove.Core.Auth;
 using Cove.Core.Common;
@@ -681,9 +682,12 @@ public class PerformersController(IPerformerRepository performerRepo, MetadataSe
         {
             return Conflict(new { code = "PERFORMER_NAME_CONFLICT", message = exception.Message });
         }
+        // The same performer on other servers, as a research run would add it.
+        var importWarnings = await EntityResearchEndpoints.CompleteManualApplyAsync(
+            this, db, metadataServerService, PerformerResearchAdapter.Instance, performer, dto.Endpoint, dto.PerformerId, dto.AlsoOn, ct);
         eventBus?.Publish(new EntityEvent(EventType.PerformerUpdated, "Performer", performer.Id));
         var updated = await performerRepo.GetByIdWithRelationsAsync(id, ct);
-        return Ok(await MapToDetailDtoAsync(updated!, ct));
+        return Ok((await MapToDetailDtoAsync(updated!, ct)) with { ImportWarnings = importWarnings.Count == 0 ? null : importWarnings });
     }
 
     [HttpPost("{id:int}/metadata-server/submit-draft")]
@@ -698,6 +702,46 @@ public class PerformersController(IPerformerRepository performerRepo, MetadataSe
         return Ok(new { draftId });
     }
 
+    /// <summary>
+    /// What Research finds for the performer right now, without applying or storing anything: the same
+    /// candidates, grouping and confidence a run uses. With a term, a search for those words. The
+    /// endpoints, in order of preference, limit and order the servers; all configured ones otherwise.
+    /// </summary>
+    [HttpGet("{id:int}/research")]
+    public async Task<ActionResult<EntityResearchPreviewDto<MetadataServerPerformerMatchDto>>> ResearchPreview(int id, [FromQuery] string? term, [FromQuery] string[]? endpoint, CancellationToken ct)
+        => await EntityResearchEndpoints.PreviewAsync(this, db, metadataServerService, PerformerResearchAdapter.Instance, await PerformerResearchAdapter.Instance.LoadAsync(db, id, ct), term, endpoint, ct);
+
+    /// <summary>What the last research run found for the performer; no content when it has not been researched.</summary>
+    [HttpGet("{id:int}/match-result")]
+    public async Task<ActionResult<EntityMatchResultDto>> GetMatchResult(int id, CancellationToken ct)
+        => await EntityResearchEndpoints.MatchResultAsync(this, db, metadataServerService, PerformerResearchAdapter.Instance, id, ct);
+
+    /// <summary>Marks a candidate as not a match for the performer. Later research runs and searches honour it.</summary>
+    [HttpPost("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.PerformersWrite)]
+    [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersWrite)]
+    public async Task<IActionResult> RejectMatch(int id, [FromBody] VideoMatchRejectionDto dto, CancellationToken ct)
+        => await EntityResearchEndpoints.RejectAsync(this, db, metadataServerService, PerformerResearchAdapter.Instance, id, dto, ct);
+
+    /// <summary>Takes back a "not a match".</summary>
+    [HttpDelete("{id:int}/match-rejections")]
+    [RequiresPermission(Permissions.PerformersWrite)]
+    [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersWrite)]
+    public async Task<IActionResult> RestoreRejectedMatch(int id, [FromQuery] string endpoint, [FromQuery] string remoteId, CancellationToken ct)
+        => await EntityResearchEndpoints.RestoreAsync(this, db, metadataServerService, PerformerResearchAdapter.Instance, id, endpoint, remoteId, ct);
+
+    /// <summary>
+    /// Queues a research run of the selected performers: each one's candidates from the chosen metadata
+    /// servers are scored, and the best is applied when it reaches the confidence asked for.
+    /// </summary>
+    [HttpPost("research")]
+    [RequiresPermission(Permissions.PerformersWrite)]
+    [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
+    public async Task<ActionResult<EntityResearchQueuedDto>> Research([FromBody] MetadataServerPerformerBatchTagRequestDto dto, CancellationToken ct)
+        => await EntityResearchEndpoints.QueueAsync(
+            this, PerformerResearchAdapter.Instance, await ResolveSelectedPerformerIdsAsync(dto, ct), Permissions.PerformersWrite,
+            dto.Sources, dto.Endpoint, dto.MinConfidence, dto.RefreshAlreadyTagged, dto.ExcludeFields, true, ct);
+
     [HttpPost("metadata-server/batch-tag")]
     [RequiresPermission(Permissions.PerformersWrite)]
     [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
@@ -710,34 +754,10 @@ public class PerformersController(IPerformerRepository performerRepo, MetadataSe
         if (ids.Count == 0)
             return BadRequest(new { message = "No performers selected for batch tagging" });
 
-        var principal = principalAccessor.Current;
-        if (principal == null)
-            return Forbid();
-
-        foreach (var id in ids)
-        {
-            var result = await authorizationService.AuthorizeAsync(
-                principal,
-                Permissions.PerformersWrite,
-                new EntityRef(EntityKinds.Performer, id.ToString()),
-                ct);
-
-            if (!result.Allowed)
-                return Forbid();
-        }
-
-        var jobId = jobService.EnqueueFor(
-            JobOwner.FromPrincipal(principal),
-            "metadata-server:performers",
-            $"Tagging {ids.Count} performers from {dto.Endpoint}",
-            async (progress, jobCt) =>
-            {
-                using var scope = scopeFactory.CreateScope();
-                var metadataServerService = scope.ServiceProvider.GetRequiredService<MetadataServerService>();
-                await metadataServerService.BatchTagPerformersAsync(dto.Endpoint, ids, dto.RefreshAlreadyTagged, dto.ExcludeFields, progress, jobCt);
-            });
-
-        return Ok(new { jobId, itemCount = ids.Count });
+        // One server's worth of a research run: the same scoring and the same confidence threshold.
+        return (await EntityResearchEndpoints.QueueAsync(
+            this, PerformerResearchAdapter.Instance, ids, Permissions.PerformersWrite,
+            [dto.Endpoint], null, dto.MinConfidence, dto.RefreshAlreadyTagged, dto.ExcludeFields, true, ct)).Result!;
     }
 
     [HttpDelete("{id:int}")]

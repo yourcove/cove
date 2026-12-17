@@ -9,6 +9,8 @@ interface VideoQueueState {
   totalCount?: number;
   hasRemotePrevious?: boolean;
   hasRemoteNext?: boolean;
+  /** The opener's own label for the queue, so it can tell later that the queue is still the one it opened. */
+  source?: string;
 }
 
 // Persist the queue per-tab so a refresh or back/forward navigation doesn't lose it. sessionStorage
@@ -30,6 +32,7 @@ function readStoredQueue(): VideoQueueState | null {
       totalCount: parsed.videoIds.length,
       hasRemotePrevious: false,
       hasRemoteNext: false,
+      source: typeof parsed.source === "string" ? parsed.source : undefined,
     } as VideoQueueState;
   } catch {
     return null;
@@ -48,11 +51,17 @@ interface VideoQueuePageResult {
   hasMore: boolean;
   /** The list total the page reported. It replaces a total the queue did not know when it opened. */
   totalCount?: number;
+  /**
+   * Called once the queue takes the page, and not when the load is discarded because the queue or its
+   * position changed meanwhile, so a loader can advance its paging only for pages the queue kept.
+   */
+  commit?: () => void;
 }
 interface VideoQueueOptions {
   startIndex?: number;
   totalCount?: number;
   autoplay?: boolean;
+  source?: string;
   loadPrevious?: () => Promise<VideoQueuePageResult>;
   loadNext?: () => Promise<VideoQueuePageResult>;
 }
@@ -60,7 +69,16 @@ interface VideoQueueOptions {
 interface VideoQueueContextValue {
   queue: VideoQueueState | null;
   setQueue: (ids: number[], currentId: number, items?: VideoQueueItem[], options?: VideoQueueOptions) => void;
+  /** Changes the title, subtitle or image of videos already in the queue, leaving the queue itself as it is. */
+  updateItems: (items: VideoQueueItem[]) => void;
   clearQueue: () => void;
+  /**
+   * Takes a deleted video out of the queue and one off its total. The queue stays on the video it was showing.
+   * When that was the deleted one, it moves to the loaded video that followed it, or, when none did, to the one
+   * before; goNext then loads the next page, if any, onto the deleted video's place. With no loaded video left
+   * the queue ends, even if more pages could load.
+   */
+  removeVideo: (id: number) => void;
   currentId: number | null;
   prevId: number | null;
   nextId: number | null;
@@ -81,7 +99,9 @@ const VideoQueueContext = createContext<VideoQueueContextValue | null>(null);
 export function VideoQueueProvider({ children }: { children: ReactNode }) {
   const [queue, setQueueState] = useState<VideoQueueState | null>(() => readStoredQueue());
   const loadersRef = useRef<Pick<VideoQueueOptions, "loadPrevious" | "loadNext">>({});
-  const loadingBoundaryRef = useRef(false);
+  // The generation a boundary load was started for. A load whose queue has since been replaced or moved will be
+  // discarded, so it does not hold back a load for the queue as it is now.
+  const loadingGenerationRef = useRef<number | null>(null);
   const queueGenerationRef = useRef(0);
 
   useEffect(() => {
@@ -111,15 +131,71 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
         totalCount: options?.totalCount ?? ids.length,
         hasRemotePrevious: Boolean(options?.loadPrevious),
         hasRemoteNext: Boolean(options?.loadNext),
+        source: options?.source,
       });
     },
     [],
   );
 
+  const updateItems = useCallback((items: VideoQueueItem[]) => {
+    // Not a new queue: pages still loading stay valid, so the generation is left alone.
+    setQueueState((current) => {
+      if (!current) return current;
+      const queuedIds = new Set(current.videoIds);
+      const merged: Record<number, VideoQueueItem> = { ...current.items };
+      let changed = false;
+      for (const item of items) {
+        if (!queuedIds.has(item.id)) continue;
+        const existing: VideoQueueItem = merged[item.id] ?? { id: item.id };
+        const next = { ...existing };
+        for (const field of ["title", "subtitle", "imagePath"] as const) {
+          // A field left out keeps what the queue shows; null clears it.
+          if (item[field] !== undefined) next[field] = item[field];
+        }
+        if (
+          next.title === existing.title &&
+          next.subtitle === existing.subtitle &&
+          next.imagePath === existing.imagePath
+        )
+          continue;
+        merged[item.id] = next;
+        changed = true;
+      }
+      return changed ? { ...current, items: merged } : current;
+    });
+  }, []);
+
   const clearQueue = useCallback(() => {
     queueGenerationRef.current += 1;
     loadersRef.current = {};
     setQueueState(null);
+  }, []);
+
+  const removeVideo = useCallback((id: number) => {
+    // A page load started before the removal is discarded: it was started for a position that has since moved, and
+    // when it was autoplay's, landing later would open a video after the deleting page had already moved on. The
+    // caller loads the next page again itself, after this.
+    queueGenerationRef.current += 1;
+    setQueueState((current) => {
+      if (!current) return current;
+      const index = current.videoIds.indexOf(id);
+      if (index < 0) return current;
+      const videoIds = current.videoIds.filter((videoId) => videoId !== id);
+      // Nothing left to show, even if pages around it could still load: the queue ends. Its loaders stay behind
+      // unused, because without a queue there is no next or previous to load, and a new queue replaces them.
+      if (videoIds.length === 0) return null;
+      const items = { ...current.items };
+      delete items[id];
+      const currentIndex =
+        index < current.currentIndex ? current.currentIndex - 1 : Math.min(current.currentIndex, videoIds.length - 1);
+      return {
+        ...current,
+        videoIds,
+        currentIndex,
+        items,
+        totalCount: Math.max(videoIds.length, (current.totalCount ?? current.videoIds.length) - 1),
+      };
+    });
   }, []);
 
   const currentId = queue ? (queue.videoIds[queue.currentIndex] ?? null) : null;
@@ -133,21 +209,23 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
       if (!queue || index < 0 || index >= queue.videoIds.length) return null;
       queueGenerationRef.current += 1;
       const id = queue.videoIds[index];
-      setQueueState({ ...queue, currentIndex: index });
+      // Applied to the latest state, so an update queued just before this one is not overwritten.
+      setQueueState((current) => (current?.videoIds[index] === id ? { ...current, currentIndex: index } : current));
       return id;
     },
     [queue],
   );
 
   const loadBoundary = useCallback(async (direction: "previous" | "next") => {
-    if (loadingBoundaryRef.current) return null;
+    const generation = queueGenerationRef.current;
+    if (loadingGenerationRef.current === generation) return null;
     const loader = direction === "previous" ? loadersRef.current.loadPrevious : loadersRef.current.loadNext;
     if (!loader) return null;
-    const generation = queueGenerationRef.current;
-    loadingBoundaryRef.current = true;
+    loadingGenerationRef.current = generation;
     try {
       const result = await loader();
       if (queueGenerationRef.current !== generation) return null;
+      result.commit?.();
       if (result.items.length === 0) {
         // A queue opened without a known total offers the next page whenever its last page was full;
         // an empty page means the list ended there.
@@ -168,10 +246,14 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
       const ids = result.items.map((item) => item.id);
       const itemMap = Object.fromEntries(result.items.map((item) => [item.id, item]));
       const targetId = direction === "previous" ? (ids.at(-1) ?? null) : (ids[0] ?? null);
+      // Changed here and not in the updater: React may run an updater later, after a new queue set its own loaders.
+      if (!result.hasMore) {
+        if (direction === "previous") loadersRef.current.loadPrevious = undefined;
+        else loadersRef.current.loadNext = undefined;
+      }
       setQueueState((current) => {
         if (!current) return current;
         if (direction === "previous") {
-          if (!result.hasMore) loadersRef.current.loadPrevious = undefined;
           return {
             ...current,
             videoIds: [...ids, ...current.videoIds],
@@ -182,7 +264,6 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
             ...reportedTotal,
           };
         }
-        if (!result.hasMore) loadersRef.current.loadNext = undefined;
         return {
           ...current,
           videoIds: [...current.videoIds, ...ids],
@@ -196,7 +277,8 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
     } catch {
       return null;
     } finally {
-      loadingBoundaryRef.current = false;
+      // A newer load may have started meanwhile; it releases the guard itself.
+      if (loadingGenerationRef.current === generation) loadingGenerationRef.current = null;
     }
   }, []);
 
@@ -218,7 +300,9 @@ export function VideoQueueProvider({ children }: { children: ReactNode }) {
       value={{
         queue,
         setQueue,
+        updateItems,
         clearQueue,
+        removeVideo,
         currentId,
         prevId,
         nextId,

@@ -141,6 +141,7 @@ public sealed class ApiTestFileSystem
     internal void Reset()
     {
         ResetDirectory(LibraryPath);
+        WriteLibraryPlaceholder(LibraryPath);
 
         // Generated artifacts are mutable test state too. Clear them between cases so a live-id
         // artifact from one database generation cannot look orphaned after the next database reset.
@@ -498,6 +499,13 @@ public sealed class ApiTestFileSystem
         await command.ExecuteNonQueryAsync(cancellationToken);
         return path;
     }
+
+    /// <summary>
+    /// An empty library folder counts as unreachable (an unmounted drive), so clean and File Health would skip the
+    /// records of a test that deletes the only file in it. The placeholder is not media, so scans ignore it.
+    /// </summary>
+    internal static void WriteLibraryPlaceholder(string libraryPath)
+        => File.WriteAllText(Path.Combine(libraryPath, ".api-test-library"), "placeholder");
 
     private static void ResetDirectory(string path)
     {

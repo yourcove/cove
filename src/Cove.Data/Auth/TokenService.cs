@@ -22,6 +22,8 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
     /// <summary>How long after its expiry an access token is still accepted.</summary>
     public static readonly TimeSpan AccessTokenClockSkew = TimeSpan.FromSeconds(30);
     private const string SessionIdClaim = "cove_session_id";
+    /// <summary>How long an API token's recorded last use may lag behind its actual last use.</summary>
+    internal static readonly TimeSpan ApiTokenLastUsedWriteInterval = TimeSpan.FromMinutes(1);
 
     private readonly CoveContext _db;
     private readonly CoveConfiguration _config;
@@ -425,7 +427,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             .FirstOrDefaultAsync(t => t.Id == tokenId, ct);
         if (record is null || record.RevokedAt is not null) return null;
         if (record.ExpiresAt is { } exp && exp < DateTime.UtcNow) return null;
-        if (!BCrypt.Net.BCrypt.Verify(secret, record.TokenHash)) return null;
+        if (!VerifyApiTokenSecret(secret, record.TokenHash, out var rehash)) return null;
         if (record.User is null
             || !record.User.IsActive
             || UserService.IsLockedOut(record.User, DateTime.UtcNow)
@@ -467,21 +469,33 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
 
-        // Best-effort last-used update. This must complete before the request pipeline
-        // can use the same scoped CoveContext for endpoint work.
-        try
+        // Best-effort last-used update, which also moves a token issued with a BCrypt hash to
+        // the SHA-256 form. A token used again within ApiTokenLastUsedWriteInterval skips the
+        // write, so a busy script does not update its token row on every request. The write must
+        // complete before the request pipeline can use the same scoped CoveContext for endpoint work.
+        var now = DateTime.UtcNow;
+        var lastUsedIsRecent = record.LastUsedAt is { } lastUsed && now - lastUsed < ApiTokenLastUsedWriteInterval;
+        if (rehash is not null || !lastUsedIsRecent)
         {
-            await _db.ApiTokens
-                .Where(t => t.Id == tokenId)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastUsedAt, DateTime.UtcNow), ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _log.LogWarning(ex, "Failed to update LastUsedAt for API token {TokenId}", tokenId);
+            try
+            {
+                await _db.ApiTokens
+                    .Where(t => t.Id == tokenId)
+                    .ExecuteUpdateAsync(s =>
+                    {
+                        s.SetProperty(x => x.LastUsedAt, now);
+                        if (rehash is not null)
+                            s.SetProperty(x => x.TokenHash, rehash);
+                    }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "Failed to record the use of API token {TokenId}", tokenId);
+            }
         }
 
         return new CovePrincipal
@@ -633,7 +647,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             }
         }
 
-        var (plain, hash) = NewBCryptToken();
+        var (plain, hash) = NewOpaqueToken();
         var id = Guid.NewGuid();
         var prefix = plain[..4];
         var raw = $"cove_pat_{id:N}_{plain}";
@@ -732,18 +746,32 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
         return Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(raw)));
     }
 
+    /// <summary>
+    /// Checks an API token secret against its stored hash. The secret is 32 random bytes, so a
+    /// single SHA-256 is enough and a deliberately slow hash would only add latency to every
+    /// request. A stored BCrypt hash, which older versions wrote, is still accepted, and
+    /// <paramref name="rehash"/> then returns the SHA-256 hash to store in its place.
+    /// </summary>
+    internal static bool VerifyApiTokenSecret(string secret, string storedHash, out string? rehash)
+    {
+        rehash = null;
+        if (storedHash.StartsWith("$2", StringComparison.Ordinal))
+        {
+            if (!BCrypt.Net.BCrypt.Verify(secret, storedHash)) return false;
+            rehash = HashToken(secret);
+            return true;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(HashToken(secret)),
+            Encoding.ASCII.GetBytes(storedHash));
+    }
+
     public static (string plain, string sha256Hash) NewOpaqueToken()
     {
         var bytes = RandomNumberGenerator.GetBytes(32);
         var plain = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
         return (plain, HashToken(plain));
-    }
-
-    public static (string plain, string bcryptHash) NewBCryptToken()
-    {
-        var bytes = RandomNumberGenerator.GetBytes(32);
-        var plain = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
-        return (plain, BCrypt.Net.BCrypt.HashPassword(plain, workFactor: 12));
     }
 
     private static string? Trunc(string? s, int max) =>

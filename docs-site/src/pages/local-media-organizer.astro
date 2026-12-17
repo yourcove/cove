@@ -13,7 +13,7 @@ const faqStructuredData = [
         name: 'What is a local media organizer?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'A local media organizer helps you keep a media library on hardware you control, then search it, browse it, tag it, and share it on your own terms.',
+          text: 'Software that indexes the media files on your own computer or server so you can search, tag and play them from a browser. The files stay where they are.',
         },
       },
       {
@@ -21,7 +21,7 @@ const faqStructuredData = [
         name: 'Can Cove organize more than video?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes. Cove can organize videos, images, galleries, audio, and text in one library, then connect them with tags, people, groups, studios, and other details.',
+          text: 'Yes. One Cove library holds videos, images, galleries, audio and text, and they share the same performers, studios, tags and groups.',
         },
       },
       {
@@ -29,7 +29,7 @@ const faqStructuredData = [
         name: 'Do I need a cloud account to use Cove?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'No. Cove is meant to run where you install it, and it does not require a cloud account between you and your own library.',
+          text: 'No. Cove runs on your machine and never asks you to create an account with anyone.',
         },
       },
       {
@@ -37,7 +37,7 @@ const faqStructuredData = [
         name: 'Can I share a Cove library with other people?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes. Cove supports separate users, roles, permissions, and share links, so everyone on your network can have their own account instead of sharing one login.',
+          text: 'Yes. Each person gets their own account with a role, and a share link shows chosen items to someone who has no account.',
         },
       },
     ],
@@ -57,7 +57,7 @@ const faqStructuredData = [
         <p class="eyebrow-small">Local media organizer</p>
         <h1 class="page-heading">Why keep your media library local?</h1>
         <p class="lead">
-          Because it's yours. Cove gives a folder of files the things you'd expect from a streaming app, like search, tags, history, and good browsing, without moving anything off your own hardware.
+          A folder of files has no search, no tags and no memory of what you watched. Cove adds those and leaves the files on your own disk.
         </p>
         <div class="button-row">
           <a class="button" href={withBase('download/')}>Download Cove</a>
@@ -67,7 +67,7 @@ const faqStructuredData = [
       <MarketingShot
         src={withBase('images/screenshots/thumbnails/dashboard-home.webp')}
         alt="Cove home dashboard showing a local media library."
-        caption="A local library with real search, browsing, and return-to-what-you-were-doing tools."
+        caption="The home dashboard of a Cove library."
       />
     </div>
   </section>
@@ -75,16 +75,16 @@ const faqStructuredData = [
   <section class="marketing-section">
     <div class="marketing-section-inner info-grid">
       <article class="info-card">
-        <h2>Private by default</h2>
-        <p>Your media, previews, metadata, and accounts stay on the machine you choose. Nothing goes anywhere unless you turn on an outside service yourself.</p>
+        <h2>Nothing leaves the machine</h2>
+        <p>Media, previews, metadata and accounts are stored where you install Cove. A metadata server or downloader is contacted only after you add one.</p>
       </article>
       <article class="info-card">
-        <h2>More than filenames</h2>
-        <p>Search by people, tags, groups, studios, and titles instead of relying on folder names and memory.</p>
+        <h2>Search by more than the file name</h2>
+        <p>Find a video by who is in it, its tags, its studio or a group it belongs to.</p>
       </article>
       <article class="info-card">
-        <h2>Made for everyday use</h2>
-        <p>Browse in a grid, feed, or vertical page, keep watch history and save-for-later lists, and share with the people on your network.</p>
+        <h2>It remembers where you were</h2>
+        <p>Cove keeps your watch history and resume points, and has a Save for Later list.</p>
       </article>
     </div>
   </section>
@@ -94,19 +94,13 @@ const faqStructuredData = [
       <MarketingShot
         src={withBase('images/screenshots/thumbnails/audio-detail.webp')}
         alt="Cove audio detail page connected to a local media library."
-        caption="One library can keep videos, images, galleries, audio, and text together."
+        caption="An audio item, in the same library as the videos and images."
       />
       <div class="panel">
-        <p class="section-kicker">Keep more in one place</p>
-        <h2 class="section-heading">One organizer for the media you already have</h2>
+        <h2 class="section-heading">Video, images, audio and text in one library</h2>
         <p class="page-copy">
-          Cove isn't only for video. Videos, images, galleries, audio, and text live in one library, connected by people, tags, groups, studios, and your own notes, which makes the whole thing easier to search and easier to understand.
+          All five media types share the same performers, studios, tags and groups. A performer's page lists their videos next to their galleries, and one search covers all of it.
         </p>
-        <ul class="check-list">
-          <li>Different kinds of media in one local library.</li>
-          <li>Related items stay connected instead of scattered across apps.</li>
-          <li>The details that help you find things later actually get kept.</li>
-        </ul>
       </div>
     </div>
   </section>
@@ -114,21 +108,16 @@ const faqStructuredData = [
   <section class="marketing-section">
     <div class="marketing-section-inner two-column">
       <div class="panel">
-        <p class="section-kicker">When folders stop being enough</p>
-        <h2 class="section-heading">Built for the point where the library gets big</h2>
+        <h2 class="section-heading">When folders stop being enough</h2>
         <p class="page-copy">
-          Folder organization works until it doesn't. Once a library is large, shared, or hard to search, Cove's global search, saved filters, tagging, groups, and segments are what keep it usable.
+          Folders hold up for a few hundred files. Past that you want to filter by performer and tag at once, save that filter, and mark the part of a video you care about. If other people use the library, each of them gets an account.
         </p>
-        <ul class="check-list">
-          <li>Jump to matching videos, people, tags, and groups from global search.</li>
-          <li>Save the searches you come back to.</li>
-          <li>Give each person their own account instead of sharing one login.</li>
-        </ul>
+        <a href={withBase('compare/')}>How Cove compares with other media organizers</a>
       </div>
       <MarketingShot
         src={withBase('images/screenshots/thumbnails/global-search.webp')}
         alt="Cove global search for a local media library."
-        caption="Global search gives a growing library a faster front door."
+        caption="Global search, grouped by type."
       />
     </div>
   </section>
@@ -139,19 +128,19 @@ const faqStructuredData = [
       <div class="feature-grid">
         <article class="feature-card">
           <h3>What is a local media organizer?</h3>
-          <p>Software that keeps a media library on your own hardware and lets you search, browse, tag, and share it on your own terms.</p>
+          <p>Software that indexes the media files on your own computer or server so you can search, tag and play them from a browser. The files stay where they are.</p>
         </article>
         <article class="feature-card">
           <h3>Can Cove organize more than video?</h3>
-          <p>Yes. One Cove library can hold videos, images, galleries, audio, and text together.</p>
+          <p>Yes. One library holds videos, images, galleries, audio and text.</p>
         </article>
         <article class="feature-card">
           <h3>Do I need a cloud account?</h3>
-          <p>No. Cove runs locally and never asks you to create an account with anyone.</p>
+          <p>No. Cove runs on your machine and never asks you to create an account with anyone.</p>
         </article>
         <article class="feature-card">
           <h3>Can I share a library?</h3>
-          <p>Yes. Users, roles, permissions, and share links let you share within your network safely.</p>
+          <p>Yes. Each person gets an account with a role. A share link shows chosen items to someone with no account.</p>
         </article>
       </div>
     </div>
@@ -160,18 +149,18 @@ const faqStructuredData = [
   <section class="marketing-section">
     <div class="marketing-section-inner doc-split-grid">
       <article class="doc-track-card">
-        <h2>See how Cove works</h2>
-        <p>Browse the feature tour to see search, tagging, feed browsing, permissions, and extensions in the actual app.</p>
+        <h2>See it first</h2>
+        <p>The feature tour has a screenshot of each part of the app.</p>
         <a class="button-ghost" href={withBase('features/')}>Open the feature tour</a>
       </article>
       <article class="doc-track-card">
-        <h2>Ready to install it?</h2>
-        <p>Start with the download page, then follow Get Started through first-run setup, your first scan, and a short library tour.</p>
+        <h2>Install it</h2>
+        <p>Native builds for Windows, macOS and Linux, or Docker. Get Started covers setup and the first scan.</p>
         <a class="button-ghost" href={withBase('download/')}>Go to download</a>
       </article>
       <article class="doc-track-card">
-        <h2>Want more direct answers?</h2>
-        <p>Read the FAQ for straightforward answers about privacy, sharing, library fit, and more specific use cases.</p>
+        <h2>More questions</h2>
+        <p>The FAQ covers privacy, sharing and what Cove costs.</p>
         <a class="button-ghost" href={withBase('faq/')}>Open FAQ</a>
       </article>
     </div>

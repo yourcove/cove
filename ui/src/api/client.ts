@@ -129,6 +129,7 @@ import type {
   EngagementInteractionWrite,
   VideoHistory,
   PaginatedResponse,
+  RelatedFilterCriterion,
   Stats,
   SystemStatus,
   HttpsStatus,
@@ -151,6 +152,8 @@ import type {
   MetadataServerPerformerMatch,
   MetadataServerVideoImportRequest,
   MetadataServerVideoMatch,
+  VideoMatchResult,
+  VideoResearchPreview,
   MetadataServerTagBatchTagRequest,
   MetadataServerTagImportRequest,
   MetadataServerTagMatch,
@@ -232,6 +235,22 @@ import type {
   DashboardSummary,
   DashboardView,
   DashboardWidget,
+  EntityMatchResult,
+  EntityResearchPreview,
+  EntityResearchQueued,
+  FileHealthCatalog,
+  FileHealthDiagnostics,
+  FileHealthRunRequest,
+  FileHealthRunStarted,
+  FileHealthRunInfo,
+  FileHealthIssue,
+  FileHealthIssuePage,
+  FileHealthIssueQuery,
+  FileHealthSummary,
+  FileHealthFixRequest,
+  FileHealthFixResult,
+  FileHealthSettings,
+  FileHealthSettingsUpdate,
 } from "./types";
 
 const API_BASE = "/api";
@@ -687,6 +706,30 @@ export const videos = {
       `/videos/${id}/metadata-server/search${buildQuery(undefined, { term, endpoint, strategy })}`,
       { signal },
     ),
+  /**
+   * What Research finds for the video right now, the way a run would: nothing is applied or stored.
+   * With a term, a text search for those words. The endpoints are in order of preference.
+   */
+  research: (id: number, opts?: { term?: string; endpoints?: string[] }, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (opts?.term) params.set("term", opts.term);
+    for (const endpoint of opts?.endpoints ?? []) params.append("endpoint", endpoint);
+    const query = params.toString();
+    // Several servers are asked in turn and one of them can take 5 s a request, so the usual 15 s is not enough.
+    return request<VideoResearchPreview>(`/videos/${id}/research${query ? `?${query}` : ""}`, {
+      signal,
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    });
+  },
+  /** What the last Research run found for the video; undefined when it has never been researched. */
+  getMatchResult: (id: number) => request<VideoMatchResult | undefined>(`/videos/${id}/match-result`),
+  /** Records that a candidate is not this video, so no run applies it. */
+  rejectMatch: (id: number, endpoint: string, remoteId: string) =>
+    request<void>(`/videos/${id}/match-rejections`, { method: "POST", body: JSON.stringify({ endpoint, remoteId }) }),
+  restoreRejectedMatch: (id: number, endpoint: string, remoteId: string) =>
+    request<void>(`/videos/${id}/match-rejections${buildQuery(undefined, { endpoint, remoteId })}`, {
+      method: "DELETE",
+    }),
   findMetadataServerByIds: (data: MetadataServerFindByIdsRequest) =>
     request<MetadataServerVideoMatch[]>("/videos/metadata-server/find-by-ids", {
       method: "POST",
@@ -832,6 +875,57 @@ export const videos = {
     }),
 };
 
+export const fileHealth = {
+  catalog: () => request<FileHealthCatalog>("/file-health/checks"),
+  startRun: (body: FileHealthRunRequest) =>
+    request<FileHealthRunStarted>("/file-health/runs", { method: "POST", body: JSON.stringify(body) }),
+  listRuns: (limit = 10) => request<FileHealthRunInfo[]>(`/file-health/runs${buildQuery(undefined, { limit })}`),
+  getRun: (runId: string) => request<FileHealthRunInfo>(`/file-health/runs/${encodeURIComponent(runId)}`),
+  deleteRun: (runId: string) => request<void>(`/file-health/runs/${encodeURIComponent(runId)}`, { method: "DELETE" }),
+  listIssues: (query: FileHealthIssueQuery) =>
+    request<FileHealthIssuePage>(
+      `/file-health/issues${buildQuery(undefined, {
+        checkId: query.checkId,
+        status: query.status,
+        code: query.code,
+        entityKind: query.entityKind,
+        entityId: query.entityId,
+        q: query.query?.trim() || undefined,
+        fixable: query.fixable,
+        fixId: query.fixId,
+        fixFailed: query.fixFailed,
+        includeDisabled: query.includeDisabledChecks || undefined,
+        sort: query.sort,
+        page: query.page,
+        perPage: query.perPage,
+      })}`,
+    ),
+  summary: () => request<FileHealthSummary>("/file-health/issues/summary"),
+  settings: () => request<FileHealthSettings>("/file-health/settings"),
+  saveSettings: (body: FileHealthSettingsUpdate) =>
+    request<FileHealthSettings>("/file-health/settings", { method: "PUT", body: JSON.stringify(body) }),
+  entityIssues: (entityKind: string, entityId: number) =>
+    request<FileHealthIssue[]>(`/file-health/entities/${encodeURIComponent(entityKind)}/${entityId}/issues`),
+  ignoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "POST" }),
+  restoreIssue: (issueId: number) => request<void>(`/file-health/issues/${issueId}/ignore`, { method: "DELETE" }),
+  diagnostics: (issueId: number, includeNames: boolean) =>
+    request<FileHealthDiagnostics>(
+      `/file-health/issues/${issueId}/diagnostics${buildQuery(undefined, { includeNames: includeNames || undefined })}`,
+      // The server validates the file and runs ffprobe, which can take most of a minute on a slow share.
+      { timeoutMs: LONG_API_REQUEST_TIMEOUT_MS },
+    ),
+  relinkIssue: (issueId: number, newPath: string) =>
+    request<FileHealthFixResult>(`/file-health/issues/${issueId}/relink`, {
+      method: "POST",
+      body: JSON.stringify({ newPath }),
+    }),
+  applyFix: (fixId: string, body: FileHealthFixRequest) =>
+    request<FileHealthFixResult>(`/file-health/fixes/${encodeURIComponent(fixId)}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};
+
 export const fileOps = {
   reveal: (fileId: number) => request<void>(`/files/${fileId}/reveal`, { method: "POST" }),
   delete: (fileId: number, deleteFromDisk: boolean) =>
@@ -954,6 +1048,8 @@ type FaceListOptions = {
   suggestionConfidence2?: number;
   suggestionConfidenceModifier?: string;
   topSuggestionPerformerIds?: string;
+  /** Matched against the linked performer, or the top suggestion's performer for an unlinked face. */
+  performerFilter?: RelatedFilterCriterion;
   sort?: string;
   direction?: "asc" | "desc";
   seed?: number;
@@ -1069,6 +1165,12 @@ export const faces: {
           suggestionConfidence2: opts?.suggestionConfidence2,
           suggestionConfidenceModifier: opts?.suggestionConfidenceModifier,
           topSuggestionPerformerIds: opts?.topSuggestionPerformerIds,
+          performerFilter: opts?.performerFilter
+            ? JSON.stringify(normalizeCriterionPayload(opts.performerFilter), (key, value) =>
+                // Keys starting with an underscore hold editor state, such as the names of selected items.
+                key.startsWith("_") ? undefined : value,
+              )
+            : undefined,
           sort: opts?.sort,
           direction: opts?.direction,
           seed: opts?.seed,
@@ -1230,7 +1332,46 @@ export const entityEngagement = {
 };
 
 // ===== Performers =====
+/**
+ * Research for performers, studios and tags, which share their routes' shape: the preview, the stored
+ * result of the last run, the "not a match" rejection, and the queued run.
+ */
+function entityResearch<TMatch, TRunRequest>(plural: "performers" | "studios" | "tags") {
+  return {
+    /**
+     * What Research finds for the entity right now, the way a run would: nothing is applied or stored.
+     * With a term, a search for those words. The endpoints are in order of preference.
+     */
+    research: (id: number, opts?: { term?: string; endpoints?: string[] }, signal?: AbortSignal) => {
+      const params = new URLSearchParams();
+      if (opts?.term) params.set("term", opts.term);
+      for (const endpoint of opts?.endpoints ?? []) params.append("endpoint", endpoint);
+      const query = params.toString();
+      return request<EntityResearchPreview<TMatch>>(`/${plural}/${id}/research${query ? `?${query}` : ""}`, {
+        signal,
+        timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+      });
+    },
+    /** What the last Research run found; undefined when the entity has never been researched. */
+    getMatchResult: (id: number) => request<EntityMatchResult | undefined>(`/${plural}/${id}/match-result`),
+    /** Records that a candidate is not this entity, so no run applies it. */
+    rejectMatch: (id: number, endpoint: string, remoteId: string) =>
+      request<void>(`/${plural}/${id}/match-rejections`, {
+        method: "POST",
+        body: JSON.stringify({ endpoint, remoteId }),
+      }),
+    restoreRejectedMatch: (id: number, endpoint: string, remoteId: string) =>
+      request<void>(`/${plural}/${id}/match-rejections${buildQuery(undefined, { endpoint, remoteId })}`, {
+        method: "DELETE",
+      }),
+    /** Queues a Research run of the selected entities. */
+    researchRun: (data: TRunRequest) =>
+      request<EntityResearchQueued>(`/${plural}/research`, { method: "POST", body: JSON.stringify(data) }),
+  };
+}
+
 export const performers = {
+  ...entityResearch<MetadataServerPerformerMatch, MetadataServerPerformerBatchTagRequest>("performers"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Performer>>(`/performers${buildQuery(filter, extra)}`),
   findFiltered: (req: PerformerFilteredQueryRequest) =>
@@ -1318,6 +1459,7 @@ export const performers = {
 
 // ===== Tags =====
 export const tags = {
+  ...entityResearch<MetadataServerTagMatch, MetadataServerTagBatchTagRequest>("tags"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Tag>>(`/tags${buildQuery(filter, extra)}`),
   /** Every readable tag, as list entries' tag ids are shown. */
@@ -1477,6 +1619,7 @@ export function createAudioSimilarityClient(apiBasePath: string) {
 
 // ===== Studios =====
 export const studios = {
+  ...entityResearch<MetadataServerStudioMatch, MetadataServerStudioBatchTagRequest>("studios"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Studio>>(`/studios${buildQuery(filter, extra)}`),
   findFiltered: (req: FilteredQueryRequest<StudioFilterCriteria>) =>
@@ -1785,6 +1928,9 @@ export const groups = {
     request<void>(`/groups/${id}/subgroups/${subGroupId}`, { method: "DELETE" }),
   reorderSubGroups: (id: number, subGroupIds: number[]) =>
     request<void>(`/groups/${id}/subgroups/reorder`, { method: "PUT", body: JSON.stringify({ subGroupIds }) }),
+  /** Reorders items and sub-groups together; the listed entries take the places they hold between them. */
+  reorderContents: (id: number, entries: Array<{ kind: "item" | "group"; id: number }>) =>
+    request<void>(`/groups/${id}/contents/reorder`, { method: "PUT", body: JSON.stringify({ entries }) }),
   items: {
     list: (groupId: number) => request<GroupItem[]>(`/groups/${groupId}/items`),
     page: (groupId: number, filter?: FindFilter) =>
@@ -2370,11 +2516,16 @@ export const metadata = {
     createPerformers?: boolean;
     createStudios?: boolean;
     markOrganized?: boolean;
-    skipMultipleMatches?: boolean;
     skipSingleNamePerformers?: boolean;
     fieldStrategies?: Record<string, "ignore" | "merge" | "overwrite">;
     performerGenders?: string[];
-  }) => request<{ jobId: string }>("/metadata/identify", { method: "POST", body: JSON.stringify(opts ?? {}) }),
+    /** Percent; the configured default applies when omitted. */
+    minConfidence?: number;
+  }) =>
+    request<{ jobId: string; runId: string }>("/metadata/identify", {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
   import: (opts?: { filePath: string; duplicateHandling?: boolean }) =>
     request<{ jobId: string }>("/metadata/import", { method: "POST", body: JSON.stringify(opts ?? {}) }),
 };

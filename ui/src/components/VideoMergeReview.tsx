@@ -13,6 +13,7 @@ import type {
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
 import { getEditableTagIds, toTagOption } from "../utils/tags";
+import { orderTagsForDisplay } from "../hooks/useEntityTags";
 import { COMPARISON_ROWS, folderOf, primaryFile, rowTones, type ComparisonRow } from "./duplicates/duplicateModel";
 import { metadataServerLabel } from "./MetadataServerLinks";
 import { EntityReferenceMultiSelector, type EntityReferenceOption } from "./EntityReferenceSelector";
@@ -749,14 +750,17 @@ export function VideoMergeReview({
       entityType: "tag" | "performer" | "gallery",
       options: EntityReferenceOption[],
       placeholder: string,
+      rankOf?: Map<number, number>,
     ) => {
       const labelOf = new Map(options.map((option) => [option.id, option.label]));
-      // Alphabetical, as the edit form lists them; a search-added id without a known label goes last.
+      // By display rank when given, otherwise alphabetical; a search-added id without a known label goes last.
       const ordered = (ids: number[]) =>
-        [...ids].sort((left, right) =>
-          (labelOf.get(left) ?? "\uffff").localeCompare(labelOf.get(right) ?? "\uffff", undefined, {
-            sensitivity: "base",
-          }),
+        [...ids].sort(
+          (left, right) =>
+            (rankOf?.get(left) ?? Number.MAX_SAFE_INTEGER) - (rankOf?.get(right) ?? Number.MAX_SAFE_INTEGER) ||
+            (labelOf.get(left) ?? "\uffff").localeCompare(labelOf.get(right) ?? "\uffff", undefined, {
+              sensitivity: "base",
+            }),
         );
       comparison.fields.find((field) => field.key === key)!.renderList = (selected, onChange, disabled) => (
         <EntityReferenceMultiSelector
@@ -769,11 +773,15 @@ export function VideoMergeReview({
         />
       );
     };
+    // Tags keep the video page's order: by tag group, then name.
+    const allTags = [...new Map(all.flatMap((video) => video.tags).map((tag) => [tag.id, tag])).values()];
+    const tagRank = new Map(orderTagsForDisplay(allTags).map((tag, index) => [tag.id, index]));
     relationship(
       "tags",
       "tag",
       all.flatMap((video) => video.tags.map(toTagOption)),
       "Search tags...",
+      tagRank,
     );
     relationship(
       "performers",
