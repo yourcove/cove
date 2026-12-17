@@ -26,12 +26,12 @@
     "bun": ">=1.4.0"
   },
   "dependencies": {
-    "@inquirer/prompts": "^8.0.1",
-    "commander": "^14.0.3",
+    "@inquirer/prompts": "^10.0.0",
+    "commander": "^15.1.0",
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.2",
-    "typescript": "^6.0.2"
+    "@types/bun": "1.4.3",
+    "typescript": "^7.0.2"
   }
 }
