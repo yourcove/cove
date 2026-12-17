@@ -91,6 +91,102 @@ public sealed class FaceSuggestionControllerTests
     }
 
     [Fact]
+    public async Task AssignmentReview_FindsMixedAndWeakLinksWithoutAnotherPerformer()
+    {
+        await using var scope = await CreateContextAsync();
+        var db = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var owner = new Performer { Name = "Assigned" };
+        Face Main() => new() { Performer = owner };
+        var main = Main();
+        var mixed = Main();
+        var weak = Main();
+        var sparse = Main();
+        db.AddRange(main, mixed, weak, sparse);
+        db.AddRange(Enumerable.Range(1, 10).Select(id => new Video { Id = id, Title = $"Video {id}" }));
+        await db.SaveChangesAsync(ct);
+        int sequence = 0;
+        FaceAppearance Add(Face face, int host, float[] vector)
+        {
+            var key = $"sample-{++sequence}";
+            var meta = System.Text.Json.JsonSerializer.SerializeToDocument(new { assetId = host.ToString(), trackKey = key });
+            var a = new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Video,
+                HostId = host, SourceRunId = $"run-{host}", SourceKey = "test", GroupKey = key, Payload = meta };
+            db.Add(a);
+            db.Add(new Embedding { HostId = face.Id, HostType = EmbeddingHostType.Face,
+                Modality = EmbeddingModality.Face, Kind = "face", Dim = vector.Length, Vector = new(vector),
+                SourceKey = "test", SourceRunId = a.SourceRunId, Meta = meta });
+            return a;
+        }
+        for (var host = 1; host <= 5; host++)
+            Add(main, host, [1, 0, 0]);
+        var strong = Add(mixed, 6, [1, 0, 0]);
+        Add(mixed, 7, [0, 1, 0]);
+        Add(mixed, 7, [0, 1, 0]);
+        Add(mixed, 7, [.3f, 1, 0]);
+        Add(weak, 8, [0, 0, 1]);
+        Add(weak, 9, [0, 0, 1]);
+        Add(sparse, 10, [0, 1, 0]);
+        Add(sparse, 10, [0, 1, 0]);
+        await db.SaveChangesAsync(ct);
+        var worker = new FaceAssignmentReview();
+        await worker.RefreshAsync(db, ct);
+        db.ChangeTracker.Clear();
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceReviewEvidenceProvider>("test", new ReviewEvidence());
+        var controller = CreateController(db, scope.PrincipalAccessor, null, exchange);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        async Task<PaginatedResponse<FacesController.AssignmentEvidence>> Page(int? performer = null)
+            => Assert.IsType<PaginatedResponse<FacesController.AssignmentEvidence>>(Assert.IsType<OkObjectResult>(
+                (await controller.GetAssignments(performer, ct: ct)).Result).Value);
+        Assert.Equal(2, (await Page()).TotalCount);
+        var rows = (await Page(owner.Id)).Items;
+        Assert.Equal([mixed.Id, weak.Id], rows.Select(r => r.FaceId));
+        Assert.Equal("mixed", rows[0].Concern);
+        Assert.Equal("weakLink", rows[1].Concern);
+        Assert.Null(rows[0].OtherPerformerId);
+        Assert.Equal(4, rows[0].SampleCount);
+        Assert.Equal(2, rows[0].FileCount);
+        Assert.Equal(strong.Id, rows[0].Samples.First().AppearanceId);
+        Assert.IsType<BadRequestObjectResult>((await controller.MoveAssignment(mixed.Id, rows[0].Id, false, ct, [strong.Id])).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.MoveAssignment(mixed.Id, rows[0].Id, true, ct, [rows[1].Samples[0].AppearanceId])).Result);
+        var arrival = Add(weak, 6, [1, 0, 0]);
+        await db.SaveChangesAsync(ct);
+        Assert.IsType<ConflictObjectResult>((await controller.Link(weak.Id,
+            new FaceLinkDto(null) { AssignmentFindingId = rows[1].Id, AssignmentVersion = rows[1].AssignmentVersion }, ct)).Result);
+        db.Remove(arrival);
+        await db.SaveChangesAsync(ct);
+        Assert.IsType<NoContentResult>(await controller.KeepAssignment(owner.Id, rows[1].Id, ct));
+        Assert.Single((await Page()).Items);
+        await db.FaceAppearances.Where(a => a.Id == strong.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.FaceId, main.Id), ct);
+        Assert.Empty((await Page()).Items);
+        Assert.IsType<NotFoundResult>((await controller.MoveAssignment(mixed.Id, rows[0].Id, true, ct, [strong.Id])).Result);
+        Assert.IsType<ConflictObjectResult>((await controller.Link(mixed.Id, new FaceLinkDto(null) { AssignmentFindingId = rows[0].Id }, ct)).Result);
+        await worker.RefreshAsync(db, ct);
+        Assert.Empty((await Page()).Items);
+
+        Add(main, 8, [0, 1, 0]);
+        Add(main, 9, [0, 1, 0]);
+        await db.SaveChangesAsync(ct);
+        await worker.RefreshAsync(db, ct);
+        var repeated = Assert.Single((await Page()).Items);
+        Assert.Equal(main.Id, repeated.FaceId);
+        Assert.Equal("mixed", repeated.Concern);
+        Assert.Equal(6, repeated.Samples.Count);
+        db.ChangeTracker.Clear();
+        await new FaceAssignmentReview().RefreshAsync(db, ct);
+        Assert.Equal(repeated.Id, Assert.Single((await Page()).Items).Id);
+        var editor = new StubOccurrenceEditor(db, [], [], []);
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        var picks = repeated.Samples.Where(s => s.Similarity < .1).Select(s => s.AppearanceId).ToArray();
+        Assert.Equal(2, picks.Length);
+        Assert.IsType<OkObjectResult>((await controller.MoveAssignment(main.Id, repeated.Id, true, ct, picks)).Result);
+        Assert.Equal(2, editor.Calls.Count);
+        Assert.Contains("split:video:8", editor.Calls);
+        Assert.Contains("split:video:9", editor.Calls);
+    }
+
+    [Fact]
     public async Task AssignmentReview_RequiresIndependentEvidenceAndRetiresMovedTracks()
     {
         await using var scope = await CreateContextAsync();

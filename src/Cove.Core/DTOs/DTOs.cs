@@ -1235,7 +1235,11 @@ public record FaceUpdateDto(
     bool Ignored,
     string? PrimarySourceKey);
 
-public record FaceLinkDto(int? PerformerId, bool SetPerformerImage = false);
+public record FaceLinkDto(int? PerformerId, bool SetPerformerImage = false)
+{
+    public int? AssignmentFindingId { get; init; }
+    public string? AssignmentVersion { get; init; }
+}
 
 public record FaceBatchLinkTopSuggestionDto(
     IReadOnlyList<int> FaceIds,

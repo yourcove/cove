@@ -17,11 +17,44 @@ internal sealed class FaceAssignmentFinding
     public FaceAppearanceHostType HostType { get; set; }
     public int HostId { get; set; }
     public int ComparisonId { get; set; }
-    public int OtherPerformerId { get; set; }
-    public int OtherAppearanceId { get; set; }
+    public int? OtherPerformerId { get; set; }
+    public int? OtherAppearanceId { get; set; }
+    // Null for a single appearance with a corroborated alternative performer.
+    public string? Concern { get; set; }
+    public int SampleCount { get; set; }
+    public int FileCount { get; set; }
+    public List<AssignmentSample> Samples { get; set; } = [];
     public int SupportingFiles { get; set; }
     public float Margin { get; set; }
-    public List<User> KeptBy { get; } = [];
+    public List<User> KeptBy { get; private set; } = [];
+
+    public FaceAssignmentFinding Copy()
+    {
+        var copy = (FaceAssignmentFinding)MemberwiseClone();
+        copy.KeptBy = [];
+        copy.Samples = Samples.Select(s => s.Copy()).ToList();
+        return copy;
+    }
+}
+
+internal sealed class AssignmentSample
+{
+    public int FindingId { get; set; }
+    public int AppearanceId { get; set; }
+    public int EmbeddingId { get; set; }
+    public DateTime EmbeddingUpdatedAt { get; set; }
+    public float Similarity { get; set; }
+    public AssignmentSample Copy() => (AssignmentSample)MemberwiseClone();
+}
+
+internal sealed class AssignmentSampleConfiguration : IEntityTypeConfiguration<AssignmentSample>
+{
+    public void Configure(EntityTypeBuilder<AssignmentSample> builder)
+    {
+        builder.ToTable("face_assignment_samples");
+        builder.HasKey(s => new { s.FindingId, s.AppearanceId });
+        builder.HasOne<FaceAssignmentFinding>().WithMany(x => x.Samples).HasForeignKey(s => s.FindingId);
+    }
 }
 
 internal sealed class FaceAssignmentFindingConfiguration : IEntityTypeConfiguration<FaceAssignmentFinding>

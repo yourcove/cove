@@ -11,7 +11,7 @@ internal sealed class FaceAssignmentReview
         int Embedding, DateTime Updated, Model Model);
     private sealed record Sample(Track Track, float[] Values);
     private sealed record Outlier(Sample Sample, int Comparison, float Similarity, float Mean);
-    private sealed record Profile(int Performer, Model Model, float[] Center, Sample[] Examples, List<Outlier> Outliers);
+    private sealed record Profile(int Performer, Model Model, float[] Center, Sample[] Examples, List<Outlier> Outliers, List<FaceAssignmentFinding> Concerns);
     private readonly Dictionary<int, Track[]> inputs = [];
     private readonly Dictionary<int, Profile[]> profiles = [];
 
@@ -66,7 +66,9 @@ internal sealed class FaceAssignmentReview
                 }
             }
 
-            var byPerformer = samples.ToLookup(s => s.Track.Performer);
+            // Keep ties stable across database plans and worker restarts. A different
+            // flagged track would lose the reviewer’s dismissal.
+            var byPerformer = samples.OrderBy(s => s.Track.Appearance).ToLookup(s => s.Track.Performer);
             foreach (var (id, _) in batch)
                 profiles[id] = byPerformer[id].GroupBy(s => s.Track.Model)
                     .Where(g => g.Count() >= 3).Select(g => BuildProfile(id, g.Key, g.ToArray(), ct)).ToArray();
@@ -74,13 +76,29 @@ internal sealed class FaceAssignmentReview
 
         // A newly linked rival can explain a previously unresolved outlier on an unchanged face.
         var findings = Compare(profiles.Values.SelectMany(p => p), ct);
-        var saved = await db.Set<FaceAssignmentFinding>().ToListAsync(ct);
+        foreach (var concern in profiles.Values.SelectMany(p => p).SelectMany(p => p.Concerns))
+        {
+            // Keep a corroborated suggestion scoped to its exact track. Never offer
+            // that performer as a replacement for the whole mixed face.
+            if (findings.TryGetValue(concern.AppearanceId, out var alternative))
+            {
+                alternative.Concern = concern.Concern;
+                alternative.SampleCount = concern.SampleCount;
+                alternative.FileCount = concern.FileCount;
+                alternative.Samples = concern.Samples;
+                alternative.ComparisonId = concern.ComparisonId;
+            }
+            else
+                findings.Add(concern.AppearanceId, concern);
+        }
+        var saved = await db.Set<FaceAssignmentFinding>().Include(x => x.Samples).ToListAsync(ct);
         foreach (var row in saved)
         {
             if (!findings.TryGetValue(row.AppearanceId, out var current) || current.PerformerId != row.PerformerId
                 || current.EmbeddingId != row.EmbeddingId || current.EmbeddingUpdatedAt != row.EmbeddingUpdatedAt
                 || current.HostId != row.HostId || current.HostType != row.HostType
-                || current.FaceId != row.FaceId || current.OtherPerformerId != row.OtherPerformerId)
+                || current.FaceId != row.FaceId || current.OtherPerformerId != row.OtherPerformerId
+                || current.Concern != row.Concern || !SameExamples(row, current))
             {
                 db.Remove(row);
                 continue;
@@ -88,17 +106,116 @@ internal sealed class FaceAssignmentReview
 
             row.ComparisonId = current.ComparisonId;
             row.OtherAppearanceId = current.OtherAppearanceId;
+            row.SampleCount = current.SampleCount;
+            row.FileCount = current.FileCount;
+            foreach (var example in row.Samples)
+                example.Similarity = current.Samples.Single(s => s.AppearanceId == example.AppearanceId).Similarity;
             row.Margin = current.Margin;
             row.SupportingFiles = current.SupportingFiles;
             findings.Remove(row.AppearanceId);
         }
 
-        db.AddRange(findings.Values);
+        // Cached profiles must never share tracked entities with a later worker scope.
+        foreach (var finding in findings.Values)
+            db.Add(finding.Copy());
         await db.SaveChangesAsync(ct);
         inputs.Clear();
         foreach (var pair in tracks)
             inputs.Add(pair.Key, pair.Value);
         initialized = true;
+    }
+
+    private static bool SameExamples(FaceAssignmentFinding previous, FaceAssignmentFinding next) =>
+        previous.Samples.Count == next.Samples.Count && previous.Samples.All(p =>
+            next.Samples.Any(n => n.AppearanceId == p.AppearanceId && n.EmbeddingId == p.EmbeddingId
+                && n.EmbeddingUpdatedAt == p.EmbeddingUpdatedAt));
+
+    // Build a reference from the best represented linked face. Each file contributes
+    // at most one vote, so adjacent tracks in a long video cannot establish consensus.
+    private static List<FaceAssignmentFinding> FindDisagreements(Sample[] samples, CancellationToken ct)
+    {
+        static (FaceAppearanceHostType, int) FileOf(Sample s) => (s.Track.Type, s.Track.Host);
+        var faces = samples.GroupBy(s => s.Track.Face).OrderByDescending(g => g.DistinctBy(FileOf).Count())
+            .ThenByDescending(g => g.Count()).ThenBy(g => g.Key).ToArray();
+        var main = faces[0];
+        var files = main.GroupBy(FileOf).ToArray();
+        if (files.Length < 3)
+            return [];
+
+        var center = new float[samples[0].Values.Length];
+        foreach (var file in files)
+        {
+            var weight = 1f / file.Count();
+            foreach (var sample in file)
+                for (var i = 0; i < center.Length; i++)
+                    center[i] += sample.Values[i] * weight;
+        }
+        if (!Normalize(center))
+            return [];
+
+        var typical = main.Select(s => (Sample: s, Score: Dot(s.Values, center)))
+            .Where(x => x.Score >= .55f).OrderByDescending(x => x.Score)
+            .Select(x => x.Sample).DistinctBy(FileOf).ToArray();
+        if (typical.Length < 3 || typical.Length * 2 <= files.Length)
+            return [];
+
+        // Exclude the file under test from its reference, including other tracks on it.
+        var sum = new float[center.Length];
+        foreach (var s in typical)
+            for (var i = 0; i < sum.Length; i++)
+                sum[i] += s.Values[i];
+        var byFile = typical.ToDictionary(FileOf);
+        var reference = new float[center.Length];
+        float Score(Sample s)
+        {
+            byFile.TryGetValue(FileOf(s), out var own);
+            for (var i = 0; i < reference.Length; i++)
+                reference[i] = sum[i] - (own?.Values[i] ?? 0);
+            return Normalize(reference) ? Dot(reference, s.Values) : 0;
+        }
+
+        List<FaceAssignmentFinding> findings = [];
+        foreach (var face in faces)
+        {
+            ct.ThrowIfCancellationRequested();
+            var fileCount = face.DistinctBy(FileOf).Count();
+            if (fileCount < 2)
+                continue;
+            var ranked = face.Select(s => (Sample: s, Score: Score(s))).OrderBy(x => x.Score).ToArray();
+            var low = ranked[0];
+            var high = ranked[^1];
+            if (low.Score > .10f)
+                continue;
+
+            // A strong match and a clear mismatch can coexist in one face. A wholly
+            // weak link needs mutually similar observations from different files.
+            var mixed = high.Score >= .55f && ranked.Any(x => x.Score >= .55f && FileOf(x.Sample) != FileOf(low.Sample));
+            if (!mixed && (face.Key == main.Key || high.Score > .25f || !ranked.Any(x =>
+                    FileOf(x.Sample) != FileOf(low.Sample) && Dot(x.Sample.Values, low.Sample.Values) >= .4f)))
+                continue;
+            // Corroboration by other weak samples can itself be a second identity.
+            // Suppress only when a strong reference sample corroborates this view.
+            if (typical.Any(s => FileOf(s) != FileOf(low.Sample) && Dot(s.Values, low.Sample.Values) >= .65f))
+                continue;
+
+            var track = low.Sample.Track;
+            var examples = ranked.Take(3).Concat(ranked.TakeLast(3)).DistinctBy(x => x.Sample.Track.Appearance);
+            findings.Add(new FaceAssignmentFinding
+            {
+                PerformerId = track.Performer, FaceId = track.Face, AppearanceId = track.Appearance,
+                EmbeddingId = track.Embedding, EmbeddingUpdatedAt = track.Updated,
+                HostType = track.Type, HostId = track.Host,
+                ComparisonId = typical.First(s => FileOf(s) != FileOf(low.Sample) && s.Track.Appearance != high.Sample.Track.Appearance).Track.Appearance,
+                Concern = mixed ? "mixed" : "weakLink",
+                SampleCount = ranked.Length, FileCount = fileCount, Margin = high.Score - low.Score,
+                Samples = examples.Select(x => new AssignmentSample
+                {
+                    AppearanceId = x.Sample.Track.Appearance, EmbeddingId = x.Sample.Track.Embedding,
+                    EmbeddingUpdatedAt = x.Sample.Track.Updated, Similarity = x.Score
+                }).ToList()
+            });
+        }
+        return findings;
     }
 
     private static Profile BuildProfile(int id, Model model, Sample[] samples, CancellationToken ct)
@@ -138,7 +255,7 @@ internal sealed class FaceAssignmentReview
             }
         }
         Normalize(sum);
-        return new Profile(id, model, sum, examples, outliers);
+        return new Profile(id, model, sum, examples, outliers, FindDisagreements(samples, ct));
     }
 
     private static Dictionary<int, FaceAssignmentFinding> Compare(IEnumerable<Profile> profiles, CancellationToken ct)

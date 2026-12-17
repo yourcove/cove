@@ -1567,6 +1567,16 @@ public partial class FacesController(
         if (face is null)
             return NotFound();
 
+        if (dto.AssignmentFindingId is int findingId)
+        {
+            if (ReviewEvidenceProvider() is null || principalAccessor?.Current?.UserId is not int reviewer)
+                return Forbid();
+            if (!await CurrentFindings(reviewer, face.PerformerId).AnyAsync(x => x.Id == findingId && x.FaceId == id
+                    && x.Concern != null, cancellationToken)
+                || dto.AssignmentVersion != (await AssignmentVersions([id], cancellationToken))[id])
+                return Conflict(new { error = "The face assignment changed. Refresh the review." });
+        }
+
         // A merged face is a hidden tombstone: its appearances belong to the face it was merged into, so changing
         // its link would report success and change nothing the user can see. The link to change is that face's.
         if (face.MergedIntoFaceId is int mergedIntoFaceId)
