@@ -2748,3 +2748,153 @@ describe("VideoPlayer idle controls", () => {
     expect(elementFromPoint).not.toHaveBeenCalled();
   });
 });
+
+describe("VideoPlayer touch and long-skip seeking", () => {
+  beforeEach(() => {
+    resetServerAvailabilityForTests();
+    fetchMock.mockReset();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(10_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderPlayer() {
+    const { container } = render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={600}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    // jsdom lays nothing out: give the video a 300 px wide box so its thirds are 100 px each.
+    video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 200 }) as DOMRect;
+    // jsdom's media element never changes state; let play/pause flip `paused` as a browser would.
+    let paused = true;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    const play = vi.fn(() => {
+      paused = false;
+      return Promise.resolve();
+    });
+    const pause = vi.fn(() => {
+      paused = true;
+    });
+    video.play = play;
+    video.pause = pause;
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 100;
+    fireEvent.timeUpdate(video);
+    return { container, video, play, pause, isPaused: () => paused };
+  }
+
+  function tap(video: HTMLVideoElement, clientX: number, pointerType = "touch") {
+    fireEvent.pointerDown(video, { pointerType, clientX });
+    fireEvent.click(video, { clientX });
+  }
+
+  it("toggles playback on a single touch tap straight away, in every third", () => {
+    const { video, isPaused } = renderPlayer();
+
+    tap(video, 280);
+    expect(isPaused()).toBe(false);
+    act(() => vi.advanceTimersByTime(1000));
+    tap(video, 20);
+    expect(isPaused()).toBe(true);
+    act(() => vi.advanceTimersByTime(1000));
+    tap(video, 150);
+    expect(isPaused()).toBe(false);
+    expect(video.currentTime).toBe(100);
+  });
+
+  it("seeks forward on a double tap on the right third and keeps the playback state", () => {
+    const { container, video, isPaused } = renderPlayer();
+
+    tap(video, 280);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 270);
+
+    expect(video.currentTime).toBe(110);
+    expect(isPaused()).toBe(true);
+    expect(container.querySelector('[data-testid="double-tap-seek-indicator"]')).toHaveTextContent("+10s");
+  });
+
+  it("seeks backward on the left third and accumulates repeated taps in the indicator", () => {
+    const { container, video } = renderPlayer();
+
+    tap(video, 20);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 30);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 25);
+
+    expect(video.currentTime).toBe(80);
+    const indicator = () => container.querySelector('[data-testid="double-tap-seek-indicator"]');
+    expect(indicator()).toHaveTextContent("−20s");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(indicator()).toBeNull();
+  });
+
+  it("does not seek on a double tap in the middle third", () => {
+    const { container, video } = renderPlayer();
+
+    tap(video, 150);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 150);
+
+    expect(video.currentTime).toBe(100);
+    expect(container.querySelector('[data-testid="double-tap-seek-indicator"]')).toBeNull();
+  });
+
+  it("does not enter fullscreen from a double tap that seeked, but still does from the middle", () => {
+    const requestFullscreen = vi.fn(() => Promise.resolve());
+    const { container, video } = renderPlayer();
+    (container.firstElementChild as HTMLElement).requestFullscreen = requestFullscreen;
+
+    tap(video, 280);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 280);
+    fireEvent.doubleClick(video);
+    expect(requestFullscreen).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(1000));
+    tap(video, 150);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 150);
+    fireEvent.doubleClick(video);
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+  });
+
+  it("leaves mouse double clicks alone", () => {
+    const { video, play, pause } = renderPlayer();
+
+    tap(video, 280, "mouse");
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 280, "mouse");
+
+    expect(video.currentTime).toBe(100);
+    expect(play).toHaveBeenCalledOnce();
+    expect(pause).toHaveBeenCalledOnce();
+  });
+
+  it("skips a minute forward and back with Shift+Up and Shift+Down", () => {
+    const { video } = renderPlayer();
+
+    fireEvent.keyDown(window, { key: "ArrowUp", shiftKey: true });
+    expect(video.currentTime).toBe(160);
+    fireEvent.timeUpdate(video);
+
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    expect(video.currentTime).toBe(100);
+    fireEvent.timeUpdate(video);
+
+    // Without Shift the arrows still change the volume and do not seek.
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(video.currentTime).toBe(100);
+  });
+});

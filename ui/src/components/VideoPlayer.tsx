@@ -50,6 +50,8 @@ import {
 import { useMediaRecoveryController } from "./useMediaRecoveryController";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { useKeySequence } from "../hooks/useKeySequence";
+import { useDoubleTapSeek } from "../hooks/useDoubleTapSeek";
+import { DoubleTapSeekIndicator } from "./DoubleTapSeekIndicator";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../hooks/useVideoSprites";
 import { usePopoverPosition } from "../hooks/usePopoverPosition";
 
@@ -68,6 +70,8 @@ const SEEK_PREVIEW_BOX = { width: 160, height: 90 };
 const SEEK_PREVIEW_COMPACT_BOX = { width: 120, height: 68 };
 /** Vertical space the preview needs besides its tile: margin above the bar, time label and border. */
 const SEEK_PREVIEW_CHROME_PX = 30;
+// The long skip (Shift+Up/Down), for jumping through a long video faster than the 10 s skip.
+const LONG_SKIP_SECONDS = 60;
 const SOURCE_PROBE_TIMEOUT_MS = 5_000;
 
 function useMediaQuery(query: string) {
@@ -1694,6 +1698,18 @@ export function VideoPlayer({
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + 10)),
       },
       {
+        id: "player.seekBackwardLong",
+        keys: "Shift+ArrowDown",
+        surface: "player" as const,
+        action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - LONG_SKIP_SECONDS)),
+      },
+      {
+        id: "player.seekForwardLong",
+        keys: "Shift+ArrowUp",
+        surface: "player" as const,
+        action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + LONG_SKIP_SECONDS)),
+      },
+      {
         id: "player.volumeUp",
         keys: "ArrowUp",
         surface: "player" as const,
@@ -1760,6 +1776,8 @@ export function VideoPlayer({
       v.pause();
     }
   };
+
+  const doubleTapSeek = useDoubleTapSeek({ onTap: togglePlay, seekBy: seekByForRegisteredControl });
 
   const updateSeekHover = (event: React.PointerEvent<HTMLDivElement>) => {
     // Touch has no hover; a tap seeks straight away.
@@ -2247,8 +2265,9 @@ export function VideoPlayer({
             );
           }
         }}
-        onClick={interactionSnapshot.active ? undefined : togglePlay}
-        onDoubleClick={interactionSnapshot.active ? undefined : toggleFullscreen}
+        onPointerDown={doubleTapSeek.onPointerDown}
+        onClick={interactionSnapshot.active ? undefined : doubleTapSeek.onClick}
+        onDoubleClick={interactionSnapshot.active ? undefined : () => doubleTapSeek.onDoubleClick(toggleFullscreen)}
         onWaiting={(event) => {
           recordMediaWaiting(event.currentTarget, playing || !event.currentTarget.paused ? "play" : "pause");
         }}
@@ -2405,6 +2424,7 @@ export function VideoPlayer({
           />
         ))}
       </video>
+      <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
 
       {activeDetections.length > 0 && videoBox.width > 0 && videoBox.height > 0 ? (
         <div className="pointer-events-none absolute inset-0 z-[2]">
