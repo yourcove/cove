@@ -48,6 +48,14 @@ import {
   type MediaPlayerSurface,
 } from "./MediaPlayerExtension";
 import { useMediaRecoveryController } from "./useMediaRecoveryController";
+import { useFrozenVideoWatchdog } from "./useFrozenVideoWatchdog";
+import {
+  decideInitialPlayback,
+  needsCodecProbe,
+  probeVideoCodecDecoding,
+  staticTranscodeReason,
+  type CodecDecodeVerdict,
+} from "../utils/directPlayCapability";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { useKeySequence } from "../hooks/useKeySequence";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../hooks/useVideoSprites";
@@ -95,38 +103,6 @@ function useMediaQuery(query: string) {
 // Sentinel quality meaning "transcode at the source resolution" — used as a fallback when no
 // smaller transcode-ladder entries are available (e.g. a sub-360p source).
 const SOURCE_TRANSCODE_QUALITY = "Source";
-
-// Audio codecs that browsers generally cannot decode in a direct <video> playback. Files with
-// these codecs play with video but NO audio in Direct mode, and because playback does not error
-// the onError->transcode fallback never fires — so we proactively avoid defaulting to Direct.
-const INCOMPATIBLE_AUDIO_CODECS = new Set(["ac3", "eac3", "ec-3", "dts", "dts-hd", "truehd", "mlp"]);
-const TRANSCODE_PREFERRED_VIDEO_FORMATS = new Set(["wmv", "asf", "avi"]);
-
-// Video codecs Safari/WebKit advertises support for but frequently fails to play directly (HEVC is only
-// reliable as 8-bit hvc1-tagged MP4, which the library metadata cannot distinguish). Playback does not
-// error in those cases, so the onError->transcode fallback never fires; on native-HLS browsers these
-// default to the transcode and Direct stays available in the quality menu. Other browsers decode them.
-const NATIVE_HLS_TRANSCODE_PREFERRED_VIDEO_CODECS = new Set(["hevc", "h265"]);
-
-function prefersTranscodedVideoCodec(codec: string | undefined, nativeHls: boolean) {
-  const normalized = codec?.trim().toLowerCase();
-  return nativeHls && normalized ? NATIVE_HLS_TRANSCODE_PREFERRED_VIDEO_CODECS.has(normalized) : false;
-}
-
-function prefersTranscodedVideoFormat(format?: string) {
-  const normalized = format?.trim().toLowerCase();
-  return normalized ? TRANSCODE_PREFERRED_VIDEO_FORMATS.has(normalized) : false;
-}
-
-function isBrowserCompatibleAudio(codec?: string) {
-  const normalized = codec?.trim().toLowerCase();
-  if (!normalized) {
-    // Unknown codec — assume compatible and let the existing onError fallback handle real failures.
-    return true;
-  }
-
-  return !INCOMPATIBLE_AUDIO_CODECS.has(normalized);
-}
 
 function roundPlaybackTime(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -345,10 +321,11 @@ export function VideoPlayer({
   const selectedQualityRef = useRef("Direct");
   // Safari cannot play the piped fragmented MP4 transcode; it gets the same encode as an HLS playlist.
   const nativeHlsSupported = useMemo(() => supportsNativeHls(), []);
+  // The source attaches only once the start source is settled: when the file's metadata already rules
+  // out Direct (waiting for the transcode ladder), or while the browser is asked about its video codec.
   const compatibilityRequired =
-    prefersTranscodedVideoFormat(format) ||
-    prefersTranscodedVideoCodec(videoCodec, nativeHlsSupported) ||
-    !isBrowserCompatibleAudio(audioCodec);
+    staticTranscodeReason(format, videoCodec, audioCodec, nativeHlsSupported) !== null ||
+    needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
   const compatibilityIdentity = `${videoId}:${fileId ?? "primary"}:${format?.trim().toLowerCase()}:${videoCodec?.trim().toLowerCase()}:${audioCodec?.trim().toLowerCase()}`;
   const [compatibilityLookup, setCompatibilityLookup] = useState(() => ({
     identity: compatibilityIdentity,
@@ -358,9 +335,6 @@ export function VideoPlayer({
     compatibilityLookup.identity === compatibilityIdentity ? compatibilityLookup.pending : compatibilityRequired;
   const [transcodeStartSec, setTranscodeStartSec] = useState(0);
   const [availableQualities, setAvailableQualities] = useState<string[]>([]);
-  const [compatibilityFallbackReason, setCompatibilityFallbackReason] = useState<
-    "video format" | "video codec" | "audio codec" | null
-  >(null);
   // Guards the one-shot automatic transcode fallback (on direct-play error). Reset per video.
   const autoTranscodeTriedRef = useRef(false);
   // Guards the one-shot compatibility default selection so a user can still pick Direct later.
@@ -587,7 +561,6 @@ export function VideoPlayer({
       setIntrinsicSize({ width: 0, height: 0 });
     }
     setPlaying(false);
-    setCompatibilityFallbackReason(null);
     setSelectedQuality("Direct");
     setTranscodeStartSec(0);
     setCompatibilityLookup({ identity: compatibilityIdentity, pending: compatibilityRequired });
@@ -1491,20 +1464,15 @@ export function VideoPlayer({
 
   useEffect(() => {
     let cancelled = false;
-    const fallbackReason = prefersTranscodedVideoFormat(format)
-      ? "video format"
-      : prefersTranscodedVideoCodec(videoCodec, nativeHlsSupported)
-        ? "video codec"
-        : !isBrowserCompatibleAudio(audioCodec)
-          ? "audio codec"
-          : null;
+    const probeNeeded = needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+    const settleLookup = () => setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
     // Moves a source the browser cannot play directly onto a transcode. An empty `resolutions`
-    // means no ladder rung is known, which selects a transcode at the source resolution.
+    // means no ladder rung is known, which selects a transcode at the source resolution. Nothing is
+    // shown about the switch: the quality indicator naming the transcode is the only visible change.
     const applyCompatibilityFallback = (resolutions: string[]) => {
       if (
         compatibilityFallbackAppliedRef.current ||
         autoTranscodeTriedRef.current ||
-        !fallbackReason ||
         selectedQualityRef.current !== "Direct"
       ) {
         return;
@@ -1513,28 +1481,44 @@ export function VideoPlayer({
       const target = resolutions.length > 0 ? resolutions[resolutions.length - 1] : SOURCE_TRANSCODE_QUALITY;
       selectedQualityRef.current = target;
       setSelectedQuality(target);
-      setCompatibilityFallbackReason(fallbackReason);
     };
 
-    videos
-      .getResolutions(videoId, fileId)
-      .then((res) => {
-        if (cancelled) return;
-        const resolutions = res ?? [];
-        setAvailableQualities(resolutions);
-        applyCompatibilityFallback(resolutions);
-        setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          // With no ladder the transcode endpoint is unproven, so an incompatible container stays
-          // on Direct, where failing to decode still raises an error the player can act on. An
-          // unsupported audio codec has no such recovery: the video decodes and plays with silent
-          // audio and never fires an error, so transcode it at the source resolution instead.
-          if (fallbackReason === "audio codec") applyCompatibilityFallback([]);
-          setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
-        }
+    // null when the ladder could not be looked up.
+    const ladder = videos.getResolutions(videoId, fileId).then(
+      (res) => res ?? [],
+      () => null,
+    );
+    void ladder.then((resolutions) => {
+      if (!cancelled && resolutions) setAvailableQualities(resolutions);
+    });
+
+    const codecVerdict: Promise<CodecDecodeVerdict> = probeNeeded
+      ? probeVideoCodecDecoding(videoCodec).catch(() => "unknown" as const)
+      : Promise.resolve("unknown");
+    void codecVerdict.then(async (videoCodecVerdict) => {
+      if (cancelled) return;
+      const decision = decideInitialPlayback({
+        format,
+        videoCodec,
+        audioCodec,
+        nativeHls: nativeHlsSupported,
+        videoCodecVerdict,
       });
+      if (decision.start === "direct") {
+        // Only a lookup that held the source back has anything to release.
+        if (probeNeeded) settleLookup();
+        return;
+      }
+      const resolutions = await ladder;
+      if (cancelled) return;
+      // With no ladder the transcode endpoint is unproven, so an incompatible container stays on
+      // Direct, where failing to demux still raises an error the player can act on. A codec the
+      // browser cannot decode has no such recovery: it plays with silent audio, or with audio over a
+      // frozen picture, and never fires an error, so transcode it at the source resolution instead.
+      if (resolutions) applyCompatibilityFallback(resolutions);
+      else if (decision.failsSilently) applyCompatibilityFallback([]);
+      settleLookup();
+    });
     return () => {
       cancelled = true;
     };
@@ -1836,7 +1820,6 @@ export function VideoPlayer({
     sourceRestoreRef.current = { time: curTime, shouldPlay: wasPlaying };
     if (quality === "Direct") {
       setTranscodeStartSec(0);
-      setCompatibilityFallbackReason(null);
       autoTranscodeTriedRef.current = true;
     } else {
       setTranscodeStartSec(curTime);
@@ -1848,9 +1831,10 @@ export function VideoPlayer({
 
   // Fall back to server-side transcoding when the source can't be played directly in the
   // browser — a non-native container (avi, wmv, …) or a native container with an unsupported
-  // codec that fails to load. Triggered from the <video> onError handler and after a reachable
-  // <source> is rejected twice (see handleDirectSourceRejected). Picks the highest
-  // available ladder rung, or a source-resolution transcode when no ladder entries exist.
+  // codec that fails to load. Triggered from the <video> onError handler, after a reachable
+  // <source> is rejected twice (see handleDirectSourceRejected), and by the frozen-video watchdog.
+  // Picks the highest available ladder rung, or a source-resolution transcode when no ladder
+  // entries exist. One-shot per file, and never after the viewer picked Direct themselves.
   const fallbackToTranscode = () => {
     if (autoTranscodeTriedRef.current) return;
     autoTranscodeTriedRef.current = true;
@@ -1858,6 +1842,17 @@ export function VideoPlayer({
       availableQualities.length > 0 ? availableQualities[availableQualities.length - 1] : SOURCE_TRANSCODE_QUALITY;
     changeQuality(target);
   };
+
+  // A browser that demuxes the container but cannot decode the video track raises no error: it plays
+  // the audio over a frozen picture. Watch Direct playback of a file with a video stream for that and
+  // move it to a transcode at the current position, with nothing shown beyond the quality indicator.
+  const hasVideoStream = !!videoCodec?.trim();
+  useFrozenVideoWatchdog(
+    videoRef,
+    isDirectSource && hasVideoStream && !compatibilityLookupPending && !suspended,
+    `${videoId}|${fileId ?? ""}|${effectiveStreamUrl}`,
+    fallbackToTranscode,
+  );
 
   // A <source> that fails resource selection looks the same whether the browser cannot demux the
   // container or the request itself failed (an error status or a dropped connection). Probe the
@@ -2836,12 +2831,6 @@ export function VideoPlayer({
       {isBuffering && mediaRecoveryPhase !== "exhausted" && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[3]">
           <div className="h-12 w-12 rounded-full border-4 border-white/30 border-t-white animate-spin" />
-        </div>
-      )}
-
-      {compatibilityFallbackReason && (
-        <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[3] pointer-events-none rounded bg-black/70 px-3 py-1 text-xs text-white/90">
-          Using transcoded stream for {compatibilityFallbackReason} compatibility
         </div>
       )}
 
