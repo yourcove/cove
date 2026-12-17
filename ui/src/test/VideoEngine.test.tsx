@@ -474,3 +474,18 @@ describe("engine fallback", () => {
     },
   );
 });
+
+it("hands a rejected transcode to native playback without probing the pipe", async () => {
+  installEngines({ name: "pipe", Component: makeEngine("pipe", { streams: ["transcode-mp4"] }) });
+  const { container } = render(player());
+  await resolutionsLoaded();
+  fireEvent.click(screen.getByTitle("Video quality"));
+  fireEvent.click(screen.getAllByRole("button", { name: "720p" })[0]);
+  const engine = engineElement(container)!;
+  engine.networkState = HTMLMediaElement.NETWORK_NO_SOURCE;
+  const source = engine.querySelector("source")!;
+  const url = source.getAttribute("src");
+  fireEvent.error(source);
+  expect(container.querySelector("video source")).toHaveAttribute("src", url);
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/transcode"))).toBe(false);
+});

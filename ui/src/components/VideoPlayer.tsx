@@ -2539,13 +2539,14 @@ export function VideoPlayer({
           // never sees it and the player sits dead with no message. Containers such as flv,
           // mpegts and mpeg-ps reach the user this way, but so does a failed request.
           if (compatibilityLookupPending || suspended) return;
-          if (selectedQuality !== "Direct") return;
           // Teardown clears the src to abort in-flight downloads; that is not a playback failure.
           const src = e.currentTarget.getAttribute("src");
           if (!src) return;
           const video = videoRef.current;
           if (video?.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) return;
-          handleDirectSourceRejected(video, src);
+          if (selectedQuality === "Direct") handleDirectSourceRejected(video, src);
+          // A transcode cannot be range-probed like a direct file. Retry it on the next player.
+          else if (activeEngineKey) failActiveEngine();
         }}
       />
       {captions?.map((cap, idx) => (

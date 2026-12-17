@@ -236,14 +236,9 @@ export function useResolvedComponentOverrides(targetComponent: string): Resolved
   });
 }
 
-/**
- * True once the extension runtime has applied its manifest and imported its bundles, so contributions
- * are final. Also true where no runtime is mounted, since nothing will arrive there.
- */
+/** Stop waiting for engines when the runtime loads or its shared settle timeout expires. */
 export function useExtensionRuntimeSettled(): boolean {
-  const registry = useContext(ExtensionComponentRegistryContext);
-  const { loaded } = useExtensions();
-  return registry === null || loaded;
+  return !useExtensions().extensionsSettling;
 }
 
 interface ExtensionComponentOverrideRendererProps<TProps extends object> {

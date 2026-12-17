@@ -11,7 +11,7 @@ export interface ResolvedVideoEngine {
 
 /**
  * Registered video engines in priority order. A contribution whose component does not declare valid
- * `videoEngine` capabilities is ignored. `settled` turns true once the extension runtime has loaded,
+ * `videoEngine` capabilities is ignored. `settled` turns true when the runtime loads or times out,
  * so the player does not commit to a transcode before an engine that plays the file has arrived.
  */
 export function useVideoEngines(): { engines: ResolvedVideoEngine[]; settled: boolean } {
