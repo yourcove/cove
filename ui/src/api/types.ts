@@ -1830,6 +1830,22 @@ export interface FaceBatchFailed {
   error: string;
 }
 
+export interface AssignmentEvidence {
+  id: number;
+  performerId: number;
+  performerName: string;
+  faceId: number;
+  hostType: "video" | "image";
+  hostId: number;
+  seconds?: number;
+  detectionId?: number;
+  ownDetectionId?: number;
+  otherPerformerId: number;
+  otherName: string;
+  otherDetectionId?: number;
+  supportingFiles: number;
+}
+
 export type FaceReviewCategory = "suggested" | "supported" | "shared" | "limited" | "visual" | "conflicts" | "rejected";
 
 export interface FaceReviewCandidate extends Face {

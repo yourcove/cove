@@ -16,6 +16,9 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     get: vi.fn(),
     similar: vi.fn(),
     review: vi.fn(),
+    assignments: vi.fn(),
+    detectionCropUrl: (id: number) => "/crop/" + id,
+    keepAssignment: vi.fn(),
     appearances: vi.fn(),
     detections: vi.fn(),
     imageSources: async () => ({ cover: { hasStoredCover: false, sourceOnFace: false }, sources: [] }),
@@ -1118,6 +1121,42 @@ describe("FaceDetailPage", () => {
     expect(
       within(screen.getByRole("region", { name: "Link faces to Jane Doe" })).getByRole("status"),
     ).toHaveTextContent("Linked 1 face to Jane Doe.");
+  });
+
+  it("reviews a specific linked appearance without offering bulk linking", async () => {
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true, canEditOccurrences: true });
+    mockFaces.review.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
+    const finding = {
+      id: 33,
+      faceId: 7,
+      hostType: "video",
+      hostId: 8,
+      performerId: 12,
+      performerName: "Jane Doe",
+      detectionId: 44,
+      ownDetectionId: 45,
+      otherDetectionId: 46,
+      otherPerformerId: 13,
+      otherName: "Other performer",
+      supportingFiles: 4,
+    };
+    let kept = false;
+    mockFaces.assignments.mockImplementation(async () => ({ items: kept ? [] : [finding], totalCount: kept ? 0 : 1 }));
+    mockFaces.keepAssignment.mockImplementation(async () => {
+      kept = true;
+    });
+    window.history.replaceState(null, "", "/face/7?tab=review");
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Suspicious assignments/ }));
+    expect(await screen.findByText("Other performer")).toBeInTheDocument();
+    expect(screen.getByAltText("Flagged appearance")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inspect source" })).toHaveAttribute("target", "_blank");
+    expect(screen.queryByRole("region", { name: "Link faces to Jane Doe" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Keep assignment" }));
+    await waitFor(() => expect(mockFaces.keepAssignment).toHaveBeenCalledWith(12, 33));
+    expect(await screen.findByText(/No suspicious assignments/)).toBeInTheDocument();
+    expect(mockFaces.batchLink).not.toHaveBeenCalled();
   });
 
   it("previews supported suggestions, lets the reviewer remove exceptions and keeps shared media individual", async () => {

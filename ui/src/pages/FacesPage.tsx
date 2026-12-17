@@ -1,3 +1,4 @@
+import { AssignmentReview, useAssignmentCount } from "../components/AssignmentReview";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
@@ -349,6 +350,8 @@ export function FacesPage({ onNavigate }: Props) {
   const { hasPermission } = useAuth();
   const canReadPerformers = canReadEntity("performer", hasPermission);
   const canWriteFaces = canWriteEntity("face", hasPermission);
+  const [reviewingAssignments, setReviewingAssignments] = useState(false);
+  const assignmentCount = useAssignmentCount(canWriteFaces && canReadPerformers);
   const canDeleteFaces = canDeleteEntity("face", hasPermission);
   const defaultState = useMemo(() => {
     const savedFilter = getDefaultFilter("faces");
@@ -673,9 +676,30 @@ export function FacesPage({ onNavigate }: Props) {
     setComparison(null);
   }, [batchComparableFaces]);
 
+  if (reviewingAssignments && canWriteFaces && canReadPerformers)
+    return (
+      <div className="space-y-4 p-4">
+        <button type="button" className="text-sm text-accent" onClick={() => setReviewingAssignments(false)}>
+          Back to Faces
+        </button>
+        <h1 className="text-xl font-semibold">Suspicious assignments</h1>
+        <AssignmentReview />
+      </div>
+    );
   return (
     <>
       <ListPage
+        renderOperations={() =>
+          assignmentCount ? (
+            <button
+              type="button"
+              className="rounded-lg border border-border px-3 py-1.5 text-sm text-accent hover:bg-card-hover"
+              onClick={() => setReviewingAssignments(true)}
+            >
+              Suspicious assignments ({assignmentCount})
+            </button>
+          ) : null
+        }
         title="Faces"
         pageKey="faces"
         filterMode="faces"

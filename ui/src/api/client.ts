@@ -125,6 +125,7 @@ import type {
   FaceSimilar,
   FaceReviewCandidate,
   FaceReviewCategory,
+  AssignmentEvidence,
   FaceSplitResult,
   FaceSuggestion,
   EntityEngagement,
@@ -1098,6 +1099,13 @@ export const faces: {
   undoMerge: (id: number) => Promise<Face>;
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
   consolidation: (performerId: number) => Promise<FaceConsolidationStatus>;
+  assignments: (
+    performerId: number | undefined,
+    page: number,
+    perPage: number,
+  ) => Promise<PaginatedResponse<AssignmentEvidence>>;
+  keepAssignment: (performerId: number, findingId: number) => Promise<void>;
+  moveAssignment: (faceId: number, findingId: number, unlink: boolean) => Promise<FaceMoveAppearancesResult>;
   review: (
     performerId: number,
     opts: {
@@ -1307,6 +1315,17 @@ export const faces: {
     ),
   consolidation: (performerId) =>
     request<FaceConsolidationStatus>(`/faces/review/performer/${performerId}/consolidation`),
+  assignments: (performerId, page, perPage) =>
+    request<PaginatedResponse<AssignmentEvidence>>(
+      `/faces/review/assignments${buildQuery({ page, perPage }, { performerId })}`,
+    ),
+  keepAssignment: (performerId, findingId) =>
+    request<void>(`/faces/review/performer/${performerId}/assignments/${findingId}/keep`, { method: "POST" }),
+  moveAssignment: (faceId, findingId, unlink) =>
+    request<FaceMoveAppearancesResult>(`/faces/${faceId}/assignments/${findingId}/move?unlink=${unlink}`, {
+      method: "POST",
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
   review: async (performerId, opts) => {
     const { page, perPage, q, ...filters } = opts;
     const result = await request<
