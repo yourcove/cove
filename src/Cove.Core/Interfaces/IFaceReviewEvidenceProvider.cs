@@ -9,6 +9,7 @@ public sealed record FaceReviewSupport(float Similarity, float CompetingSimilari
 
 public interface IFaceReviewEvidenceProvider
 {
+    /// <summary>Return only weaker matches for individual review when limitedOnly is true. Otherwise return only strong matches.</summary>
     Task<IReadOnlyDictionary<int, FaceReviewSupport>> CompareAsync(
-        int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken);
+        int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, bool limitedOnly, CancellationToken cancellationToken);
 }

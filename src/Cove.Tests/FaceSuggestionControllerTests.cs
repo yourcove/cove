@@ -24,9 +24,9 @@ public sealed class FaceSuggestionControllerTests
     {
         public Dictionary<int, FaceReviewSupport> Matches { get; } = [];
         public Task<IReadOnlyDictionary<int, FaceReviewSupport>> CompareAsync(
-            int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken)
+            int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, bool limitedOnly, CancellationToken cancellationToken)
             => Task.FromResult<IReadOnlyDictionary<int, FaceReviewSupport>>(Matches
-                .Where(pair => candidateIds.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value));
+                .Where(pair => candidateIds.Contains(pair.Key) && (pair.Value.SupportingAssets < 3) == limitedOnly).ToDictionary(pair => pair.Key, pair => pair.Value));
     }
 
     [Fact]
@@ -69,6 +69,7 @@ public sealed class FaceSuggestionControllerTests
                 (await controller.GetPerformerReview(target.Id, category, perPage: 1, cancellationToken: ct)).Result).Value);
         // Ordinary face write permission alone must not disclose evidence from embeddings.
         Assert.Empty((await Page("supported")).Items);
+        Assert.Empty((await Page("limited")).Items);
         SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
         var group = await Page("supported");
         Assert.Equal(2, group.TotalCount);
@@ -78,12 +79,19 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(3, (await Page("suggested")).TotalCount);
         Assert.Empty(await context.Faces.Where(face => face.PerformerId != null).ToListAsync(ct));
 
-        evidence.Matches.Remove(second.Id);
+        evidence.Matches[second.Id] = new(.58f, .32f, 1, true);
+        Assert.Equal(second.Id, Assert.Single((await Page("limited")).Items).Face.Id);
+        Assert.Single((await Page("shared")).Items);
         var result = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id, second.Id, shared.Id, elsewhere.Id])
         { ReviewCategory = "supported" }, ct);
         var outcome = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
         Assert.Equal([first.Id], outcome.Linked);
         Assert.Equal([second.Id, shared.Id, elsewhere.Id], outcome.Skipped.Select(item => item.FaceId));
+        var limited = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [second.Id, shared.Id])
+        { ReviewCategory = "limited" }, ct);
+        var saved = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(limited.Result).Value);
+        Assert.Equal([second.Id], saved.Linked);
+        Assert.Equal(shared.Id, Assert.Single(saved.Skipped).FaceId);
     }
 
     private sealed class PendingConsolidation(int performerId) : IFaceConsolidationStatusProvider

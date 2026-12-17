@@ -39,7 +39,7 @@ public partial class FacesController
     }
 
     private async Task<Dictionary<int, FaceReviewSupport>> GroupSuggestionsAsync(
-        int performerId, IQueryable<Face> candidates, bool shared, CancellationToken ct)
+        int performerId, IQueryable<Face> candidates, string category, CancellationToken ct)
     {
         if (principalAccessor?.Current?.UserId is not int reviewerId || ReviewEvidenceProvider() is not { } provider)
             return [];
@@ -48,8 +48,8 @@ public partial class FacesController
         if (ids.Length == 0)
             return [];
 
-        var scores = await provider.CompareAsync(performerId, reviewerId, ids, ct);
-        return ids.Where(id => scores.TryGetValue(id, out var support) && support.SharesMedia == shared)
+        var scores = await provider.CompareAsync(performerId, reviewerId, ids, category == "limited", ct);
+        return ids.Where(id => scores.TryGetValue(id, out var support) && (category == "limited" || support.SharesMedia == (category == "shared")))
             .ToDictionary(id => id, id => scores[id]);
     }
 
@@ -61,7 +61,7 @@ public partial class FacesController
         [FromQuery] string? path = null, [FromQuery] string? pathModifier = null,
         [FromQuery] int page = 1, [FromQuery] int perPage = 18, CancellationToken cancellationToken = default)
     {
-        if (category is not ("suggested" or "supported" or "shared" or "visual" or "conflicts" or "rejected"))
+        if (category is not ("suggested" or "supported" or "shared" or "limited" or "visual" or "conflicts" or "rejected"))
             return BadRequest("Unknown face review category.");
         var pathCriterion = BuildPathCriterion(path, pathModifier);
         if (pathCriterion is not null && !CanReadFiles)
@@ -87,14 +87,14 @@ public partial class FacesController
             : query.Where(f => !rejected.Any(d => d.FaceId == f.Id));
         Dictionary<int, float>? distances = null;
         Dictionary<int, FaceReviewSupport>? support = null;
-        if (category is "suggested" or "supported" or "shared")
+        if (category is "suggested" or "supported" or "shared" or "limited")
         {
             query = query.Where(f => f.TopSuggestionPerformerId != null
                 && f.TopSuggestionLocalPerformerId == performerId
                 && !decisions.Any(d => d.FaceId == f.Id && d.PerformerId == f.TopSuggestionPerformerId));
             if (category != "suggested")
             {
-                support = await GroupSuggestionsAsync(performerId, query, category == "shared", cancellationToken);
+                support = await GroupSuggestionsAsync(performerId, query, category, cancellationToken);
                 var supportedIds = support.Keys.ToArray();
                 query = query.Where(f => supportedIds.Contains(f.Id));
                 sort ??= "support";
@@ -147,7 +147,7 @@ public partial class FacesController
         var covers = await LoadFaceCoverFallbackUrlsAsync(items, cancellationToken);
         var rows = items.Select(f => new FaceReviewItemDto(
             MapToDto(f, counts.GetValueOrDefault(f.Id),
-                category is "suggested" or "supported" or "shared" or "conflicts" ? MapStoredTopSuggestion(f) : null,
+                category is "suggested" or "supported" or "shared" or "limited" or "conflicts" ? MapStoredTopSuggestion(f) : null,
                 coverFallbackUrl: covers.GetValueOrDefault(f.Id)), distances?[f.Id]) { Support = support?[f.Id] }).ToList();
         return Ok(new PaginatedResponse<FaceReviewItemDto>(rows, total, page, perPage));
     }
