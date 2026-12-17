@@ -75,6 +75,23 @@ export type VideoEngineComponent = ComponentType<VideoEngineProps> & { videoEngi
 
 export function isVideoEngineComponent(component: unknown): component is VideoEngineComponent {
   const capabilities = (component as { videoEngine?: Partial<VideoEngineCapabilities> } | null)?.videoEngine;
+  const { directFormats, features } = capabilities ?? {};
+  if (
+    directFormats !== undefined &&
+    directFormats !== "any" &&
+    !(Array.isArray(directFormats) && directFormats.every((entry) => typeof entry === "string"))
+  )
+    return false;
+  if (
+    features !== undefined &&
+    (!features ||
+      typeof features !== "object" ||
+      Array.isArray(features) ||
+      [features.pictureInPicture, features.airplay, features.vr].some(
+        (value) => value !== undefined && typeof value !== "boolean",
+      ))
+  )
+    return false;
   return (
     typeof component === "function" &&
     Array.isArray(capabilities?.streams) &&

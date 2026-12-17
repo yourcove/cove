@@ -388,7 +388,7 @@ export function VideoPlayer({
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const playTriggered = useRef(false);
-  const sourceRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const sourceRestoreRef = useRef<{ time?: number; shouldPlay: boolean } | null>(null);
   const lastLoadedSourceRef = useRef<string | null>(null);
   const lastLoadedVideoIdRef = useRef<number | null>(null);
   const sourceGenerationRef = useRef(0);
@@ -747,6 +747,12 @@ export function VideoPlayer({
   // The mounted media element: the browser's <video> or an engine's element. Effects bound to the
   // element depend on it, so they move over when an engine falls back to <video>. Leaving an element
   // that had started records its position, so the next one resumes there.
+  // Ref detachment precedes layout effects. Discard the old element’s restore before
+  // the source effect runs if the queue advanced or the file or clip changed.
+  useLayoutEffect(() => {
+    sourceRestoreRef.current = null;
+  }, [mediaIdentity]);
+
   const toAbsoluteTimeRef = useRef(toAbsoluteTime);
   useLayoutEffect(() => {
     toAbsoluteTimeRef.current = toAbsoluteTime;
@@ -757,9 +763,9 @@ export function VideoPlayer({
     const element = attached as HTMLVideoElement | null;
     const previous = videoRef.current;
     if (element === previous) return;
-    if (previous && !element && previous.currentTime > 0.01 && !sourceRestoreRef.current) {
+    if (previous && !element && (previous.currentTime > 0.01 || !previous.paused) && !sourceRestoreRef.current) {
       sourceRestoreRef.current = {
-        time: toAbsoluteTimeRef.current(previous.currentTime),
+        time: previous.currentTime > 0.01 ? toAbsoluteTimeRef.current(previous.currentTime) : undefined,
         shouldPlay: !previous.paused,
       };
     }

@@ -429,3 +429,48 @@ describe("VideoPlayer with video engines", () => {
     expect(engineElement(container, "pip")).toHaveAttribute("x-webkit-airplay", "allow");
   });
 });
+
+describe("engine fallback", () => {
+  it.each([{ videoId: 8 }, { fileId: 9 }])(
+    "uses the new source's resume position when switching to %o",
+    async (identity) => {
+      installEngines({ name: "mp4", Component: makeEngine("mp4", { streams: ["direct"], directFormats: ["mp4"] }) });
+      const { container, rerender } = render(player());
+      await resolutionsLoaded();
+      const engine = engineElement(container)!;
+      engine.currentTime = 30;
+      engine.paused = false;
+      playMock.mockClear();
+      rerender(player({ ...identity, streamUrl: "/other", format: "webm", resumeTime: 5, autostart: false }));
+      await resolutionsLoaded();
+      const video = container.querySelector("video")!;
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(5);
+      expect(playMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a manual play request when decoding fails before time advances", async () => {
+    installEngines({ name: "direct", Component: makeEngine("direct", { streams: ["direct"] }) });
+    const { container } = render(player({ autostart: false }));
+    await resolutionsLoaded();
+    const engine = engineElement(container)!;
+    engine.paused = false;
+    fireEvent.play(engine);
+    playMock.mockClear();
+    failWith(engine, 4);
+    fireEvent.loadedMetadata(container.querySelector("video")!);
+    expect(playMock).toHaveBeenCalled();
+  });
+
+  it.each([{ directFormats: "mp4" }, { directFormats: [null] }, { features: { vr: "true" } }, { features: null }])(
+    "skips invalid engine declarations %o",
+    async (invalid) => {
+      const Component = makeEngine("invalid", { streams: ["direct"] });
+      Object.assign(Component.videoEngine, invalid);
+      installEngines({ name: "invalid", Component });
+      expect(render(player()).container.querySelector("video")).toBeTruthy();
+      await resolutionsLoaded();
+    },
+  );
+});
