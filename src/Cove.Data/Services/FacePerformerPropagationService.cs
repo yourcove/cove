@@ -389,7 +389,7 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
     private async Task<AssignmentSet> LoadAssignmentsAsync(CancellationToken cancellationToken, IReadOnlyList<FaceHostRef>? hosts = null)
     {
         List<string> keys;
-        if (hosts is null)
+        if (hosts is null || !_db.Database.IsNpgsql())
         {
             keys = await _db.ExtensionData
                 .AsNoTracking()
