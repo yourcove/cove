@@ -352,14 +352,14 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   const [showConvert, setShowConvert] = useState(false);
   // The trim editor opens from the menu, or from a link carrying removals to review (`?cut=`).
   const [trimming, setTrimming] = useState(initialCut != null);
+  const [linkCutDismissed, setLinkCutDismissed] = useState(false);
   const initialCutKey = initialCut ? JSON.stringify(initialCut) : null;
-  useEffect(() => {
-    if (initialCutKey) setTrimming(true);
-  }, [initialCutKey, id]);
-  useEffect(() => {
-    if (!initialCutKey) setTrimming(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a move to another video closes it
-  }, [id]);
+  const [previousCutLink, setPreviousCutLink] = useState({ id, key: initialCutKey });
+  if (previousCutLink.id !== id || previousCutLink.key !== initialCutKey) {
+    setPreviousCutLink({ id, key: initialCutKey });
+    if (initialCutKey || previousCutLink.id !== id) setTrimming(initialCutKey !== null);
+    setLinkCutDismissed(false);
+  }
   const [showOpsMenu, setShowOpsMenu] = useState(false);
   const [showQueuePanel, setShowQueuePanel] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
@@ -454,8 +454,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   // Removals from a link describe the file the link was made for. Once a cut (or anything else) replaces
   // that file they would land on different footage, so the editor closes and the link's removals are
   // no longer offered.
-  const [linkCutDismissed, setLinkCutDismissed] = useState(false);
-  useEffect(() => setLinkCutDismissed(false), [initialCutKey, id]);
   const trimmedFileRef = useRef<{ videoId: number; fileId: number } | null>(null);
   useEffect(() => {
     const videoId = video?.id;

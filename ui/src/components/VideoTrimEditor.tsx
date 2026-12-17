@@ -128,13 +128,11 @@ export function VideoTrimEditor({
 
   // A new set of removals from a link replaces whatever was being edited.
   const initialKey = JSON.stringify(initialRemove ?? null);
-  const appliedKeyRef = useRef(initialKey);
-  useEffect(() => {
-    if (appliedKeyRef.current === initialKey) return;
-    appliedKeyRef.current = initialKey;
+  const [appliedKey, setAppliedKey] = useState(initialKey);
+  if (appliedKey !== initialKey) {
+    setAppliedKey(initialKey);
     if (initialRemove) setRanges(normalizeCutRanges(initialRemove, duration));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the serialized ranges
-  }, [initialKey, duration]);
+  }
 
   // Previewing is cheap but reads keyframes from the file, so it waits for the marks to settle.
   const [settled, setSettled] = useState(ranges);

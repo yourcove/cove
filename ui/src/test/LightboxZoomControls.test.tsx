@@ -106,6 +106,8 @@ describe("Lightbox pinch zoom", () => {
       fireEvent.load(image);
     });
     expect(image).toHaveAttribute("data-lightbox-shown");
+    // Synthetic pointer events do not register active pointers for jsdom's pointer capture API.
+    Object.defineProperty(image, "setPointerCapture", { value: vi.fn() });
     const stage = image.parentElement!;
     vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 60, 400, 400));
     for (const [property, value] of Object.entries({

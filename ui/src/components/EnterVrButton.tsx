@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Glasses } from "lucide-react";
 import { system } from "../api/client";
 import { navigateToUrl } from "../router/location";
@@ -92,7 +92,9 @@ export function EnterVrButton({
   const liveRef = useRef<{ end: () => void } | null>(null);
   // The player rebuilds its transport as the stream changes; the headset always calls the latest one.
   const transportRef = useRef(transport);
-  transportRef.current = transport;
+  useLayoutEffect(() => {
+    transportRef.current = transport;
+  }, [transport]);
   const playbackOptions = () => ({
     title,
     element: () => videoRef.current,

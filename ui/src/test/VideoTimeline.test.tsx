@@ -37,8 +37,9 @@ describe("the video timeline on a segment's page", () => {
     expect(screen.getByTestId("timeline-highlight")).toHaveStyle({ left: "10%", width: "10%" });
     const own = screen.getByRole("button", { name: "Kissing" });
     expect(own).toHaveAttribute("aria-current", "true");
-    expect(own.style.boxShadow).toContain("0 0 0 2px");
-    expect(screen.getByRole("button", { name: "Dancing" }).style.boxShadow).not.toContain("0 0 0 2px");
+    const activeOutline = /(?:^|\s)0(?:px)? 0(?:px)? 0(?:px)? 2px(?:\s|$)/;
+    expect(own.style.boxShadow).toMatch(activeOutline);
+    expect(screen.getByRole("button", { name: "Dancing" }).style.boxShadow).not.toMatch(activeOutline);
   });
 
   it("opens another segment from its bar, and seeks from the segment's own bar", () => {
