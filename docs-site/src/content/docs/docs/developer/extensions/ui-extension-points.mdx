@@ -316,20 +316,17 @@ Use an engine to play formats or protocols the browser cannot, such as through a
 The component must carry a static `videoEngine` declaration of type `VideoEngineCapabilities`. Cove ignores a contribution without one.
 
 ```tsx
-import type { VideoEngineComponent } from "@cove/extension-sdk";
+import { createElement } from "react";
+import type { VideoEngineCapabilities, VideoEngineComponent, VideoEngineProps } from "@cove/extension-sdk";
 
 export const WasmEngine: VideoEngineComponent = Object.assign(
-  ({ children, ...props }) => (
-    <wasm-video {...props}>
-      {children}
-    </wasm-video>
-  ),
+  (props: VideoEngineProps) => createElement("wasm-video", props),
   {
     videoEngine: {
       streams: ["direct"],
       directFormats: "any",
       features: { pictureInPicture: false },
-    },
+    } satisfies VideoEngineCapabilities,
   },
 );
 ```
@@ -349,9 +346,9 @@ The component receives exactly what Cove would give a `<video>` (`VideoEnginePro
 | `directFormats` | Containers the engine plays directly, matched against the file's format, or `"any"`. When set, the engine takes only direct streams of those containers, and Cove plays them directly instead of moving formats the browser cannot play, such as AVI, WMV, or files with AC-3 audio, to a transcode. When omitted, the engine takes every direct stream and Cove's transcode choices are unchanged. |
 | `features` | `pictureInPicture`, `airplay`, and `vr`. Cove hides the matching controls for an engine that does not declare them. Captions are not optional, because `<track>` support is required. |
 
-For each source, Cove uses the highest-priority engine whose capabilities accept it. When the engine reports a decode or unsupported-source error, rejects a reachable `<source>` twice, or throws while rendering, Cove stops using that engine for the current video and file. The next engine, or the browser's `<video>`, then resumes from the same position and play state. If that also fails, Cove's usual fallback to a server transcode applies. Choosing a transcode quality in the player picks the renderer for that stream kind in the same way.
+For each source, Cove uses the highest-priority engine whose capabilities accept it. When the engine reports a decode or unsupported-source error, rejects a reachable direct source twice, rejects a transcoded source, or throws while rendering, Cove stops using that engine for the current video and file. The next engine, or the browser's `<video>`, then resumes from the same position and play state. If that also fails, Cove's usual fallback to a server transcode applies. Choosing a transcode quality in the player picks the renderer for that stream kind in the same way.
 
-Engines arrive with their extension's bundle. Before the extension runtime has loaded, Cove holds a file the browser cannot play rather than moving it to a transcode that an engine might make unnecessary.
+Engines arrive with their extension bundles. For a file the browser cannot play, Cove waits for the runtime to load before choosing a transcode. The shared four-second extension timeout keeps a stalled bundle from blocking playback.
 
 ## Page overrides
 
