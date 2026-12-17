@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { videos, images, galleries, audios, texts } from "../api/client";
+import { videos, images, galleries, audios, texts, faces } from "../api/client";
 import { PerformerDetailPage } from "../pages/PerformerDetailPage";
 
 const { mockConfig, mockSfwMode, mockPerformers, mockPageState } = vi.hoisted(() => ({
@@ -12,6 +12,8 @@ const { mockConfig, mockSfwMode, mockPerformers, mockPageState } = vi.hoisted(()
   },
   mockPageState: {
     activeTab: undefined as string | undefined,
+    setActiveTab: vi.fn(),
+    canWriteFaces: true,
     setFavorite: vi.fn(),
   },
 }));
@@ -21,6 +23,7 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     performers: { ...actual.performers, ...mockPerformers },
+    faces: { ...actual.faces, performerFaces: vi.fn().mockResolvedValue([]) },
     videos: { ...actual.videos, aggregate: vi.fn().mockResolvedValue({ count: 0, fileSize: 1024, duration: 60 }) },
     images: { ...actual.images, aggregate: vi.fn().mockResolvedValue({ count: 0, fileSize: 1024 }) },
     galleries: { ...actual.galleries, aggregate: vi.fn().mockResolvedValue({ count: 0, fileSize: 1024 }) },
@@ -37,7 +40,7 @@ vi.mock("../api/client", async (importOriginal) => {
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
     user: { kind: "user" },
-    hasPermission: () => true,
+    hasPermission: (key: string) => key !== "faces.write" || mockPageState.canWriteFaces,
   }),
 }));
 
@@ -58,7 +61,7 @@ vi.mock("../components/useExtensionTabs", () => ({
 vi.mock("../hooks/useDetailListUrlState", () => ({
   useDetailTabUrlState: (defaultTab: string) => ({
     activeTab: mockPageState.activeTab ?? defaultTab,
-    setActiveTab: vi.fn(),
+    setActiveTab: mockPageState.setActiveTab,
   }),
   useDetailListUrlState: () => ({
     filter: { page: 1, perPage: 18 },
@@ -160,6 +163,7 @@ describe("PerformerDetailPage load state", () => {
     mockConfig.current = { ui: {} };
     mockSfwMode.current = false;
     mockPageState.activeTab = undefined;
+    mockPageState.canWriteFaces = true;
   });
 
   it.each([
@@ -248,12 +252,44 @@ describe("PerformerDetailPage load state", () => {
     expect(screen.getByText("2017-12-05 (age 23)")).toBeInTheDocument();
   });
 
-  it("offers review before the performer has a linked face", async () => {
+  it("offers review even before the first face is linked", async () => {
+    mockPageState.activeTab = "faces";
+    mockPerformers.get.mockResolvedValue(buildPerformer());
+    renderPage();
+    await screen.findByText("No faces are linked to this performer yet.");
+    fireEvent.click(screen.getByRole("button", { name: "Review faces" }));
+    expect(mockPageState.setActiveTab).toHaveBeenCalledWith("review");
+  });
+
+  it("hides review from read-only viewers", async () => {
+    mockPageState.activeTab = "faces";
+    mockPageState.canWriteFaces = false;
+    mockPerformers.get.mockResolvedValue(buildPerformer());
+    renderPage();
+    await screen.findByText("No faces are linked to this performer yet.");
+    expect(screen.queryByRole("button", { name: "Review faces" })).toBeNull();
+  });
+
+  it("keeps review available when linked faces fail to load", async () => {
+    mockPageState.activeTab = "faces";
+    mockPerformers.get.mockResolvedValue(buildPerformer());
+    vi.mocked(faces.performerFaces).mockRejectedValueOnce(new Error("Could not load linked faces"));
+    renderPage();
+    await screen.findByText("Could not load items");
+    fireEvent.click(screen.getByRole("button", { name: "Review faces" }));
+    expect(mockPageState.setActiveTab).toHaveBeenCalledWith("review");
+  });
+
+  it("keeps a review deep link under Faces and returns to linked faces", async () => {
     mockPageState.activeTab = "review";
     mockPerformers.get.mockResolvedValue(buildPerformer());
     renderPage();
     expect(await screen.findByRole("heading", { name: "Review faces for Recovered performer" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Suggested" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("tab", { name: "Faces" })).toHaveAttribute("aria-selected", "true");
+    expect(mockPageState.setActiveTab).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Back to linked faces" }));
+    expect(mockPageState.setActiveTab).toHaveBeenCalledWith("faces");
   });
 
   it("orders shared tabs by the configured main menu order", async () => {
@@ -279,7 +315,6 @@ describe("PerformerDetailPage load state", () => {
       "Galleries",
       "Groups",
       "Faces",
-      "Review Faces",
       "Appears With",
       "Similar",
     ]);

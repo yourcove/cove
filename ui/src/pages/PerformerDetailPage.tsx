@@ -28,6 +28,7 @@ import {
   resolveTagProvenance,
 } from "../components/shared";
 import {
+  ArrowLeft,
   Calendar,
   FileText,
   Film,
@@ -170,6 +171,8 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
     ) ?? "videos",
     PAIRING_URL_KEYS,
   );
+  // Keep review URLs and list filters independent while presenting review inside Faces.
+  const selectedTab = activeTab === "review" && canReviewFaces ? "faces" : activeTab;
   const {
     allTabs: performerTabs,
     renderExtensionTab,
@@ -185,7 +188,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
         { key: "texts", label: "Texts", count: performer?.textCount },
         { key: "groups", label: "Groups", count: performer?.groupCount },
         { key: "faces", label: "Faces", count: performer?.faceCount },
-        ...(canReviewFaces ? [{ key: "review", label: "Review Faces" }] : []),
         { key: "appearsWith", label: "Appears With" },
         { key: "similar", label: "Similar", icon: <Sparkles className="h-4 w-4" /> },
       ],
@@ -304,10 +306,10 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
   }, [showOpsMenu]);
 
   useEffect(() => {
-    if (visiblePerformerTabs.length > 0 && !visiblePerformerTabs.some((tab) => tab.key === activeTab)) {
+    if (visiblePerformerTabs.length > 0 && !visiblePerformerTabs.some((tab) => tab.key === selectedTab)) {
       setActiveTab(visiblePerformerTabs[0].key as TabKey);
     }
-  }, [activeTab, setActiveTab, visiblePerformerTabs]);
+  }, [selectedTab, setActiveTab, visiblePerformerTabs]);
 
   if (isLoading) {
     return (
@@ -689,7 +691,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
       >
         <EntityDetailTabs
           tabs={visiblePerformerTabs}
-          activeTab={activeTab}
+          activeTab={selectedTab}
           onTabChange={(key) => setActiveTab(key as TabKey)}
           className="mt-0"
         />
@@ -702,10 +704,24 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
           {activeTab === "texts" && <PerformerTextsPanel performerId={id} onNavigate={onNavigate} />}
           {activeTab === "groups" && <PerformerGroupsPanel performerId={id} onNavigate={onNavigate} />}
           {activeTab === "review" && canReviewFaces && (
-            <FaceReviewPanel key={id} performerId={id} performerName={performer.name} onNavigate={onNavigate} />
+            <>
+              <button
+                type="button"
+                className="mb-4 inline-flex items-center gap-1 text-sm text-accent hover:underline"
+                onClick={() => setActiveTab("faces")}
+              >
+                <ArrowLeft className="h-4 w-4" /> Back to linked faces
+              </button>
+              <FaceReviewPanel key={id} performerId={id} performerName={performer.name} onNavigate={onNavigate} />
+            </>
           )}
           {activeTab === "faces" && (
-            <PerformerFacesPanel performerId={id} canReadFaces={canReadFaces} onNavigate={onNavigate} />
+            <PerformerFacesPanel
+              performerId={id}
+              canReadFaces={canReadFaces}
+              onNavigate={onNavigate}
+              onReview={canReviewFaces ? () => setActiveTab("review") : undefined}
+            />
           )}
           {activeTab === "appearsWith" && (
             <PerformerPairingsPanel performer={{ id: performer.id, name: performer.name }} onNavigate={onNavigate} />
@@ -1187,7 +1203,9 @@ function PerformerFacesPanel({
   performerId,
   canReadFaces,
   onNavigate,
+  onReview,
 }: {
+  onReview?: () => void;
   performerId: number;
   canReadFaces: boolean;
   onNavigate: (r: any) => void;
@@ -1238,15 +1256,27 @@ function PerformerFacesPanel({
   }, [linkedFaces, filter.sort, filter.direction, filter.seed]);
 
   if (!canReadFaces) return null;
+  const reviewButton = onReview && (
+    <button
+      type="button"
+      onClick={onReview}
+      className="rounded-lg border border-border px-2 py-1 text-xs text-accent hover:border-accent"
+    >
+      Review faces
+    </button>
+  );
   if (loadError)
     return (
-      <ListLoadError
-        error={loadError}
-        onRetry={() => {
-          void refetch();
-        }}
-        className="mt-3"
-      />
+      <>
+        {reviewButton}
+        <ListLoadError
+          error={loadError}
+          onRetry={() => {
+            void refetch();
+          }}
+          className="mt-3"
+        />
+      </>
     );
 
   return (
@@ -1255,6 +1285,7 @@ function PerformerFacesPanel({
         filter={filter}
         onFilterChange={setFilter}
         totalCount={linkedFaces.length}
+        metadataByline={reviewButton}
         sortOptions={FACE_SORT_OPTIONS}
         zoomLevel={zoomLevel}
         onZoomChange={setZoomLevel}
