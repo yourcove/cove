@@ -1750,9 +1750,10 @@ public class ExtensionManager : IExtensionContributionRuntime
 
         await ShutdownExtensionCoreAsync(id, ct, retireOverlay: true);
 
+        bool removedLoadContext;
         lock (_extensionSetMutationGate)
         {
-            RemoveExtensionFromMemory(id);
+            removedLoadContext = RemoveExtensionFromMemory(id);
             _installations.TryRemove(id, out _);
         }
         await RemoveInstallationStateAsync(id, ct);
@@ -1762,11 +1763,14 @@ public class ExtensionManager : IExtensionContributionRuntime
         if (wasDataExtension)
             DataExtensionsChanged?.Invoke();
 
-        // Encourage collectible AssemblyLoadContext cleanup. File operations do not
-        // depend on this completing because extension binaries are loaded from cache.
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
+        // Directly registered extensions have no load context to reclaim. Forcing full
+        // collections on every such unload can stall unrelated work across the process.
+        if (removedLoadContext)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
         return true;
     }
 
@@ -3145,7 +3149,7 @@ public class ExtensionManager : IExtensionContributionRuntime
         return dependencies;
     }
 
-    private void RemoveExtensionFromMemory(string id)
+    private bool RemoveExtensionFromMemory(string id)
     {
         MarkExtensionUninitialized(id);
 
@@ -3168,7 +3172,10 @@ public class ExtensionManager : IExtensionContributionRuntime
             {
                 // Best-effort unload; file handles may still be released after GC.
             }
+            return true;
         }
+
+        return false;
     }
 
     // ========================================================================
