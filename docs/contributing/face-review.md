@@ -38,25 +38,23 @@ A performer can have 10 correct faces. Hundreds of almost identical faces can in
 | Task | View | Search scope |
 | --- | --- | --- |
 | Find unlinked faces throughout the library | **Faces** | The current list filters and saved suggestions |
-| Find people with a similar appearance | **Similar Faces** on a face | Nearby observations or one match per other performer |
+| Find people with a similar appearance | **Similar Performers** on a face or **Similar** on a performer | One match per other performer |
 | Check possible links to a performer | **Review Faces** on a linked face | The performer and all eligible candidates for that performer |
 | Start a review without a linked face | **Faces** on a performer, then **Review faces** | The same performer review list |
 
-A saved suggestion can exist before the first link. A search for visual candidates needs a linked face with an embedding. The two searches can give different results.
+A saved suggestion can exist before the first link. Checking for possible conflicts requires a linked face with an embedding.
 
-### Similar Faces
+### Similar Performers
 
-Cove uses the most recent face embedding in the requested family. If the request omits the family, Cove uses the most recent face embedding. The search excludes all vectors of the source face before it applies the limit. Without a source vector, the result is empty.
+Both views request `otherPerformer=true`. Cove considers only visible, linked faces and excludes ignored faces, merged faces and the source performer. If the source face is unlinked, any eligible performer can match. Without a source embedding, the result is empty.
 
-The API default for `k` is 80. The permitted range is 1 to 250. The face page requests 250 neighbors and shows 18 results per page by default.
+The face page requests up to 250 performers and shows 18 per page by default. The performer's **Similar** tab searches from up to six linked faces, requests up to 12 matches for each and shows the eight closest distinct performers.
 
-Several neighbors can belong to one face. Cove removes duplicates and excludes merged faces. Filters reduce this set. They do not increase the search limit.
-
-With **Linked to another performer** enabled, Cove first filters eligible linked faces and excludes ignored faces. It compares each face using the average of its normalized samples from the same model and provider. If a majority is within cosine distance 0.45 of the average, Cove uses only those samples. It keeps the closest face per performer before applying the limit. The sample counts show how much evidence went into each comparison. A lower distance indicates a closer visual match.
+Cove compares each face using the average of its normalized samples from the same model and provider. If a majority is within cosine distance 0.45 of the average, Cove uses only those samples. It keeps the closest face per performer before applying the limit. The sample counts show how much evidence went into each comparison. A lower distance indicates a closer visual match.
 
 ### Review Faces
 
-Cove starts in **Suggested**. The default page size is 18. The list excludes ignored faces, merged faces and faces with a performer link. A rejection for the target performer moves the face to **Rejected** for that reviewer.
+Review Faces opens in **Suggested**, which lists unlinked faces whose top suggestion is this performer. The default page size is 18. Cove excludes ignored and merged faces. If you reject a match, you can revisit it through **View rejected**. That decision applies only to your account.
 
 For a local suggestion, the saved first choice is active until this reviewer records a decision for that suggestion. A reference can resolve to a local performer. Cove uses the local performer ID to find suggestions for the target.
 
@@ -66,17 +64,20 @@ For a local suggestion, the saved first choice is active until this reviewer rec
 | Strong matches | `supported` | The provider reports strong support and no shared media. | Individual or group |
 | Shared media | `shared` | The provider reports strong support and shared media. Two people can appear together. | Individual |
 | Limited evidence | `limited` | The provider reports weaker support. This group can include shared media. | Individual |
-| Visual candidates | `visual` | The face is a visual neighbor without an active suggestion. | Individual or group |
-| Conflicts | `conflicts` | The visual neighbor has an active suggestion for another performer or an unresolved external reference. | Individual |
-| Rejected | `rejected` | This reviewer rejected the target for this face. | Individual override |
+| Possible Conflicts | `conflicts` | The visual neighbor has an active suggestion for another performer or an unresolved external reference. | Individual |
+| View rejected | `rejected` | This reviewer rejected the target for this face. | Individual override |
 
 The three evidence groups are subsets of **Suggested**. A suggestion can fail all three checks and remain in **Suggested**. The selection limits for a group apply in that view. The reviewer can still select a group of faces in the parent list.
 
-For **Visual candidates** and **Conflicts**, Cove selects up to six active linked faces with the most appearances. It requests up to 250 neighbors per face. It keeps the shortest distance for each candidate. Cove applies the review filters before it divides the results into pages.
+Open **Potential Issues** to see counts for **Suspicious Assignments**, **Held Apart** and **Possible Conflicts**. Expand a section to review its findings. Cove hides empty sections. If a check fails, the section shows **Unavailable** and offers a retry. **View rejected** remains available separately.
+
+For **Possible Conflicts**, Cove searches up to 250 neighbors for each of the six active linked faces with the most appearances. It keeps the closest observation per candidate and requires cosine distance at most 0.45 (similarity at least 0.55) before counting and paging. The competing suggestion may still be correct. Inspect the evidence before linking.
+
+The API still accepts `visual` for neighbors without an active suggestion. Review Faces no longer offers that category.
 
 ### Suspicious assignments
 
-Open **Faces → Suspicious assignments** to see all pending findings. The button appears when there are findings for you. Open **Review Faces → Suspicious assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
+Open **Faces → Suspicious assignments** to see all pending findings. The button appears when there are findings for you. Open **Review Faces → Potential Issues → Suspicious Assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
 
 **Possible mixed identity** highlights a face with both strong and weak matches to the linked performer. **Possibly incorrect link** highlights a face with consistently weak matches and similar appearances on different files. These findings do not need an alternative performer. Review the reference and the highest and lowest scoring samples. Higher similarity means a closer match. The counts cover only searchable samples. Open a time or image to inspect its source, or open the face to review all appearances.
 
@@ -104,7 +105,7 @@ The [assignment endpoints](../../src/Cove.Api/Controllers/FacesController.Assign
 10. Review skipped faces again.
 11. Retry failed faces after you correct the cause.
 
-To reject a local match, select the face. Use **Mark** to reject the target performer for this face. To reverse that decision, select the face individually in **Rejected**. Link the face to the target performer. A range selection cannot reverse a rejection.
+To reject a match, select the face and choose **Mark 1 as not** followed by the performer’s name. To reverse that decision, open **View rejected**, select the face individually and link it to the performer. A range selection cannot reverse a rejection.
 
 ## Saved suggestions and current evidence
 
@@ -183,7 +184,7 @@ An idle face page opens the merge target automatically when the target becomes a
 
 ### Review faces held apart
 
-Open **Review Faces → Held apart** for a performer with a supported provider. An earlier check found that these linked faces looked different from the main face. The link can still be correct. Open either thumbnail to inspect the appearances. The provider can explain why a pair must remain separate or offer **Review merge** when independent evidence supports the match.
+Open **Review Faces → Potential Issues → Held Apart** for a performer with a supported provider. An earlier check found that these linked faces looked different from the main face. The link can still be correct. Open either thumbnail to inspect the appearances. The provider can explain why a pair must remain separate or offer **Review merge** when independent evidence supports the match.
 
 Confirmation checks the selected face and main face again. A changed link, a recorded separation or insufficient evidence can block the merge. Other held faces stay separate. This review runs on demand.
 
