@@ -8,8 +8,9 @@ namespace Cove.Api.Middleware;
 
 /// <summary>
 /// Enforces Cove permission and route-bound entity metadata on extension-owned minimal API endpoints.
-/// For backward compatibility, an extension endpoint with no Cove authorization metadata retains
-/// anonymous access.
+/// An extension endpoint with no Cove authorization metadata requires an authenticated principal,
+/// whether or not <see cref="AuthConfig.EnforceDefaultDeny"/> is on; anonymous access must be
+/// declared explicitly with Cove's anonymous convention.
 /// This runs after Cove resolves the current principal and before the extension request scope is active,
 /// so all security decisions and denial audits use host-owned services.
 /// </summary>
@@ -97,8 +98,10 @@ public sealed class ExtensionEndpointAuthorizationMiddleware(RequestDelegate nex
             if (_allowsWithoutPermission)
                 return await RequireAuthenticatedPrincipalAsync();
 
+            // No Cove metadata: require sign-in. Extensions that predate the conventions often check
+            // permissions inside the handler, so authenticated callers still reach it (issue #878).
             if (!HasRequirements)
-                return true;
+                return await RequireAuthenticatedPrincipalAsync();
 
             if (!await RequireAuthenticatedPrincipalAsync())
                 return false;
