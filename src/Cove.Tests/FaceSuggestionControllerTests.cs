@@ -20,6 +20,87 @@ namespace Cove.Tests;
 [RequiresPostgres]
 public sealed class FaceSuggestionControllerTests
 {
+    [Fact]
+    public async Task AssignmentReview_RequiresIndependentEvidenceAndRetiresMovedTracks()
+    {
+        await using var scope = await CreateContextAsync();
+        var db = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var source = new Face { Performer = new Performer { Name = "Assigned" } };
+        var other = new Face { Performer = new Performer { Name = "Alternative" } };
+        db.AddRange(Enumerable.Range(1, 4).Select(id => new Video { Id = id, Title = $"Example {id}" }));
+        db.AddRange(source, other);
+        await db.SaveChangesAsync(ct);
+
+        FaceAppearance Add(Face face, int host, string key, float[] vector, string kind = "test")
+        {
+            var meta = System.Text.Json.JsonSerializer.SerializeToDocument(new { assetId = host.ToString(), trackKey = key });
+            var appearance = new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Video,
+                HostId = host, SourceRunId = $"run-{host}", SourceKey = "test", GroupKey = key, Payload = meta };
+            db.Add(appearance);
+            db.Add(new Embedding { HostId = face.Id, HostType = EmbeddingHostType.Face,
+                Modality = EmbeddingModality.Face, Kind = kind, Dim = vector.Length, Vector = new(vector),
+                SourceKey = "test", SourceRunId = appearance.SourceRunId, Meta = meta });
+            return appearance;
+        }
+
+        Add(source, 1, "one", [1, 0]);
+        Add(source, 1, "two", [1, 0]);
+        Add(source, 1, "three", [1, 0]);
+        var flagged = Add(source, 1, "four", [0, 1]);
+        Add(source, 2, "zero", [0, 0]);
+        Add(other, 1, "same-file", [0, 1]);
+        Add(other, 2, "one", [0, 1]);
+        Add(other, 2, "two", [0, 1]);
+        Add(other, 3, "one", [0, 1]);
+        Add(other, 5, "missing-host", [0, 1]);
+        Add(other, 4, "incompatible", [0, 1], "different");
+        await db.SaveChangesAsync(ct);
+        var worker = new FaceAssignmentReview();
+        await worker.RefreshAsync(db, ct);
+        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
+
+        Add(other, 4, "one", [0, 1]);
+        await db.SaveChangesAsync(ct);
+        await worker.RefreshAsync(db, ct);
+        db.ChangeTracker.Clear();
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceReviewEvidenceProvider>("test", new ReviewEvidence());
+        var controller = CreateController(db, scope.PrincipalAccessor, null, exchange);
+        var performer = source.PerformerId!.Value;
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        Assert.IsType<ForbidResult>((await controller.GetAssignments(performer, ct: ct)).Result);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        async Task<PaginatedResponse<FacesController.AssignmentEvidence>> Page()
+            => Assert.IsType<PaginatedResponse<FacesController.AssignmentEvidence>>(Assert.IsType<OkObjectResult>(
+                (await controller.GetAssignments(performer, ct: ct)).Result).Value);
+        var row = Assert.Single((await Page()).Items);
+        Assert.Equal(3, row.SupportingFiles);
+        Assert.Equal(other.PerformerId, row.OtherPerformerId);
+        Assert.Equal(flagged.Id, (await db.Set<FaceAssignmentFinding>().SingleAsync(ct)).AppearanceId);
+        Assert.IsType<NoContentResult>(await controller.KeepAssignment(performer, row.Id, ct));
+        Assert.Empty((await Page()).Items);
+        SetCurrentUser(scope.PrincipalAccessor, 11, "linker", administrator: true);
+        Assert.Single((await Page()).Items);
+        var editor = new StubOccurrenceEditor(db, [], [], []);
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        var ambiguous = new FaceAppearance { FaceId = source.Id, HostId = 1, HostType = FaceAppearanceHostType.Video,
+            GroupKey = "FOUR", SourceRunId = "previous" };
+        db.Add(ambiguous);
+        await db.SaveChangesAsync(ct);
+        Assert.IsType<ConflictObjectResult>((await controller.MoveAssignment(source.Id, row.Id, true, ct)).Result);
+        Assert.Empty(editor.Calls);
+        db.Remove(ambiguous);
+        await db.SaveChangesAsync(ct);
+        Assert.IsType<OkObjectResult>((await controller.MoveAssignment(source.Id, row.Id, true, ct)).Result);
+        Assert.Equal("split:video:1", Assert.Single(editor.Calls));
+        await db.FaceAppearances.Where(a => a.Id == flagged.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.FaceId, other.Id), ct);
+        Assert.Empty((await Page()).Items);
+        Assert.IsType<NotFoundResult>((await controller.MoveAssignment(source.Id, row.Id, false, ct)).Result);
+        await worker.RefreshAsync(db, ct);
+        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
+    }
+
     private sealed class ReviewEvidence : IFaceReviewEvidenceProvider
     {
         public Dictionary<int, FaceReviewSupport> Matches { get; } = [];
