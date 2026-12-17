@@ -75,7 +75,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { createRouteLinkProps, createNestedRouteLinkProps } from "./cardNavigation";
-import type { Route } from "../router/location";
+import { buildRouteUrl, type Route } from "../router/location";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "./RouteCardLinkOverlay";
 import { ExtensionSlot, useHasExtensionSlot } from "../router/RouteRegistry";
 import { getImageDisplayTitle } from "../utils/imageDisplay";
@@ -3416,38 +3416,56 @@ function FaceAppearancesPopoverContent({ faceId, hostType }: { faceId: number; h
     return <p className="px-1 text-[11px] text-muted">No {hostType === "video" ? "videos" : "images"}</p>;
   }
 
-  return hostType === "image" ? (
-    <div className="grid grid-cols-4 gap-1">
-      {items.map((item) => (
-        <div key={item.appearanceId} className="aspect-square overflow-hidden rounded bg-surface">
-          <CoverImage
-            src={item.thumbnailUrl}
-            alt=""
-            className="h-full w-full"
-            loading="lazy"
-            onError={(event) => {
-              (event.currentTarget as HTMLImageElement).style.display = "none";
-            }}
-          />
-        </div>
-      ))}
-    </div>
-  ) : (
-    <div className="space-y-1">
-      {items.map((item) => (
-        <div key={item.appearanceId} className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-card">
-          <LoadedImage
-            src={item.thumbnailUrl}
-            alt=""
-            className="h-7 w-12 flex-shrink-0 rounded bg-surface object-cover"
-            loading="lazy"
-            onError={(event) => {
-              (event.currentTarget as HTMLImageElement).style.display = "none";
-            }}
-          />
-          <span className="truncate text-[11px] text-foreground">{item.title || `Video #${item.hostId}`}</span>
-        </div>
-      ))}
+  const image = hostType === "image";
+  return (
+    <div className={image ? "grid grid-cols-4 gap-1" : "space-y-1"}>
+      {items.map((item) => {
+        const label = item.title || `${image ? "Image" : "Video"} #${item.hostId}`;
+        const href = buildRouteUrl({
+          page: hostType,
+          id: item.hostId,
+          seekTo: image ? undefined : item.firstSeenAtSec,
+        });
+        return (
+          <a
+            key={item.appearanceId}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open ${label} in a new tab`}
+            className={
+              image
+                ? "aspect-square overflow-hidden rounded bg-surface hover:ring-2 hover:ring-accent focus-visible:ring-2 focus-visible:ring-accent"
+                : "flex items-center gap-2 rounded px-1 py-0.5 text-foreground hover:bg-card hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
+            }
+          >
+            {image ? (
+              <CoverImage
+                src={item.thumbnailUrl}
+                alt=""
+                className="h-full w-full"
+                loading="lazy"
+                onError={(event) => {
+                  (event.currentTarget as HTMLImageElement).style.display = "none";
+                }}
+              />
+            ) : (
+              <>
+                <LoadedImage
+                  src={item.thumbnailUrl}
+                  alt=""
+                  className="h-7 w-12 flex-shrink-0 rounded bg-surface object-cover"
+                  loading="lazy"
+                  onError={(event) => {
+                    (event.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                />
+                <span className="truncate text-[11px]">{label}</span>
+              </>
+            )}
+          </a>
+        );
+      })}
     </div>
   );
 }
