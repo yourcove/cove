@@ -78,9 +78,15 @@ For **Visual candidates** and **Conflicts**, Cove selects up to six active linke
 
 Open **Faces → Suspicious assignments** to see all pending findings. The button appears when there are findings for you. Open **Review Faces → Suspicious assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
 
-Compare the flagged appearance in the middle with examples of the assigned performer and a possible alternative. **Inspect source** opens the original image or video in another tab. **Keep assignment** dismisses this finding for you. When the provider supports editing, you can separate the appearance or move it to the suggested performer. Review the confirmation before proceeding. The provider can also move related appearances or reuse an existing face.
+**Possible mixed identity** highlights a face with both strong and weak matches to the linked performer. **Possibly incorrect link** highlights a face with consistently weak matches and similar appearances on different files. These findings do not need an alternative performer. Review the reference and the highest and lowest scoring samples. Higher similarity means a closer match. The counts cover only searchable samples. Open a time or image to inspect its source, or open the face to review all appearances.
+
+Select one or more samples and choose **Separate selected** to move them off the face. If an alternative is shown, it applies only to the flagged sample. **Change performer for whole face** asks you to choose and confirm a performer for every appearance, including ones outside the card. Separate any different people first. Cove checks for changed appearances and vectors before applying the new link.
+
+On a single-appearance finding, compare the flagged appearance in the middle with examples of the assigned performer and a possible alternative. **Inspect source** opens the original image or video in another tab. **Keep assignment** dismisses this finding for you. When the provider supports editing, you can separate the appearance or move it to the suggested performer. Review the confirmation before proceeding. The provider can also move related appearances or reuse an existing face.
 
 The existing suggestion worker checks for changed evidence about once a minute. It matches linked appearances to embeddings by source, run, asset and track, then compares each observation with the remaining samples for that performer. It requires a consistent majority and support from at least three other media items for an alternative. It skips close ties. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
+
+For face-level checks the worker uses the linked face with the most distinct files. A majority of those files must supply a consistent sample, with at least three files contributing. The comparison excludes the sample’s own file from the reference. A mixed finding needs similarity of at least 0.55 and at most 0.10 on different files. A weak link needs a low of at most 0.10, a high of at most 0.25 and mutual similarity of at least 0.40 across two files. These are review thresholds. Cove stores at most six sample references per card.
 
 The [assignment endpoints](../../src/Cove.Api/Controllers/FacesController.Assignments.cs) serve saved findings separately from unlinked candidates. They check the current links and source evidence again before a decision. A move requires an unambiguous track key on that face and host.
 
@@ -227,6 +233,9 @@ All paths below start with `/api/faces`. Use the source face ID for undo and the
 | --- | --- |
 | `GET /capabilities` | Check the available suggestion, comparison and occurrence operations. |
 | `GET /{id}/similar` | Search from one face. |
+| `GET /review/assignments` | Read library or performer findings and sample evidence. |
+| `POST /review/performer/{performerId}/assignments/{findingId}/keep` | Dismiss a finding for this reviewer. |
+| `POST /{id}/assignments/{findingId}/move` | Separate selected tracks with repeated `appearanceIds` query parameters or move the flagged sample to its suggested performer. |
 | `GET /review/performer/{performerId}` | Get a review list by category. |
 | `GET /{id}/suggestions` | Check current evidence. |
 | `POST /{id}/suggestions/decision` | Record a decision about a suggestion. |

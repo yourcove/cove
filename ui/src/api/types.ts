@@ -1800,6 +1800,8 @@ export interface FaceUpdate {
 }
 
 export interface FaceLink {
+  assignmentFindingId?: number;
+  assignmentVersion?: string;
   performerId?: number;
   setPerformerImage?: boolean;
 }
@@ -1831,6 +1833,7 @@ export interface FaceBatchFailed {
 }
 
 export interface AssignmentEvidence {
+  assignmentVersion?: string;
   id: number;
   performerId: number;
   performerName: string;
@@ -1840,9 +1843,21 @@ export interface AssignmentEvidence {
   seconds?: number;
   detectionId?: number;
   ownDetectionId?: number;
-  otherPerformerId: number;
-  otherName: string;
-  otherDetectionId?: number;
+  otherPerformerId?: number | null;
+  otherName?: string | null;
+  otherDetectionId?: number | null;
+  concern?: "mixed" | "weakLink" | null;
+  sampleCount?: number;
+  fileCount?: number;
+  samples?: {
+    appearanceId: number;
+    detectionId?: number | null;
+    similarity: number;
+    hostType: "video" | "image";
+    hostId: number;
+    seconds?: number;
+    flagged: boolean;
+  }[];
   supportingFiles: number;
 }
 

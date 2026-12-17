@@ -715,7 +715,7 @@ function spreadSample<T>(items: T[], limit: number) {
   return Array.from({ length: limit }, (_, index) => items[Math.round((index * (items.length - 1)) / (limit - 1))]);
 }
 
-function PerformerChoice({ onChoose }: { onChoose: (performer: { id: number; name: string }) => void }) {
+export function PerformerChoice({ onChoose }: { onChoose: (performer: { id: number; name: string }) => void }) {
   const [search, setSearch] = useState("");
   const term = search.trim();
   const query = useQuery({

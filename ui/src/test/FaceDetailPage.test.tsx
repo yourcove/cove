@@ -17,6 +17,7 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     similar: vi.fn(),
     review: vi.fn(),
     assignments: vi.fn(),
+    moveAssignment: vi.fn(),
     held: vi.fn(),
     mergeHeld: vi.fn(),
     detectionCropUrl: (id: number) => "/crop/" + id,
@@ -1149,6 +1150,78 @@ describe("FaceDetailPage", () => {
     expect(mockFaces.mergeHeld).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Merge faces" }));
     await waitFor(() => expect(mockFaces.mergeHeld).toHaveBeenCalledWith(12, 33, 7));
+  });
+
+  function showDisagreement(concern: "mixed" | "weakLink") {
+    mockLinkedFaceWithSimilar([]);
+    mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true, canEditOccurrences: true });
+    mockFaces.review.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
+    mockFaces.assignments.mockResolvedValue({
+      totalCount: 1,
+      items: [
+        {
+          id: 33,
+          faceId: 17,
+          performerId: 12,
+          performerName: "Jane Doe",
+          concern,
+          assignmentVersion: "revision",
+          ownDetectionId: 55,
+          sampleCount: 4,
+          fileCount: 2,
+          samples: [
+            {
+              appearanceId: 20,
+              detectionId: 44,
+              hostType: "video",
+              hostId: 5,
+              seconds: 75,
+              similarity: concern === "mixed" ? 0.69 : 0.1,
+            },
+            { appearanceId: 21, detectionId: 45, hostType: "image", hostId: 6, similarity: -0.07, flagged: true },
+          ],
+        },
+      ],
+    });
+    window.history.replaceState(null, "", "/face/7?tab=review&searchMode=assignments");
+    renderPage();
+  }
+
+  it("shows a mixed face without an alternative and separates only selected examples after confirmation", async () => {
+    mockFaces.moveAssignment.mockResolvedValue({ outcomes: [{ createdNewFace: true }] });
+    showDisagreement("mixed");
+    expect(await screen.findByText(/Possible mixed identity/)).toBeInTheDocument();
+    expect(screen.getByText(/Compared 4 samples from 2 files/)).toBeInTheDocument();
+    expect(screen.getByAltText("Closest sample")).toHaveAttribute("src", "/crop/44");
+    expect(screen.getByAltText("Weakest sample")).toHaveAttribute("src", "/crop/45");
+    expect(screen.getByRole("link", { name: /1:15/ })).toHaveAttribute("href", "/video/5?t=75");
+    expect(screen.queryByText(/Move weakest/)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select sample 1" }));
+    expect(screen.getByRole("button", { name: "Change performer for whole face" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Separate selected (1)" }));
+    expect(mockFaces.moveAssignment).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Separate selected" }));
+    await waitFor(() => expect(mockFaces.moveAssignment).toHaveBeenCalledWith(17, 33, true, [20]));
+  });
+
+  it("confirms a whole-face performer change separately from moving a track", async () => {
+    mockPerformers.find.mockResolvedValue({ items: [{ id: 31, name: "Another performer" }] });
+    mockFaces.link.mockResolvedValue({ id: 17, performerId: 31 });
+    showDisagreement("weakLink");
+    expect(await screen.findByText(/Possibly incorrect link/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change performer for whole face" }));
+    fireEvent.change(screen.getByLabelText("Search performers"), { target: { value: "another" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Another performer" }));
+    expect(await screen.findByText(/All appearances on face #17/)).toBeInTheDocument();
+    expect(mockFaces.link).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Change performer" }));
+    await waitFor(() =>
+      expect(mockFaces.link).toHaveBeenCalledWith(17, {
+        performerId: 31,
+        assignmentFindingId: 33,
+        assignmentVersion: "revision",
+      }),
+    );
   });
 
   it("reviews a specific linked appearance without offering bulk linking", async () => {

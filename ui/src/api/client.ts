@@ -1108,7 +1108,12 @@ export const faces: {
     perPage: number,
   ) => Promise<PaginatedResponse<AssignmentEvidence>>;
   keepAssignment: (performerId: number, findingId: number) => Promise<void>;
-  moveAssignment: (faceId: number, findingId: number, unlink: boolean) => Promise<FaceMoveAppearancesResult>;
+  moveAssignment: (
+    faceId: number,
+    findingId: number,
+    unlink: boolean,
+    selection?: number[],
+  ) => Promise<FaceMoveAppearancesResult>;
   review: (
     performerId: number,
     opts: {
@@ -1330,11 +1335,14 @@ export const faces: {
     ),
   keepAssignment: (performerId, findingId) =>
     request<void>(`/faces/review/performer/${performerId}/assignments/${findingId}/keep`, { method: "POST" }),
-  moveAssignment: (faceId, findingId, unlink) =>
-    request<FaceMoveAppearancesResult>(`/faces/${faceId}/assignments/${findingId}/move?unlink=${unlink}`, {
-      method: "POST",
-      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
-    }),
+  moveAssignment: (faceId, findingId, unlink, selection = []) =>
+    request<FaceMoveAppearancesResult>(
+      `/faces/${faceId}/assignments/${findingId}/move?unlink=${unlink}${selection.map((id) => "&appearanceIds=" + id).join("")}`,
+      {
+        method: "POST",
+        timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+      },
+    ),
   review: async (performerId, opts) => {
     const { page, perPage, q, ...filters } = opts;
     const result = await request<
