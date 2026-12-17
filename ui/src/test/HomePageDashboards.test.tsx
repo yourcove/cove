@@ -81,6 +81,8 @@ const { state, mocks } = vi.hoisted(() => ({
       performers: [],
     })),
     imageGet: vi.fn(async (id: number): Promise<any> => ({ id, title: `Image #${id}` })),
+    imagesFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
+    imagesFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     textGet: vi.fn(async (id: number): Promise<any> => ({ id, title: `Text #${id}` })),
     videosFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     performersFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
@@ -121,7 +123,10 @@ vi.mock("../api/client", () => ({
   images: {
     get: mocks.imageGet,
     getMany: (ids: number[]) => Promise.all(ids.map((id) => mocks.imageGet(id))),
+    find: mocks.imagesFind,
+    findFiltered: mocks.imagesFindFiltered,
     thumbnailUrl: (id: number) => `/api/images/${id}/thumbnail`,
+    imageUrl: (id: number) => `/api/images/${id}/image`,
   },
   texts: { get: mocks.textGet },
   entityImages: { segmentCoverUrl: (id: number) => `/api/segments/${id}/cover` },
@@ -179,8 +184,16 @@ vi.mock("../components/EntityCards", () => {
       link(audio.title || `Audio #${audio.id}`, { page: "audio", id: audio.id }, onClick),
     TextTile: ({ text, onClick }: any) =>
       link(text.title || `Text #${text.id}`, { page: "text", id: text.id }, onClick),
-    ImageTile: ({ image, onClick }: any) =>
-      link(image.title || `Image #${image.id}`, { page: "image", id: image.id }, onClick),
+    ImageTile: ({ image, onClick, onPreview }: any) => (
+      <div>
+        {link(image.title || `Image #${image.id}`, { page: "image", id: image.id }, onClick)}
+        {onPreview ? (
+          <button type="button" onClick={() => onPreview()}>
+            Preview {image.title}
+          </button>
+        ) : null}
+      </div>
+    ),
     FaceTile: ({ face, onClick }: any) => link(`Face #${face.id}`, { page: "face", id: face.id }, onClick),
     SegmentTile: ({ segment, route, label, eyebrow, onClick }: any) => (
       <div data-image-version={segment.updatedAt}>
@@ -194,6 +207,19 @@ vi.mock("../components/EntityCards", () => {
     ),
   };
 });
+
+// The lightbox stand-in lists what it was opened with.
+vi.mock("../components/Lightbox", () => ({
+  Lightbox: ({ images, initialIndex, onClose }: any) => (
+    <div role="dialog" aria-label="Lightbox">
+      <p>Showing {images[initialIndex]?.title}</p>
+      <p>{images.length} queued</p>
+      <button type="button" onClick={onClose}>
+        Close lightbox
+      </button>
+    </div>
+  ),
+}));
 
 vi.mock("../components/Rating", () => ({
   RatingBanner: () => null,
@@ -345,6 +371,8 @@ describe("HomePage dashboards", () => {
     }));
     mocks.savedFiltersList.mockImplementation(async () => state.savedFilters);
     mocks.videosFind.mockImplementation(async () => ({ items: [], totalCount: 0 }));
+    mocks.imagesFind.mockImplementation(async () => ({ items: [], totalCount: 0 }));
+    mocks.imagesFindFiltered.mockImplementation(async () => ({ items: [], totalCount: 0 }));
     mocks.videosFindFiltered.mockImplementation(async () => ({ items: [], totalCount: 0 }));
     mocks.performersFind.mockImplementation(async () => ({ items: [], totalCount: 0 }));
     mocks.segmentSpansSearch.mockImplementation(async () => ({ items: [], totalCount: 0, page: 1, perPage: 25 }));
@@ -1673,6 +1701,79 @@ describe("HomePage dashboards", () => {
     expect(screen.getByRole("button", { name: /Saved text/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Saved spans/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Saved raw segments/ })).toBeInTheDocument();
+  });
+
+  it("offers saved Images filters in the built-in collection catalog", async () => {
+    state.savedFilters = [
+      { id: 6, name: "Images without a studio", mode: "images", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+      { id: 7, name: "Saved IMAGES", mode: "IMAGES", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+      { id: 8, name: "Unknown mode", mode: "scenes", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+    ];
+    renderHome();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add Widget/ }));
+
+    expect(await screen.findByRole("button", { name: /Images without a studio/ })).toHaveTextContent(
+      "Saved filter · images",
+    );
+    expect(screen.getByRole("button", { name: /Saved IMAGES/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Unknown mode/ })).not.toBeInTheDocument();
+  });
+
+  it("renders a saved Images filter as image tiles that open the image or the lightbox", async () => {
+    const objectFilter = { studiosCriterion: { value: [], modifier: "IS_NULL" } };
+    const savedFilter = {
+      id: 6,
+      name: "Images without a studio",
+      mode: "images",
+      findFilter: JSON.stringify({ sort: "title", direction: "asc" }),
+      objectFilter: JSON.stringify(objectFilter),
+      uiOptions: JSON.stringify({ displayMode: "list" }),
+    };
+    mocks.viewSavedFilters = [savedFilter];
+    mocks.savedFilterGet.mockImplementation(async () => savedFilter);
+    mocks.imagesFindFiltered.mockResolvedValue({
+      items: [
+        { id: 51, title: "Loose image one", files: [] },
+        { id: 52, title: "Loose image two", files: [] },
+      ],
+      totalCount: 2,
+    });
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "saved-images",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Images without a studio",
+        configuration: { source: "saved", savedFilterId: 6 },
+      },
+    ]);
+
+    const { onNavigate } = renderHome();
+
+    expect(await screen.findByRole("link", { name: "Loose image one" })).toHaveAttribute("href", "/image/51");
+    expect(screen.getByRole("link", { name: "Loose image two" })).toBeInTheDocument();
+    expect(mocks.imagesFindFiltered).toHaveBeenCalledWith({
+      findFilter: expect.objectContaining({ page: 1, sort: "title", direction: "asc" }),
+      objectFilter,
+    });
+    expect(mocks.imagesFind).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("link", { name: "Loose image one" }));
+    expect(onNavigate).toHaveBeenCalledWith({ page: "image", id: 51 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Loose image two" }));
+    const lightbox = await screen.findByRole("dialog", { name: "Lightbox" });
+    expect(lightbox).toHaveTextContent("Showing Loose image two");
+    expect(lightbox).toHaveTextContent("2 queued");
+    fireEvent.click(within(lightbox).getByRole("button", { name: "Close lightbox" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Lightbox" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /View All/ }));
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: "images", listObjectFilter: objectFilter, listView: "list" }),
+    );
   });
 
   it("offers dynamic groups in the widget catalog and persists the selected group", async () => {
