@@ -148,5 +148,32 @@
     "total_file_size",
     "created_at",
     "updated_at"
+  ],
+  "groups": [
+    "sort_order",
+    "name",
+    "date",
+    "rating",
+    "created_at",
+    "updated_at",
+    "item_count",
+    "video_count",
+    "image_count",
+    "audio_count",
+    "text_count",
+    "gallery_count",
+    "performer_count",
+    "studio_count",
+    "tag_item_count",
+    "tag_count",
+    "face_count",
+    "segment_count",
+    "subgroup_count",
+    "containing_group_count",
+    "cached_item_count",
+    "last_resolved_at",
+    "query_source_key",
+    "show_in_video_lists",
+    "aliases"
   ]
 }

@@ -498,6 +498,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
     [InlineData("performers")]
     [InlineData("studios")]
     [InlineData("tags")]
+    [InlineData("groups")]
     public async Task CompoundSortUsesSecondaryClauseAcrossSupportedEntityLists(string entity)
     {
         await using var fixture = await seeded.CreateRolledBackFixtureAsync();
@@ -513,10 +514,11 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             case "performers": (await fixture.Context.Performers.ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).ForEach(item => item.UpdatedAt = sharedUpdatedAt); break;
             case "studios": (await fixture.Context.Studios.ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).ForEach(item => item.UpdatedAt = sharedUpdatedAt); break;
             case "tags": (await fixture.Context.Tags.ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).ForEach(item => item.UpdatedAt = sharedUpdatedAt); break;
+            case "groups": (await fixture.Context.Groups.ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).ForEach(item => item.UpdatedAt = sharedUpdatedAt); break;
         }
         await fixture.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        var labelKey = entity is "performers" or "studios" or "tags" ? "name" : "title";
+        var labelKey = entity is "performers" or "studios" or "tags" or "groups" ? "name" : "title";
         var updatedKey = entity is "audios" or "texts" ? "updatedAt" : "updated_at";
         var findFilter = new FindFilter
         {
@@ -540,6 +542,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "performers" => (await new PerformerRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
             "studios" => (await new StudioRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
             "tags" => (await new TagRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
+            "groups" => (await new GroupRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
             _ => throw new InvalidOperationException($"Unsupported entity '{entity}'."),
         };
 
@@ -555,6 +558,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
     [InlineData("performers")]
     [InlineData("studios")]
     [InlineData("tags")]
+    [InlineData("groups")]
     public async Task CompoundRatingSortUsesSecondaryClauseAcrossSupportedEntityLists(string entity)
     {
         await using var fixture = await seeded.CreateRolledBackFixtureAsync();
@@ -570,6 +574,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "performers" => (RatingHostType.Performer, fixture.Performers.Select(item => item.Id).ToArray()),
             "studios" => (RatingHostType.Studio, fixture.Studios.Select(item => item.Id).ToArray()),
             "tags" => (RatingHostType.Tag, fixture.Tags.Select(item => item.Id).ToArray()),
+            "groups" => (RatingHostType.Group, fixture.Groups.Select(item => item.Id).ToArray()),
             _ => throw new InvalidOperationException($"Unsupported entity '{entity}'."),
         };
 
@@ -583,7 +588,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             new Rating { UserId = TestUserId, HostType = hostType, HostId = entityIds[2], Aspect = "overall", Value = 1 });
         await fixture.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        var labelKey = entity is "performers" or "studios" or "tags" ? "name" : "title";
+        var labelKey = entity is "performers" or "studios" or "tags" or "groups" ? "name" : "title";
         var findFilter = new FindFilter
         {
             Page = 1,
@@ -605,10 +610,58 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "performers" => (await new PerformerRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
             "studios" => (await new StudioRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
             "tags" => (await new TagRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
+            "groups" => (await new GroupRepository(fixture.Context).FindAsync(null, findFilter, TestContext.Current.CancellationToken)).Items.Select(item => item.Id).ToArray(),
             _ => throw new InvalidOperationException($"Unsupported entity '{entity}'."),
         };
 
         Assert.Equal([entityIds[1], entityIds[0], entityIds[2]], actualIds);
+    }
+
+    [Fact]
+    public async Task GroupCompoundSortAppliesEachClauseInItsOwnDirection()
+    {
+        await using var fixture = await seeded.CreateRolledBackFixtureAsync();
+        fixture.ActivatePrincipal();
+
+        // Only Beta (702) shows in video lists, so the primary clause leaves Alpha (701) and Gamma (703)
+        // tied and the descending date clause puts the later Gamma first.
+        var result = await new GroupRepository(fixture.Context).FindAsync(null, new FindFilter
+        {
+            Page = 1,
+            PerPage = 50,
+            Sorts =
+            [
+                new SortClause("show_in_video_lists", CoveSortDirection.Asc),
+                new SortClause("date", CoveSortDirection.Desc),
+            ],
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal([703, 701, 702], result.Items.Select(group => group.Id).ToArray());
+
+        var reversed = await new GroupRepository(fixture.Context).FindAsync(null, new FindFilter
+        {
+            Page = 1,
+            PerPage = 50,
+            Sorts =
+            [
+                new SortClause("show_in_video_lists", CoveSortDirection.Desc),
+                new SortClause("date", CoveSortDirection.Asc),
+            ],
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal([702, 701, 703], reversed.Items.Select(group => group.Id).ToArray());
+    }
+
+    [Fact]
+    public async Task GroupCompoundSortRejectsRandomAsAClause()
+    {
+        await using var fixture = await seeded.CreateRolledBackFixtureAsync();
+        fixture.ActivatePrincipal();
+
+        await Assert.ThrowsAsync<UnsupportedCompoundSortException>(() => new GroupRepository(fixture.Context).FindAsync(null, new FindFilter
+        {
+            Page = 1,
+            PerPage = 50,
+            Sorts = [new SortClause("name", CoveSortDirection.Asc), new SortClause("random", CoveSortDirection.Asc)],
+        }, TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -929,6 +982,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             case "performers": await new PerformerRepository(context).FindAsync(null, findFilter); break;
             case "studios": await new StudioRepository(context).FindAsync(null, findFilter); break;
             case "tags": await new TagRepository(context).FindAsync(null, findFilter); break;
+            case "groups": await new GroupRepository(context).FindAsync(null, findFilter); break;
             case "images": await new ImageRepository(context).FindAsync(null, findFilter); break;
             case "audios": await QueryFilteredAudioIdsAsync(context, new AudioFilter(), findFilter); break;
             case "texts": await QueryFilteredTextIdsAsync(context, new TextDocumentFilter(), findFilter); break;

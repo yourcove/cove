@@ -3248,10 +3248,16 @@ public class GroupRepository : IGroupRepository
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
 
         var totalCount = await query.CountAsync(ct);
-        var hasExplicitSort = !string.IsNullOrWhiteSpace(findFilter?.Sort);
-        var sort = findFilter?.Sort ?? "name";
-        var desc = findFilter?.Direction == Core.Enums.SortDirection.Desc;
-        query = FilterHelpers.TryParseCustomFieldSort(sort, out _, out _)
+        var multiSortRegistry = CreateGroupMultiSortRegistry();
+        var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
+        var primarySort = sortClauses.FirstOrDefault();
+        var hasExplicitSort = sortClauses.Count > 0 || !string.IsNullOrWhiteSpace(findFilter?.Sort);
+        var sort = primarySort?.Key ?? findFilter?.Sort ?? "name";
+        var desc = primarySort?.Direction == Core.Enums.SortDirection.Desc
+            || (primarySort is null && findFilter?.Direction == Core.Enums.SortDirection.Desc);
+        query = sortClauses.Count > 1
+            ? ApplyGroupMultiSort(query, sortClauses, multiSortRegistry)
+            : FilterHelpers.TryParseCustomFieldSort(sort, out _, out _)
             ? query.ApplyCustomFieldSort(_db, CustomFieldEntityTypes.Group, sort, desc)
             : sort switch
             {
@@ -3333,6 +3339,48 @@ public class GroupRepository : IGroupRepository
             "dynamic" => GroupKind.Dynamic,
             _ => Enum.TryParse<GroupKind>(value, ignoreCase: true, out var parsed) ? parsed : null,
         };
+    }
+
+    // Every single-sort key but random; each clause orders by the same value its single sort uses.
+    private static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
+        => new(new Dictionary<string, Action<CompoundSortQuery<Group>, bool>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sort_order"] = (compound, desc) => compound.Append(g => g.SortOrder, desc),
+            ["name"] = (compound, desc) => compound.Append(g => g.Name, desc),
+            ["date"] = (compound, desc) => compound.Append(g => g.Date ?? DateOnly.MinValue, desc),
+            ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["created_at"] = (compound, desc) => compound.Append(g => g.CreatedAt, desc),
+            ["updated_at"] = (compound, desc) => compound.Append(g => g.UpdatedAt, desc),
+            ["item_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count, desc),
+            ["video_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Where(item => item.VideoId != null).Select(item => item.VideoId).Distinct().Count(), desc),
+            ["image_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Image), desc),
+            ["audio_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Audio), desc),
+            ["text_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Text), desc),
+            ["gallery_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Gallery), desc),
+            ["performer_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Performer), desc),
+            ["studio_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Studio), desc),
+            ["tag_item_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Tag), desc),
+            ["tag_count"] = (compound, desc) => compound.Append(g => g.GroupTags.Count, desc),
+            ["face_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Face), desc),
+            ["segment_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Segment), desc),
+            ["subgroup_count"] = (compound, desc) => compound.Append(g => g.SubGroupRelations.Count, desc),
+            ["containing_group_count"] = (compound, desc) => compound.Append(g => g.ContainingGroupRelations.Count, desc),
+            ["cached_item_count"] = (compound, desc) => compound.Append(g => g.CachedItemCount ?? 0, desc),
+            ["last_resolved_at"] = (compound, desc) => compound.Append(g => g.LastResolvedAt ?? (desc ? DateTime.MinValue : DateTime.MaxValue), desc),
+            ["query_source_key"] = (compound, desc) => compound.Append(g => g.QuerySourceKey ?? string.Empty, desc),
+            ["show_in_video_lists"] = (compound, desc) => compound.Append(g => g.ShowInVideoLists, desc),
+            ["aliases"] = (compound, desc) => compound.Append(g => g.Aliases ?? g.Name, desc),
+        });
+
+    private IQueryable<Group> ApplyGroupMultiSort(IQueryable<Group> query, IReadOnlyList<SortClause> clauses, CompoundSortRegistry<Group> registry)
+    {
+        var compound = CompoundSortQuery<Group>.Create(
+            _db, query, EngagementQueryHelpers.CurrentUserId(_db), null, RatingHostType.Group,
+            includeAffinity: false,
+            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+        registry.Apply(compound, clauses);
+
+        return compound.Finish(g => g.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
     }
 
     private static IQueryable<Group> ApplyGroupIntSort(IQueryable<Group> query, System.Linq.Expressions.Expression<Func<Group, int>> selector, bool desc)

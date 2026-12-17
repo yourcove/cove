@@ -28,37 +28,10 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { AddToGroupAction, type GroupableHostType } from "./AddToGroupAction";
 import { canDeleteEntity, canWriteEntity } from "../auth/visibility";
-import type {
-  Audio,
-  BulkAudioUpdate,
-  BulkGalleryUpdate,
-  BulkGroupUpdate,
-  BulkImageUpdate,
-  BulkPerformerUpdate,
-  BulkVideoUpdate,
-  BulkStudioUpdate,
-  BulkTagUpdate,
-  BulkTextUpdate,
-  BulkDeletionJobStart,
-  CustomFieldEntityType,
-  DeleteEntityOptions,
-  Video,
-} from "../api/types";
+import type { Audio, BulkDeletionJobStart, DeleteEntityOptions, Video } from "../api/types";
 import type { TextDocument } from "../api/types";
 import type { Route } from "../router/location";
-import {
-  BulkEditDialog,
-  VIDEO_BULK_FIELDS,
-  IMAGE_BULK_FIELDS,
-  GALLERY_BULK_FIELDS,
-  PERFORMER_BULK_FIELDS,
-  GROUP_BULK_FIELDS,
-  STUDIO_BULK_FIELDS,
-  TAG_BULK_FIELDS,
-  AUDIO_BULK_FIELDS,
-  TEXT_BULK_FIELDS,
-  type BulkEditField,
-} from "./BulkEditDialog";
+import { BULK_EDIT_FIELDS, BulkEditEntityDialog, type BulkEditEntityType } from "./BulkEditEntityDialog";
 import { BatchDownloadOptionsDialog } from "./BatchDownloadOptionsDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { GenerateDialog } from "./GenerateDialog";
@@ -82,18 +55,6 @@ import {
   type DownloadSelectionItem,
 } from "../utils/batchDownloads";
 
-const FIELDS_MAP = {
-  videos: VIDEO_BULK_FIELDS,
-  images: IMAGE_BULK_FIELDS,
-  galleries: GALLERY_BULK_FIELDS,
-  performers: PERFORMER_BULK_FIELDS,
-  groups: GROUP_BULK_FIELDS,
-  studios: STUDIO_BULK_FIELDS,
-  tags: TAG_BULK_FIELDS,
-  audios: AUDIO_BULK_FIELDS,
-  texts: TEXT_BULK_FIELDS,
-} satisfies Record<string, BulkEditField[]>;
-
 const API_MAP = { videos: videosApi, images, galleries, performers, groups, studios, tags, audios, texts } as const;
 
 const ENTITY_RESOURCE_MAP = {
@@ -108,51 +69,7 @@ const ENTITY_RESOURCE_MAP = {
   texts: "text",
 } as const;
 
-type BulkSelectionEntityType = keyof typeof FIELDS_MAP;
-
-/**
- * Entities whose bulk endpoint accepts custom field values. Only these get the Custom fields section in the
- * bulk edit dialog; the others stay without it until their bulk DTOs gain `customFields` and `customFieldMode`.
- */
-const BULK_CUSTOM_FIELD_ENTITY_TYPES: Partial<Record<BulkSelectionEntityType, CustomFieldEntityType>> = {
-  videos: "video",
-  performers: "performer",
-};
-type BulkUpdatePayloadByEntity = {
-  videos: BulkVideoUpdate;
-  images: BulkImageUpdate;
-  galleries: BulkGalleryUpdate;
-  performers: BulkPerformerUpdate;
-  groups: BulkGroupUpdate;
-  studios: BulkStudioUpdate;
-  tags: BulkTagUpdate;
-  audios: BulkAudioUpdate;
-  texts: BulkTextUpdate;
-};
-type BulkUpdatePayload = BulkUpdatePayloadByEntity[BulkSelectionEntityType];
-
-function runBulkUpdate(entityType: BulkSelectionEntityType, payload: BulkUpdatePayload) {
-  switch (entityType) {
-    case "videos":
-      return videosApi.bulkUpdate(payload as BulkVideoUpdate);
-    case "images":
-      return images.bulkUpdate(payload as BulkImageUpdate);
-    case "galleries":
-      return galleries.bulkUpdate(payload as BulkGalleryUpdate);
-    case "performers":
-      return performers.bulkUpdate(payload as BulkPerformerUpdate);
-    case "groups":
-      return groups.bulkUpdate(payload as BulkGroupUpdate);
-    case "studios":
-      return studios.bulkUpdate(payload as BulkStudioUpdate);
-    case "tags":
-      return tags.bulkUpdate(payload as BulkTagUpdate);
-    case "audios":
-      return audios.bulkUpdate(payload as BulkAudioUpdate);
-    case "texts":
-      return texts.bulkUpdate(payload as BulkTextUpdate);
-  }
-}
+type BulkSelectionEntityType = BulkEditEntityType;
 
 export type NestedListParent = {
   type: "tag" | "performer" | "studio" | "group" | "gallery";
@@ -342,7 +259,7 @@ function getMutationErrorMessage(error: unknown) {
 }
 
 interface Props {
-  entityType: keyof typeof FIELDS_MAP;
+  entityType: BulkSelectionEntityType;
   selectedIds: Set<number>;
   onDone: () => void;
   /** Raw video items for Play/Identify (only needed when entityType is "videos") */
@@ -382,7 +299,7 @@ export function BulkSelectionActions({
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const api = API_MAP[entityType];
-  const fields = FIELDS_MAP[entityType];
+  const fields = BULK_EDIT_FIELDS[entityType];
   const resource = ENTITY_RESOURCE_MAP[entityType];
   const canWrite = canWriteEntity(resource, hasPermission);
   const canDelete = canDeleteEntity(resource, hasPermission);
@@ -422,17 +339,6 @@ export function BulkSelectionActions({
     mutationFn: async (options) => api.bulkDelete([...selectedIds], options),
     onSuccess: () => {
       setShowDeleteConfirm(false);
-      onDone();
-    },
-  });
-
-  const bulkEditMut = useMutation<void, Error, Record<string, unknown>>({
-    mutationFn: async (values) => {
-      await runBulkUpdate(entityType, { ids: [...selectedIds], ...values } as BulkUpdatePayload);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries();
-      setShowBulkEdit(false);
       onDone();
     },
   });
@@ -727,15 +633,14 @@ export function BulkSelectionActions({
         </button>
       )}
       {showBulkEdit && (
-        <BulkEditDialog
-          open
+        <BulkEditEntityDialog
+          entityType={entityType}
+          ids={[...selectedIds]}
           onClose={() => setShowBulkEdit(false)}
-          title={`Edit ${entityType.charAt(0).toUpperCase()}${entityType.slice(1)}`}
-          selectedCount={selectedIds.size}
-          fields={fields}
-          customFieldEntityType={BULK_CUSTOM_FIELD_ENTITY_TYPES[entityType]}
-          onApply={(values) => bulkEditMut.mutate(values)}
-          isPending={bulkEditMut.isPending}
+          onSaved={() => {
+            setShowBulkEdit(false);
+            onDone();
+          }}
         />
       )}
       {showIdentify && canIdentify && (

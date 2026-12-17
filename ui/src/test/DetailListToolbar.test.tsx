@@ -112,6 +112,56 @@ describe("DetailListToolbar", () => {
     expect(onDisplayModeChange).not.toHaveBeenCalled();
   });
 
+  it("uses the list pages' multi-level sort control when multi-sort keys are given", async () => {
+    const user = userEvent.setup();
+    const onFilterChange = vi.fn();
+
+    renderWithQueryClient(
+      <DetailListToolbar
+        filter={{ page: 2, perPage: 24, sort: "kind", direction: "asc" }}
+        onFilterChange={onFilterChange}
+        totalCount={3}
+        sortOptions={[
+          { value: "kind", label: "Type" },
+          { value: "date", label: "Date" },
+          { value: "random", label: "Random" },
+        ]}
+        multiSortKeys={["kind", "date"]}
+      />,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Primary sort" })).toHaveValue("kind");
+    await user.click(screen.getByRole("button", { name: "Add another sort" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Sort order" })).getByRole("button", { name: "Add sort" }),
+    );
+
+    expect(onFilterChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 1,
+        sort: "kind",
+        sorts: [
+          { key: "kind", direction: "asc" },
+          { key: "date", direction: "desc" },
+        ],
+      }),
+    );
+  });
+
+  it("keeps the single sort select without multi-sort keys", () => {
+    renderWithQueryClient(
+      <DetailListToolbar
+        filter={{ page: 1, perPage: 24, sort: "date", direction: "asc" }}
+        onFilterChange={vi.fn()}
+        totalCount={0}
+        sortOptions={[{ value: "date", label: "Date" }]}
+      />,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Primary sort" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add another sort" })).not.toBeInTheDocument();
+  });
+
   it("formats the visible range with the same digit grouping as the total", () => {
     renderWithQueryClient(
       <DetailListToolbar

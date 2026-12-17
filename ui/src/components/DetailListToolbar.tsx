@@ -32,6 +32,7 @@ import { PageSizeSelect } from "./PageSizeSelect";
 import { SavedFilterMenu, useDefaultSavedFilterOnMount } from "./SavedFilterMenu";
 import { useObjectFilterControls } from "./useObjectFilterControls";
 import { ListSearchControl } from "./ListSearchControl";
+import { MultiSortControl } from "./MultiSortControl";
 import {
   filterPatchForSelectedSort,
   normalizeListEntityType,
@@ -67,6 +68,11 @@ export interface DetailListToolbarProps {
   onFilterChange: (f: FindFilter) => void;
   totalCount: number;
   sortOptions: { value: string; label: string }[];
+  /**
+   * Sort keys that may be combined into a multi-level sort. When set, the sort control is the same
+   * MultiSortControl the list pages use instead of the single sort select.
+   */
+  multiSortKeys?: readonly string[];
   zoomLevel?: number;
   onZoomChange?: (level: number) => void;
   cardSizeEntityType?: string;
@@ -176,6 +182,7 @@ export function DetailListToolbar({
   onFilterChange,
   totalCount,
   sortOptions,
+  multiSortKeys,
   zoomLevel,
   onZoomChange,
   cardSizeEntityType,
@@ -373,7 +380,15 @@ export function DetailListToolbar({
             />
           )}
 
-          {showSort && (
+          {showSort && multiSortKeys ? (
+            <MultiSortControl
+              filter={filter}
+              onFilterChange={onFilterChange}
+              options={sortedSortOptions}
+              multiSortKeys={multiSortKeys}
+            />
+          ) : null}
+          {showSort && !multiSortKeys && (
             <div className={toolbarSegmentClass}>
               <select
                 aria-label="Primary sort"
