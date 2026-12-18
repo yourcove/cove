@@ -897,6 +897,7 @@ public partial class FacesController(
             return Ok(Array.Empty<FaceSuggestionDto>());
 
         var ranked = await BuildRankedSuggestionsAsync(id, maxResults, cancellationToken);
+        await SyncStoredTopSuggestionAsync(face, ranked.FirstOrDefault(), cancellationToken);
         if (principalAccessor?.Current is { } principal
             && (!principal.Has(Permissions.PerformersRead) || principal.ReadRestrictedEntityKinds.Contains(EntityKinds.Performer)
                 || principal.Kind == PrincipalKind.ShareLink))
@@ -2887,6 +2888,28 @@ public partial class FacesController(
 
     private Task InvalidateSuggestionForLinkChangeAsync(int faceId, CancellationToken cancellationToken)
         => suggestionMaintenance?.InvalidateForLinkChangeAsync(faceId, cancellationToken) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// The face page ranks afresh while the faces list shows the stored top suggestion, which is only
+    /// recomputed on demand. When the two disagree, the stored one is recomputed the way the materializer does,
+    /// so the card shows what the page shows. A stored match this user rejected is already hidden from them,
+    /// so that difference alone recomputes nothing.
+    /// </summary>
+    private async Task SyncStoredTopSuggestionAsync(Face face, FaceSuggestionDto? current, CancellationToken cancellationToken)
+    {
+        if (suggestionMaintenance is not FaceTopSuggestionService service || face.TopSuggestionComputedAt is null)
+            return;
+        var stored = face.TopSuggestionPerformerId;
+        if (stored == current?.PerformerId
+            && (current is null || MathF.Abs((face.TopSuggestionConfidence ?? 0) - current.Confidence) < 1f))
+            return;
+        if (stored is int storedPerformerId && principalAccessor?.Current?.UserId is int userId
+            && await db.FaceSuggestionDecisions.AsNoTracking().AnyAsync(decision => decision.FaceId == face.Id
+                && decision.PerformerId == storedPerformerId && decision.UserId == userId
+                && decision.Decision == FaceSuggestionDecisionValues.Reject, cancellationToken))
+            return;
+        await service.MaterializeAsync([face.Id], cancellationToken);
+    }
 
     private Task InvalidateSuggestionAsync(IReadOnlyCollection<int> faceIds, CancellationToken cancellationToken)
         => suggestionMaintenance?.InvalidateAsync(faceIds, cancellationToken) ?? Task.CompletedTask;

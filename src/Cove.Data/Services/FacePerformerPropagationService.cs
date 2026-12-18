@@ -13,7 +13,10 @@ namespace Cove.Data.Services;
 /// performer links propagation owns so they can be removed again. A face can appear on thousands of hosts, so every
 /// operation works on all of its hosts at once in a fixed number of queries.
 /// </summary>
-public sealed class FacePerformerPropagationService(CoveContext db, IFieldProvenanceBatchRecorder? fieldProvenance = null) : IFacePerformerPropagationService
+public sealed class FacePerformerPropagationService(
+    CoveContext db,
+    IFieldProvenanceBatchRecorder? fieldProvenance = null,
+    FaceLinkChangeClock? linkChanges = null) : IFacePerformerPropagationService
 {
     private const string ExtensionDataOwner = FacePerformerAssignmentData.ExtensionId;
     private const string SourceKey = "face-performer-propagation";
@@ -29,6 +32,8 @@ public sealed class FacePerformerPropagationService(CoveContext db, IFieldProven
         {
             return;
         }
+
+        linkChanges?.LinksChanged();
 
         using var changeDetection = PauseChangeDetection();
         AssignmentSet? assignments = null;

@@ -1217,6 +1217,52 @@ public sealed class FaceSuggestionControllerTests
             eventBus: eventBus);
     }
 
+    // #1090: a face's card showed the suggestion stored when it was first analysed while its page, ranking afresh,
+    // showed the right performer. Opening the page brings the stored one up to date, except where the difference
+    // is only this user's own rejection of the stored match.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetSuggestions_RecomputesAStoredTopSuggestionThePageNoLongerAgreesWith(bool storedMatchRejected)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var stale = new Performer { Name = "Stale" };
+        var current = new Performer { Name = "Current" };
+        context.AddRange(stale, current);
+        await context.SaveChangesAsync(ct);
+        var face = new Face
+        {
+            TopSuggestionPerformerId = stale.Id, TopSuggestionLocalPerformerId = stale.Id, TopSuggestionPerformerName = stale.Name,
+            TopSuggestionConfidence = 41, TopSuggestionComputedAt = DateTime.UtcNow.AddDays(-30),
+        };
+        context.Add(face);
+        await context.SaveChangesAsync(ct);
+        if (storedMatchRejected)
+        {
+            context.Add(new FaceSuggestionDecision { FaceId = face.Id, PerformerId = stale.Id, UserId = 7, Decision = FaceSuggestionDecisionValues.Reject });
+            await context.SaveChangesAsync(ct);
+        }
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        // The shared computation ignores rejections, so it still ranks the stale performer first when rejected.
+        var suggester = new StubFaceSuggester(storedMatchRejected
+            ? [new FaceSuggestionDto(stale.Id, stale.Name, null, 41, "match", []), new FaceSuggestionDto(current.Id, current.Name, null, 30, "match", [])]
+            : [new FaceSuggestionDto(current.Id, current.Name, null, 90, "match", [])]);
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [suggester],
+            principalAccessor: scope.PrincipalAccessor, suggestionMaintenance: new FaceTopSuggestionService(context, [suggester]));
+
+        var page = Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(
+            Assert.IsType<OkObjectResult>((await controller.GetSuggestions(face.Id, cancellationToken: ct)).Result).Value);
+
+        Assert.Equal(current.Id, page[0].PerformerId);
+        var stored = await context.Faces.AsNoTracking().SingleAsync(f => f.Id == face.Id, ct);
+        Assert.Equal(storedMatchRejected ? stale.Id : current.Id, stored.TopSuggestionPerformerId);
+        Assert.Equal(storedMatchRejected ? 41 : 90, stored.TopSuggestionConfidence);
+    }
+
     // The faces list shows the stored top match. When ranking afresh puts another performer first, bulk linking
     // must not link that other performer behind the user's back.
     [Fact]

@@ -153,14 +153,9 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.UpdatedAt, DateTime.UtcNow),
                 cancellationToken);
 
-        // NOTE: we intentionally do NOT invalidate visually-similar ("neighbour") faces here.
-        // The newly-linked performer does become a usable local-match reference, but eagerly
-        // recomputing neighbours on every link churned their suggestions and — because the materializer
-        // runs off the request path — left them showing "no top suggestion yet" until it caught up.
-        // Users found it surprising that accepting one face changed/blanked the suggestions for other
-        // faces. The new reference is still picked up whenever a face's suggestion is next (re)computed
-        // (new/uncomputed faces, or a bulk recompute via InvalidateAllUnlinkedAsync), so suggestions
-        // stay stable during a linking session instead of shifting underfoot.
+        // Other faces' stored suggestions are deliberately left alone here: recomputing them on every link made
+        // them shift, or blank, while the user was still linking. They are re-scored in place once links have
+        // settled (FaceLinkChangeClock and the materializer), and a face's page brings its own up to date.
     }
 
     private async Task<Dictionary<int, FaceSuggestionDto>> ComputeTopSuggestionsAsync(IReadOnlyCollection<int> faceIds, CancellationToken cancellationToken)
