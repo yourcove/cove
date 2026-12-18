@@ -121,6 +121,8 @@ import {
 } from "../utils/batchDownloads";
 import { useAuth } from "../auth/AuthContext";
 import { UsersTab, RolesTab, AuditTab, ContentRulesTab, ApiTokensTab, ShareLinksTab } from "./settings/AdminSections";
+import { OwnerSignInSetup } from "./settings/OwnerSignInSetup";
+import { resolveAuthenticationToggle } from "../utils/ownerSetupFailure";
 import { UpdatesPanel } from "./settings/UpdatesPanel";
 import { defaultRatingSystemOptions, normalizeRatingOptions } from "../components/Rating";
 import { readStoredRatingOptionsOverride, writeStoredRatingOptionsOverride } from "../utils/ratingPreferences";
@@ -1459,6 +1461,20 @@ export function SettingsPage() {
   const initializedRef = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savingRef = useRef(false);
+  // Configuration saves go out one at a time, so an older save can never land after a newer one.
+  // The configuration the server holds, serialized: what was loaded or what was last saved. A draft
+  // equal to it is not saved again.
+  const knownSavedConfigRef = useRef<string | null>(null);
+  // The save under way, as a promise that never rejects; null when none is.
+  const configSaveInFlightRef = useRef<Promise<void> | null>(null);
+  // Set when the draft changed while a save was under way, so it is saved once that one has ended.
+  const saveDraftAfterInFlightRef = useRef(false);
+  const latestDraftRef = useRef<CoveConfig | null>(null);
+  // While the owner sign-in form is turning authentication on, the save is its alone: the auto-save
+  // sends nothing, and what changed in the meantime is saved once the form has finished.
+  const ownerFormSavingRef = useRef(false);
+  // The draft as built from the loaded configuration, until something is saved.
+  const loadedDraftRef = useRef<CoveConfig | null>(null);
   const customFieldSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const customFieldDraftRevisionRef = useRef(0);
   const customFieldDraftRef = useRef<CustomFieldDefinition[] | null>(null);
@@ -1477,6 +1493,15 @@ export function SettingsPage() {
     queryFn: usersApi.list,
     enabled: activeTab === "security-authentication" && hasPermission("users.read"),
   });
+
+  // Whether the owner account can be signed in as yet; see the "Authentication required" switch.
+  const ownerBootstrapStatusQ = useQuery({
+    queryKey: ["auth", "bootstrap-status"],
+    queryFn: authApi.bootstrapStatus,
+    enabled: activeTab === "security-authentication",
+  });
+  const [ownerSignInSetupOpen, setOwnerSignInSetupOpen] = useState(false);
+  const [ownerFormSaving, setOwnerFormSaving] = useState(false);
 
   const revokeSessionsMutation = useMutation({
     meta: { suppressGlobalError: true },
@@ -1659,6 +1684,8 @@ export function SettingsPage() {
 
     // A draft rebuilt from server config (for example after an extension install) has nothing new to save.
     initializedRef.current = false;
+    knownSavedConfigRef.current = null;
+    loadedDraftRef.current = nextDraft;
     setDraft(nextDraft);
   }, [config]);
 
@@ -1963,9 +1990,56 @@ export function SettingsPage() {
     }
   }
 
-  // Debounced auto-save: triggers 800ms after draft changes. TanStack Query keeps `mutate` stable.
-  const { mutate: saveConfig } = saveMutation;
+  // TanStack Query keeps `mutateAsync` stable, and everything else these read is a ref, so they
+  // are made once.
+  const { mutateAsync: saveConfigAsync } = saveMutation;
+  const { readKnownSavedConfig, sendConfig, saveLatestDraft, saveDraftChangedMeanwhile } = useMemo(() => {
+    const readKnownSavedConfig = () => {
+      if (knownSavedConfigRef.current === null && loadedDraftRef.current) {
+        knownSavedConfigRef.current = JSON.stringify(normalizeConfig(loadedDraftRef.current));
+      }
+      return knownSavedConfigRef.current;
+    };
+    /** Sends one configuration save. Callers make sure none is under way. */
+    const sendConfig = (nextConfig: CoveConfig) => {
+      const sending = JSON.stringify(nextConfig);
+      const save = saveConfigAsync(nextConfig).then(
+        () => {
+          knownSavedConfigRef.current = sending;
+          configSaveInFlightRef.current = null;
+        },
+        (error: unknown) => {
+          configSaveInFlightRef.current = null;
+          throw error;
+        },
+      );
+      configSaveInFlightRef.current = save.catch(() => undefined);
+      return save;
+    };
+    /** Saves the latest draft unless the server already holds it; waits its turn behind a save under way. */
+    const saveLatestDraft = () => {
+      if (configSaveInFlightRef.current || ownerFormSavingRef.current) {
+        saveDraftAfterInFlightRef.current = true;
+        return;
+      }
+      if (!latestDraftRef.current) return;
+      const nextConfig = normalizeConfig(latestDraftRef.current);
+      if (readKnownSavedConfig() === JSON.stringify(nextConfig)) return;
+      // A failure is shown by the mutation's own error handler.
+      void sendConfig(nextConfig).then(saveDraftChangedMeanwhile, saveDraftChangedMeanwhile);
+    };
+    /** Saves the draft if it changed while the save that has just ended was under way. */
+    function saveDraftChangedMeanwhile() {
+      if (!saveDraftAfterInFlightRef.current) return;
+      saveDraftAfterInFlightRef.current = false;
+      saveLatestDraft();
+    }
+    return { readKnownSavedConfig, sendConfig, saveLatestDraft, saveDraftChangedMeanwhile };
+  }, [saveConfigAsync]);
+
+  // Debounced auto-save: triggers 800ms after draft changes.
   useEffect(() => {
+    latestDraftRef.current = draftState;
     if (!draftState || !canWriteSystemSettings) return;
     // Skip renders where the draft was (re)initialized from config
     if (!initializedRef.current) {
@@ -1973,13 +2047,11 @@ export function SettingsPage() {
       return;
     }
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      saveConfig(normalizeConfig(draftState));
-    }, 800);
+    debounceRef.current = setTimeout(saveLatestDraft, 800);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [draftState, canWriteSystemSettings, saveConfig]);
+  }, [draftState, canWriteSystemSettings, saveLatestDraft]);
 
   if (configLoading || (canWriteSystemSettings && !draftState)) {
     return (
@@ -3932,10 +4004,70 @@ export function SettingsPage() {
                 <CheckboxLabel
                   label="Authentication required"
                   checked={draft.security.enabled}
-                  onChange={(checked) =>
-                    updateDraft((current) => ({ ...current, security: { ...current.security, enabled: checked } }))
-                  }
+                  disabled={ownerFormSaving}
+                  onChange={(checked) => {
+                    void (async () => {
+                      // Turning authentication on while the owner has no password would leave nobody
+                      // able to sign in, so the owner's username and password are asked for first.
+                      // The answer is fetched now: an earlier one may be out of date, and one kept
+                      // from before a failed refresh does not count.
+                      const fetched = checked ? await ownerBootstrapStatusQ.refetch() : undefined;
+                      const step = resolveAuthenticationToggle(checked, fetched?.isError ? undefined : fetched?.data);
+                      if (step === "status-unknown") {
+                        setError(
+                          "Could not check whether the owner has a password yet, so authentication was not turned on. Try again.",
+                        );
+                        return;
+                      }
+                      if (step === "ask-owner-sign-in") {
+                        setOwnerSignInSetupOpen(true);
+                        return;
+                      }
+                      setOwnerSignInSetupOpen(false);
+                      updateDraft((current) => ({ ...current, security: { ...current.security, enabled: checked } }));
+                    })();
+                  }}
                 />
+                {ownerSignInSetupOpen ? (
+                  <OwnerSignInSetup
+                    onCancel={() => setOwnerSignInSetupOpen(false)}
+                    onDone={async () => {
+                      // Saved here and now, not by the delayed auto-save: leaving the page right
+                      // after must not leave the owner with a password and authentication still off.
+                      // The draft is switched first, so a setting changed while this save is under
+                      // way is saved after it with authentication on, not with the old value.
+                      // Until this has ended the auto-save sends nothing and the checkbox is locked,
+                      // so nothing else saves or reverses what this form is saving.
+                      ownerFormSavingRef.current = true;
+                      setOwnerFormSaving(true);
+                      updateDraft((current) => ({ ...current, security: { ...current.security, enabled: true } }));
+                      try {
+                        while (configSaveInFlightRef.current) await configSaveInFlightRef.current;
+                        const latest = latestDraftRef.current ?? draft;
+                        const nextConfig = normalizeConfig({
+                          ...latest,
+                          security: { ...latest.security, enabled: true },
+                        });
+                        if (readKnownSavedConfig() !== JSON.stringify(nextConfig)) await sendConfig(nextConfig);
+                      } catch (error) {
+                        // The draft goes back to authentication off. If that leaves it equal to
+                        // what the server holds nothing more is sent; a setting changed in the
+                        // meantime is saved by the usual auto-save, with authentication off.
+                        saveDraftAfterInFlightRef.current = false;
+                        updateDraft((current) => ({
+                          ...current,
+                          security: { ...current.security, enabled: false },
+                        }));
+                        throw error;
+                      } finally {
+                        ownerFormSavingRef.current = false;
+                        setOwnerFormSaving(false);
+                      }
+                      saveDraftChangedMeanwhile();
+                      setOwnerSignInSetupOpen(false);
+                    }}
+                  />
+                ) : null}
                 {!draft.security.enabled ? (
                   <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
                     Anyone with network access to this Cove can use it. The outside-IP failsafe is still active: if a

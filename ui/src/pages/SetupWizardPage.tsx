@@ -7,6 +7,7 @@ import { authStore } from "../auth/authStore";
 import { useAuth } from "../auth/AuthContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { navigateToUrl } from "../router/location";
+import { getOwnerSetupFailureDetail } from "../utils/ownerSetupFailure";
 import {
   FolderOpen,
   Plus,
@@ -44,7 +45,7 @@ type ActiveSetupMode = Exclude<SetupMode, null>;
 export function buildSetupStepList(activeMode: ActiveSetupMode, needsOwnerSetup: boolean): Step[] {
   const ownerStep: Step[] = needsOwnerSetup ? ["owner"] : [];
   if (activeMode === "stash") {
-    return ["welcome", "source", ...ownerStep, "stash-config", "theme", "done"];
+    return ["welcome", "source", "stash-config", ...ownerStep, "theme", "done"];
   }
   if (activeMode === "backup") {
     return ["welcome", "source", "backup-restore", ...ownerStep, "theme", "done"];
@@ -52,18 +53,8 @@ export function buildSetupStepList(activeMode: ActiveSetupMode, needsOwnerSetup:
   return ["welcome", "source", "paths", "confirm", ...ownerStep, "theme", "done"];
 }
 
-export function resolveStashSetupEntryStep(ownerExists: boolean): Step {
-  return ownerExists ? "stash-config" : "owner";
-}
-
-export function resolveOwnerNextStep(activeMode: ActiveSetupMode, stashImportComplete: boolean): Step {
-  return activeMode === "stash" && !stashImportComplete ? "stash-config" : "theme";
-}
-
-export function resolveOwnerBackStep(activeMode: ActiveSetupMode, stashImportComplete: boolean): Step {
-  if (activeMode === "stash") {
-    return stashImportComplete ? "stash-config" : "source";
-  }
+export function resolveOwnerBackStep(activeMode: ActiveSetupMode): Step {
+  if (activeMode === "stash") return "stash-config";
   return activeMode === "fresh" ? "confirm" : "backup-restore";
 }
 
@@ -189,16 +180,12 @@ export function SetupWizardPage({ config, onComplete }: Props) {
     const status = await bootstrapStatusQuery.refetch();
     setStep(status.data?.ownerExists === false ? "owner" : "theme");
   };
-  const handleBeginStashSetup = async () => {
+  // The owner account exists from the start, so imported ratings, favorites and engagement have an
+  // owner whether or not a password has been set for it yet.
+  const handleBeginStashSetup = () => {
     setError(null);
-    const status = await bootstrapStatusQuery.refetch();
-    if (status.isError || !status.data) {
-      setError("Cove could not verify whether an Owner account exists. Try again before starting the Stash import.");
-      return;
-    }
-
     setSetupMode("stash");
-    setStep(resolveStashSetupEntryStep(status.data.ownerExists));
+    setStep("stash-config");
   };
 
   const stashPreviewMut = useMutation({
@@ -348,9 +335,9 @@ export function SetupWizardPage({ config, onComplete }: Props) {
       authStore.setTokens(response.token, response.refreshToken);
       await refreshMe();
       await bootstrapStatusQuery.refetch();
-      setStep(resolveOwnerNextStep(activeMode, stashResult !== null));
+      setStep("theme");
     },
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error) => setError(getOwnerSetupFailureDetail(err)),
   });
 
   const addPath = () => {
@@ -469,7 +456,6 @@ export function SetupWizardPage({ config, onComplete }: Props) {
                 </button>
                 <button
                   onClick={handleBeginStashSetup}
-                  disabled={bootstrapStatusQuery.isFetching}
                   className="flex flex-col items-center gap-3 p-6 bg-card border-2 border-border hover:border-accent rounded-xl transition-colors text-left disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Database className="w-8 h-8 text-accent" />
@@ -1053,11 +1039,12 @@ export function SetupWizardPage({ config, onComplete }: Props) {
 
           {step === "owner" && (
             <div className="p-8">
-              <h2 className="text-xl font-bold text-foreground mb-2">Set the owner password</h2>
+              <h2 className="text-xl font-bold text-foreground mb-2">Set an owner password (optional)</h2>
               <p className="text-sm text-secondary mb-6">
-                {activeMode === "stash" && stashResult === null
-                  ? "Create the Owner account before importing so ratings, favorites, and engagement data have an owner."
-                  : "Create the Owner account now so Cove is ready if authentication is enabled later or the outside-IP failsafe requires sign-in."}
+                Cove works without signing in on this computer and your local network. If Cove can be reached from the
+                internet, set a username and password now: until the owner has a password, whoever reaches Cove first
+                can choose it. Otherwise you can do this later in Settings; either way your ratings, history and
+                preferences stay with the same owner account.
               </p>
 
               <div className="space-y-4">
@@ -1118,20 +1105,32 @@ export function SetupWizardPage({ config, onComplete }: Props) {
                 <button
                   onClick={() => {
                     setError(null);
-                    setStep(resolveOwnerBackStep(activeMode, stashResult !== null));
+                    setStep(resolveOwnerBackStep(activeMode));
                   }}
                   className="flex items-center gap-1.5 px-4 py-2 text-sm text-secondary hover:text-foreground transition-colors"
                 >
                   <ChevronLeft className="w-4 h-4" /> Back
                 </button>
-                <button
-                  onClick={handleOwnerSubmit}
-                  disabled={ownerMut.isPending || !ownerUsername.trim() || !ownerPassword || !ownerConfirmPassword}
-                  className="inline-flex items-center gap-2 px-5 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg font-medium disabled:opacity-50 transition-colors"
-                >
-                  {ownerMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  Save owner password
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      setError(null);
+                      setStep("theme");
+                    }}
+                    disabled={ownerMut.isPending}
+                    className="px-4 py-2 text-sm text-secondary hover:text-foreground transition-colors disabled:opacity-50"
+                  >
+                    Skip, set it later
+                  </button>
+                  <button
+                    onClick={handleOwnerSubmit}
+                    disabled={ownerMut.isPending || !ownerUsername.trim() || !ownerPassword || !ownerConfirmPassword}
+                    className="inline-flex items-center gap-2 px-5 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg font-medium disabled:opacity-50 transition-colors"
+                  >
+                    {ownerMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    Save owner password
+                  </button>
+                </div>
               </div>
             </div>
           )}

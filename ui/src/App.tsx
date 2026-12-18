@@ -445,7 +445,9 @@ function AuthGateInner({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
-  if (authEnabled && !user && bootstrapStatus?.ownerExists === false) {
+  // The owner may have no password while other accounts exist (Cove was used without authentication
+  // and users were added), so the sign-in page stays reachable at its own address.
+  if (authEnabled && !user && bootstrapStatus?.ownerExists === false && window.location.pathname !== "/login") {
     // Token-first setup: when an unconsumed setup token exists the owner must be created by redeeming
     // it (RedeemInvitePage auto-selects setup mode), not via the password-only bootstrap page. This
     // also covers odd URLs like a double-slashed "//auth/redeem-invite" that miss the exact-path
@@ -479,13 +481,6 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
   const extensionNames = useExtensionNames(tutorialOpen && hasExtensionGuideTopics);
   if (tutorialOpen && !tutorialLoaded) setTutorialLoaded(true);
   const [tutorialRequest, setTutorialRequest] = useState<TutorialOpenRequest | undefined>();
-
-  // Owner account status: initial setup must produce an owner before the app is usable. If the wizard
-  // was dismissed before an owner password was set (e.g. closed early when reaching Cove through a
-  // reverse proxy), re-show it on every visit until an owner exists so the owner step can be completed
-  // without needing a token. The failsafe lockdown only engages once an owner exists.
-  const { data: bootstrapStatus } = useQuery({ queryKey: ["auth", "bootstrap-status"], queryFn: auth.bootstrapStatus });
-  const ownerMissing = bootstrapStatus?.ownerExists === false;
 
   // Show setup wizard if config has no library paths and user hasn't dismissed it
   const needsSetup = config && config.covePaths.filter((p) => p.path.trim() !== "").length === 0 && !setupDismissed;
@@ -530,7 +525,9 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
     setTutorialOpen(true);
   }, [route]);
 
-  const showSetupWizard = Boolean(config) && (ownerMissing || (!setupDismissed && (needsSetup || setupFlowActive)));
+  // An owner password is not required to use Cove: the owner account exists from the first start and
+  // can be given a username and password later, so the wizard is never forced back open for it.
+  const showSetupWizard = Boolean(config) && !setupDismissed && (needsSetup || setupFlowActive);
 
   if (configLoading || statusLoading) {
     return (
