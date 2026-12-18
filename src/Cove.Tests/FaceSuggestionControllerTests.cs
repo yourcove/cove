@@ -965,8 +965,11 @@ public sealed class FaceSuggestionControllerTests
         await context.SaveChangesAsync(ct);
         context.ChangeTracker.Clear();
         SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
-        var controller = CreateController(context, scope.PrincipalAccessor,
-            new StubFaceSuggester([new FaceSuggestionDto(other.Id, other.Name, null, 92, "best-match", [])]));
+        var warmup = new FaceReviewWarmup();
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance,
+            [new StubFaceSuggester([new FaceSuggestionDto(other.Id, other.Name, null, 92, "best-match", [])])],
+            scope.PrincipalAccessor, reviewWarmup: warmup);
         controller.ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() };
 
         async Task<PaginatedResponse<FaceReviewItemDto>> Page(string category, int page = 1)
@@ -976,6 +979,11 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(2, suggestions.TotalCount);
         Assert.Equal(first.Id, Assert.Single(suggestions.Items).Face.Id);
         Assert.Null(suggestions.Items[0].Distance);
+        Assert.True(warmup.TryRead(out var visible));
+        Assert.Equal([first.Id], visible);
+        Assert.True(warmup.TryRead(out var next));
+        Assert.Equal([second.Id], next);
+        Assert.False(warmup.TryRead(out _));
         Assert.Equal(second.Id, Assert.Single((await Page("suggested", 2)).Items).Face.Id);
         Assert.Equal(rejected.Id, Assert.Single((await Page("rejected")).Items).Face.Id);
         Assert.Empty((await Page("visual")).Items);

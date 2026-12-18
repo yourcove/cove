@@ -26,6 +26,54 @@ public sealed class FaceNeighborCacheTests
         }, ct);
 
     [Fact]
+    public void NavigationReplacesOutstandingLookahead()
+    {
+        var queue = new FaceReviewWarmup();
+        queue.Enqueue([1], [2]);
+        Assert.True(queue.TryRead(out var visible));
+        Assert.Equal([1], visible);
+        queue.Enqueue([3], [4]);
+        queue.Enqueue([5], []);
+        Assert.True(queue.TryRead(out visible));
+        Assert.Equal([5], visible);
+        Assert.False(queue.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task IdleWarmupPrioritizesConfidenceAndSkipsCachedIgnoredAndMissingSources()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        db.Faces.AddRange(new Face { Id = 1 }, new Face { Id = 2, TopSuggestionConfidence = 80 },
+            new Face { Id = 3, Ignored = true }, new Face { Id = 4 });
+        db.Embeddings.AddRange(Sample(1, 0), Sample(2, 1), Sample(3, 2));
+        await db.SaveChangesAsync(ct);
+        var warmup = new FaceReviewWarmup();
+        Assert.Equal(new[] { 2 }, await warmup.NextMissingAsync(db, ct));
+        await FaceNeighborBatch.FillAsync(db, [2], ct);
+        Assert.Equal(new[] { 1 }, await warmup.NextMissingAsync(db, ct));
+        Assert.Empty(await new FaceReviewWarmup().NextMissingAsync(db, ct));
+    }
+
+    [Fact]
+    public async Task IdleCursorContinuesPastFullBatchesAndWindowsWithoutSkippingSources()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        db.Faces.AddRange(Enumerable.Range(1, 281).Select(id => new Face { Id = id, TopSuggestionConfidence = 80 }));
+        db.Embeddings.AddRange(Enumerable.Range(1, 25).Select(id => Sample(id, 1)));
+        db.Embeddings.Add(Sample(281, 1));
+        await db.SaveChangesAsync(ct);
+        var warmup = new FaceReviewWarmup();
+        Assert.Equal(Enumerable.Range(1, 24), await warmup.NextMissingAsync(db, ct));
+        Assert.Equal(new[] { 25 }, await warmup.NextMissingAsync(db, ct));
+        Assert.Equal(new[] { 281 }, await warmup.NextMissingAsync(db, ct));
+        Assert.Empty(await warmup.NextMissingAsync(db, ct));
+    }
+
+    [Fact]
     public async Task ColdBatchMatchesSingleSearchIncludingTiesFiltersAndSameFaceExclusions()
     {
         var ct = TestContext.Current.CancellationToken;

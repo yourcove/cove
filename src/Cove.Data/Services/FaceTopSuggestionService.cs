@@ -164,6 +164,17 @@ public sealed class FaceTopSuggestionService(
         // stay stable during a linking session instead of shifting underfoot.
     }
 
+    // Warm both the local neighbours and the provider's raw reference hits without changing
+    // the stored review projection or taking any action on a user's behalf.
+    internal Task WarmReviewAsync(int[] ids, CancellationToken ct) => ComputeTopSuggestionsAsync(ids, ct);
+
+    internal async Task WarmIdleAsync(FaceReviewWarmup warmup, CancellationToken ct)
+    {
+        if (!db.Database.IsNpgsql() || ActiveSuggesters().Count == 0) return;
+        var ids = await warmup.NextMissingAsync(db, ct);
+        await FaceNeighborBatch.FillAsync(db, ids, ct, logger);
+    }
+
     private async Task<Dictionary<int, FaceSuggestionDto>> ComputeTopSuggestionsAsync(IReadOnlyCollection<int> faceIds, CancellationToken cancellationToken)
     {
         var suggesters = ActiveSuggesters();

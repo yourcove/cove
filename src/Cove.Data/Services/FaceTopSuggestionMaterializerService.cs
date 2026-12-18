@@ -17,7 +17,8 @@ namespace Cove.Data.Services;
 /// </summary>
 public sealed class FaceTopSuggestionMaterializerService(
     IServiceScopeFactory scopeFactory,
-    ILogger<FaceTopSuggestionMaterializerService> logger) : BackgroundService
+    ILogger<FaceTopSuggestionMaterializerService> logger,
+    FaceReviewWarmup warmup) : BackgroundService
 {
     private const int BatchSize = 200;
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(10);
@@ -57,6 +58,18 @@ public sealed class FaceTopSuggestionMaterializerService(
                     var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
                     var service = scope.ServiceProvider.GetRequiredService<FaceTopSuggestionService>();
 
+                    if (warmup.TryRead(out var visible))
+                    {
+                        try
+                        {
+                            await service.WarmReviewAsync(visible, stoppingToken);
+                        }
+                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                        {
+                            logger.LogWarning(ex, "Unable to warm face review suggestions");
+                        }
+                    }
+
                     if (DateTime.UtcNow >= _nextAssignmentCheck)
                     {
                         try
@@ -94,10 +107,12 @@ public sealed class FaceTopSuggestionMaterializerService(
                         .ToListAsync(stoppingToken);
 
                     processed = batch.Count == 0 ? 0 : await service.MaterializeAsync(batch, stoppingToken);
+                    if (processed == 0 && visible.Length == 0)
+                        await service.WarmIdleAsync(warmup, stoppingToken);
                 }
 
                 if (processed == 0)
-                    await Task.Delay(IdleDelay, stoppingToken);
+                    await warmup.WaitAsync(IdleDelay, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

@@ -122,7 +122,10 @@ services.AddScoped<ITextEncoderRegistry>(sp => sp.GetRequiredService<EmbeddingSe
         services.AddScoped<FaceTopSuggestionService>();
         services.AddScoped<IFaceTopSuggestionMaintenance>(sp => sp.GetRequiredService<FaceTopSuggestionService>());
         if (runBackgroundMaterializers)
+        {
+            services.AddSingleton<FaceReviewWarmup>();
             services.AddHostedService<FaceTopSuggestionMaterializerService>();
+        }
         if (runBackgroundMaterializers)
             services.AddHostedService<SegmentSpanIndexMaterializerService>();
 

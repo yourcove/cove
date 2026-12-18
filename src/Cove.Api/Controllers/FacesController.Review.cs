@@ -4,6 +4,7 @@ using Cove.Core.Entities;
 using Cove.Core.Enums;
 using Cove.Core.Interfaces;
 using Cove.Data.Repositories;
+using Cove.Data.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -125,12 +126,16 @@ public partial class FacesController
         var asc = ResolveSortDirection(direction, sort is "distance" or "label");
         int total;
         List<Face> items;
+        var ahead = reviewWarmup == null ? 0 : Math.Min(perPage, FaceReviewWarmup.PageLimit);
+        int[] next = [];
         if ((distances != null && sort == "distance") || (support != null && sort == "support"))
         {
             // Apply all visibility and review filters before paging the computed scores.
             var eligible = await query.Select(f => f.Id).ToListAsync(cancellationToken);
             total = eligible.Count;
-            var ordered = OrderBy(eligible, id => support != null ? support[id].Similarity : distances![id], asc).ThenBy(id => id).Skip(offset).Take(perPage).ToArray();
+            var ordered = OrderBy(eligible, id => support != null ? support[id].Similarity : distances![id], asc).ThenBy(id => id).Skip(offset).Take(perPage + ahead).ToArray();
+            next = ordered.Skip(perPage).ToArray();
+            ordered = ordered.Take(perPage).ToArray();
             var byId = await query.Where(f => ordered.Contains(f.Id)).ToDictionaryAsync(f => f.Id, cancellationToken);
             items = ordered.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
         }
@@ -144,9 +149,12 @@ public partial class FacesController
                 "appearance_count" => asc ? query.OrderBy(f => f.AppearanceCount) : query.OrderByDescending(f => f.AppearanceCount),
                 _ => asc ? query.OrderBy(f => f.UpdatedAt) : query.OrderByDescending(f => f.UpdatedAt),
             };
-            items = await sorted.ThenBy(f => f.Id).Skip(offset).Take(perPage).ToListAsync(cancellationToken);
+            var window = await sorted.ThenBy(f => f.Id).Skip(offset).Take(perPage + ahead).ToListAsync(cancellationToken);
+            items = window.Take(perPage).ToList();
+            next = window.Skip(perPage).Select(f => f.Id).ToArray();
         }
 
+        reviewWarmup?.Enqueue(items.Select(f => f.Id), next);
         var counts = await LoadComputedCountsAsync(items.Select(f => f.Id).ToArray(), cancellationToken);
         var covers = await LoadFaceCoverFallbackUrlsAsync(items, cancellationToken);
         var rows = items.Select(f => new FaceReviewItemDto(

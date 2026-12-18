@@ -41,7 +41,8 @@ public partial class FacesController(
     IFaceRepository? faceRepository = null,
     FaceCoverService? faceCoverService = null,
     Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>? jsonOptions = null,
-    IEventBus? eventBus = null) : ControllerBase
+    IEventBus? eventBus = null,
+    FaceReviewWarmup? reviewWarmup = null) : ControllerBase
 {
     private const int TopSuggestionCandidateCount = 3;
     private const int ReviewSuggestionCount = 5;
