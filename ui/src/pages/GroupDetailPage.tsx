@@ -120,7 +120,9 @@ import { useDetailListUrlState } from "../hooks/useDetailListUrlState";
 import { compareNatural } from "../utils/naturalCompare";
 import { normalizeFolderPath } from "../utils/folderPaths";
 import { listKey, pageLabel, vrOnlyFilter } from "../vr/vrListRegistry";
-import { resolveGroupFeedHost } from "../components/GroupItemFeed";
+import { buildMixedGroupItems, toFeedItem, toMixedGroupItem, type MixedGroupItem } from "../utils/mixedGroupItems";
+import { AutoScrollControls } from "../components/AutoScrollControls";
+import { GroupFeedList, resolveGroupFeedHost } from "../components/GroupItemFeed";
 import { usePrefetchBookmarkStateRefs } from "../state/bookmarkStates";
 
 interface Props {
@@ -158,7 +160,7 @@ const GROUP_ITEM_SORT_OPTIONS = [
   { value: "updated_at", label: "Updated At" },
 ];
 const GROUP_ITEM_BUILT_IN_FILTER: FindFilter = { page: 1, perPage: 40, sort: "order", direction: "asc" };
-const GROUP_ITEM_DISPLAY_MODES = ["grid", "list"] as const;
+const GROUP_ITEM_DISPLAY_MODES = ["grid", "list", "feed"] as const;
 
 const GROUP_ITEM_CRITERIA: CriterionDefinition[] = [
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
@@ -761,10 +763,6 @@ function getGroupCountMetrics(group: Group) {
   ].filter((metric) => alwaysShow.has(metric.key) || metric.value > 0);
 }
 
-type MixedGroupItem =
-  | { source: "item"; id: string; item: GroupItem; orderIndex: number; kind: GroupItemKind }
-  | { source: "subgroup"; id: string; group: Group; orderIndex: number; kind: "group" };
-
 function GroupItemsPanel({
   group,
   filter,
@@ -916,7 +914,8 @@ function GroupItemsPanel({
       staticMixedItemsKey,
       itemObjectFilter,
     ],
-    filter: mixedFilter,
+    filter: viewMode === "feed" ? { ...mixedFilter, page: 1, perPage: 0 } : mixedFilter,
+    chunkSize: viewMode === "feed" ? 10 : undefined,
     queryFn: queryMixedItemsPage,
     enabled: canReadGroups && (isDynamic || (!groupItemsLoading && !subGroupsLoading)),
   });
@@ -941,14 +940,14 @@ function GroupItemsPanel({
     infinitePageSize,
     infiniteFilterKey,
     fetchAllIds,
-    resetKeyParts: [itemObjectFilter, group.id],
+    resetKeyParts: [itemObjectFilter, group.id, viewMode === "feed"],
   });
   const selectedCount = selectedIds.size;
-  const hydratedItems = useGroupItemEntities(displayedMixedItems);
+  const hydratedItems = useGroupItemEntities(viewMode === "feed" ? [] : displayedMixedItems);
   // Item cards mount as each item loads; ask for every Save for Later state at once. List rows
   // have no Save for Later button, and the server refuses types the user cannot read.
   usePrefetchBookmarkStateRefs(
-    viewMode === "list"
+    viewMode !== "grid"
       ? []
       : displayedMixedItems.flatMap((item) => {
           if (item.source === "subgroup") {
@@ -1172,9 +1171,10 @@ function GroupItemsPanel({
       onSelectNone={selectNone}
       displayMode={viewMode}
       onDisplayModeChange={(mode) => {
-        if (mode === "grid" || mode === "list") setGroupViewMode(mode);
+        if (mode === "grid" || mode === "list" || mode === "feed") setGroupViewMode(mode);
       }}
-      availableDisplayModes={["grid", "list"]}
+      availableDisplayModes={[...GROUP_ITEM_DISPLAY_MODES]}
+      infinitePageSizeOnly={viewMode === "feed"}
       criteriaDefinitions={GROUP_ITEM_CRITERIA}
       objectFilter={itemObjectFilter}
       onObjectFilterChange={setItemObjectFilter}
@@ -1263,6 +1263,21 @@ function GroupItemsPanel({
     );
   }
 
+  if (viewMode === "feed")
+    return (
+      <div>
+        {selectionDialogs}
+        {toolbar}
+        <AutoScrollControls />
+        <GroupFeedList
+          items={displayedMixedItems.map((entry) => toFeedItem(group.id, entry))}
+          onNavigate={onNavigate}
+          hasNextPage={Boolean(infiniteQuery.hasNextPage)}
+          isFetchingNextPage={infiniteQuery.isFetchingNextPage}
+          loadMore={loadMore}
+        />
+      </div>
+    );
   if (viewMode === "list") {
     return (
       <div>
@@ -1403,35 +1418,6 @@ function GroupItemsPanel({
         allowInfinitePageSize
       />
     </div>
-  );
-}
-
-function toMixedGroupItem(item: GroupItem): MixedGroupItem {
-  return { source: "item", id: `item-${item.id}`, item, orderIndex: item.orderIndex, kind: item.kind };
-}
-
-function toMixedSubGroupItem(group: Group, orderIndex: number): MixedGroupItem {
-  return { source: "subgroup", id: `subgroup-${group.id}`, group, orderIndex, kind: "group" };
-}
-
-/**
- * A static group's items and sub-groups in the one order they share. A sub-group listed without a
- * place of its own goes after the items.
- */
-function buildMixedGroupItems(groupItems: GroupItem[], subGroups: Group[], isDynamic: boolean) {
-  const items: MixedGroupItem[] = groupItems.map(toMixedGroupItem);
-  if (!isDynamic) {
-    items.push(
-      ...subGroups.map((subGroup, index) =>
-        toMixedSubGroupItem(subGroup, subGroup.orderIndexInParent ?? groupItems.length + index),
-      ),
-    );
-  }
-  return items.sort(
-    (left, right) =>
-      left.orderIndex - right.orderIndex ||
-      Number(left.source === "subgroup") - Number(right.source === "subgroup") ||
-      (left.source === "item" && right.source === "item" ? left.item.id - right.item.id : 0),
   );
 }
 
