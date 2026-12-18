@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Film, Image as ImageIcon, Layers, RotateCcw } from "lucide-react";
-import { useMemo } from "react";
+import { buildMixedGroupItems, toFeedItem } from "../utils/mixedGroupItems";
+import { isApiNotFoundError } from "../utils/queryLoadState";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   audios,
   entityImages,
@@ -54,7 +56,6 @@ import {
   FeedCardFrame,
   FeedIdentityBadge,
   FeedInlineRating,
-  FeedMetadataPill,
   FeedPortraitMediaFrame,
   getFeedMediaStyle,
 } from "./FeedCardFrame";
@@ -69,6 +70,8 @@ export interface GroupItemFeedProps {
   onNavigate: (route: { page: string; id?: number; [key: string]: unknown }) => void;
   pageSize?: number;
   showGroupHeader?: boolean;
+  contained?: boolean;
+  missingGroupFallback?: ReactNode;
 }
 
 export type GroupFeedEntity =
@@ -102,19 +105,28 @@ export function GroupItemFeed({
   onNavigate,
   pageSize = DEFAULT_PAGE_SIZE,
   showGroupHeader = true,
+  contained = false,
+  missingGroupFallback,
 }: GroupItemFeedProps) {
-  const { hasPermission, permissions, user } = useAuth();
   const normalizedGroupId = Number.isInteger(groupId) && groupId > 0 ? groupId : 0;
   const normalizedPageSize = Math.min(100, Math.max(1, Math.round(pageSize || DEFAULT_PAGE_SIZE)));
-  const principalKey = useMemo(() => {
-    const permissionKey = [...permissions].sort().join(",");
-    const readGrantKey = [...(user?.readGrantedEntityKinds ?? [])].sort().join(",");
-    return `${user?.kind ?? "anonymous"}:${user?.id ?? "none"}:${permissionKey}:${readGrantKey}`;
-  }, [permissions, user?.id, user?.kind, user?.readGrantedEntityKinds]);
+  const principalKey = useFeedPrincipalKey();
   const groupQuery = useQuery({
     queryKey: ["group-feed", principalKey, "group", normalizedGroupId],
     queryFn: () => groups.get(normalizedGroupId),
     enabled: normalizedGroupId > 0,
+  });
+  const manual = groupQuery.data?.kind === "static";
+  const manualQuery = useQuery({
+    queryKey: ["group-feed", principalKey, "items", "manual", normalizedGroupId, groupQuery.data?.updatedAt],
+    enabled: manual,
+    queryFn: async () => {
+      const [entries, children] = await Promise.all([
+        groups.items.list(normalizedGroupId),
+        groups.subGroups(normalizedGroupId),
+      ]);
+      return buildMixedGroupItems(entries, children, false).map((entry) => toFeedItem(normalizedGroupId, entry));
+    },
   });
   const itemsQuery = useInfiniteQuery({
     queryKey: ["group-feed", principalKey, "items", normalizedGroupId, normalizedPageSize],
@@ -130,17 +142,25 @@ export function GroupItemFeed({
       const loaded = pages.reduce((total, page) => total + page.items.length, 0);
       return loaded < lastPage.totalCount ? lastPage.page + 1 : undefined;
     },
-    enabled: normalizedGroupId > 0,
+    enabled: !!groupQuery.data && !manual,
   });
-  const items = useMemo(() => itemsQuery.data?.pages.flatMap((page) => page.items) ?? [], [itemsQuery.data]);
-  const entityStates = useGroupFeedEntities(items, hasPermission, principalKey);
-  const totalCount = itemsQuery.data?.pages[0]?.totalCount ?? 0;
+  const pagedItems = useMemo(() => itemsQuery.data?.pages.flatMap((page) => page.items) ?? [], [itemsQuery.data]);
+
+  // Static groups need the full membership to place sub-groups, but load card details in pages.
+  const [manualPages, setManualPages] = useState(1);
+  const items = useMemo(
+    () => (manual ? (manualQuery.data ?? []).slice(0, manualPages * normalizedPageSize) : pagedItems),
+    [manual, manualQuery.data, manualPages, normalizedPageSize, pagedItems],
+  );
+  const result = manual ? manualQuery : itemsQuery;
+  const totalCount = manual ? (manualQuery.data?.length ?? 0) : (itemsQuery.data?.pages[0]?.totalCount ?? 0);
 
   if (normalizedGroupId === 0) {
     return <GroupFeedMessage>Select a group in this widget's settings.</GroupFeedMessage>;
   }
 
-  if (groupQuery.error || itemsQuery.error) {
+  if (missingGroupFallback && isApiNotFoundError(groupQuery.error)) return <>{missingGroupFallback}</>;
+  if (groupQuery.error || result.error) {
     return (
       <div
         role="alert"
@@ -151,8 +171,8 @@ export function GroupItemFeed({
         <button
           type="button"
           onClick={() => {
-            void groupQuery.refetch();
-            void itemsQuery.refetch();
+            if (groupQuery.error) void groupQuery.refetch();
+            else void result.refetch();
           }}
           className="rounded border border-border px-3 py-2 text-sm text-foreground hover:border-accent"
         >
@@ -163,7 +183,7 @@ export function GroupItemFeed({
     );
   }
 
-  if (groupQuery.isLoading || itemsQuery.isLoading) {
+  if (groupQuery.isLoading || result.isLoading) {
     return (
       <div
         className="mx-auto min-h-64 w-full max-w-[64rem] animate-pulse rounded-xl bg-card/50"
@@ -196,34 +216,78 @@ export function GroupItemFeed({
       {items.length === 0 ? (
         <GroupFeedMessage>This group has no items yet.</GroupFeedMessage>
       ) : (
-        <div className="mx-auto w-full max-w-[64rem] px-3 sm:px-4">
-          <VirtualizedInfiniteList
-            items={items}
-            getItemKey={(item) => `${item.kind}:${item.id}:${item.orderIndex}`}
-            estimateSize={760}
-            overscan={2}
-            hasNextPage={Boolean(itemsQuery.hasNextPage)}
-            isFetchingNextPage={itemsQuery.isFetchingNextPage}
-            loadMore={() => {
-              void itemsQuery.fetchNextPage();
-            }}
-            itemClassName="pb-5 [touch-action:pan-y]"
-            renderItem={({ item, isActive }) => (
-              <GroupFeedItemCard
-                item={item}
-                entityState={entityStates.get(groupFeedItemKey(item))}
-                active={isActive}
-                principalKey={principalKey}
-                onNavigate={onNavigate}
-              />
-            )}
-          />
-        </div>
+        <GroupFeedList
+          contained={contained}
+          items={items}
+          onNavigate={onNavigate}
+          hasNextPage={manual ? items.length < totalCount : Boolean(itemsQuery.hasNextPage)}
+          isFetchingNextPage={itemsQuery.isFetchingNextPage}
+          loadMore={() => {
+            if (manual) setManualPages((count) => count + 1);
+            else void itemsQuery.fetchNextPage();
+          }}
+        />
       )}
     </section>
   );
 }
 
+function useFeedPrincipalKey() {
+  const { permissions, user } = useAuth();
+  return useMemo(() => {
+    const permissionKey = [...permissions].sort().join(",");
+    const readGrantKey = [...(user?.readGrantedEntityKinds ?? [])].sort().join(",");
+    return `${user?.kind ?? "anonymous"}:${user?.id ?? "none"}:${permissionKey}:${readGrantKey}`;
+  }, [permissions, user?.id, user?.kind, user?.readGrantedEntityKinds]);
+}
+
+export function GroupFeedList({
+  contained = false,
+  items,
+  onNavigate,
+  hasNextPage,
+  isFetchingNextPage,
+  loadMore,
+}: {
+  contained?: boolean;
+  items: GroupItem[];
+  onNavigate: GroupItemFeedProps["onNavigate"];
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  loadMore: () => void;
+}) {
+  const { hasPermission } = useAuth();
+  const principalKey = useFeedPrincipalKey();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const entityStates = useGroupFeedEntities(items, hasPermission, principalKey);
+  return (
+    <div
+      ref={scrollRef}
+      className={`mx-auto w-full max-w-[64rem] px-3 sm:px-4 ${contained ? "max-h-[80dvh] overflow-y-auto" : ""}`}
+    >
+      <VirtualizedInfiniteList
+        scrollElementRef={contained ? scrollRef : undefined}
+        items={items}
+        getItemKey={groupFeedItemKey}
+        estimateSize={760}
+        overscan={2}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        loadMore={loadMore}
+        itemClassName="pb-5 [touch-action:pan-y]"
+        renderItem={({ item, isActive }) => (
+          <GroupFeedItemCard
+            item={item}
+            entityState={entityStates.get(groupFeedItemKey(item))}
+            active={isActive}
+            principalKey={principalKey}
+            onNavigate={onNavigate}
+          />
+        )}
+      />
+    </div>
+  );
+}
 function GroupFeedMessage({ children }: { children: string }) {
   return (
     <div className="mx-auto flex min-h-40 w-full max-w-[64rem] items-center justify-center rounded-xl border border-dashed border-border bg-card/30 px-4 text-center text-sm text-muted">
@@ -402,14 +466,6 @@ function GroupFeedItemCard({
         )
       }
       details={details ? <NarrativeText className="line-clamp-4">{details}</NarrativeText> : undefined}
-      metadata={
-        readable ? (
-          <>
-            <FeedMetadataPill>{host.kindLabel}</FeedMetadataPill>
-            {item.title ? <FeedMetadataPill>Custom title</FeedMetadataPill> : null}
-          </>
-        ) : undefined
-      }
     />
   );
 }

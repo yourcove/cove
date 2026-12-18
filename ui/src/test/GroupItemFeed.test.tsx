@@ -15,6 +15,8 @@ const { authState, mocks } = vi.hoisted(() => ({
   },
   mocks: {
     getGroup: vi.fn(),
+    listItems: vi.fn(),
+    subGroups: vi.fn(),
     pageItems: vi.fn(),
     getVideo: vi.fn(),
     getImage: vi.fn(),
@@ -24,7 +26,7 @@ const { authState, mocks } = vi.hoisted(() => ({
 }));
 
 vi.mock("../api/client", () => ({
-  groups: { get: mocks.getGroup, items: { page: mocks.pageItems } },
+  groups: { get: mocks.getGroup, subGroups: mocks.subGroups, items: { list: mocks.listItems, page: mocks.pageItems } },
   videos: {
     get: mocks.getVideo,
     getMany: mocks.getManyVideos,
@@ -105,7 +107,7 @@ describe("GroupItemFeed", () => {
       ratingPending: false,
     });
     mocks.getManyVideos.mockImplementation((ids: number[]) => Promise.all(ids.map((id) => mocks.getVideo(id))));
-    mocks.getGroup.mockResolvedValue({ id: 4, name: "Mixed group", kind: "static" });
+    mocks.getGroup.mockResolvedValue({ id: 4, name: "Mixed group", kind: "dynamic" });
     mocks.pageItems.mockResolvedValue({
       items: [
         { id: 11, groupId: 4, orderIndex: 0, kind: "video", videoId: 21, createdAt: "", updatedAt: "" },
@@ -133,6 +135,23 @@ describe("GroupItemFeed", () => {
     });
   });
 
+  it("shows the media type once and keeps the group title without a custom title badge", async () => {
+    mocks.pageItems.mockResolvedValueOnce({
+      items: [{ id: 11, groupId: 4, orderIndex: 0, kind: "video", videoId: 21, title: "Opening scene" }],
+      totalCount: 1,
+      page: 1,
+      perPage: 10,
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GroupItemFeed groupId={4} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Opening scene" })).toBeInTheDocument();
+    expect(screen.getAllByText("Video")).toHaveLength(1);
+    expect(screen.queryByText("Custom title")).not.toBeInTheDocument();
+  });
+
   it("renders an ordered mixed group as native feed cards and navigates to an item", async () => {
     const onNavigate = vi.fn();
     render(
@@ -155,6 +174,27 @@ describe("GroupItemFeed", () => {
         (call) => call[2]?.enabled === true && String(call[2]?.queryScope).startsWith("user:7:"),
       ),
     ).toBe(true);
+  });
+
+  it("interleaves sub-groups in a manual feed and limits initial card loading", async () => {
+    mocks.getGroup
+      .mockResolvedValueOnce({ id: 4, name: "Manual", kind: "static" })
+      .mockResolvedValue({ id: 5, name: "Part two" });
+    mocks.listItems.mockResolvedValue([
+      { id: 1, groupId: 4, kind: "video", videoId: 21, orderIndex: 0 },
+      { id: 2, groupId: 4, kind: "image", imageId: 22, orderIndex: 2 },
+    ]);
+    mocks.subGroups.mockResolvedValue([{ id: 5, name: "Part two", orderIndexInParent: 1 }]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GroupItemFeed groupId={4} pageSize={2} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("3 items")).toBeInTheDocument();
+    expect(await screen.findByText("Video entry")).toBeInTheDocument();
+    expect(mocks.getGroup).toHaveBeenCalledWith(5);
+    expect(mocks.getImage).not.toHaveBeenCalled();
+    expect(mocks.pageItems).not.toHaveBeenCalled();
   });
 
   it("loads a row's videos with one request instead of one per item", async () => {

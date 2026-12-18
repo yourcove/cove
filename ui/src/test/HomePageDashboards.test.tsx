@@ -216,7 +216,7 @@ vi.mock("../extensions/ExtensionLoader", () => ({
 }));
 
 vi.mock("../auth/AuthContext", () => ({
-  useAuth: () => ({ user: { id: state.userId, kind: "user" }, hasPermission: () => true }),
+  useAuth: () => ({ permissions: [], user: { id: state.userId, kind: "user" }, hasPermission: () => true }),
 }));
 
 function summary(id: number, name: string, isDefault = false) {
@@ -1422,6 +1422,35 @@ describe("HomePage dashboards", () => {
     expect(screen.getByText("Recently Released Videos", { selector: "span" })).toBeInTheDocument();
   });
 
+  it("saves a group feed without changing the selected group", async () => {
+    mocks.update.mockImplementationOnce(async (_id, request) => {
+      state.active = { ...state.active!, ...request };
+      return state.active;
+    });
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "group",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Queue",
+        configuration: { source: "group", groupId: 9 },
+      },
+    ]);
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
+    const layout = screen.getByLabelText("Group layout");
+    expect(layout).toHaveValue("row");
+    fireEvent.change(layout, { target: { value: "feed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    expect(mocks.update.mock.calls.at(-1)?.[1]).toMatchObject({
+      widgets: [{ configuration: { source: "group", groupId: 9, layout: "feed" } }],
+    });
+    expect(await screen.findByText("Group feed")).toBeInTheDocument();
+  });
+
   it("manages focus and Escape for the widget configuration dialog", async () => {
     state.active = dashboard(1, "Home", true, [
       {
@@ -1785,7 +1814,7 @@ describe("HomePage dashboards", () => {
     expect(await screen.findByText("This group has no items.")).toBeInTheDocument();
   });
 
-  it("offers to remove a dynamic group widget whose group was deleted", async () => {
+  it.each(["row", "feed"])("offers to remove a group %s widget whose group was deleted", async (layout) => {
     mocks.groupGet.mockRejectedValue(new Error("API Error 404: Not Found"));
     state.active = dashboard(1, "Home", true, [
       {
@@ -1793,7 +1822,7 @@ describe("HomePage dashboards", () => {
         owner: "cove.core",
         widgetKey: "collection",
         label: "Weekend queue",
-        configuration: { source: "group", groupId: 9 },
+        configuration: { source: "group", groupId: 9, layout },
       },
     ]);
     mocks.update.mockImplementationOnce(
