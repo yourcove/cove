@@ -13,6 +13,10 @@ Because ownership can bypass or exceed ordinary delegated access, use the accoun
 
 ## Lifecycle and recovery
 
+Cove creates the owner account the first time it starts, and on the first start after an upgrade if the instance has none. Until a username and password are set for it, the account has no password: nobody can sign in as it, and no session, API token, or external sign-in resolves to it. While authentication is off, requests from the local network run as the owner, so ratings, play history, saved filters, dashboards, and preferences are stored for that account. Setting the owner's username and password later keeps the account and its data.
+
+The owner's sign-in can be set in the setup wizard, when turning authentication on in **Settings → Security & Access → Authentication**, or on the **Owner setup** page shown when authentication is on and the owner has no password. Until the owner has a password, anyone who can reach Cove can set it, from any address. After an owner has a password, owner setup is closed for good, including while that owner is locked out or disabled.
+
 Protect owner credentials and recovery material as instance-critical secrets. Before changing or removing owner access, verify that another supported recovery or ownership path exists. A role assignment that resembles administrative access is not automatically a replacement for bootstrap ownership semantics.
 
 Owner actions remain subject to filesystem, network, and operating-system boundaries. Application authority cannot make a read-only mount writable or restore unavailable source media.
