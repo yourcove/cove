@@ -1271,7 +1271,11 @@ export const faces: {
       body: JSON.stringify(data),
     }),
   batchLink: (data: FaceBatchLinkRequest) =>
-    request<FaceBatchLinkResult>("/faces/batch/link", { method: "POST", body: JSON.stringify(data) }),
+    request<FaceBatchLinkResult>("/faces/batch/link", {
+      method: "POST",
+      body: JSON.stringify(data),
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
   batchDelete: (data: FaceBatchDeleteRequest) =>
     request<BulkDeletionJobStart>("/faces/batch/delete", { method: "POST", body: JSON.stringify(data) }),
   createPerformer: (id: number, data: FaceCreatePerformer) =>

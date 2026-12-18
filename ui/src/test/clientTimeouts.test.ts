@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { database, extensions, metadata, scrapeAttempts, videoAlignments } from "../api/client";
+import { database, extensions, faces, metadata, scrapeAttempts, videoAlignments } from "../api/client";
 import { resetServerAvailabilityForTests } from "../state/serverAvailability";
 
 function pendingJsonResponse() {
@@ -52,6 +52,20 @@ describe("API client timeout policies", () => {
     await vi.advanceTimersByTimeAsync(15_000);
 
     expect(fetchRequest.signal?.aborted).toBe(false);
+    fetchRequest.finish();
+    await request;
+  });
+
+  it("allows two minutes for batch face linking to recheck suggestions and save links", async () => {
+    vi.useFakeTimers();
+    const fetchRequest = pendingJsonResponse();
+
+    const request = faces.batchLink({ performerId: 1, faceIds: [2, 3], reviewCategory: "suggested" });
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(fetchRequest.signal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchRequest.signal?.aborted).toBe(true);
     fetchRequest.finish();
     await request;
   });
