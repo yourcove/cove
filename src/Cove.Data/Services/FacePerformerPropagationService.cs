@@ -16,7 +16,7 @@ namespace Cove.Data.Services;
 public sealed class FacePerformerPropagationService(
     CoveContext db,
     IFieldProvenanceBatchRecorder? fieldProvenance = null,
-    FaceLinkChangeClock? linkChanges = null) : IFacePerformerPropagationService
+    FaceLinkChangeLog? linkChanges = null) : IFacePerformerPropagationService
 {
     private const string ExtensionDataOwner = FacePerformerAssignmentData.ExtensionId;
     private const string SourceKey = "face-performer-propagation";
@@ -33,7 +33,7 @@ public sealed class FacePerformerPropagationService(
             return;
         }
 
-        linkChanges?.LinksChanged();
+        linkChanges?.Record(new FaceLinkChange(faceId, oldPerformerId, newPerformerId));
 
         using var changeDetection = PauseChangeDetection();
         AssignmentSet? assignments = null;

@@ -119,7 +119,7 @@ services.AddScoped<ITextEncoderRegistry>(sp => sp.GetRequiredService<EmbeddingSe
         // columns; this service computes/upserts them and services invalidations, and the hosted
         // materializer keeps the backlog drained off the request path. (Replaces the in-memory
         // FaceTopSuggestionCache, which could not scale past its entry cap.)
-        services.AddSingleton<FaceLinkChangeClock>();
+        services.AddScoped<FaceLinkChangeLog>();
         services.AddScoped<FaceTopSuggestionService>();
         services.AddScoped<IFaceTopSuggestionMaintenance>(sp => sp.GetRequiredService<FaceTopSuggestionService>());
         if (runBackgroundMaterializers)

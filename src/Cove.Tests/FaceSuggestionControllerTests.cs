@@ -1263,6 +1263,66 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(storedMatchRejected ? 41 : 90, stored.TopSuggestionConfidence);
     }
 
+    // A link change is recorded when it is applied and the affected faces are re-scored afterwards, together. Only
+    // the faces the provider names are re-scored, in place, and only those whose suggestion was computed before:
+    // the materializer computes the rest, and linked faces carry no suggestion.
+    [Fact]
+    public async Task LinkChangesReScoreOnlyTheComputedUnlinkedFacesTheProviderNames()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var stale = new Performer { Name = "Stale" };
+        var current = new Performer { Name = "Current" };
+        context.AddRange(stale, current);
+        await context.SaveChangesAsync(ct);
+        var computedAt = DateTime.UtcNow.AddDays(-1);
+        Face Stored() => new()
+        {
+            TopSuggestionPerformerId = stale.Id, TopSuggestionLocalPerformerId = stale.Id, TopSuggestionPerformerName = stale.Name,
+            TopSuggestionConfidence = 40, TopSuggestionComputedAt = computedAt,
+        };
+        var changed = new Face();
+        var named = Stored();
+        var notNamed = Stored();
+        var uncomputed = new Face();
+        var linked = new Face { PerformerId = stale.Id };
+        context.AddRange(changed, named, notNamed, uncomputed, linked);
+        await context.SaveChangesAsync(ct);
+
+        var log = new FaceLinkChangeLog();
+        await new FacePerformerPropagationService(context, linkChanges: log).ApplyLinkChangeAsync(changed.Id, null, current.Id, ct);
+        changed.PerformerId = current.Id;
+        await context.SaveChangesAsync(ct);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        var impact = new StubLinkImpact([changed.Id, named.Id, uncomputed.Id, linked.Id]);
+        exchange.Publish<IFaceLinkImpactProvider>("test", impact);
+        var suggester = new StubFaceSuggester([new FaceSuggestionDto(current.Id, current.Name, null, 90, "match", [])]);
+
+        var refreshed = await new FaceTopSuggestionService(context, [suggester], exchange).RefreshAfterLinkChangesAsync(log.TakeAll(), ct);
+
+        Assert.Equal(1, refreshed);
+        Assert.Equal([new FaceLinkChange(changed.Id, null, current.Id)], impact.Changes);
+        Assert.Empty(log.TakeAll());
+        var faces = await context.Faces.AsNoTracking().ToDictionaryAsync(f => f.Id, ct);
+        Assert.Equal(current.Id, faces[named.Id].TopSuggestionPerformerId);
+        Assert.Equal(90, faces[named.Id].TopSuggestionConfidence);
+        Assert.Equal(stale.Id, faces[notNamed.Id].TopSuggestionPerformerId);
+        Assert.Null(faces[uncomputed.Id].TopSuggestionComputedAt);
+        Assert.Null(faces[linked.Id].TopSuggestionComputedAt);
+    }
+
+    private sealed class StubLinkImpact(IReadOnlyCollection<int> faceIds) : IFaceLinkImpactProvider
+    {
+        public List<FaceLinkChange> Changes { get; } = [];
+
+        public Task<IReadOnlyCollection<int>> FindFacesToRescoreAsync(IReadOnlyCollection<FaceLinkChange> changes, CancellationToken cancellationToken = default)
+        {
+            Changes.AddRange(changes);
+            return Task.FromResult(faceIds);
+        }
+    }
+
     // The faces list shows the stored top match. When ranking afresh puts another performer first, bulk linking
     // must not link that other performer behind the user's back.
     [Fact]

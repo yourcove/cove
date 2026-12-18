@@ -93,22 +93,6 @@ public sealed class FaceTopSuggestionMaterializerService(
                         .Take(BatchSize)
                         .ToListAsync(stoppingToken);
 
-                    if (batch.Count == 0
-                        && scope.ServiceProvider.GetService<FaceLinkChangeClock>()?.SettledChange() is { } settledChange)
-                    {
-                        // Links changed and have since settled: re-score suggestions stored before the change, in
-                        // place, so cards keep showing their old suggestion until the new one replaces it.
-                        batch = await db.Faces
-                            .AsNoTracking()
-                            .Where(face => face.PerformerId == null
-                                && face.MergedIntoFaceId == null
-                                && face.TopSuggestionComputedAt < settledChange)
-                            .OrderBy(face => face.Id)
-                            .Select(face => face.Id)
-                            .Take(BatchSize)
-                            .ToListAsync(stoppingToken);
-                    }
-
                     processed = batch.Count == 0 ? 0 : await service.MaterializeAsync(batch, stoppingToken);
                 }
 

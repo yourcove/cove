@@ -153,9 +153,39 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.UpdatedAt, DateTime.UtcNow),
                 cancellationToken);
 
-        // Other faces' stored suggestions are deliberately left alone here: recomputing them on every link made
-        // them shift, or blank, while the user was still linking. They are re-scored in place once links have
-        // settled (FaceLinkChangeClock and the materializer), and a face's page brings its own up to date.
+        // Other faces' stored suggestions are re-scored in place once the request's links are saved
+        // (RefreshAfterLinkChangesAsync), so they never blank while that happens.
+    }
+
+    /// <summary>
+    /// Re-scores, in place, the stored suggestions that the given link changes could have changed. Which faces
+    /// those are is the face providers' call (<see cref="IFaceLinkImpactProvider"/>); faces whose suggestion
+    /// was never computed are left to the materializer, which computes them with the links as they are now.
+    /// Returns the number of faces re-scored.
+    /// </summary>
+    public async Task<int> RefreshAfterLinkChangesAsync(IReadOnlyCollection<FaceLinkChange> changes, CancellationToken cancellationToken = default)
+    {
+        if (changes.Count == 0)
+            return 0;
+
+        var providers = serviceExchange?.GetAll<IFaceLinkImpactProvider>() ?? [];
+        var named = new HashSet<int>();
+        foreach (var provider in providers)
+            named.UnionWith(await provider.FindFacesToRescoreAsync(changes, cancellationToken));
+        named.ExceptWith(changes.Select(static change => change.FaceId));
+        if (named.Count == 0)
+            return 0;
+
+        var candidateIds = named.ToArray();
+        var faceIds = await db.Faces
+            .AsNoTracking()
+            .Where(face => candidateIds.Contains(face.Id)
+                && face.PerformerId == null
+                && face.MergedIntoFaceId == null
+                && face.TopSuggestionComputedAt != null)
+            .Select(face => face.Id)
+            .ToListAsync(cancellationToken);
+        return faceIds.Count == 0 ? 0 : await MaterializeAsync(faceIds, cancellationToken);
     }
 
     private async Task<Dictionary<int, FaceSuggestionDto>> ComputeTopSuggestionsAsync(IReadOnlyCollection<int> faceIds, CancellationToken cancellationToken)

@@ -614,6 +614,7 @@ try
     builder.Services.AddControllers(options =>
     {
         options.Filters.Add<Cove.Api.Middleware.EntityEventFilter>();
+        options.Filters.Add<Cove.Api.Middleware.FaceLinkSuggestionRefreshFilter>();
         options.Filters.Add<Cove.Api.Middleware.AuthExceptionFilter>();
         options.Filters.Add<Cove.Api.Middleware.RelativeDateFilter>();
         options.Filters.Add<Cove.Api.Middleware.PermissionAuthorizationFilter>();

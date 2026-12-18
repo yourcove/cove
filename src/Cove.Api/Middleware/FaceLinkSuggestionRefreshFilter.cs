@@ -1,0 +1,38 @@
+using System.Diagnostics;
+
+using Cove.Data.Services;
+
+using Microsoft.AspNetCore.Mvc.Filters;
+
+namespace Cove.Api.Middleware;
+
+/// <summary>
+/// After an action that changed face links, re-scores the stored top suggestions those changes affect, before
+/// the response is sent, so the faces list the client reloads next already shows them. Runs once per request
+/// with every change it made, after the links are saved; a bulk link is one refresh, not one per face.
+/// </summary>
+public sealed class FaceLinkSuggestionRefreshFilter(ILogger<FaceLinkSuggestionRefreshFilter> logger) : IAsyncActionFilter
+{
+    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        var executed = await next();
+        var services = context.HttpContext.RequestServices;
+        var changes = services.GetService<FaceLinkChangeLog>()?.TakeAll() ?? [];
+        if (changes.Count == 0 || executed.Exception is not null && !executed.ExceptionHandled || executed.Canceled)
+            return;
+
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            var refreshed = await services.GetRequiredService<FaceTopSuggestionService>()
+                .RefreshAfterLinkChangesAsync(changes, context.HttpContext.RequestAborted);
+            logger.LogDebug("Re-scored {Count} face suggestions after {Changes} link changes in {Elapsed} ms",
+                refreshed, changes.Count, timer.ElapsedMilliseconds);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The links themselves are saved; only other faces' stored suggestions are left as they were.
+            logger.LogWarning(ex, "Could not re-score face suggestions after {Changes} link changes", changes.Count);
+        }
+    }
+}
