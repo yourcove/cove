@@ -23,8 +23,7 @@ namespace Cove.Data.Services;
 public sealed class FaceTopSuggestionService(
     CoveContext db,
     IEnumerable<IFaceSuggester> faceSuggesters,
-    IExtensionServiceExchange? serviceExchange = null,
-    ILogger<FaceTopSuggestionService>? logger = null) : IFaceTopSuggestionMaintenance
+    IExtensionServiceExchange? serviceExchange = null) : IFaceTopSuggestionMaintenance
 {
     // How many candidate suggestions to request per face before taking the single best. Mirrors the
     // controller's TopSuggestionCandidateCount so list and detail agree on ranking.
@@ -164,24 +163,12 @@ public sealed class FaceTopSuggestionService(
         // stay stable during a linking session instead of shifting underfoot.
     }
 
-    // Warm both the local neighbours and the provider's raw reference hits without changing
-    // the stored review projection or taking any action on a user's behalf.
-    internal Task WarmReviewAsync(int[] ids, CancellationToken ct) => ComputeTopSuggestionsAsync(ids, ct);
-
-    internal async Task WarmIdleAsync(FaceReviewWarmup warmup, CancellationToken ct)
-    {
-        if (!db.Database.IsNpgsql() || ActiveSuggesters().Count == 0) return;
-        var ids = await warmup.NextMissingAsync(db, ct);
-        await FaceNeighborBatch.FillAsync(db, ids, ct, logger);
-    }
-
     private async Task<Dictionary<int, FaceSuggestionDto>> ComputeTopSuggestionsAsync(IReadOnlyCollection<int> faceIds, CancellationToken cancellationToken)
     {
         var suggesters = ActiveSuggesters();
         if (suggesters.Count == 0)
             return [];
 
-        await FaceNeighborBatch.FillAsync(db, faceIds.ToArray(), cancellationToken, logger);
         var options = new FaceSuggestionOptions(IncludeReferenceMatches: true);
         var suggestionsByFaceId = new Dictionary<int, List<FaceSuggestionDto>>();
         foreach (var suggester in suggesters)

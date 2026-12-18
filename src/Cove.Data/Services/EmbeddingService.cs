@@ -132,11 +132,8 @@ public sealed class EmbeddingService(
         if (options.SectionIndex.HasValue)
             conditions.Add($"\"SectionIndex\" = {options.SectionIndex.Value}");
 
-        var cacheable = FaceNeighborSearch.Supports(options, k);
-        var where = string.Join(" AND ", conditions);
-        var order = $"(\"Vector\")::vector({dimensions}) <=> {{0}}::vector({dimensions})";
-        if (cacheable)
-            order += ", \"Id\""; // Stable ties across full and incremental searches.
+        var sql = $"SELECT * FROM embeddings WHERE {string.Join(" AND ", conditions)} " +
+                  $"ORDER BY (\"Vector\")::vector({dimensions}) <=> {{0}}::vector({dimensions}) LIMIT {k}";
 
         // ef_search must be set transaction-locally; the configured retrying execution strategy forbids
         // user-initiated transactions, so wrap the whole unit in the strategy (its retriable boundary).
@@ -144,31 +141,14 @@ public sealed class EmbeddingService(
         var strategy = db.Database.CreateExecutionStrategy();
         var rows = await strategy.ExecuteAsync(async () =>
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(
-                cacheable ? System.Data.IsolationLevel.RepeatableRead : System.Data.IsolationLevel.ReadCommitted, cancellationToken);
-            var cache = cacheable
-                ? await FaceNeighborSearch.LoadAsync(db, options, query, dimensions, cancellationToken)
-                : null;
-            var parameters = new List<object>(args);
-            var predicate = where;
-            if (cache?.Candidates() is { } candidates)
-            {
-                predicate += $" AND \"Id\" = ANY({{{parameters.Count}}})";
-                parameters.Add(candidates);
-            }
-            var sql = $"SELECT * FROM embeddings WHERE {predicate} ORDER BY {order} LIMIT {k}";
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('hnsw.ef_search', {efSearch.ToString(System.Globalization.CultureInfo.InvariantCulture)}, true)",
                 cancellationToken);
             // Filtering a heavily sampled source can exhaust the initial HNSW candidates.
             if (options.ExcludeHostId.HasValue)
                 await db.Database.ExecuteSqlRawAsync("SET LOCAL hnsw.iterative_scan = strict_order", cancellationToken);
-            var list = await db.Embeddings.FromSqlRaw(sql, parameters.ToArray()).AsNoTracking().ToListAsync(cancellationToken);
-            // The EF visibility filter runs after LIMIT. Never publish a partial result from
-            // a filtered reader to the shared cache (an orphan host, for example).
-            if (cache != null && cache.CachedRevision != cache.Revision
-                && (list.Count == k || db.AuthorizationBypassedForReadOptimization))
-                await cache.SaveAsync(db, options.ExcludeHostId!.Value, list.Select(e => e.Id).ToArray(), cancellationToken);
+            var list = await db.Embeddings.FromSqlRaw(sql, args.ToArray()).AsNoTracking().ToListAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return list;
         });

@@ -41,8 +41,7 @@ public partial class FacesController(
     IFaceRepository? faceRepository = null,
     FaceCoverService? faceCoverService = null,
     Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>? jsonOptions = null,
-    IEventBus? eventBus = null,
-    FaceReviewWarmup? reviewWarmup = null) : ControllerBase
+    IEventBus? eventBus = null) : ControllerBase
 {
     private const int TopSuggestionCandidateCount = 3;
     private const int ReviewSuggestionCount = 5;
@@ -1272,7 +1271,6 @@ public partial class FacesController(
                 .ToHashSet();
         }
 
-        var linkTimer = Stopwatch.StartNew();
         var markedNotThisPerformer = await ReadMarksAsync(linkFaceIds);
 
         FaceBatchSkippedDto? SkipReason(int faceId, Face? face) => face switch
@@ -1340,7 +1338,6 @@ public partial class FacesController(
             invalidatedCount = linked.Count;
         }
 
-        var reviewMs = linkTimer.ElapsedMilliseconds;
         for (var faceIndex = 0; faceIndex < linkFaceIds.Length; faceIndex++)
         {
             var faceId = linkFaceIds[faceIndex];
@@ -1398,8 +1395,6 @@ public partial class FacesController(
         // Only an overridden face had a reject when the marks were read. A reject found later on any other linked
         // face was written meanwhile by another request, such as another face's review skipping it, and stays.
         await SupersedeRejectsByLinkAsync(linked.Where(overrideRejectFaceIds.Contains).ToArray(), dto.PerformerId, CancellationToken.None);
-        logger.LogDebug("Batch link for {Count} faces. Review {Review}ms, propagation and save {Save}ms",
-            linkFaceIds.Length, reviewMs, linkTimer.ElapsedMilliseconds - reviewMs);
         return Ok(new FaceBatchLinkResultDto(linked, rejected, skipped, failed));
     }
 
@@ -2954,9 +2949,6 @@ public partial class FacesController(
         {
             return [];
         }
-
-        if (distinctFaceIds.Length > 1)
-            await FaceNeighborBatch.FillAsync(db, distinctFaceIds, cancellationToken, logger);
 
         var suggestionOptions = new FaceSuggestionOptions(IncludeReferenceMatches: includeReferenceMatches);
         var suggestionsByFaceId = new Dictionary<int, List<FaceSuggestionDto>>();
