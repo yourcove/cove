@@ -53,6 +53,17 @@ public interface IThumbnailService
     }
     string GetThumbnailPathForVideo(int videoId);
     string GetTimestampedThumbnailPath(int videoId, double seconds);
+    /// <summary>
+    /// The frame at a moment exactly as the video decodes it. A VR video's other frames are flattened to one
+    /// eye, but its detection boxes are measured on this whole frame, so crops of them are cut from it.
+    /// </summary>
+    string GetRawFramePath(int videoId, double seconds) => GetTimestampedThumbnailPath(videoId, seconds);
+    /// <summary>Makes the frame <see cref="GetRawFramePath"/> names unless it exists. False when it could not be made.</summary>
+    async Task<bool> GenerateRawFrameAsync(int videoId, double seconds, CancellationToken ct = default)
+    {
+        await GenerateVideoThumbnailAsync(videoId, seconds, ct);
+        return true;
+    }
     string GetPreviewPath(int videoId);
     string GetSpritePath(int videoId);
     string GetSpriteVttPath(int videoId);
@@ -1042,6 +1053,10 @@ public class ThumbnailService(
     public Task<bool> RegenerateVideoThumbnailAsync(int videoId, double? atSeconds = null, CancellationToken ct = default)
         => GenerateVideoThumbnailCoreAsync(videoId, sourceFileId: null, atSeconds, ct);
 
+    public Task<bool> GenerateRawFrameAsync(int videoId, double seconds, CancellationToken ct = default)
+        => _generatedAssetCoordinator.RunAsync(videoId,
+            () => GenerateVideoThumbnailUnlockedAsync(videoId, sourceFileId: null, seconds, reuseExistingFrame: true, ct, raw: true), ct);
+
     public Task<bool> GenerateThumbnailFromFileAsync(
         int videoId,
         int sourceFileId,
@@ -1062,10 +1077,11 @@ public class ThumbnailService(
         int? sourceFileId,
         double? atSeconds,
         bool reuseExistingFrame,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool raw = false)
     {
         var thumbPath = atSeconds.HasValue
-            ? GetTimestampedThumbnailPath(videoId, atSeconds.Value)
+            ? raw ? GetRawFramePath(videoId, atSeconds.Value) : GetTimestampedThumbnailPath(videoId, atSeconds.Value)
             : GetThumbnailPath(videoId);
 
         if (reuseExistingFrame && atSeconds.HasValue && File.Exists(thumbPath))
@@ -1087,7 +1103,7 @@ public class ThumbnailService(
         // An asked-for moment is kept even at 0; only the cover's own pick moves off the very start.
         var seekSeconds = atSeconds is { } requested ? Math.Max(0, requested) : duration * 0.2;
         if (atSeconds is null && seekSeconds <= 0) seekSeconds = 1;
-        var vrFilter = VrFrameFilter.OneEyeFlat(await GetVideoVrAsync(videoId, ct), VrThumbnailWidth);
+        var vrFilter = raw ? null : VrFrameFilter.OneEyeFlat(await GetVideoVrAsync(videoId, ct), VrThumbnailWidth);
 
         // Limit concurrent FFmpeg processes
         var sem = GetFfmpegSemaphore();
@@ -1189,6 +1205,9 @@ public class ThumbnailService(
         var milliseconds = (long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero);
         return Path.Combine(ThumbnailDir, hash[..2], $"{videoId}_t{milliseconds}ms.jpg");
     }
+
+    public string GetRawFramePath(int videoId, double seconds)
+        => Path.ChangeExtension(GetTimestampedThumbnailPath(videoId, seconds), null) + "_raw.jpg";
 
     /// <summary>
     /// Whether a file is a frame from when frames were keyed to the whole second, <c>{videoId}_t{seconds}.jpg</c>.

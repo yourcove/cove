@@ -81,6 +81,25 @@ public class FaceCoverServiceTests
     }
 
     [Fact]
+    public async Task SetFromDetection_OfAVrVideo_CutsTheCropFromTheWholeFrame()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var video = await fixture.AddVideoAsync("VR video", isVr: true);
+        var face = await fixture.AddFaceAsync(coverBlobId: "old-cover");
+        var detection = await fixture.AddVideoDetectionAsync(face.Id, video.Id, 120);
+        // The flattened one-eye frame shares nothing with the box, so it must not stand in for the whole frame.
+        fixture.WriteFrame(video.Id, 120);
+
+        var outcome = await fixture.Service.SetFromDetectionAsync(face.Id, detection.Id, TestContext.Current.CancellationToken);
+        Assert.Equal(FaceCoverChangeOutcome.SourceUnavailable, outcome);
+
+        fixture.WriteFrame(video.Id, 120, raw: true);
+        outcome = await fixture.Service.SetFromDetectionAsync(face.Id, detection.Id, TestContext.Current.CancellationToken);
+        Assert.Equal(FaceCoverChangeOutcome.Changed, outcome);
+        Assert.Equal(detection.Id, (await fixture.ReloadFaceAsync(face.Id)).CoverDetectionId);
+    }
+
+    [Fact]
     public async Task ReplacingTheCoverWithoutASource_ClearsTheRecordedSource()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -267,9 +286,9 @@ public class FaceCoverServiceTests
             return new Fixture(database.CreateContext(), database);
         }
 
-        public async Task<Video> AddVideoAsync(string title)
+        public async Task<Video> AddVideoAsync(string title, bool isVr = false)
         {
-            var video = new Video { Title = title };
+            var video = new Video { Title = title, IsVr = isVr };
             Context.Videos.Add(video);
             await Context.SaveChangesAsync(TestContext.Current.CancellationToken);
             return video;
@@ -307,9 +326,9 @@ public class FaceCoverServiceTests
             return detection;
         }
 
-        public void WriteFrame(int videoId, double seconds)
+        public void WriteFrame(int videoId, double seconds, bool raw = false)
             => File.WriteAllBytes(
-                FrameThumbnailService.FramePath(_frameDirectory, videoId, seconds),
+                FrameThumbnailService.FramePath(_frameDirectory, videoId, seconds, raw),
                 TestImages.Jpeg(640, 360, new Cove.Api.Imaging.Rgba32(0, 0, 0)));
 
         public Task<Face> ReloadFaceAsync(int faceId)
@@ -348,11 +367,13 @@ public class FaceCoverServiceTests
     // Serves only frames that already exist: a frame that would have to be made reports as unavailable.
     private sealed class FrameThumbnailService(string frameDirectory) : IThumbnailService
     {
-        public static string FramePath(string frameDirectory, int videoId, double seconds)
-            => Path.Combine(frameDirectory, $"{videoId}_t{(long)Math.Round(seconds * 1000)}ms.jpg");
+        public static string FramePath(string frameDirectory, int videoId, double seconds, bool raw = false)
+            => Path.Combine(frameDirectory, $"{videoId}_t{(long)Math.Round(seconds * 1000)}ms{(raw ? "_raw" : "")}.jpg");
 
         public string GetTimestampedThumbnailPath(int videoId, double seconds) => FramePath(frameDirectory, videoId, seconds);
+        public string GetRawFramePath(int videoId, double seconds) => FramePath(frameDirectory, videoId, seconds, raw: true);
         public Task GenerateVideoThumbnailAsync(int videoId, double? atSeconds = null, CancellationToken ct = default) => throw new IOException("No video file.");
+        public Task<bool> GenerateRawFrameAsync(int videoId, double seconds, CancellationToken ct = default) => throw new IOException("No video file.");
         public Task<string?> GetVideoThumbnailPathAsync(int videoId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<string?> GetImageFilePathAsync(int imageId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<(Stream stream, string contentType, bool supportsRangeRequests)?> GetImageStreamAsync(int imageId, CancellationToken ct = default) => throw new NotSupportedException();
