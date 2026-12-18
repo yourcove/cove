@@ -753,31 +753,39 @@ export function VideoPlayer({
   useLayoutEffect(() => {
     toAbsoluteTimeRef.current = toAbsoluteTime;
   }, [toAbsoluteTime]);
-  const attachMediaElement = useCallback((attached: VideoEngineElement | null) => {
-    // An engine's element implements the media surface the player uses (VideoEngineElement); features
-    // beyond it, such as Picture-in-Picture, are only offered when the engine declares them.
-    const element = attached as HTMLVideoElement | null;
-    const previous = videoRef.current;
-    if (element === previous) return;
-    if (
-      previous &&
-      lastLoadedSourceRef.current !== null &&
-      !element &&
-      (previous.currentTime > 0.01 || !previous.paused) &&
-      !sourceRestoreRef.current
-    ) {
-      sourceRestoreRef.current = {
-        time: previous.currentTime > 0.01 ? toAbsoluteTimeRef.current(previous.currentTime) : undefined,
-        shouldPlay: !previous.paused,
-      };
-    }
-    videoRef.current = element;
-    if (element) {
-      lastLoadedSourceRef.current = null;
-      metadataHandledGenerationRef.current = null;
-    }
-    setMediaElement(element);
-  }, []);
+  // A pre-metadata seek can expose a position while the element is still waiting to autoplay.
+  const shouldResumePlayback = useCallback(
+    (element: HTMLVideoElement) =>
+      !element.paused || (metadataHandledGenerationRef.current === null && pendingAutostartRef.current),
+    [],
+  );
+  const attachMediaElement = useCallback(
+    (attached: VideoEngineElement | null) => {
+      // An engine's element implements the media surface the player uses (VideoEngineElement); features
+      // beyond it, such as Picture-in-Picture, are only offered when the engine declares them.
+      const element = attached as HTMLVideoElement | null;
+      const previous = videoRef.current;
+      if (element === previous) return;
+      if (previous && !element && lastLoadedSourceRef.current !== null && !sourceRestoreRef.current) {
+        // Once metadata is handled, zero is a real position, including a paused seek back to the start.
+        const hasPosition =
+          metadataHandledGenerationRef.current === sourceGenerationRef.current || previous.currentTime > 0.01;
+        if (hasPosition || !previous.paused) {
+          sourceRestoreRef.current = {
+            time: hasPosition ? toAbsoluteTimeRef.current(previous.currentTime) : undefined,
+            shouldPlay: shouldResumePlayback(previous),
+          };
+        }
+      }
+      videoRef.current = element;
+      if (element) {
+        lastLoadedSourceRef.current = null;
+        metadataHandledGenerationRef.current = null;
+      }
+      setMediaElement(element);
+    },
+    [shouldResumePlayback],
+  );
 
   const handleRecoveryPlayFailed = useCallback(() => {
     setPlaying(false);
@@ -1962,9 +1970,17 @@ export function VideoPlayer({
   }, []);
 
   const changeQuality = (quality: string) => {
+    setShowQuality(false);
+    if (quality === selectedQuality) {
+      // Direct is also the initial placeholder while the compatibility lookup is in flight.
+      if (quality === "Direct" && compatibilityLookupPending) autoTranscodeTriedRef.current = true;
+      return;
+    }
     const v = videoRef.current;
-    const curTime = v ? toAbsoluteTime(v.currentTime) : currentTime;
-    const wasPlaying = v ? !v.paused : false;
+    // A replacement can fail before it consumes the previous element's restore.
+    const pending = sourceRestoreRef.current;
+    const curTime = pending?.time ?? (v ? toAbsoluteTime(v.currentTime) : currentTime);
+    const wasPlaying = pending?.shouldPlay ?? (v ? shouldResumePlayback(v) : false);
     sourceRestoreRef.current = { time: curTime, shouldPlay: wasPlaying };
     if (quality === "Direct") {
       setTranscodeStartSec(0);
@@ -1974,7 +1990,6 @@ export function VideoPlayer({
     }
     selectedQualityRef.current = quality;
     setSelectedQuality(quality);
-    setShowQuality(false);
   };
 
   // Fall back to server-side transcoding when the source can't be played directly in the
@@ -2145,14 +2160,25 @@ export function VideoPlayer({
       return;
     }
 
-    video.addEventListener("loadedmetadata", handleLoadedMetadata, { once: true });
+    // Some engines synchronously apply their own initial seek after dispatching loadedmetadata.
+    // Let that finish before restoring the position and starting playback.
+    let cancelled = false;
+    const onMetadata = () => {
+      if (!activeEngineKey) return handleLoadedMetadata();
+      queueMicrotask(() => {
+        if (!cancelled && videoRef.current === video) handleLoadedMetadata();
+      });
+    };
+    video.addEventListener("loadedmetadata", onMetadata, { once: true });
     if (!sourceIsCurrent) {
       video.load();
     }
     return () => {
-      video.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      cancelled = true;
+      video.removeEventListener("loadedmetadata", onMetadata);
     };
   }, [
+    activeEngineKey,
     autostart,
     clipEndProp,
     clipStart,

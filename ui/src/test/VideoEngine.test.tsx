@@ -585,3 +585,113 @@ it("requests WebVTT for a SubRip sidecar", async () => {
   await resolutionsLoaded();
   expect(container.querySelector("track")).toHaveAttribute("src", "/api/stream/video/7/caption/3?format=vtt");
 });
+
+it("restores Direct after the engine finishes its synchronous metadata initialization", async () => {
+  installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: ["direct"] }) });
+  const { container } = render(player());
+  await resolutionsLoaded();
+  engineElement(container)!.currentTime = 9;
+  fireEvent.click(screen.getByTitle("Video quality"));
+  fireEvent.click(screen.getAllByRole("button", { name: "720p" })[0]);
+  const video = container.querySelector("video")!;
+  fireEvent.loadedMetadata(video);
+  video.currentTime = 2;
+  fireEvent.click(screen.getByTitle("Video quality"));
+  fireEvent.click(screen.getAllByRole("button", { name: "Direct" })[0]);
+  const engine = engineElement(container)!;
+  await act(async () => {
+    engine.dispatchEvent(new Event("loadedmetadata"));
+    // The engine applies its own initial seek after dispatching loadedmetadata.
+    engine.currentTime = 0;
+  });
+  expect(engine.currentTime).toBe(11);
+});
+
+it("keeps autoplay when an engine fails with a pending initial seek", async () => {
+  installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: ["direct"], directFormats: "any" }) });
+  const { container } = render(player({ format: "avi", resumeTime: 8, autostart: true }));
+  await resolutionsLoaded();
+  const engine = engineElement(container)!;
+  expect(engine.currentTime).toBe(8);
+  playMock.mockClear();
+  failWith(engine, 4);
+  await waitFor(() => expect(container.querySelector("video source")?.getAttribute("src")).toContain("start=8"));
+  fireEvent.loadedMetadata(container.querySelector("video")!);
+  expect(playMock).toHaveBeenCalled();
+});
+
+it("keeps native autoplay through an unsupported source before metadata", async () => {
+  const { container } = render(player({ autostart: true }));
+  await resolutionsLoaded();
+  const video = container.querySelector("video")!;
+  playMock.mockClear();
+  failWith(video, 4);
+  fireEvent.loadedMetadata(video);
+  expect(playMock).toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "carries the live position and play state (%s) through two consecutive failures",
+  async (playing) => {
+    installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: ["direct"] }) });
+    const { container } = render(player({ autostart: true }));
+    await resolutionsLoaded();
+    const engine = engineElement(container)!;
+    await act(async () => {
+      fireEvent.loadedMetadata(engine);
+    });
+    engine.currentTime = 20;
+    engine.paused = !playing;
+    fireEvent.play(engine);
+    if (!playing) fireEvent.pause(engine);
+    playMock.mockClear();
+    failWith(engine, 3);
+    const video = container.querySelector("video")!;
+    failWith(video, 4);
+    expect(video.querySelector("source")?.getAttribute("src")).toContain("start=20");
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(0);
+    expect(playMock).toHaveBeenCalledTimes(playing ? 1 : 0);
+  },
+);
+
+it("keeps a paused seek to zero over the saved resume point on fallback", async () => {
+  installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: ["direct"], directFormats: "any" }) });
+  const { container } = render(player({ format: "avi", resumeTime: 8, autostart: true }));
+  await resolutionsLoaded();
+  const engine = engineElement(container)!;
+  await act(async () => {
+    fireEvent.loadedMetadata(engine);
+  });
+  engine.paused = false;
+  fireEvent.play(engine);
+  engine.paused = true;
+  fireEvent.pause(engine);
+  engine.currentTime = 0;
+  playMock.mockClear();
+  failWith(engine, 3);
+  await waitFor(() => expect(container.querySelector("video source")?.getAttribute("src")).toContain("transcode?"));
+  const video = container.querySelector("video")!;
+  expect(video.querySelector("source")?.getAttribute("src")).not.toContain("start=8");
+  fireEvent.loadedMetadata(video);
+  expect(video.currentTime).toBe(0);
+  expect(playMock).not.toHaveBeenCalled();
+});
+
+it("does not capture stale playback state when reselecting Direct", async () => {
+  installEngines({ name: "decoder", Component: makeEngine("decoder", { streams: ["direct"] }) });
+  const { container } = render(player());
+  await resolutionsLoaded();
+  const engine = engineElement(container)!;
+  engine.currentTime = 10;
+  fireEvent.click(screen.getByTitle("Video quality"));
+  fireEvent.click(screen.getAllByRole("button", { name: "Direct" }).at(-1)!);
+  engine.currentTime = 20;
+  engine.paused = false;
+  fireEvent.click(screen.getByTitle("Video quality"));
+  fireEvent.click(screen.getAllByRole("button", { name: "720p" })[0]);
+  const video = container.querySelector("video")!;
+  expect(video.querySelector("source")?.getAttribute("src")).toContain("start=20");
+  fireEvent.loadedMetadata(video);
+  expect(playMock).toHaveBeenCalled();
+});
