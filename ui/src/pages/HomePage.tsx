@@ -102,7 +102,12 @@ import {
   TextTile,
   VideoCard,
 } from "../components/EntityCards";
-import { groupFeedItemKey, useGroupFeedEntities, type GroupFeedEntity } from "../components/GroupItemFeed";
+import {
+  GroupItemFeed,
+  groupFeedItemKey,
+  useGroupFeedEntities,
+  type GroupFeedEntity,
+} from "../components/GroupItemFeed";
 import { useAuth } from "../auth/AuthContext";
 import { canReadEntity } from "../auth/visibility";
 import { resolveGroupFeedHost } from "../components/GroupItemFeed";
@@ -162,6 +167,7 @@ interface SavedFilterRow {
 }
 
 interface GroupRow {
+  layout?: "feed" | "row";
   type: "group";
   groupId: number;
 }
@@ -387,7 +393,8 @@ function getWidgetLayout(widget: DashboardWidget): ResolvedWidgetLayout {
 
 /** Card-grid widgets are the core collection rows; only they take rows and card size. */
 function isCardGridWidget(widget: DashboardWidget) {
-  return widgetToContent(widget) !== null;
+  const content = widgetToContent(widget);
+  return content !== null && !(content.type === "group" && content.layout === "feed");
 }
 
 /** How many items a row fetches per API page; the row keeps fetching pages as the user pages through it. */
@@ -610,7 +617,11 @@ function contentToWidget(content: FrontPageContent, sourceName?: string): Dashbo
       owner: "cove.core",
       widgetKey: "collection",
       label: entityWidgetLabel(sourceName, content.groupId, "Group"),
-      configuration: { source: "group", groupId: content.groupId },
+      configuration: {
+        source: "group",
+        groupId: content.groupId,
+        ...(content.layout ? { layout: content.layout } : {}),
+      },
       presentation: FLOW_PRESENTATION,
     };
   }
@@ -639,7 +650,7 @@ function widgetToContent(widget: DashboardWidget): FrontPageContent | null {
     return { type: "saved", savedFilterId: config.savedFilterId };
   }
   if (config.source === "group" && typeof config.groupId === "number") {
-    return { type: "group", groupId: config.groupId };
+    return { type: "group", groupId: config.groupId, layout: config.layout === "feed" ? "feed" : "row" };
   }
   const mode = normalizeFilterMode(typeof config.mode === "string" ? config.mode : undefined);
   if (!mode || typeof config.sortBy !== "string" || (config.direction !== "asc" && config.direction !== "desc"))
@@ -1269,6 +1280,11 @@ function DashboardEditor({
     queryKey: ["saved-filters", "all", principalKey],
     queryFn: () => savedFilters.list(),
   });
+  const { data: staticGroups } = useQuery({
+    queryKey: ["static-groups-all", "dashboard", principalKey],
+    queryFn: () => groups.find({ page: 1, perPage: 1000, sort: "name", direction: "asc" }, { kind: "static" }),
+    enabled: showCatalog,
+  });
   const { data: dynamicGroups } = useQuery({
     queryKey: ["dynamic-groups-all", "dashboard", principalKey],
     queryFn: () => groups.find({ page: 1, perPage: 1000, sort: "name", direction: "asc" }, { kind: "dynamic" }),
@@ -1669,6 +1685,7 @@ function DashboardEditor({
         <WidgetCatalog
           currentWidgets={draft.widgets}
           savedFilters={allSavedFilters ?? []}
+          staticGroups={staticGroups?.items ?? []}
           dynamicGroups={dynamicGroups?.items ?? []}
           extensionDefinitions={definitions}
           disabled={busy}
@@ -1926,6 +1943,7 @@ function useDashboardDialog<T extends HTMLElement>(onClose: () => void) {
 function WidgetCatalog({
   currentWidgets,
   savedFilters: filters,
+  staticGroups,
   dynamicGroups,
   extensionDefinitions,
   disabled,
@@ -1934,6 +1952,7 @@ function WidgetCatalog({
 }: {
   currentWidgets: DashboardWidget[];
   savedFilters: SavedFilter[];
+  staticGroups: Group[];
   dynamicGroups: Group[];
   extensionDefinitions: ExtensionDashboardWidgetContribution[];
   disabled: boolean;
@@ -1967,15 +1986,19 @@ function WidgetCatalog({
       onClick: () => onAdd(contentToWidget({ type: "saved", savedFilterId: filter.id }, filter.name)),
     }))
     .filter((item) => matchesSearch(item.label, item.description));
-  const dynamicGroupItems = dynamicGroups
-    .map((group) => ({
-      key: `group:${group.id}`,
-      label: group.name,
-      description: hasCanvasWidget ? flowConflictDescription : "Dynamic group",
-      disabled: disabled || hasCanvasWidget,
-      onClick: () => onAdd(contentToWidget({ type: "group", groupId: group.id }, group.name)),
-    }))
-    .filter((item) => matchesSearch(item.label, item.description));
+  const groupItems = (entries: Group[], manual: boolean) =>
+    entries
+      .map((group) => ({
+        key: `group:${group.id}`,
+        label: group.name,
+        description: hasCanvasWidget ? flowConflictDescription : manual ? "Group feed" : "Dynamic group",
+        disabled: disabled || hasCanvasWidget,
+        onClick: () =>
+          onAdd(contentToWidget({ type: "group", groupId: group.id, layout: manual ? "feed" : undefined }, group.name)),
+      }))
+      .filter((item) => matchesSearch(item.label, item.description));
+  const dynamicGroupItems = groupItems(dynamicGroups, false);
+  const staticGroupItems = groupItems(staticGroups, true);
   const extensionItems = extensionDefinitions
     .map((definition) => {
       const alreadyAdded =
@@ -2015,7 +2038,12 @@ function WidgetCatalog({
     })
     .filter((item) => matchesSearch(item.label, item.description));
   const hasMatches =
-    builtInItems.length + savedFilterItems.length + dynamicGroupItems.length + extensionItems.length > 0;
+    builtInItems.length +
+      savedFilterItems.length +
+      staticGroupItems.length +
+      dynamicGroupItems.length +
+      extensionItems.length >
+    0;
   const onCatalogKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = Array.from(
@@ -2073,6 +2101,9 @@ function WidgetCatalog({
         ) : null}
         {savedFilterItems.length ? (
           <CatalogSection title="Saved Filters" items={savedFilterItems} onItemKeyDown={onCatalogKeyDown} />
+        ) : null}
+        {staticGroupItems.length ? (
+          <CatalogSection title="Groups" items={staticGroupItems} onItemKeyDown={onCatalogKeyDown} />
         ) : null}
         {dynamicGroupItems.length ? (
           <CatalogSection title="Dynamic Groups" items={dynamicGroupItems} onItemKeyDown={onCatalogKeyDown} />
@@ -2221,6 +2252,18 @@ function WidgetConfigurationDialog({
                 </select>
               </label>
             </div>
+          ) : widget.owner === "cove.core" && coreContent?.type === "group" ? (
+            <label className="block text-sm text-secondary">
+              Group layout
+              <select
+                className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-foreground"
+                value={coreContent.layout}
+                onChange={(event) => setConfiguration({ ...(configuration as object), layout: event.target.value })}
+              >
+                <option value="row">Row</option>
+                <option value="feed">Feed</option>
+              </select>
+            </label>
           ) : Editor && definition ? (
             <ExtensionErrorBoundary
               extensionId={definition.extensionId}
@@ -2308,6 +2351,22 @@ function RecommendationRow({
     );
   }
   if (content.type === "group") {
+    if (content.layout === "feed")
+      return (
+        <GroupItemFeed
+          missingGroupFallback={
+            <MissingSourceWidget
+              label={widgetLabel ?? "Group"}
+              reason="The group was deleted or is not visible to you."
+              onRemove={onRemove}
+            />
+          }
+          key={content.groupId}
+          contained
+          groupId={content.groupId}
+          onNavigate={onNavigate}
+        />
+      );
     return (
       <GroupRecommendationRow
         principalKey={principalKey}
