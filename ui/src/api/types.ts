@@ -1861,7 +1861,16 @@ export interface AssignmentEvidence {
   supportingFiles: number;
 }
 
-export type FaceReviewCategory = "suggested" | "supported" | "shared" | "limited" | "visual" | "conflicts" | "rejected";
+export type FaceReviewCategory =
+  | "ready"
+  | "review"
+  | "suggested"
+  | "supported"
+  | "shared"
+  | "limited"
+  | "visual"
+  | "conflicts"
+  | "rejected";
 
 export interface FaceReviewCandidate extends Face {
   sourceSamples?: number | null;

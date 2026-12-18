@@ -333,6 +333,11 @@ public sealed class FaceSuggestionControllerTests
         // Ordinary face write permission alone must not disclose evidence from embeddings.
         Assert.Empty((await Page("supported")).Items);
         Assert.Empty((await Page("limited")).Items);
+        // Without evidence nothing is ready, so every suggestion needs a look and none is hidden.
+        Assert.Empty((await Page("ready")).Items);
+        var noEvidence = await Page("review");
+        Assert.Equal(3, noEvidence.TotalCount);
+        Assert.Null(noEvidence.Items[0].Support);
         SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
         var group = await Page("supported");
         Assert.Equal(2, group.TotalCount);
@@ -340,6 +345,14 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(4, group.Items[0].Support?.SupportingAssets);
         Assert.Equal(shared.Id, Assert.Single((await Page("shared")).Items).Face.Id);
         Assert.Equal(3, (await Page("suggested")).TotalCount);
+        // Ready to link and Needs a look split the suggestions with nothing dropped or shown twice.
+        var ready = await Page("ready");
+        Assert.Equal(2, ready.TotalCount);
+        Assert.Equal(second.Id, Assert.Single(ready.Items).Face.Id);
+        var review = await Page("review");
+        Assert.Equal(shared.Id, Assert.Single(review.Items).Face.Id);
+        Assert.True(review.Items[0].Support?.SharesMedia);
+        Assert.Equal(1, review.TotalCount);
         Assert.Empty(await context.Faces.Where(face => face.PerformerId != null).ToListAsync(ct));
 
         evidence.Matches[second.Id] = new(.58f, .32f, 1, true);
@@ -980,7 +993,7 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(rejected.Id, Assert.Single((await Page("rejected")).Items).Face.Id);
         Assert.Empty((await Page("visual")).Items);
 
-        foreach (var category in new[] { "suggested", "visual" })
+        foreach (var category in new[] { "suggested", "review", "visual" })
         {
             var result = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id]) { ReviewCategory = category }, ct);
             var outcome = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);

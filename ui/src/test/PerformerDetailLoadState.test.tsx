@@ -311,7 +311,7 @@ describe("PerformerDetailPage load state", () => {
     mockPerformers.get.mockResolvedValue(buildPerformer());
     renderPage();
     expect(await screen.findByRole("heading", { name: "Review faces for Recovered performer" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Suggested" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Needs a look" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("tab", { name: "Faces" })).toHaveAttribute("aria-selected", "true");
     expect(mockPageState.setActiveTab).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Back to linked faces" }));

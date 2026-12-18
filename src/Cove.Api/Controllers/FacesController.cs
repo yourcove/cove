@@ -1160,9 +1160,12 @@ public partial class FacesController(
     [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite, ActionArgumentName = "dto", PropertyName = "OverrideRejectFaceIds")]
     public async Task<ActionResult<FaceBatchLinkResultDto>> BatchLink([FromBody] FaceBatchLinkDto dto, CancellationToken cancellationToken)
     {
-        if (dto.ReviewCategory is not (null or "suggested" or "supported" or "shared" or "limited" or "visual" or "conflicts" or "rejected"))
+        // Ready to link is rechecked like Strong matches; faces from Needs a look are chosen one at a time, so they
+        // get the per-face recheck of All suggestions.
+        var reviewCategory = dto.ReviewCategory switch { "ready" => "supported", "review" => "suggested", var other => other };
+        if (reviewCategory is not (null or "suggested" or "supported" or "shared" or "limited" or "visual" or "conflicts" or "rejected"))
             return BadRequest("Unknown face review category.");
-        if (dto.ReviewCategory is "supported" or "shared" or "limited" && dto.OverrideRejectFaceIds is { Count: > 0 })
+        if (reviewCategory is "supported" or "shared" or "limited" && dto.OverrideRejectFaceIds is { Count: > 0 })
             return BadRequest("Reverse a rejection from the Rejected list.");
         var overrideRejectFaceIds = (dto.OverrideRejectFaceIds ?? []).ToHashSet();
         // A face listed both to link and to override its reject is taken as the override, the more explicit of the two.
@@ -1300,17 +1303,17 @@ public partial class FacesController(
         var changedTopMatchFaceIds = new HashSet<int>();
         var conflictingFaceIds = new HashSet<int>();
         var changedGroup = new HashSet<int>();
-        if (dto.ReviewCategory is "suggested" or "supported" or "shared" or "limited" or "visual" && linkFaceIds.Length > 0)
+        if (reviewCategory is "suggested" or "supported" or "shared" or "limited" or "visual" && linkFaceIds.Length > 0)
         {
             var eligible = facesById.Values.Where(f => SkipReason(f.Id, f) is null).Select(f => f.Id).ToArray();
-            if (dto.ReviewCategory is "supported" or "shared" or "limited")
+            if (reviewCategory is "supported" or "shared" or "limited")
             {
                 // A grouped preview is advisory. Recheck both the saved suggestion and its independent
                 // support before asking the suggesters for the current winner and reference conflicts.
                 var candidates = db.Faces.AsNoTracking().Where(f => eligible.Contains(f.Id)
                     && f.TopSuggestionPerformerId != null && f.TopSuggestionLocalPerformerId == dto.PerformerId
                     && f.PerformerId == null && !f.Ignored && f.MergedIntoFaceId == null);
-                var group = await GroupSuggestionsAsync(dto.PerformerId, candidates, dto.ReviewCategory, cancellationToken);
+                var group = await GroupSuggestionsAsync(dto.PerformerId, candidates, reviewCategory, cancellationToken);
                 changedGroup.UnionWith(eligible.Where(id => !group.ContainsKey(id)));
                 eligible = eligible.Where(group.ContainsKey).ToArray();
             }
@@ -1321,7 +1324,7 @@ public partial class FacesController(
             {
                 var suggestions = current.GetValueOrDefault(faceId) ?? [];
                 var top = suggestions.FirstOrDefault();
-                if (top is null ? dto.ReviewCategory != "visual" : ResolveLocalPerformerId(top) != dto.PerformerId)
+                if (top is null ? reviewCategory != "visual" : ResolveLocalPerformerId(top) != dto.PerformerId)
                     changedTopMatchFaceIds.Add(faceId);
                 else if (top?.ConflictGroupId is { Length: > 0 } group && suggestions.Count(s => s.ConflictGroupId == group) > 1)
                     conflictingFaceIds.Add(faceId);

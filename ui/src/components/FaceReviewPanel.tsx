@@ -25,29 +25,17 @@ import { FACE_PATH_CRITERION, FACE_PATH_MODIFIERS } from "./faceFilterCriteria";
 import { FaceMatchesView, isReviewCandidate, type FaceReviewTarget } from "./FaceMatchesView";
 
 const categories = {
-  suggested: {
-    label: "Suggested",
+  ready: {
+    label: "Ready to link",
+    sort: "support",
+    description:
+      "Each face resembles accepted faces of this performer across at least three other files, with a clear lead over other linked performers, and shares no video or image with another of their faces. Check the faces before linking. You can deselect exceptions.",
+  },
+  review: {
+    label: "Needs a look",
     sort: "confidence",
     description:
-      "These faces have this performer as their saved top suggestion. Matches are checked again before linking.",
-  },
-  supported: {
-    label: "Strong matches",
-    sort: "support",
-    description:
-      "Each face resembles an accepted match across at least three other files, with a clear lead over other linked performers. Check the faces before linking. You can deselect exceptions.",
-  },
-  shared: {
-    label: "Shared media",
-    sort: "support",
-    description:
-      "These strong matches share a video or image with another linked or suggested face for this performer. They could be different people. Check each face individually.",
-  },
-  limited: {
-    label: "Limited evidence",
-    sort: "support",
-    description:
-      "These faces resemble accepted faces more than other linked performers, but the similarity is lower or fewer files support the match. Check each face individually, especially when people share a video or image.",
+      "These faces have this performer as their top suggestion, but the evidence is weaker, fewer files support it, or the face shares a video or image with another face linked or suggested for this performer, so it could be someone else. Check each face individually.",
   },
   conflicts: {
     label: "Possible Conflicts",
@@ -62,9 +50,14 @@ const categories = {
   },
 } as const;
 type FaceReviewCategory = keyof typeof categories;
-const evidenceGroups: FaceReviewCategory[] = ["supported", "shared", "limited"];
-const suggestionGroups: FaceReviewCategory[] = ["suggested", ...evidenceGroups];
 const categoryKeys = Object.keys(categories) as FaceReviewCategory[];
+// Links from before the three review groups land on the group that now holds those faces.
+const legacyModes: Record<string, FaceReviewCategory> = {
+  supported: "ready",
+  suggested: "review",
+  shared: "review",
+  limited: "review",
+};
 const defaultFilter: FindFilter = { page: 1, perPage: 18, sort: "confidence", direction: "desc" };
 const batchKey = ["faces", "batch-link"];
 const sortOptions = [
@@ -76,6 +69,13 @@ const sortOptions = [
   { value: "label", label: "Name" },
 ];
 
+function sortAvailable(category: FaceReviewCategory, sort: string) {
+  if (sort === "support") return category === "ready";
+  if (sort === "distance") return categories[category].sort === "distance";
+  if (sort === "confidence") return category === "review" || category === "conflicts";
+  return true;
+}
+
 export function FaceReviewPanel({
   performerId,
   performerName,
@@ -86,6 +86,7 @@ export function FaceReviewPanel({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const client = useQueryClient();
+  const { canGroupSuggestions, canReviewHeldFaces } = useFaceCapabilities();
   const [evidenceFace, setEvidenceFace] = useState<FaceReviewCandidate | null>(null);
   const list = useDetailListUrlState<"grid" | "list">({
     stateKey: "review",
@@ -94,16 +95,18 @@ export function FaceReviewPanel({
     defaultDisplayMode: "grid",
     allowedDisplayModes: ["grid", "list"],
     allowInfinitePageSize: true,
-    defaultSearchMode: "suggested",
-    allowedSearchModes: [...categoryKeys, "issues", "assignments", "held"],
+    defaultSearchMode: "ready",
+    allowedSearchModes: [...categoryKeys, ...Object.keys(legacyModes), "issues", "assignments", "held"],
   });
   // Old links to individual checks open the combined review.
   const issues = ["issues", "assignments", "held", "conflicts"].includes(list.searchMode);
-  const category = (issues ? "conflicts" : list.searchMode) as FaceReviewCategory;
+  const requested = issues ? "conflicts" : (legacyModes[list.searchMode] ?? (list.searchMode as FaceReviewCategory));
+  // Without a provider that can compare evidence nothing is Ready to link; every suggestion needs a look.
+  const category: FaceReviewCategory = requested === "ready" && !canGroupSuggestions ? "review" : requested;
   const mode = categories[category];
-  const { canGroupSuggestions, canReviewHeldFaces } = useFaceCapabilities();
-  const grouped = evidenceGroups.includes(category);
-  const individualOnly = category === "conflicts" || (grouped && category !== "supported");
+  // Needs a look holds faces the provider's evidence flagged, so each is picked on its own. Without such a
+  // provider it is simply every suggestion, which can be selected in bulk as before; linking rechecks each.
+  const individualOnly = category === "conflicts" || (category === "review" && canGroupSuggestions);
   const { filter, setFilter } = list;
   const pathFilter = list.objectFilter.pathCriterion as Partial<StringCriterion> | undefined;
   const path = typeof pathFilter?.value === "string" ? pathFilter.value.trim() || undefined : undefined;
@@ -118,7 +121,8 @@ export function FaceReviewPanel({
         category,
         page,
         perPage,
-        sort,
+        // A sort another group offered falls back to this group's own.
+        sort: sort && sortAvailable(category, sort) ? sort : mode.sort,
         direction,
         q: q?.trim() || undefined,
         path,
@@ -187,7 +191,7 @@ export function FaceReviewPanel({
     });
   };
   const switchCategory = (next: FaceReviewCategory | "issues") => {
-    if (saving || list.searchMode === next) return;
+    if (saving || list.searchMode === next || (next !== "issues" && category === next && !issues)) return;
     setOutcome(null);
     batch.reset();
     selection.selectNone();
@@ -225,27 +229,6 @@ export function FaceReviewPanel({
   );
   const candidatesView = (
     <>
-      {category !== "rejected" && !issues && (canGroupSuggestions || grouped) && (
-        <div role="group" aria-label="Group suggestions" className="flex flex-wrap gap-2">
-          {suggestionGroups.map((key) => (
-            <button
-              type="button"
-              key={key}
-              aria-pressed={key === category}
-              disabled={saving}
-              onClick={() => switchCategory(key)}
-              className={
-                "rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-60 " +
-                (key === category
-                  ? "border-accent bg-accent/10 text-accent"
-                  : "border-border text-secondary hover:border-accent")
-              }
-            >
-              {key === "suggested" ? "All suggestions" : categories[key].label}
-            </button>
-          ))}
-        </div>
-      )}
       <p className="text-sm text-secondary">{mode.description}</p>
 
       <ListQueryState
@@ -254,12 +237,7 @@ export function FaceReviewPanel({
             filter={filter}
             onFilterChange={setFilter}
             totalCount={totalCount}
-            sortOptions={sortOptions.filter(
-              (o) =>
-                (o.value !== "support" || grouped) &&
-                (o.value !== "distance" || mode.sort === "distance") &&
-                (o.value !== "confidence" || category === "suggested" || category === "conflicts"),
-            )}
+            sortOptions={sortOptions.filter((o) => sortAvailable(category, o.value))}
             criteriaDefinitions={[FACE_PATH_CRITERION]}
             objectFilter={list.objectFilter}
             onObjectFilterChange={list.setObjectFilter}
@@ -286,10 +264,10 @@ export function FaceReviewPanel({
             <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
               {path || filter.q?.trim()
                 ? "No faces match the current filters."
-                : category === "suggested"
-                  ? "No suggested faces are left to review for " + performerName + "."
-                  : grouped
-                    ? "No suggestions meet these checks. All suggestions are still available for individual review."
+                : category === "review"
+                  ? "No other suggested faces are left to review for " + performerName + "."
+                  : category === "ready"
+                    ? "No suggestions meet every check. Any others are under Needs a look."
                     : "No faces in this category."}
             </div>
           </div>
@@ -332,24 +310,26 @@ export function FaceReviewPanel({
         <h2 className="text-sm font-semibold text-foreground">Review faces for {performerName}</h2>
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label="Review candidates" className="flex flex-wrap gap-1 rounded-xl bg-surface p-1">
-            {(["suggested", "issues"] as const).map((key) => {
-              const active = key === "issues" ? issues : suggestionGroups.includes(category);
-              return (
-                <button
-                  type="button"
-                  key={key}
-                  aria-pressed={active}
-                  disabled={saving}
-                  onClick={() => switchCategory(key)}
-                  className={
-                    "rounded-lg px-3 py-1.5 text-sm transition-colors disabled:opacity-60 " +
-                    (active ? "bg-accent/15 font-medium text-accent" : "text-secondary hover:bg-card-hover")
-                  }
-                >
-                  {key === "issues" ? "Potential Issues" : "Suggested"}
-                </button>
-              );
-            })}
+            {(canGroupSuggestions ? (["ready", "review", "issues"] as const) : (["review", "issues"] as const)).map(
+              (key) => {
+                const active = key === "issues" ? issues : !issues && key === category;
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    aria-pressed={active}
+                    disabled={saving}
+                    onClick={() => switchCategory(key)}
+                    className={
+                      "rounded-lg px-3 py-1.5 text-sm transition-colors disabled:opacity-60 " +
+                      (active ? "bg-accent/15 font-medium text-accent" : "text-secondary hover:bg-card-hover")
+                    }
+                  >
+                    {key === "issues" ? "Conflicts" : categories[key].label}
+                  </button>
+                );
+              },
+            )}
           </div>
           <button
             type="button"
@@ -399,7 +379,7 @@ export function FaceReviewPanel({
             bar
           ) : null}
           <p className="hidden rounded-xl border border-dashed border-border p-8 text-center text-sm text-secondary only:block">
-            No potential issues found.
+            No conflicts found.
           </p>
         </div>
       ) : (

@@ -563,7 +563,7 @@ describe("FaceDetailPage", () => {
     expect(await screen.findByText(/83%/)).toBeInTheDocument();
     expect(mockFaces.review).toHaveBeenCalledWith(
       12,
-      expect.objectContaining({ category: "suggested", sort: "confidence" }),
+      expect.objectContaining({ category: "review", sort: "confidence" }),
     );
     expect(window.location.search).toContain("tab=review");
     expect(selectButton("Fragment")).toBeInTheDocument();
@@ -665,7 +665,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [19],
-        reviewCategory: "suggested",
+        reviewCategory: "review",
         overrideRejectFaceIds: [],
       }),
     );
@@ -715,7 +715,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [17, 20],
-        reviewCategory: "suggested",
+        reviewCategory: "review",
         overrideRejectFaceIds: [],
       }),
     );
@@ -809,7 +809,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [17, 19],
-        reviewCategory: "suggested",
+        reviewCategory: "review",
         overrideRejectFaceIds: [21],
       }),
     );
@@ -839,7 +839,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [19, 20],
-        reviewCategory: "suggested",
+        reviewCategory: "review",
         overrideRejectFaceIds: [],
       }),
     );
@@ -940,7 +940,7 @@ describe("FaceDetailPage", () => {
     expect(mockFaces.batchLink.mock.calls[1][0]).toEqual({
       performerId: 12,
       faceIds: [],
-      reviewCategory: "suggested",
+      reviewCategory: "review",
       overrideRejectFaceIds: [21],
     });
     await within(bar).findByText(/1 face could not be linked/);
@@ -985,7 +985,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [17],
-        reviewCategory: "suggested",
+        reviewCategory: "review",
         overrideRejectFaceIds: [],
       }),
     );
@@ -1137,11 +1137,11 @@ describe("FaceDetailPage", () => {
 
     renderPage();
     const bar = await screen.findByRole("region", { name: "Link faces to Jane Doe" });
-    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "suggested" }));
+    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "review" }));
     fireEvent.click(within(bar).getByRole("button", { name: "Select all 1 unlinked" }));
     fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
 
-    expect(await screen.findByText("No suggested faces are left to review for Jane Doe.")).toBeInTheDocument();
+    expect(await screen.findByText("No other suggested faces are left to review for Jane Doe.")).toBeInTheDocument();
     expect(
       within(screen.getByRole("region", { name: "Link faces to Jane Doe" })).getByRole("status"),
     ).toHaveTextContent("Linked 1 face to Jane Doe.");
@@ -1159,13 +1159,13 @@ describe("FaceDetailPage", () => {
       within(modes)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Suggested", "Potential Issues"]);
+    ).toEqual(["Ready to link", "Needs a look", "Conflicts"]);
     expect(screen.getByRole("button", { name: "View rejected" })).toBeInTheDocument();
-    fireEvent.click(within(modes).getByText("Potential Issues"));
+    fireEvent.click(within(modes).getByText("Conflicts"));
     await waitFor(() => expect(mockFaces.held).toHaveBeenCalledWith(12));
     await waitFor(() => expect(mockFaces.assignments).toHaveBeenCalled());
     await waitFor(() => expect(document.querySelector("details")).toBeNull());
-    expect(screen.getByText("No potential issues found.")).toBeInTheDocument();
+    expect(screen.getByText("No conflicts found.")).toBeInTheDocument();
     expect(mockFaces.review).toHaveBeenCalledWith(
       12,
       expect.objectContaining({ category: "conflicts", sort: "distance" }),
@@ -1208,7 +1208,7 @@ describe("FaceDetailPage", () => {
     ]);
     window.history.replaceState(null, "", "/face/7?tab=review");
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Potential Issues" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Conflicts" }));
     fireEvent.click(await screen.findByText("Held Apart"));
     expect(await screen.findByText(/recorded separation/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
@@ -1314,7 +1314,7 @@ describe("FaceDetailPage", () => {
     });
     window.history.replaceState(null, "", "/face/7?tab=review");
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Potential Issues" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Conflicts" }));
     fireEvent.click(await screen.findByText("Suspicious Assignments"));
     expect(await screen.findByText("Other performer")).toBeInTheDocument();
     expect(screen.getByAltText("Current reference")).toHaveAttribute("src", "/crop/45");
@@ -1330,29 +1330,26 @@ describe("FaceDetailPage", () => {
     expect(mockFaces.batchLink).not.toHaveBeenCalled();
   });
 
-  it("previews supported suggestions, lets the reviewer remove exceptions and keeps shared media individual", async () => {
+  it("previews ready matches, lets the reviewer remove exceptions and keeps faces that need a look individual", async () => {
     mockLinkedFaceWithSimilar([]);
     mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true });
     mockFaces.review.mockImplementation(async (_id, { category }) => {
-      const items =
-        category === "suggested"
-          ? []
-          : (category === "limited" ? [17, 18, 19] : [17, 18]).map((id) => ({
-              ...similarFace({ id, label: "Candidate " + id }),
-              support: {
-                similarity: 0.62,
-                competingSimilarity: 0.32,
-                supportingAssets: category === "limited" ? 1 : 5,
-                sharesMedia: category === "shared" || category === "limited",
-              },
-            }));
+      const items = (category === "review" ? [17, 18, 19] : [17, 18]).map((id) => ({
+        ...similarFace({ id, label: "Candidate " + id }),
+        support: {
+          similarity: 0.62,
+          competingSimilarity: 0.32,
+          supportingAssets: category === "review" ? 1 : 5,
+          sharesMedia: category === "review",
+        },
+      }));
       return { items, totalCount: items.length, page: 1, perPage: 18 };
     });
     mockFaces.batchLink.mockResolvedValue({ linked: [17], rejected: [], skipped: [], failed: [] });
     window.history.replaceState(null, "", "/face/7?tab=review");
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Strong matches" }));
     expect(await screen.findAllByText(/5 supporting files/)).toHaveLength(2);
+    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "ready", sort: "support" }));
     expect(screen.queryByText(/selected$/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Select all 2 unlinked" }));
     fireEvent.click(await findSelectButton("Candidate 18"));
@@ -1360,19 +1357,18 @@ describe("FaceDetailPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Link 1 face to Jane Doe" }));
     await waitFor(() =>
       expect(mockFaces.batchLink).toHaveBeenCalledWith(
-        expect.objectContaining({ performerId: 12, faceIds: [17], reviewCategory: "supported" }),
+        expect.objectContaining({ performerId: 12, faceIds: [17], reviewCategory: "ready" }),
       ),
     );
-    const shared = screen.getByRole("button", { name: "Shared media" });
-    await waitFor(() => expect(shared).toBeEnabled());
-    fireEvent.click(shared);
+    const needsLook = screen.getByRole("button", { name: "Needs a look" });
+    await waitFor(() => expect(needsLook).toBeEnabled());
+    fireEvent.click(needsLook);
     await waitFor(() =>
-      expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "shared" })),
+      expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "review" })),
     );
-    expect(screen.queryByText(/Select all/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Limited evidence" }));
     expect(await screen.findAllByText(/1 supporting file ·/)).toHaveLength(3);
     expect(screen.getAllByText(/Shared media ·/)).toHaveLength(3);
+    expect(screen.queryByText(/Select all/)).toBeNull();
     fireEvent.click(await findSelectButton("Candidate 17"));
     expect(screen.queryByRole("button", { name: /Select all|^Invert$/ })).toBeNull();
     fireEvent.click(await findSelectButton("Candidate 19"), { shiftKey: true });
@@ -1380,7 +1376,7 @@ describe("FaceDetailPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Link 2 faces to Jane Doe" }));
     await waitFor(() =>
       expect(mockFaces.batchLink).toHaveBeenLastCalledWith(
-        expect.objectContaining({ performerId: 12, faceIds: [17, 19], reviewCategory: "limited" }),
+        expect.objectContaining({ performerId: 12, faceIds: [17, 19], reviewCategory: "review" }),
       ),
     );
   });
@@ -1403,7 +1399,7 @@ describe("FaceDetailPage", () => {
     }));
     window.history.replaceState(null, "", "/face/7?tab=review");
     const { onNavigate } = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Potential Issues" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Conflicts" }));
     const section = await screen.findByText("Possible Conflicts");
     expect(section).toHaveTextContent("1");
     expect(section.closest("details")).not.toHaveAttribute("open");
@@ -1415,7 +1411,7 @@ describe("FaceDetailPage", () => {
     expect(onNavigate).toHaveBeenCalledWith({ page: "face", id: 25 });
     fireEvent.click(await findSelectButton("Check me"));
     expect(screen.queryByText("Invert")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    fireEvent.click(screen.getByRole("button", { name: "Needs a look" }));
     await waitFor(() => expect(screen.queryByText("1 selected")).toBeNull());
   });
 
@@ -1906,7 +1902,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.batchLink).toHaveBeenCalledWith({
         performerId: 12,
         faceIds: [18],
-        reviewCategory: "suggested",
+        reviewCategory: "review",
         overrideRejectFaceIds: [],
       });
       expect(await within(bar).findByRole("status")).toHaveTextContent(

@@ -49,7 +49,8 @@ public partial class FacesController
             return [];
 
         var scores = await provider.CompareAsync(performerId, reviewerId, ids, category == "limited", ct);
-        return ids.Where(id => scores.TryGetValue(id, out var support) && (category == "limited" || support.SharesMedia == (category == "shared")))
+        return ids.Where(id => scores.TryGetValue(id, out var support)
+                && (category is "limited" or "strong" || support.SharesMedia == (category == "shared")))
             .ToDictionary(id => id, id => scores[id]);
     }
 
@@ -61,7 +62,10 @@ public partial class FacesController
         [FromQuery] string? path = null, [FromQuery] string? pathModifier = null,
         [FromQuery] int page = 1, [FromQuery] int perPage = 18, CancellationToken cancellationToken = default)
     {
-        if (category is not ("suggested" or "supported" or "shared" or "limited" or "visual" or "conflicts" or "rejected"))
+        // "ready" and "review" split every suggestion for the performer in two: faces the provider's evidence
+        // supports strongly with no shared file ("ready"), and everything else ("review"). The older, finer
+        // categories still answer for existing links.
+        if (category is not ("ready" or "review" or "suggested" or "supported" or "shared" or "limited" or "visual" or "conflicts" or "rejected"))
             return BadRequest("Unknown face review category.");
         var pathCriterion = BuildPathCriterion(path, pathModifier);
         if (pathCriterion is not null && !CanReadFiles)
@@ -87,12 +91,32 @@ public partial class FacesController
             : query.Where(f => !rejected.Any(d => d.FaceId == f.Id));
         Dictionary<int, float>? distances = null;
         Dictionary<int, FaceReviewSupport>? support = null;
-        if (category is "suggested" or "supported" or "shared" or "limited")
+        if (category is "ready" or "review" or "suggested" or "supported" or "shared" or "limited")
         {
             query = query.Where(f => f.TopSuggestionPerformerId != null
                 && f.TopSuggestionLocalPerformerId == performerId
                 && !decisions.Any(d => d.FaceId == f.Id && d.PerformerId == f.TopSuggestionPerformerId));
-            if (category != "suggested")
+            if (category is "ready" or "review")
+            {
+                var strong = await GroupSuggestionsAsync(performerId, query, "strong", cancellationToken);
+                var readyIds = strong.Where(pair => !pair.Value.SharesMedia).Select(pair => pair.Key).ToArray();
+                if (category == "ready")
+                {
+                    support = strong.Where(pair => !pair.Value.SharesMedia).ToDictionary();
+                    query = query.Where(f => readyIds.Contains(f.Id));
+                    sort ??= "support";
+                }
+                else
+                {
+                    query = query.Where(f => !readyIds.Contains(f.Id));
+                    // Show what evidence there is: strong matches held back for a shared file, and weaker ones.
+                    support = strong.Where(pair => pair.Value.SharesMedia).ToDictionary();
+                    foreach (var (id, weaker) in await GroupSuggestionsAsync(performerId, query, "limited", cancellationToken))
+                        support.TryAdd(id, weaker);
+                    sort ??= "confidence";
+                }
+            }
+            else if (category != "suggested")
             {
                 support = await GroupSuggestionsAsync(performerId, query, category, cancellationToken);
                 var supportedIds = support.Keys.ToArray();
@@ -125,7 +149,7 @@ public partial class FacesController
         var asc = ResolveSortDirection(direction, sort is "distance" or "label");
         int total;
         List<Face> items;
-        if ((distances != null && sort == "distance") || (support != null && sort == "support"))
+        if ((distances != null && sort == "distance") || (support != null && sort == "support" && category != "review"))
         {
             // Apply all visibility and review filters before paging the computed scores.
             var eligible = await query.Select(f => f.Id).ToListAsync(cancellationToken);
@@ -151,8 +175,8 @@ public partial class FacesController
         var covers = await LoadFaceCoverFallbackUrlsAsync(items, cancellationToken);
         var rows = items.Select(f => new FaceReviewItemDto(
             MapToDto(f, counts.GetValueOrDefault(f.Id),
-                category is "suggested" or "supported" or "shared" or "limited" or "conflicts" ? MapStoredTopSuggestion(f) : null,
-                coverFallbackUrl: covers.GetValueOrDefault(f.Id)), distances?[f.Id]) { Support = support?[f.Id] }).ToList();
+                category is "ready" or "review" or "suggested" or "supported" or "shared" or "limited" or "conflicts" ? MapStoredTopSuggestion(f) : null,
+                coverFallbackUrl: covers.GetValueOrDefault(f.Id)), distances?[f.Id]) { Support = support?.GetValueOrDefault(f.Id) }).ToList();
         return Ok(new PaginatedResponse<FaceReviewItemDto>(rows, total, page, perPage));
     }
 
