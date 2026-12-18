@@ -118,6 +118,8 @@ public class BackupService(
         finally
         {
             NpgsqlConnection.ClearAllPools();
+            // The restored database has its own users, so the owner has to be looked up again.
+            Cove.Data.Auth.OwnerAccounts.Invalidate();
         }
     }
 

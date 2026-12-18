@@ -3,6 +3,7 @@ import { auth } from "../api/client";
 import { authStore } from "../auth/authStore";
 import { useAuth } from "../auth/AuthContext";
 import { navigateToUrl } from "../router/location";
+import { getOwnerSetupFailureDetail } from "../utils/ownerSetupFailure";
 
 export function AuthBootstrapPage() {
   const { refreshMe } = useAuth();
@@ -11,7 +12,6 @@ export function AuthBootstrapPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -28,7 +28,7 @@ export function AuthBootstrapPage() {
       await refreshMe();
       navigateToUrl("/", { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Owner setup failed.");
+      setError(getOwnerSetupFailureDetail(err));
     } finally {
       setSubmitting(false);
     }
@@ -39,7 +39,9 @@ export function AuthBootstrapPage() {
       <div className="w-full max-w-sm bg-surface rounded-lg shadow-lg p-6 space-y-4">
         <div className="text-center">
           <h1 className="text-2xl font-semibold text-foreground">Owner setup</h1>
-          <p className="text-sm text-muted-foreground">Create the first Cove account</p>
+          <p className="text-sm text-muted-foreground">
+            Choose the username and password for this Cove&apos;s owner account
+          </p>
         </div>
         <form onSubmit={onSubmit} className="space-y-3">
           <div className="space-y-1">
@@ -98,9 +100,14 @@ export function AuthBootstrapPage() {
             disabled={submitting || !username.trim() || !password || !confirmPassword}
             className="w-full rounded bg-accent text-accent-foreground px-3 py-2 font-medium disabled:opacity-50 hover:opacity-90"
           >
-            {submitting ? "Creating..." : "Create owner"}
+            {submitting ? "Saving..." : "Set owner sign-in"}
           </button>
         </form>
+        <div className="border-t border-border pt-3 text-center text-sm">
+          <a className="text-muted-foreground hover:text-accent hover:underline" href="/login">
+            Have another account? Sign in -&gt;
+          </a>
+        </div>
       </div>
     </div>
   );

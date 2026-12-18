@@ -43,8 +43,13 @@ public sealed class UserService : IUserService
     public static Expression<Func<User, bool>> IsNotLockedOut(DateTime utcNow)
         => user => !(user.IsLocked && (user.LockedUntil == null || user.LockedUntil > utcNow));
 
+    /// <summary>
+    /// Whether an owner who can be signed in as exists. False while the owner account is still
+    /// unclaimed (it has no password), which is when owner setup is offered.
+    /// </summary>
     public Task<bool> OwnerExistsAsync(CancellationToken ct = default)
-        => _db.Users.AnyAsync(user => user.IsSystem || user.Roles.Any(role => role.Role!.Name == BuiltinRoles.Owner), ct);
+        => OwnerAccounts.ClaimedOwnerExistsAsync(_db, ct);
+
 
     public async Task<UserDto?> FindByUsernameAsync(string username, CancellationToken ct = default)
     {
@@ -105,43 +110,190 @@ public sealed class UserService : IUserService
         return (await GetAsync(user.Id, ct))!;
     }
 
-    public async Task<UserDto> BootstrapOwnerAsync(string username, string password, CovePrincipal? actor, CancellationToken ct = default)
+    /// <summary>
+    /// Sets the owner's username and password. While the owner account is unclaimed this takes over
+    /// that row, so everything recorded before authentication was set up stays with the owner. It
+    /// refuses once any owner has a password.
+    /// </summary>
+    public Task<UserDto> BootstrapOwnerAsync(string username, string password, CovePrincipal? actor, CancellationToken ct = default)
+        => ClaimOwnerAsync(username, password, actor, setupTokenId: null, ct);
+
+    private async Task<UserDto> ClaimOwnerAsync(
+        string? username,
+        string password,
+        CovePrincipal? actor,
+        int? setupTokenId,
+        CancellationToken ct)
     {
-        if (await OwnerExistsAsync(ct))
-            throw new InvalidOperationException("Owner account already exists.");
-
-        Validation.Username(username);
+        // Holding a setup token is the proof of control, so with one this also works beside an owner
+        // that already has a password: it then resets that password, as a setup token always did.
+        var allowBesideClaimedOwner = setupTokenId is not null;
+        var requestedUsername = string.IsNullOrWhiteSpace(username) ? null : username.Trim();
+        if (requestedUsername is not null)
+            Validation.Username(requestedUsername);
         Validation.Password(password);
-        var ownerRole = await EnsureOwnerRoleAsync(ct);
-        var now = DateTime.UtcNow;
-        var owner = new User
+        var passwordHash = PasswordHasher.HashPassword(password);
+
+        var passwordReset = false;
+        var (ownerId, previousUsername) = await _db.Database.CreateExecutionStrategy().ExecuteAsync(async operationCt =>
         {
-            Username = username.Trim(),
-            DisplayName = "Owner",
-            PasswordHash = PasswordHasher.HashPassword(password),
-            PasswordAlgo = PasswordHasher.Algorithm,
-            IsActive = true,
-            IsLocked = false,
-            IsSystem = true,
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
+            passwordReset = false;
+            await using var transaction = await _db.Database.BeginTransactionAsync(operationCt);
+            await OwnerAccounts.LockAsync(_db, operationCt);
 
-        _db.Users.Add(owner);
-        await _db.SaveChangesAsync(ct);
-        _db.UserRoleAssignments.Add(new UserRoleAssignment
+            if (setupTokenId is { } tokenId)
+            {
+                // The token is used up in the transaction that sets the sign-in. Of two requests
+                // redeeming it at once only one gets past here, a failure of any kind leaves it
+                // usable, and there is no moment at which it is spent while the owner is unset.
+                var consumedAt = DateTime.UtcNow;
+                var taken = await _db.UserInviteTokens
+                    .Where(candidate => candidate.Id == tokenId
+                        && candidate.Purpose == SetupPurpose
+                        && candidate.ConsumedAt == null
+                        && candidate.ExpiresAt > consumedAt)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(candidate => candidate.ConsumedAt, consumedAt)
+                        .SetProperty(candidate => candidate.UpdatedAt, consumedAt), operationCt);
+                if (taken == 0)
+                    throw new InviteTokenException("Setup token is invalid or expired.");
+            }
+
+            if (!allowBesideClaimedOwner && await OwnerAccounts.ClaimedOwnerExistsAsync(_db, operationCt))
+                throw new OwnerAlreadyClaimedException();
+
+            // Only the system owner can be taken over this way. A password-less user that merely
+            // holds the Owner role gets its password from an administrator or an invite.
+            var unclaimed = await _db.Users.AsNoTracking()
+                .Where(user => user.IsSystem && user.PasswordHash == "")
+                .OrderBy(user => user.Id)
+                .Select(user => new { user.Id, user.Username })
+                .FirstOrDefaultAsync(operationCt);
+
+            if (allowBesideClaimedOwner
+                && await OwnerAccounts.ResolveAsync(_db, operationCt) is { } existingOwner
+                && !(existingOwner.IsSystem && !existingOwner.HasPassword))
+            {
+                // The owner already has a sign-in (or is an account that only holds the Owner role):
+                // a setup token resets its password. No second owner is created.
+                var resetAt = DateTime.UtcNow;
+                await _db.Users.Where(user => user.Id == existingOwner.Id).ExecuteUpdateAsync(setters => setters
+                    .SetProperty(user => user.PasswordHash, passwordHash)
+                    .SetProperty(user => user.PasswordAlgo, PasswordHasher.Algorithm)
+                    .SetProperty(user => user.MustChangePassword, false)
+                    .SetProperty(user => user.UpdatedAt, resetAt), operationCt);
+                await transaction.CommitAsync(operationCt);
+                passwordReset = true;
+                return (existingOwner.Id, (string?)null);
+            }
+
+            var finalUsername = requestedUsername ?? unclaimed?.Username ?? OwnerAccounts.DefaultUsername;
+            var unclaimedId = unclaimed?.Id;
+            if (await _db.Users.AnyAsync(
+                    user => user.Id != unclaimedId && user.Username.ToLower() == finalUsername.ToLower(), operationCt))
+                throw new UsernameInUseException();
+
+            var ownerRole = await OwnerAccounts.EnsureOwnerRoleAsync(_db, operationCt);
+            var now = DateTime.UtcNow;
+            var added = new List<object>();
+            int id;
+            try
+            {
+                if (unclaimed is not null)
+                {
+                    // The password condition is the guard: of two concurrent claims only one updates the row.
+                    var updated = await _db.Users
+                        .Where(user => user.Id == unclaimed.Id && user.IsSystem && user.PasswordHash == "")
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(user => user.Username, finalUsername)
+                            .SetProperty(user => user.PasswordHash, passwordHash)
+                            .SetProperty(user => user.PasswordAlgo, PasswordHasher.Algorithm)
+                            .SetProperty(user => user.IsActive, true)
+                            .SetProperty(user => user.IsLocked, false)
+                            .SetProperty(user => user.FailedLoginCount, 0)
+                            .SetProperty(user => user.LockedUntil, (DateTime?)null)
+                            .SetProperty(user => user.MustChangePassword, false)
+                            .SetProperty(user => user.UpdatedAt, now), operationCt);
+                    if (updated == 0)
+                        throw new OwnerAlreadyClaimedException();
+
+                    id = unclaimed.Id;
+                    if (!await _db.UserRoleAssignments.AnyAsync(
+                            assignment => assignment.UserId == id && assignment.RoleId == ownerRole.Id, operationCt))
+                    {
+                        var assignment = new UserRoleAssignment { UserId = id, RoleId = ownerRole.Id, GrantedAt = now };
+                        added.Add(assignment);
+                        _db.UserRoleAssignments.Add(assignment);
+                        await _db.SaveChangesAsync(operationCt);
+                    }
+                }
+                else
+                {
+                    var owner = new User
+                    {
+                        Username = finalUsername,
+                        DisplayName = "Owner",
+                        PasswordHash = passwordHash,
+                        PasswordAlgo = PasswordHasher.Algorithm,
+                        IsActive = true,
+                        IsLocked = false,
+                        IsSystem = true,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    };
+                    var assignment = new UserRoleAssignment
+                    {
+                        User = owner,
+                        RoleId = ownerRole.Id,
+                        GrantedAt = now,
+                        GrantedByUserId = actor?.UserId,
+                    };
+                    added.Add(assignment);
+                    added.Add(owner);
+                    _db.Users.Add(owner);
+                    _db.UserRoleAssignments.Add(assignment);
+                    await _db.SaveChangesAsync(operationCt);
+                    id = owner.Id;
+                }
+
+                await transaction.CommitAsync(operationCt);
+            }
+            catch
+            {
+                // Nothing of a failed attempt may be saved again by a retry or by a later save in this scope.
+                foreach (var entity in added)
+                    _db.Entry(entity).State = EntityState.Detached;
+                throw;
+            }
+
+            return (id, unclaimed?.Username);
+        }, ct);
+
+        OwnerAccounts.Invalidate();
+        // The row may be tracked from earlier in this scope with the values it had before the claim.
+        foreach (var entry in _db.ChangeTracker.Entries<User>().Where(entry => entry.Entity.Id == ownerId).ToList())
+            entry.State = EntityState.Detached;
+
+        // The change is committed: what follows must not fail the call because the caller went away.
+        ct = CancellationToken.None;
+        var dto = (await GetAsync(ownerId, ct))!;
+        if (passwordReset)
         {
-            UserId = owner.Id,
-            RoleId = ownerRole.Id,
-            GrantedAt = now,
-            GrantedByUserId = actor?.UserId,
-        });
-        await _db.SaveChangesAsync(ct);
+            await _audit.LogAsync(AuditActions.PasswordChange, AuditOutcomes.Success, actor,
+                "user", dto.Id.ToString(), null, ct);
+        }
+        else if (previousUsername is not null)
+        {
+            await _audit.LogAsync(AuditActions.OwnerClaim, AuditOutcomes.Success, actor,
+                "user", dto.Id.ToString(), new { dto.Username, previousUsername }, ct);
+        }
+        else
+        {
+            await _audit.LogAsync(AuditActions.UserCreate, AuditOutcomes.Success, actor,
+                "user", dto.Id.ToString(), new { dto.Username, role = BuiltinRoles.Owner, bootstrap = true }, ct);
+        }
 
-        await _audit.LogAsync(AuditActions.UserCreate, AuditOutcomes.Success, actor,
-            "user", owner.Id.ToString(), new { owner.Username, role = BuiltinRoles.Owner, bootstrap = true }, ct);
-
-        return (await GetAsync(owner.Id, ct))!;
+        return dto;
     }
 
     public async Task<UserDto> UpdateAsync(int id, UpdateUserRequest req, CovePrincipal? actor, CancellationToken ct = default)
@@ -153,13 +305,14 @@ public sealed class UserService : IUserService
         if (req.IsActive is { } active)
         {
             if (user.IsSystem && !active) throw new InvalidOperationException("Cannot disable the Owner account.");
-            if (active && string.IsNullOrWhiteSpace(user.PasswordHash))
+            if (active && !user.IsActive && string.IsNullOrWhiteSpace(user.PasswordHash))
                 throw new InvalidOperationException("Assign a password before activating this account.");
             user.IsActive = active;
         }
         if (req.MustChangePassword is { } mcp) user.MustChangePassword = mcp;
         user.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        OwnerAccounts.Invalidate();
 
         await _audit.LogAsync(AuditActions.UserUpdate, AuditOutcomes.Success, actor,
             "user", user.Id.ToString(), new { user.Username }, ct);
@@ -174,6 +327,7 @@ public sealed class UserService : IUserService
         if (user.IsSystem) throw new InvalidOperationException("Cannot delete the Owner account.");
         _db.Users.Remove(user);
         await _db.SaveChangesAsync(ct);
+        OwnerAccounts.Invalidate();
         await _audit.LogAsync(AuditActions.UserDelete, AuditOutcomes.Success, actor,
             "user", id.ToString(), new { user.Username }, ct);
     }
@@ -466,24 +620,10 @@ public sealed class UserService : IUserService
         var row = await FindLiveTokenAsync(token, SetupPurpose, ct)
             ?? throw new InviteTokenException("Setup token is invalid or expired.");
 
-        var owner = await _db.Users
-            .Include(user => user.Roles).ThenInclude(role => role.Role)
-            .FirstOrDefaultAsync(user => user.IsSystem || user.Roles.Any(role => role.Role!.Name == BuiltinRoles.Owner), ct);
+        Validation.Password(password);
+        _db.Entry(row).State = EntityState.Detached;
 
-        UserDto dto;
-        if (owner is null)
-        {
-            dto = await BootstrapOwnerAsync(string.IsNullOrWhiteSpace(username) ? "owner" : username.Trim(), password, actor, ct);
-        }
-        else
-        {
-            await ChangePasswordAsync(owner.Id, password, actor, ct);
-            dto = (await GetAsync(owner.Id, ct))!;
-        }
-
-        row.ConsumedAt = DateTime.UtcNow;
-        row.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        var dto = await ClaimOwnerAsync(username, password, actor, setupTokenId: row.Id, ct);
 
         await _audit.LogAsync(AuditActions.AuthSetupTokenRedeem, AuditOutcomes.Success, actor,
             "user", dto.Id.ToString(), new { dto.Username }, ct);
@@ -511,6 +651,7 @@ public sealed class UserService : IUserService
                 GrantedByUserId = actor?.UserId,
             });
         await _db.SaveChangesAsync(ct);
+        OwnerAccounts.Invalidate();
         await _audit.LogAsync(AuditActions.RoleGrant, AuditOutcomes.Success, actor,
             "user", userId.ToString(), new { roles = nameList }, ct);
     }
@@ -582,53 +723,6 @@ public sealed class UserService : IUserService
         u.LastLoginAt, u.LastLoginIp, u.CreatedAt,
         u.Roles.Select(r => r.Role!.Name).ToList(),
         ParseUiPreferences(u.UiPreferencesJson, _log));
-
-    private async Task<Role> EnsureOwnerRoleAsync(CancellationToken ct)
-    {
-        var wildcardPermission = await _db.Permissions.FirstOrDefaultAsync(p => p.Key == Permissions.All, ct);
-        if (wildcardPermission is null)
-        {
-            _db.Permissions.Add(new Permission
-            {
-                Key = Permissions.All,
-                Category = "System",
-                Description = "All permissions.",
-                Source = "core",
-                Dangerous = true,
-                Implies = "[]",
-                IsOrphaned = false,
-                RegisteredAt = DateTime.UtcNow,
-            });
-            await _db.SaveChangesAsync(ct);
-        }
-
-        var role = await _db.Roles.Include(r => r.Permissions).FirstOrDefaultAsync(r => r.Name == BuiltinRoles.Owner, ct);
-        if (role is not null)
-        {
-            if (!role.Permissions.Any(p => p.PermissionKey == Permissions.All))
-            {
-                _db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionKey = Permissions.All });
-                await _db.SaveChangesAsync(ct);
-            }
-            return role;
-        }
-
-        role = new Role
-        {
-            Name = BuiltinRoles.Owner,
-            Description = "Superuser; bypasses all checks.",
-            IsBuiltin = true,
-            IsSystem = true,
-            Source = "core",
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
-        };
-        _db.Roles.Add(role);
-        await _db.SaveChangesAsync(ct);
-        _db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionKey = Permissions.All });
-        await _db.SaveChangesAsync(ct);
-        return role;
-    }
 
     private async Task<UserInviteToken?> FindLiveTokenAsync(string rawToken, string purpose, CancellationToken ct)
     {

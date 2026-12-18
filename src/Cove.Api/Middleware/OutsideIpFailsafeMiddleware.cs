@@ -26,11 +26,11 @@ public sealed class OutsideIpFailsafeMiddleware
             return;
         }
 
-        // Auth is disabled and the request is from an untrusted (public/remote) address. Hold off the
-        // failsafe lockdown until initial setup is complete — i.e. until an owner account exists. Until
-        // then, a first-run visitor (e.g. reaching Cove through a reverse proxy) must be able to load
-        // the setup wizard and create the owner password without needing a token, so we let the request
-        // through. Once an owner exists, a public request while auth is disabled trips the lockdown.
+        // Auth is disabled and the request is from an untrusted (public/remote) address. Once the owner
+        // has a password, such a request trips the lockdown here. While the owner account is still
+        // unclaimed (OwnerExistsAsync is false) this middleware lets the request through, and
+        // CurrentPrincipalMiddleware, which runs later, turns authentication on instead; the visitor
+        // then gets the owner setup page.
         bool ownerExists;
         try
         {

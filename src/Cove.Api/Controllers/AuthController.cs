@@ -7,6 +7,7 @@ using Cove.Data.Auth;
 using Cove.Plugins;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using System.Globalization;
 
 namespace Cove.Api.Controllers;
@@ -53,11 +54,9 @@ public class AuthController : ControllerBase
         var ip = GetRequestIp();
         var ua = HttpContext.Request.Headers.UserAgent.ToString();
 
-        // Owner bootstrap is allowed from any address (including behind a reverse proxy) until an owner
-        // exists, so first-run setup can be completed remotely without a token. The failsafe lockdown
-        // only engages once an owner exists, and BootstrapOwnerAsync itself refuses once one does, so
-        // this endpoint is only usable during the pre-owner setup window. This intentionally trades the
-        // old "local-only owner claim" protection for usability in reverse-proxied deployments.
+        // The owner account exists from first start, without a password. This sets its username and
+        // password, and BootstrapOwnerAsync refuses once any owner has one. Until then it is allowed
+        // from any address (including behind a reverse proxy), as creating the owner always was.
 
         // When the deployment is in token-first setup mode (an unconsumed setup token was explicitly
         // issued, e.g. via an admin invite), the owner account MUST be created by redeeming that token
@@ -72,9 +71,18 @@ public class AuthController : ControllerBase
             WriteAccessCookie(pair.AccessToken, pair.AccessExpires);
             return Ok(ToLoginResponse(pair));
         }
-        catch (InvalidOperationException ex)
+        catch (UsernameInUseException ex)
+        {
+            return Conflict(new { code = "USERNAME_TAKEN", message = ex.Message });
+        }
+        catch (OwnerAlreadyClaimedException ex)
         {
             return Conflict(new { code = "OWNER_EXISTS", message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            // The username or password does not meet the rules; the message says which.
+            return BadRequest(new { code = "INVALID_OWNER_CREDENTIALS", message = ex.Message });
         }
     }
 
@@ -96,6 +104,14 @@ public class AuthController : ControllerBase
         catch (InviteTokenException ex)
         {
             return StatusCode(StatusCodes.Status410Gone, new { code = "TOKEN_EXPIRED", message = ex.Message });
+        }
+        catch (UsernameInUseException ex)
+        {
+            return Conflict(new { code = "USERNAME_TAKEN", message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { code = "INVALID_OWNER_CREDENTIALS", message = ex.Message });
         }
     }
 
@@ -162,6 +178,16 @@ public class AuthController : ControllerBase
             PasswordHasher.VerifyDummy(request.Password);
             await _audit.LogAsync(AuditActions.LoginFail, AuditOutcomes.Fail,
                 CovePrincipal.Anonymous(ip, ua), "user", user.Id.ToString(), new { reason = "locked" }, ct);
+            return invalid;
+        }
+        if (!user.HasPassword)
+        {
+            // Nobody can sign in to an account without a password, the unclaimed owner included.
+            // The attempt is not counted either: it must not lock the account that unauthenticated
+            // use runs as.
+            PasswordHasher.VerifyDummy(request.Password);
+            await _audit.LogAsync(AuditActions.LoginFail, AuditOutcomes.Fail,
+                CovePrincipal.Anonymous(ip, ua), "user", user.Id.ToString(), new { reason = "no_password" }, ct);
             return invalid;
         }
         var ok = await _users.VerifyPasswordAsync(user.Id, request.Password, ct);

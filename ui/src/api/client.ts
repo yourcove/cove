@@ -2894,6 +2894,7 @@ export interface ShareLinkIssuedRow {
 }
 
 export interface BootstrapStatusRow {
+  /** Whether an owner who can sign in exists. False while the owner account has no password yet. */
   ownerExists: boolean;
   authEnabled: boolean;
   hasSetupToken: boolean;
