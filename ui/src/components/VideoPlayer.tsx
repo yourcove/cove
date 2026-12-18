@@ -2570,7 +2570,7 @@ export function VideoPlayer({
         <track
           key={cap.id}
           kind="captions"
-          src={videos.captionUrl(videoId, cap.id)}
+          src={videos.captionUrl(videoId, cap.id, cap.captionType.toLowerCase() === "srt" ? "vtt" : undefined)}
           srcLang={cap.languageCode === "00" ? "en" : cap.languageCode}
           label={cap.languageCode === "00" ? cap.filename : cap.languageCode.toUpperCase()}
           default={idx === 0 && showCaptions}

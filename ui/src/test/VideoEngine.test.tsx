@@ -577,3 +577,11 @@ it("restores a detached transcode engine's position after a render failure", asy
   rerender(player({ format: "avi" }));
   await waitFor(() => expect(container.querySelector("video source")?.getAttribute("src")).toContain("start=20"));
 });
+
+it("requests WebVTT for a SubRip sidecar", async () => {
+  const { container } = render(
+    player({ captions: [{ id: 3, languageCode: "en", captionType: "srt", filename: "a.srt" }] }),
+  );
+  await resolutionsLoaded();
+  expect(container.querySelector("track")).toHaveAttribute("src", "/api/stream/video/7/caption/3?format=vtt");
+});
