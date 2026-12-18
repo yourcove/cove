@@ -248,7 +248,7 @@ public class StreamController(IStreamService streamService, IThumbnailService th
     }
 
     [HttpGet("video/{videoId:int}/caption/{captionId:int}")]
-    public async Task<IActionResult> GetCaption(int videoId, int captionId, CancellationToken ct)
+    public async Task<IActionResult> GetCaption(int videoId, int captionId, CancellationToken ct, [FromQuery] string? format = null)
     {
         var sourceVideoId = await ResolveSourceVideoIdAsync(videoId, ct);
         if (!sourceVideoId.HasValue) return NotFound();
@@ -266,12 +266,20 @@ public class StreamController(IStreamService streamService, IThumbnailService th
         var captionPath = Path.Combine(videoDir, caption.Filename);
         if (!System.IO.File.Exists(captionPath)) return NotFound();
 
-        var contentType = caption.CaptionType == "srt" ? "application/x-subrip" : "text/vtt";
+        var isSubRip = string.Equals(caption.CaptionType, "srt", StringComparison.OrdinalIgnoreCase);
         var stream = FileReadRace.TryOpenRead(captionPath, bufferSize: 8192, pathWasObserved: true);
         if (stream == null) return NotFound();
 
         MediaCache.Replaceable(Response);
-        return File(stream, contentType);
+        if (isSubRip && string.Equals(format, "vtt", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.ContentType = "text/vtt; charset=utf-8";
+            await using (stream)
+                await SubRipCaptions.WriteWebVttAsync(stream, Response.Body, ct);
+            return new EmptyResult();
+        }
+
+        return File(stream, isSubRip ? "application/x-subrip" : "text/vtt");
     }
 
     [HttpGet("video/{videoId:int}/captions")]

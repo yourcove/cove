@@ -36,6 +36,7 @@ public sealed class ExtensionStateJobAndAssetApiTests(
             ["api-test-asset.webp"] = ("image/webp", "api-test-webp\n"),
             ["api-test-asset.woff2"] = ("font/woff2", "api-test-woff2\n"),
             ["api-test-asset.woff"] = ("font/woff", "api-test-woff\n"),
+            ["api-test-asset.wasm"] = ("application/wasm", "api-test-wasm\n"),
             ["api-test-asset.bin"] = ("application/octet-stream", "api-test-binary\n"),
         };
 

@@ -220,6 +220,27 @@ export function useExtensions() {
   return useContext(ExtensionContext);
 }
 
+/** A component override whose bundle has registered its component, with that bundle's revision. */
+export interface ResolvedComponentOverride {
+  contribution: ExtensionComponentOverride;
+  Component: ExtensionComponent;
+  revision: number;
+}
+
+/** Component overrides for a host target in priority order, skipping those whose component is not loaded. */
+export function useResolvedComponentOverrides(targetComponent: string): ResolvedComponentOverride[] {
+  const { getComponentOverrides, resolveComponent, getExtensionRevision } = useExtensions();
+  return getComponentOverrides(targetComponent).flatMap((contribution) => {
+    const Component = resolveComponent(contribution.extensionId, contribution.componentName);
+    return Component ? [{ contribution, Component, revision: getExtensionRevision(contribution.extensionId) }] : [];
+  });
+}
+
+/** Stop waiting for engines when the runtime loads or its shared settle timeout expires. */
+export function useExtensionRuntimeSettled(): boolean {
+  return !useExtensions().extensionsSettling;
+}
+
 interface ExtensionComponentOverrideRendererProps<TProps extends object> {
   targetComponent: string;
   componentProps: TProps;
