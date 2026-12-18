@@ -22,6 +22,8 @@ internal sealed class FaceNeighborSearch
             ExcludeHostId: not null, HostId: null, Kind: null, SectionIndex: null, IsSemantic: not null,
         } && !string.IsNullOrWhiteSpace(options.KindFamily) && !string.IsNullOrWhiteSpace(options.SourceKey);
 
+    // Bound the singleton explicitly. Without statistics PostgreSQL estimates thousands of
+    // revision rows and can walk the embedding primary key in ID order instead of seeking the face.
     public static Task<FaceNeighborSearch?> LoadAsync(CoveContext db, EmbeddingSearchOptions options,
         Vector query, int dimensions, CancellationToken ct) =>
         db.Database.SqlQuery<FaceNeighborSearch>($"""
@@ -30,7 +32,7 @@ internal sealed class FaceNeighborSearch
                    ARRAY(SELECT embedding_id FROM face_neighbor_changes WHERE revision > c.revision) AS "Changes"
             FROM embeddings e
             JOIN faces f ON f."Id" = e."HostId"
-            CROSS JOIN face_neighbor_revision r
+            CROSS JOIN (SELECT revision FROM face_neighbor_revision LIMIT 1) r
             LEFT JOIN face_neighbor_cache c ON c.source_id = e."Id" AND c.face_id = f."Id"
             WHERE e."HostType" = 4 AND e."Modality" = 3 AND e."HostId" = {options.ExcludeHostId}
               AND e."KindFamily" = {options.KindFamily} AND e."SourceKey" = {options.SourceKey}
@@ -51,9 +53,8 @@ internal sealed class FaceNeighborSearch
         return Changes.Length == 0 ? Neighbors : Neighbors.Concat(Changes).Distinct().ToArray();
     }
 
-    public Task SaveAsync(CoveContext db, int faceId, IReadOnlyList<Embedding> results, CancellationToken ct)
+    public Task SaveAsync(CoveContext db, int faceId, int[] ids, CancellationToken ct)
     {
-        var ids = results.Select(e => e.Id).ToArray();
         // Lock only while publishing, so a concurrent link either evicts our entry or forces
         // a repeatable-read retry. No face locks are held during a full vector scan.
         return db.Database.ExecuteSqlInterpolatedAsync($"""

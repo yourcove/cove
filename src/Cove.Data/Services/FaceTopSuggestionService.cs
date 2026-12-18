@@ -23,7 +23,8 @@ namespace Cove.Data.Services;
 public sealed class FaceTopSuggestionService(
     CoveContext db,
     IEnumerable<IFaceSuggester> faceSuggesters,
-    IExtensionServiceExchange? serviceExchange = null) : IFaceTopSuggestionMaintenance
+    IExtensionServiceExchange? serviceExchange = null,
+    ILogger<FaceTopSuggestionService>? logger = null) : IFaceTopSuggestionMaintenance
 {
     // How many candidate suggestions to request per face before taking the single best. Mirrors the
     // controller's TopSuggestionCandidateCount so list and detail agree on ranking.
@@ -169,6 +170,7 @@ public sealed class FaceTopSuggestionService(
         if (suggesters.Count == 0)
             return [];
 
+        await FaceNeighborBatch.FillAsync(db, faceIds.ToArray(), cancellationToken, logger);
         var options = new FaceSuggestionOptions(IncludeReferenceMatches: true);
         var suggestionsByFaceId = new Dictionary<int, List<FaceSuggestionDto>>();
         foreach (var suggester in suggesters)

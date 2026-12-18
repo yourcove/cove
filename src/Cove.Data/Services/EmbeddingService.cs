@@ -168,7 +168,7 @@ public sealed class EmbeddingService(
             // a filtered reader to the shared cache (an orphan host, for example).
             if (cache != null && cache.CachedRevision != cache.Revision
                 && (list.Count == k || db.AuthorizationBypassedForReadOptimization))
-                await cache.SaveAsync(db, options.ExcludeHostId!.Value, list, cancellationToken);
+                await cache.SaveAsync(db, options.ExcludeHostId!.Value, list.Select(e => e.Id).ToArray(), cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return list;
         });

@@ -26,6 +26,32 @@ public sealed class FaceNeighborCacheTests
         }, ct);
 
     [Fact]
+    public async Task ColdBatchMatchesSingleSearchIncludingTiesFiltersAndSameFaceExclusions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        db.Faces.AddRange(Enumerable.Range(1, 60).Select(id => new Face { Id = id, Ignored = id == 3 }));
+        var sources = new[] { Sample(1, 0), Sample(2, 1) };
+        db.Embeddings.AddRange(sources);
+        db.Embeddings.Add(Sample(3, 5));
+        db.Embeddings.AddRange(Enumerable.Range(4, 57).Select(id => Sample(id, id % 6)));
+        var foreign = Sample(5, 0);
+        foreign.SourceKey = "another model";
+        db.Embeddings.Add(foreign);
+        await db.SaveChangesAsync(ct);
+        var expected = new List<int[]>();
+        foreach (var source in sources)
+            expected.Add((await Search(db, source, ct)).Select(r => r.Embedding.Id).ToArray());
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE face_neighbor_cache", ct);
+
+        Assert.Equal(2, await FaceNeighborBatch.FillAsync(db, [1, 2, 3], ct));
+        Assert.Equal(0, await FaceNeighborBatch.FillAsync(db, [1, 2, 3], ct));
+        for (var i = 0; i < sources.Length; i++)
+            Assert.Equal(expected[i], (await Search(db, sources[i], ct)).Select(r => r.Embedding.Id).ToArray());
+    }
+
+    [Fact]
     public void ReusesOnlyCompleteHistoryWithUnchangedSourceAndWinners()
     {
         var search = new FaceNeighborSearch
