@@ -194,7 +194,9 @@ describe("EntityHeroLayout entity media integration", () => {
 
     const hero = container.querySelector(".detail-hero-gradient");
     expect(hero).not.toHaveClass("border-b");
-    expect(hero?.querySelector(":scope > .absolute.inset-x-4.bottom-0.border-b")).toBeInTheDocument();
+    expect(hero?.querySelector(":scope > .absolute.bottom-0.border-b")).toHaveClass(
+      "inset-x-[calc(var(--hero-gutter-x)+--spacing(4))]",
+    );
 
     const content = screen.getByTestId("detail-content").parentElement;
     expect(content).toHaveClass("px-4", "py-6", "[&>[data-entity-detail-tabs]:first-child]:-mt-6");

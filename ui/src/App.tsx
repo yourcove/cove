@@ -650,7 +650,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
   return (
     <div className="cove-app-shell min-h-screen bg-background text-foreground">
       <Navbar currentPage={route.page} navigate={navigate} />
-      <main className="w-full px-3 sm:px-4 md:px-6 py-3 sm:py-5">
+      <main className="w-full px-(--main-gutter-x) py-(--main-gutter-y) [--main-gutter-x:--spacing(3)] [--main-gutter-y:--spacing(3)] sm:[--main-gutter-x:--spacing(4)] sm:[--main-gutter-y:--spacing(5)] md:[--main-gutter-x:--spacing(6)]">
         <ErrorBoundary>
           <Suspense
             fallback={

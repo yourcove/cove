@@ -301,7 +301,7 @@ export function EntityHeroLayout({
 
   return (
     <div className="min-h-screen">
-      <div className="relative overflow-hidden detail-hero-gradient">
+      <div className="detail-hero-gradient relative -mx-(--hero-gutter-x) -mt-(--hero-gutter-y) overflow-hidden px-(--hero-gutter-x) pt-(--hero-gutter-y) [--hero-gutter-x:var(--main-gutter-x,0px)] [--hero-gutter-y:var(--main-gutter-y,0px)]">
         {backgroundImageUrl ? (
           <>
             <LoadedImage
@@ -411,7 +411,10 @@ export function EntityHeroLayout({
             </div>
           </div>
         </div>
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-4 bottom-0 border-b border-border" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-[calc(var(--hero-gutter-x)+--spacing(4))] bottom-0 border-b border-border"
+        />
       </div>
 
       <div className={resolvedContentClassName}>{children}</div>
