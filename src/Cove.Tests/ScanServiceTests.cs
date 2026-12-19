@@ -782,7 +782,8 @@ public class ScanServiceTests
             Assert.Contains("1 unsettled file deferred", environment.JobService.LatestSubTask);
             await using var scope = environment.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
-            Assert.Empty(await db.ScanRejectedFiles.ToListAsync(TestContext.Current.CancellationToken));
+            // No verdict is kept, only an entry that makes the next scan try the file again.
+            Assert.Equal(ScanRejectedFile.RetrySize, Assert.Single(await db.ScanRejectedFiles.ToListAsync(TestContext.Current.CancellationToken)).Size);
         }
         finally
         {
@@ -845,7 +846,8 @@ public class ScanServiceTests
             Assert.Contains("1 invalid media file skipped", environment.JobService.LatestSubTask);
             await using var scope = environment.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
-            Assert.Empty(await db.ScanRejectedFiles.ToListAsync(TestContext.Current.CancellationToken));
+            // No verdict is kept, only an entry that makes the next scan try the file again.
+            Assert.Equal(ScanRejectedFile.RetrySize, Assert.Single(await db.ScanRejectedFiles.ToListAsync(TestContext.Current.CancellationToken)).Size);
         }
         finally
         {
@@ -901,6 +903,99 @@ public class ScanServiceTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task StartScan_ForcedRescanThatCannotProbeDropsTheEarlierRejection()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "video.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-20));
+            var probe = new StubMediaProbeService(MediaProbeResult.RejectedContent("invalid media data"));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+
+            environment.Service.StartScan();
+            Assert.Equal(1, probe.CallCount);
+
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+            Assert.Contains(environment.JobService.SubTasks, message => message.Contains("1 unchanged folder skipped", StringComparison.Ordinal));
+            Assert.Equal(1, probe.CallCount);
+            // The forced rescan reaches no verdict at all. The old one must not survive it.
+            probe.FailHealth = true;
+            probe.Result = MediaProbeResult.ToolUnavailable("FFprobe is unavailable");
+            environment.Service.StartScan(new ScanOperationOptions { Rescan = true, Paths = [Path.Combine(tempRoot, "video.mp4")] });
+            Assert.Equal(2, probe.CallCount);
+            probe.FailHealth = false;
+
+            probe.Result = MediaProbeResult.Succeeded(ValidVideoProbeJson);
+            environment.Service.StartScan();
+
+            Assert.Equal(3, probe.CallCount);
+            Assert.Contains("1 imported", environment.JobService.LatestSubTask);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ValidatesImportedFileRestoredToItsKnownStateAfterARejection()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "video.mp4");
+            await WriteValidVideoAsync(videoPath);
+            var originalBytes = await File.ReadAllBytesAsync(videoPath, TestContext.Current.CancellationToken);
+            var originalTime = File.GetLastWriteTimeUtc(videoPath);
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+
+            environment.Service.StartScan();
+            Assert.Contains("1 imported", environment.JobService.LatestSubTask);
+            Assert.Equal(1, probe.CallCount);
+
+            // The imported file is overwritten with something unusable, which the scan rejects and remembers.
+            await WriteValidVideoAsync(videoPath, minimumLength: 5000);
+            probe.Result = MediaProbeResult.RejectedContent("invalid media data");
+            environment.Service.StartScan();
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("1 invalid media file skipped", environment.JobService.LatestSubTask);
+
+            // Restored with its original size and time, it looks unchanged to the library. It is still validated once,
+            // and the rejection goes.
+            await File.WriteAllBytesAsync(videoPath, originalBytes, TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(videoPath, originalTime);
+            probe.Result = MediaProbeResult.ToolUnavailable("FFprobe is unavailable");
+            environment.Service.StartScan();
+            Assert.Equal(3, probe.CallCount);
+            probe.Result = MediaProbeResult.Succeeded(ValidVideoProbeJson);
+            environment.Service.StartScan();
+            Assert.Equal(4, probe.CallCount);
+
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                Assert.Empty(await db.ScanRejectedFiles.ToListAsync(TestContext.Current.CancellationToken));
+            }
+
+            environment.Service.StartScan();
+            Assert.Equal(4, probe.CallCount);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task StartScan_ForcedRescanValidatesRejectedFileAgain()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
@@ -943,7 +1038,8 @@ public class ScanServiceTests
             Assert.Equal(2, probe.CallCount);
             await using var scope = environment.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
-            Assert.Empty(await db.ScanRejectedFiles.ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+            // No verdict is kept, only an entry that makes the next scan try the file again.
+            Assert.Equal(ScanRejectedFile.RetrySize, Assert.Single(await db.ScanRejectedFiles.ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).Size);
         }
         finally
         {
@@ -3437,7 +3533,7 @@ public class ScanServiceTests
             services.AddSingleton(dbOptions);
             services.AddScoped<CoveContext>(_ => new TestCoveContext(dbOptions));
             // As in the app: the scan reports to File Health, and only remembers its rejections once that succeeded.
-            services.AddScoped(sp => new Cove.Api.Services.Health.FileHealthIssueRecorder(sp.GetRequiredService<CoveContext>(), new NoOpThumbnailService()));
+            services.AddScoped(sp => mediaProbeService is StubMediaProbeService { FailHealth: true } ? throw new InvalidOperationException("File Health unavailable") : new Cove.Api.Services.Health.FileHealthIssueRecorder(sp.GetRequiredService<CoveContext>(), new NoOpThumbnailService()));
 
             provider = services.BuildServiceProvider();
 
@@ -3662,13 +3758,15 @@ public class ScanServiceTests
     private sealed class StubMediaProbeService(MediaProbeResult result, Action<string>? onProbe = null) : IMediaProbeService
     {
         public int CallCount { get; private set; }
+        public bool FailHealth { get; set; }
+        public MediaProbeResult Result { get; set; } = result;
 
         public Task<MediaProbeResult> ProbeAsync(string path, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
             CallCount++;
             onProbe?.Invoke(path);
-            return Task.FromResult(result);
+            return Task.FromResult(Result);
         }
     }
 

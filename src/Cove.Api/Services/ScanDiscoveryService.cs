@@ -135,9 +135,12 @@ internal sealed class ScanDiscoveryService(
 
     public async Task PersistDirectoryScanStatesAsync(DirectoryScanContext context, CancellationToken ct)
     {
+        // A scan that bypassed the checkpoints verifies nothing, but a file it left without a verdict still has to take
+        // its directory's checkpoint away: nothing else would make a later scan look at that file again.
         var observations = context.Observations
-            .Where(observation => observation.FullyEnumerated
-                || (observation.Skipped && observation.RequiresConfirmation))
+            .Where(observation => context.Enabled
+                ? observation.FullyEnumerated || (observation.Skipped && observation.RequiresConfirmation)
+                : observation.MustBeRevisited)
             .ToList();
         if (observations.Count == 0)
             return;
@@ -187,6 +190,17 @@ internal sealed class ScanDiscoveryService(
         {
             if (!foldersByPath.TryGetValue(observation.StoredPath, out var folder))
                 continue;
+
+            if (!context.Enabled)
+            {
+                if (folder.ScanVerifiedAt.HasValue)
+                {
+                    folder.ScanVerifiedAt = null;
+                    dirtyCount++;
+                }
+
+                continue;
+            }
 
             var currentMetadata = ScanDirectoryMetadata.TryRead(observation.FilesystemPath);
             var currentModTime = currentMetadata?.ModTime ?? observation.ObservedModTime;
@@ -1226,13 +1240,31 @@ internal sealed class DirectoryScanContext(
 
     public void MarkRequiresConfirmation(string filePath)
     {
-        var directory = Path.GetDirectoryName(filePath);
-        if (string.IsNullOrWhiteSpace(directory))
+        if (ObservationOf(filePath) is { } observation)
+            observation.MarkRequiresConfirmation();
+    }
+
+    /// <summary>
+    /// The scan left this file out of the library and remembers no verdict for it, so the next scan has to list its
+    /// directory and try the file again. Unlike <see cref="MarkRequiresConfirmation"/>, this also takes the directory's
+    /// checkpoint away after a scan that bypassed the checkpoints, such as a forced rescan.
+    /// </summary>
+    public void MarkMustBeRevisited(string filePath)
+    {
+        if (ObservationOf(filePath) is not { } observation)
             return;
 
-        var storedPath = ScanPath.NormalizeStoredFolderPath(directory);
-        if (_observations.TryGetValue(storedPath, out var observation))
-            observation.MarkRequiresConfirmation();
+        observation.MarkRequiresConfirmation();
+        observation.MarkMustBeRevisited();
+    }
+
+    private DirectoryScanObservation? ObservationOf(string filePath)
+    {
+        var directory = Path.GetDirectoryName(filePath);
+        if (string.IsNullOrWhiteSpace(directory))
+            return null;
+
+        return _observations.TryGetValue(ScanPath.NormalizeStoredFolderPath(directory), out var observation) ? observation : null;
     }
 
 }
@@ -1276,6 +1308,7 @@ internal sealed class DirectoryScanObservation(
 {
     private int _blocksCache;
     private int _fullyEnumerated;
+    private int _mustBeRevisited;
     private int _requiresConfirmation;
     private int _skipped;
 
@@ -1291,6 +1324,8 @@ internal sealed class DirectoryScanObservation(
 
     public void MarkBlocksCache() => Interlocked.Exchange(ref _blocksCache, 1);
     public void MarkFullyEnumerated() => Interlocked.Exchange(ref _fullyEnumerated, 1);
+    public bool MustBeRevisited => Volatile.Read(ref _mustBeRevisited) != 0;
+    public void MarkMustBeRevisited() => Interlocked.Exchange(ref _mustBeRevisited, 1);
     public void MarkRequiresConfirmation() => Interlocked.Exchange(ref _requiresConfirmation, 1);
     public void MarkSkipped() => Interlocked.Exchange(ref _skipped, 1);
 }

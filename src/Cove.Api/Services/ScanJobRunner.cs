@@ -221,6 +221,11 @@ internal sealed class ScanJobRunner(
                         if (isKnownFile)
                         {
                             var changeReason = ScanExistingFileIndex.GetChangeReason(existingFile!, file, options.Rescan);
+                            // An imported file that was rejected in another state and is now back as the library knows it, for
+                            // example restored from a backup with its original time: nothing says the restored bytes are good, and
+                            // skipping it would leave the rejection and its File Health issue standing. Validate it once.
+                            if (changeReason == ScanFileChangeReason.Unchanged && !unchangedRejection && rejectedFiles.IsRemembered(file.StoredPath))
+                                changeReason = ScanFileChangeReason.RescanForced;
                             if (changeReason == ScanFileChangeReason.Unchanged)
                             {
                                 if (options.IncludeUnchangedFilesInAssetGeneration)
@@ -650,8 +655,7 @@ internal sealed class ScanJobRunner(
                 logger.LogInformation("Scan phase asset generation completed in {ElapsedMs} ms.", phaseStopwatch.ElapsedMilliseconds);
             }
 
-            if (directoryScanContext.Enabled)
-                await discoveryService.PersistDirectoryScanStatesAsync(directoryScanContext, ct);
+            await discoveryService.PersistDirectoryScanStatesAsync(directoryScanContext, ct);
 
             // Phase 5: Extension scan participants
             var participants = extensionManager.GetScanParticipants()
@@ -699,13 +703,13 @@ internal sealed class ScanJobRunner(
             });
             logger.LogInformation("Scan phase file health recording completed in {ElapsedMs} ms.", healthStopwatch.ElapsedMilliseconds);
 
-            // Saved only after File Health has its findings, and only if it has them: once a rejection is remembered, later
-            // scans leave the file alone and would never report it. A scan that stops before this point, or whose findings
-            // could not be recorded, validates the same files again next time.
-            if (healthRecorded)
-                await rejectedFiles.SaveAsync(scopeFactory, directoryScanContext, logger, ct);
-            else
+            // Saved only after File Health has its findings: once a rejection is remembered, later scans leave the file alone
+            // and would never report it. A scan that stops before this point validates the same files again next time. One
+            // whose findings could not be recorded keeps no verdict either, but still writes that those files, and the ones
+            // it could not validate, are to be tried again; without that an older rejection of such a file would stand.
+            if (!healthRecorded)
                 logger.LogWarning("File Health could not record this scan's findings, so the files it rejected are not remembered and will be validated again by the next scan.");
+            await rejectedFiles.SaveAsync(scopeFactory, directoryScanContext, healthRecorded, logger, ct);
 
             var completionSummary = $"Scan complete: {importedCount:N0} imported, {updatedCount:N0} updated, {FormatCount(invalidMediaSkippedCount, "invalid media file", "invalid media files")} skipped, {FormatCount(deferredFileCount, "unsettled file", "unsettled files")} deferred, {FormatCount(failedCount, "file failure", "file failures")}, {FormatCount(assetGenerationFailureCount, "asset generation failure", "asset generation failures")}.";
             if (knownRejectedCount > 0)
@@ -724,16 +728,26 @@ internal sealed class ScanJobRunner(
             {
                 if (ex is not InvalidDataException)
                 {
-                    rejectedFiles.Forget(file.StoredPath);
+                    Retry(file);
                     return;
                 }
 
                 corruptContentPaths.TryAdd(file.StoredPath, 0);
                 unreadableFiles.Add((file.StoredPath, MediaKindOf(file), ScanFileValidationResult.Invalid(ex.Message)));
                 if (isKnownFile)
-                    rejectedFiles.Forget(file.StoredPath);
+                    Retry(file);
                 else
                     rejectedFiles.Reject(file, ex.Message);
+            }
+
+            // The file was not validated to a verdict worth remembering, so no older verdict may stand and the next scan has
+            // to reach the file again. Taking the directory's checkpoint away is not enough for that: a scan pointed at the
+            // file alone observes no directory, and a file the library knows and sees as unchanged is not validated just
+            // because its directory is listed. The retry entry is what makes the next scan validate it.
+            void Retry(DiscoveredFile file)
+            {
+                rejectedFiles.Retry(file, "the last scan could not finish validating this file");
+                directoryScanContext.MarkMustBeRevisited(file.Path);
             }
 
             ScanMediaKind MediaKindOf(DiscoveredFile file)
@@ -766,6 +780,8 @@ internal sealed class ScanJobRunner(
                         var emptyFile = validation.Reason == ScanFileValidator.EmptyFileReason;
                         if (emptyFile)
                             rejectedFiles.Reject(file, validation.Reason);
+                        else
+                            Retry(file);
                         Interlocked.Increment(ref deferredFileCount);
                         logger.LogInformation(
                             emptyFile
@@ -780,6 +796,8 @@ internal sealed class ScanJobRunner(
                         var remembered = validation.ContentConfirmed;
                         if (remembered)
                             rejectedFiles.Reject(file, validation.Reason);
+                        else
+                            Retry(file);
                         unreadableFiles.Add((file.StoredPath, mediaKind, validation));
                         Interlocked.Increment(ref invalidMediaSkippedCount);
                         logger.LogWarning(
@@ -792,6 +810,9 @@ internal sealed class ScanJobRunner(
                         return false;
                     default:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
+                        // This attempt reached no verdict, so an older one must not stand either: after a forced rescan that
+                        // could not probe the file, ordinary scans would otherwise keep leaving it alone.
+                        Retry(file);
                         unreadableFiles.Add((file.StoredPath, mediaKind, validation));
                         Interlocked.Increment(ref failedCount);
                         logger.LogError("Unable to validate scan file. Path={Path}, Reason={Reason}", file.Path, validation.Reason);

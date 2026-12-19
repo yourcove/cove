@@ -52,6 +52,9 @@ internal sealed class ScanRejectedFileIndex
     public IReadOnlyList<string> FilesIn(string storedFolderPath)
         => _matchingEnabled && _nativePathsByFolder.TryGetValue(storedFolderPath, out var paths) ? paths : [];
 
+    /// <summary>Whether an earlier scan rejected this path, in whatever state the file was then.</summary>
+    public bool IsRemembered(string storedPath) => _known.ContainsKey(storedPath);
+
     /// <summary>
     /// Notes that discovery found this path and says whether it is still the file that was rejected: same size and the same
     /// modified time. Any difference counts, also an older time, because a replacement copied with its original time is a
@@ -68,14 +71,25 @@ internal sealed class ScanRejectedFileIndex
 
     /// <summary>Remembers that the file, as discovery saw it, cannot be imported.</summary>
     public void Reject(DiscoveredFile file, string? reason)
+        => Remember(file.StoredPath, file.Size, StoredModTime(file), reason);
+
+    /// <summary>
+    /// Notes that the file is outside the library, or its last verdict is void, without a verdict to remember. The entry
+    /// matches no state a file can have, so every scan validates the file again until one reaches a verdict, and discovery
+    /// looks the file up even where it skips listing the directory or was pointed at the file alone.
+    /// </summary>
+    public void Retry(DiscoveredFile file, string? reason)
+        => Remember(file.StoredPath, ScanRejectedFile.RetrySize, DateTime.UnixEpoch, reason);
+
+    private void Remember(string storedPath, long size, DateTime modTime, string? reason)
     {
-        var path = _known.TryGetValue(file.StoredPath, out var known) ? known.Path : file.StoredPath;
+        var path = _known.TryGetValue(storedPath, out var known) ? known.Path : storedPath;
         _dropped.TryRemove(path, out _);
         _rejected[path] = new ScanRejectedFile
         {
             Path = path,
-            Size = file.Size,
-            ModTime = StoredModTime(file),
+            Size = size,
+            ModTime = modTime,
             Reason = Truncate(reason),
             RejectedAt = DateTime.UtcNow,
         };
@@ -117,12 +131,21 @@ internal sealed class ScanRejectedFileIndex
 
     /// <summary>
     /// Writes this scan's verdicts. A remembered path the scan did not find in a directory it listed in full is gone, or
-    /// no longer something the scan picks up, and is forgotten too.
+    /// no longer something the scan picks up, and is forgotten too. When File Health could not record the scan's findings,
+    /// a verdict must not be kept, because later scans would leave the file alone with nothing reporting it. Each one is
+    /// then written as a retry entry instead, so the next scan validates the file again and reports it; entries that are
+    /// forgotten or already ask for a retry hide nothing and are written either way.
     /// </summary>
-    public async Task SaveAsync(IServiceScopeFactory scopeFactory, DirectoryScanContext directories, ILogger logger, CancellationToken ct)
+    public async Task SaveAsync(IServiceScopeFactory scopeFactory, DirectoryScanContext directories, bool findingsReported, ILogger logger, CancellationToken ct)
     {
         try
         {
+            if (!findingsReported)
+            {
+                foreach (var unreported in _rejected.Values.Where(file => file.Size != ScanRejectedFile.RetrySize).ToList())
+                    Remember(unreported.Path, ScanRejectedFile.RetrySize, DateTime.UnixEpoch, unreported.Reason);
+            }
+
             foreach (var known in _known.Values)
             {
                 if (_seen.ContainsKey(known.Path) || _rejected.ContainsKey(known.Path))
