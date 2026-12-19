@@ -1,17 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CustomFieldDefinition } from "../api/types";
+import type { CustomFieldDefinition, DownloaderBatchStartResponse, Video } from "../api/types";
 import { VideoSelectionActions } from "../components/VideoSelectionActions";
+import { ActionStatusNotices } from "../components/ActionStatusNotices";
+import { authStore } from "../auth/authStore";
 
 const mocks = vi.hoisted(() => ({
   bulkUpdate: vi.fn(),
+  startBatchDownload: vi.fn(),
   customFieldsList: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
   videos: { bulkUpdate: mocks.bulkUpdate, bulkDelete: vi.fn() },
+  system: { startBatchDownload: mocks.startBatchDownload },
   customFields: { list: mocks.customFieldsList },
 }));
 
@@ -113,4 +117,57 @@ describe("VideoSelectionActions bulk edit", () => {
     expect(section.queryByRole("button", { name: "Clear value for Review status" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
+});
+
+it("discards a delayed batch summary after signing out and back into the same account", async () => {
+  const account = { id: "local-user", username: "test", permissions: [] };
+  authStore.setUser(account);
+  let resolveResponse!: (value: DownloaderBatchStartResponse) => void;
+  const response = new Promise<DownloaderBatchStartResponse>((resolve) => {
+    resolveResponse = resolve;
+  });
+  mocks.startBatchDownload.mockReturnValueOnce(response);
+  const user = userEvent.setup();
+  const queryClient = new QueryClient();
+  const items: Video[] = [4, 9].map((id) => ({
+    id,
+    title: "Video",
+    urls: ["https://example.test/video"],
+    organized: false,
+    tags: [],
+    performers: [],
+    files: [],
+    groups: [],
+    galleries: [],
+    remoteIds: [],
+    createdAt: "",
+    updatedAt: "",
+  }));
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <ActionStatusNotices />
+      <VideoSelectionActions items={items} selectedIds={new Set([4, 9])} onSelectNone={vi.fn()} onNavigate={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  try {
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("button", { name: "Queue Download Job" }));
+    await waitFor(() => expect(mocks.startBatchDownload).toHaveBeenCalledOnce());
+
+    act(() => {
+      authStore.clear();
+      authStore.setUser(account);
+      resolveResponse({
+        jobId: "test-job",
+        queuedCount: 0,
+        issues: [{ kind: "failed", label: "Prior session item", reason: "Queue failed" }],
+      });
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Download" })).toBeEnabled());
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    view.unmount();
+    authStore.clear();
+  }
 });

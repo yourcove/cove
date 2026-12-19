@@ -28,7 +28,7 @@ import {
   VideoCard,
   VideoCardPopovers,
 } from "../components/EntityCards";
-import { images, tags as tagsApi } from "../api/client";
+import { fileOps, images, tags as tagsApi } from "../api/client";
 import { DetailsTab, FileInfoTab } from "../pages/VideoDetailPage";
 import { performers } from "../api/client";
 import { mediaCacheRevision } from "../api/mediaCacheRevisions";
@@ -45,6 +45,7 @@ const videoFile = {
   bitRate: 2_400_000,
   videoCodec: "H264",
   audioCodec: "AAC",
+  format: "mp4",
   fingerprints: [],
 };
 
@@ -1049,6 +1050,47 @@ describe("GroupTile", () => {
 });
 
 describe("FileInfoTab", () => {
+  it.each([
+    { canDeleteFromDisk: false, action: "Remove record", fromDisk: false },
+    { canDeleteFromDisk: true, action: "Remove record", fromDisk: false },
+    { canDeleteFromDisk: true, action: "Delete from disk", fromDisk: true },
+  ])(
+    "requires an explicit file deletion choice ($action, disk permission $canDeleteFromDisk)",
+    async ({ canDeleteFromDisk, action, fromDisk }) => {
+      const deleteFile = vi.spyOn(fileOps, "delete").mockResolvedValue(undefined);
+      try {
+        render(
+          <FileInfoTab
+            files={[videoFile, { ...videoFile, id: 11, basename: "beta.mp4" }]}
+            primaryFileId={10}
+            canDeleteFiles
+            canDeleteFromDisk={canDeleteFromDisk}
+          />,
+        );
+
+        const open = screen.getByRole("button", { name: "Delete video file" });
+        fireEvent.click(open);
+        const dialog = screen.getByRole("dialog", { name: "Delete video file" });
+        expect(within(dialog).getByText(/beta.mp4/)).toBeInTheDocument();
+        expect(Boolean(within(dialog).queryByRole("button", { name: "Delete from disk" }))).toBe(canDeleteFromDisk);
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        expect(dialog).not.toBeInTheDocument();
+        expect(deleteFile).not.toHaveBeenCalled();
+
+        fireEvent.click(open);
+        fireEvent.keyDown(screen.getByRole("dialog", { name: "Delete video file" }), { key: "Escape" });
+        expect(screen.queryByRole("dialog", { name: "Delete video file" })).not.toBeInTheDocument();
+        expect(deleteFile).not.toHaveBeenCalled();
+
+        fireEvent.click(open);
+        fireEvent.click(screen.getByRole("button", { name: action }));
+        await waitFor(() => expect(deleteFile).toHaveBeenCalledExactlyOnceWith(11, fromDisk));
+      } finally {
+        deleteFile.mockRestore();
+      }
+    },
+  );
+
   it("renders every underlying video file", () => {
     render(
       <FileInfoTab

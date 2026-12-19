@@ -185,10 +185,14 @@ export function useDetailTabUrlState<TTab extends string>(
       if (nextTab === defaultTab) params.delete("tab");
       else params.set("tab", nextTab);
       // A navigation blocker can keep the page as it is; then the tab stays too.
-      if (!navigateToUrl(buildCurrentUrl(window.location.pathname, params), { replace: true })) return;
-      if (switching) tabUrlParams?.set(leavingTab, leaving.toString());
-      tabChosen.current = true;
-      setActiveTabState(nextTab);
+      navigateToUrl(buildCurrentUrl(window.location.pathname, params), {
+        replace: true,
+        onNavigated: () => {
+          if (switching) tabUrlParams?.set(leavingTab, leaving.toString());
+          tabChosen.current = true;
+          setActiveTabState(nextTab);
+        },
+      });
     },
     [defaultTab, tabUrlKeys, tabUrlParams],
   );

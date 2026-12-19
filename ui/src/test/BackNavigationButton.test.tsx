@@ -21,8 +21,6 @@ vi.mock("../utils/userUiPreferences", () => ({
   updateAuthenticatedUserUiPreferences: vi.fn(),
 }));
 
-vi.mock("../utils/overlayState", () => ({ isOverlayOpen: () => false }));
-
 function renderButton(withAlternative: boolean) {
   const onGoBack = vi.fn();
   const onAlternative = vi.fn();

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { captureActionStatusSession } from "../state/actionStatus";
+import { reportMutationFailure } from "../state/mutationFailure";
+import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -71,7 +74,6 @@ import { MergeDialog } from "./MergeDialog";
 import { VideoMergeEditor } from "./VideoMergeEditor";
 import {
   DEFAULT_BATCH_DOWNLOAD_OPTIONS,
-  formatBatchDownloadSummary,
   getBatchDownloadOptionsStorageKey,
   getUndownloadedSelectionItems,
   loadStoredBatchDownloadOptions,
@@ -585,15 +587,17 @@ export function BulkSelectionActions({
 
       return queueBatchDownloads(downloadEntity, selectedDownloadItems, options);
     },
-    onSuccess: (result) => {
+    onMutate: captureActionStatusSession,
+    onSuccess: (result, _variables, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
       queryClient.invalidateQueries({ queryKey: ["jobs-history"] });
       queryClient.invalidateQueries();
-      window.alert(formatBatchDownloadSummary(downloadEntity!.toLowerCase(), result));
+      reportBatchDownload(downloadEntity!.toLowerCase(), result);
       onDone();
     },
-    onError: (error: Error) => {
-      window.alert(error.message || "Failed to queue the selected downloads.");
+    onError: (error, _variables, isCurrentSession) => {
+      if (isCurrentSession?.()) reportMutationFailure(error);
     },
   });
 

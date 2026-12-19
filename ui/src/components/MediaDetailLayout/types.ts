@@ -1,5 +1,6 @@
 import type { BackNavigationAlternative } from "../../hooks/useBackNavigation";
 import type { ReactNode } from "react";
+import type { BookmarkHostRef } from "../../state/bookmarkStates";
 
 export type MediaDetailAspectRatio = "video" | "square" | "auto" | "compact";
 export type MediaDetailTabPlacement = "sidebar" | "header";
@@ -32,6 +33,7 @@ export interface EngagementBarMetric {
 
 export interface EngagementBarProps {
   primaryContent?: ReactNode;
+  bookmarkHost?: BookmarkHostRef;
   rating?: number | null;
   favorite?: boolean;
   favoritePending?: boolean;

@@ -1,3 +1,4 @@
+import { useConfirmation } from "../components/useConfirmation";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -658,6 +659,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   // onto other faces, so refresh every face query (this one's counts, appearances and similar list).
   const { canEditOccurrences } = useFaceCapabilities(canWriteFace);
   const canCorrectAppearances = canWriteFace && canEditOccurrences;
+  const askConfirmation = useConfirmation(canCorrectAppearances, id);
   const [splitAppearance, setSplitAppearance] = useState<FaceAppearanceHost | null>(null);
   const refreshAfterAppearanceEdit = (hostType: FaceAppearance["hostType"]) => {
     queryClient.invalidateQueries({ queryKey: ["face"] });
@@ -669,13 +671,15 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       faces.markNotPresent(id, { hostType: host.hostType, hostId: host.hostId }),
     onSuccess: (_result, host) => refreshAfterAppearanceEdit(host.hostType),
   });
-  const confirmMarkNotPresent = (host: FaceAppearanceHost) => {
+  const confirmMarkNotPresent = async (host: FaceAppearanceHost) => {
     const hostNoun = host.hostType === "image" ? "image" : "video";
     const hostTitle = host.title || `${hostNoun} #${host.hostId}`;
     if (
-      window.confirm(
-        `Mark "${face ? faceDisplayName(face) : `Face #${id}`}" as NOT present in "${hostTitle}"?\n\nIts occurrences there (and in other ${hostNoun}s that match them) will be split off into the correct face.`,
-      )
+      await askConfirmation({
+        title: "Correct face match",
+        confirmLabel: "Mark not present",
+        message: `Mark "${face ? faceDisplayName(face) : `Face #${id}`}" as NOT present in "${hostTitle}"?\n\nIts occurrences there (and in other ${hostNoun}s that match them) will be split off into the correct face.`,
+      })
     ) {
       markNotPresentMutation.mutate(host);
     }
