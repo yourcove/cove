@@ -134,8 +134,15 @@ function resolveHref(href: string) {
   }
 
   .feature-guide-recipes summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     cursor: pointer;
     padding: 0.9rem 1rem;
+  }
+
+  .feature-guide-recipes summary::before {
+    /* Center the chevron on the first line even when the title wraps. */
+    margin-block-start: calc((1lh - 1.25em) / 2);
   }
 
   .feature-guide-recipes summary:hover {
@@ -144,7 +151,7 @@ function resolveHref(href: string) {
 
   .feature-guide-recipes summary strong,
   .feature-guide-recipes summary span {
-    display: block;
+    grid-column: 2;
   }
 
   .feature-guide-recipes summary span {
