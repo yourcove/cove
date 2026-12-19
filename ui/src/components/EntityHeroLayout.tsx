@@ -1,5 +1,8 @@
 import { Check, ChevronLeft, ChevronRight, Heart, RefreshCw } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import type { AffinityHostType } from "../api/types";
+import { useCanBookmark } from "../state/bookmarkStates";
+import { BookmarkButton } from "./BookmarkButton";
 import { EntityMedia, type EntityMediaRenderProps } from "./EntityMedia";
 import { BackNavigationButton } from "./BackNavigationButton";
 import type { BackNavigationAlternative } from "../hooks/useBackNavigation";
@@ -20,7 +23,7 @@ export interface EntityHeroCount {
 }
 
 export interface EntityHeroLayoutProps {
-  entityType: EntityMediaRenderProps["entityType"];
+  entityType: AffinityHostType;
   entityId: number;
   backLabel: string;
   onGoBack: () => void;
@@ -199,7 +202,8 @@ export function EntityHeroLayout({
         </span>
       ) : null
     ) : null;
-  const hasHeaderActions = Boolean(organizedAction || favoriteAction || actions);
+  const canBookmark = useCanBookmark();
+  const hasHeaderActions = Boolean(organizedAction || favoriteAction || canBookmark || actions);
   const imageContent = (
     <>
       <EntityMedia
@@ -320,7 +324,7 @@ export function EntityHeroLayout({
         ) : null}
 
         <div className="relative mx-auto max-w-7xl px-4 py-8">
-          <div className="mb-5 flex items-center justify-between gap-4">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <BackNavigationButton
               label={backLabel}
               onGoBack={onGoBack}
@@ -328,9 +332,12 @@ export function EntityHeroLayout({
               buttonClassName="flex items-center gap-1 text-sm text-secondary hover:text-foreground"
             />
             {hasHeaderActions ? (
-              <div className="flex items-center gap-2">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 {organizedAction}
                 {favoriteAction}
+                {canBookmark ? (
+                  <BookmarkButton hostType={entityType} hostId={entityId} className="min-h-10 min-w-10 rounded-lg" />
+                ) : null}
                 {actions}
               </div>
             ) : null}
