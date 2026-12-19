@@ -6,6 +6,7 @@ const MAX_FILTER_EXPRESSION_DEPTH = 8;
 
 export type EditableFilterExpression = FilterExpression<Record<string, unknown>> & {
   _semanticNone?: boolean;
+  _suspendedRelatedScope?: FilterExpression<Record<string, unknown>>["relatedScope"];
   _moveTarget?: boolean;
 };
 

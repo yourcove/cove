@@ -3159,6 +3159,24 @@ describe("FilterDialog", () => {
     const distinct = screen.getByRole("button", { name: "Use a different performer for each" });
     expect(distinct).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(distinct);
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Related Performers All group" })).getByRole("button", {
+        name: "Change All of 2 operator",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Just One", pressed: false }));
+    expect(screen.queryByRole("button", { name: "Use a different performer for each" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const appliedGroup = onApply.mock.lastCall?.[0]._filterExpression.children[0].group;
+    expect(appliedGroup.operator).toBe("JUST_ONE");
+    expect(appliedGroup).not.toHaveProperty("relatedScope");
+
+    fireEvent.click(screen.getByRole("button", { name: "Change Just One of 2 operator" }));
+    fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
+    expect(screen.getByRole("button", { name: "Use a different performer for each" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     expect(onApply).toHaveBeenCalledWith({

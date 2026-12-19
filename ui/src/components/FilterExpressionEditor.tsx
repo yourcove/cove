@@ -24,6 +24,7 @@ import {
   countFilterExpressionConditions,
   expressionPathsEqual,
   getExpressionLeaf,
+  isFilterEligibleForRelatedScope,
   moveExpressionLeaf,
   type EditableFilterExpression,
   type ExpressionGroupDestination,
@@ -422,13 +423,27 @@ function ExpressionGroupEditor({
   const setOperator = (nextMode: "AND" | "OR" | "JUST_ONE" | "NONE") => {
     setOpenMenu(null);
     setOperatorPickerOpen(false);
-    const { relatedScope: _relatedScope, ...unscopedGroup } = group;
-    const nextGroup = nextMode === "AND" ? group : unscopedGroup;
-    onChange(
-      nextMode === "NONE"
-        ? ({ ...nextGroup, operator: "OR", _semanticNone: true } as EditableFilterExpression)
-        : ({ ...nextGroup, operator: nextMode, _semanticNone: undefined } as EditableFilterExpression),
-    );
+    const { relatedScope, _suspendedRelatedScope, ...unscopedGroup } = group as EditableFilterExpression;
+    const previousScope = relatedScope ?? _suspendedRelatedScope;
+    const nextGroup: EditableFilterExpression = {
+      ...unscopedGroup,
+      operator: nextMode === "NONE" ? "OR" : nextMode,
+      _semanticNone: nextMode === "NONE" || undefined,
+    };
+    if (previousScope) {
+      if (nextMode !== "AND") {
+        nextGroup._suspendedRelatedScope = previousScope;
+      } else if (
+        group.children.length >= 2 &&
+        group.children.every((child) => isFilterEligibleForRelatedScope(child.filter, previousScope.filterKey))
+      ) {
+        nextGroup.relatedScope =
+          group.children.length > MAX_DISTINCT_RELATED_CONDITIONS
+            ? { ...previousScope, matchMode: "reuse" }
+            : previousScope;
+      }
+    }
+    onChange(nextGroup);
     window.setTimeout(() => operatorButtonRef.current?.focus(), 0);
   };
   const toggleSelection = (index: number) =>
