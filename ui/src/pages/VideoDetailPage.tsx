@@ -1628,6 +1628,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         activeTab={activeTab}
         onTabChange={(key) => setActiveTab(key as TabKey)}
         engagement={{
+          bookmarkHost: { hostType: "video", hostId: video.id },
           primaryContent: (
             <InteractiveRating
               value={videoRating}

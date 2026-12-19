@@ -966,6 +966,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
         activeTab={activeTab}
         onTabChange={(key) => setActiveTab(key as ImageTab)}
         engagement={{
+          bookmarkHost: { hostType: "image", hostId: image.id },
           primaryContent: (
             <div className="flex flex-wrap items-center gap-3">
               <InteractiveRating
