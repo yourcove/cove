@@ -127,6 +127,7 @@ public sealed class VideoConversionJobService(
         private long _bytes;
         private int _videos;
         private int _leftAlone;
+        private int _unmeasurable;
 
         public void Add(long sourceSize, long outputSize)
         {
@@ -134,12 +135,22 @@ public sealed class VideoConversionJobService(
             Interlocked.Increment(ref _videos);
         }
 
-        /// <summary>A file left alone because keeping its quality would not have saved enough space.</summary>
-        public void AddLeftAlone() => Interlocked.Increment(ref _leftAlone);
+        /// <summary>
+        /// A file left alone: <paramref name="forSpace"/> when keeping its quality would not have saved
+        /// enough space, otherwise because the quality search found no setting that keeps it.
+        /// </summary>
+        public void AddLeftAlone(bool forSpace)
+        {
+            if (forSpace)
+                Interlocked.Increment(ref _leftAlone);
+            else
+                Interlocked.Increment(ref _unmeasurable);
+        }
 
         public long Bytes => Interlocked.Read(ref _bytes);
         public int Videos => Volatile.Read(ref _videos);
         public int LeftAlone => Volatile.Read(ref _leftAlone);
+        public int Unreached => Volatile.Read(ref _unmeasurable);
     }
 
     private async Task RunAsync(
@@ -221,6 +232,13 @@ public sealed class VideoConversionJobService(
             summary += reclaimed.LeftAlone == 1
                 ? " 1 video was left alone because keeping its quality would not have saved enough space."
                 : $" {reclaimed.LeftAlone} videos were left alone because keeping their quality would not have saved enough space.";
+        }
+
+        if (reclaimed.Unreached > 0)
+        {
+            summary += reclaimed.Unreached == 1
+                ? " 1 video was left alone because no quality setting reached the target; its result says why."
+                : $" {reclaimed.Unreached} videos were left alone because no quality setting reached the target; each result says why.";
         }
 
         logger.LogInformation(
@@ -364,7 +382,7 @@ public sealed class VideoConversionJobService(
 
             if (attempt.SkipReason is { } leftAlone)
             {
-                reclaimed.AddLeftAlone();
+                reclaimed.AddLeftAlone(attempt.SkippedForSpace);
                 unit.Complete(JobUnitOutcome.Skipped, Describe(leftAlone, notes));
                 return;
             }
@@ -514,7 +532,7 @@ public sealed class VideoConversionJobService(
     }
 
     /// <summary>What one pass of measure-then-encode produced: a finished encode, or why the video was left alone.</summary>
-    private sealed record ConversionAttempt(VideoConversionPlan? Plan, QualityChoice? Choice, string? SkipReason, IReadOnlyList<TimeRange>? Kept = null);
+    private sealed record ConversionAttempt(VideoConversionPlan? Plan, QualityChoice? Choice, string? SkipReason, IReadOnlyList<TimeRange>? Kept = null, bool SkippedForSpace = false);
 
     /// <summary>The setting the quality search settled on, and what its samples measured and predicted.</summary>
     private sealed record QualityChoice(string Encoder, double Level, double Score, double Target, long PredictedBytes, int MaxKbps, int Rounds)
@@ -551,7 +569,7 @@ public sealed class VideoConversionJobService(
         var videoEncoder = encoder;
         if (encoder is not null)
         {
-            var (found, reason) = await SearchQualityAsync(ffmpeg, encoder, source, sourcePath, sourceSize, settings, isVr, kept, unit, ct);
+            var (found, reason, forSpace) = await SearchQualityAsync(ffmpeg, encoder, source, sourcePath, sourceSize, settings, isVr, kept, unit, ct);
             if (found is not null)
             {
                 choice = found;
@@ -566,7 +584,7 @@ public sealed class VideoConversionJobService(
             }
             else
             {
-                return new ConversionAttempt(null, null, reason);
+                return new ConversionAttempt(null, null, reason, SkippedForSpace: forSpace);
             }
         }
 
@@ -617,9 +635,10 @@ public sealed class VideoConversionJobService(
     /// <summary>
     /// Finds the highest quality level (smallest file) at which this video's samples still reach the
     /// target score, and whether the saving is worth the encode. Returns the choice, or null and a
-    /// user-facing reason to leave the video alone. See <see cref="VideoQualitySearch"/>.
+    /// user-facing reason to leave the video alone, and whether that reason is the space it would save.
+    /// See <see cref="VideoQualitySearch"/>.
     /// </summary>
-    private async Task<(QualityChoice? Choice, string Reason)> SearchQualityAsync(
+    private async Task<(QualityChoice? Choice, string Reason, bool ForSpace)> SearchQualityAsync(
         string ffmpeg,
         string encoder,
         ProbedMedia source,
@@ -644,7 +663,8 @@ public sealed class VideoConversionJobService(
         var target = VideoQualitySearch.Target(settings.Effort);
         var search = new VideoQualitySearchState(FfmpegHwAccel.ConversionQualityKnob(encoder), target);
         var tenBit = VideoConversionPlanner.IsTenBit(video);
-        var maxKbps = MaxRateFor(source);
+        var lifted = kept is not null;
+        var maxKbps = MaxRateFor(source, lifted);
         var audioKbps = source.Audio.Sum(stream => stream.BitRateKbps);
 
         // Any level that fails the target needs a lower (larger) level to pass, so once a failing level
@@ -690,7 +710,23 @@ public sealed class VideoConversionJobService(
                 if (score < target && predicted >= worthItBelow)
                 {
                     return (null, $"Keeping this quality would take more than {FormatSize(predicted)} against the original's "
-                                  + $"{FormatSize(sourceSize)}, so it was left alone.");
+                                  + $"{FormatSize(sourceSize)}, so it was left alone.", true);
+                }
+
+                // At the peak rate every lower level makes the same file, so searching further only repeats
+                // this round. Say so rather than running out of rounds.
+                if (score < target && bytesPerSecond * 8 / 1000 >= maxKbps * PeakRateBound)
+                {
+                    return (null, lifted
+                        ? string.Create(CultureInfo.InvariantCulture,
+                            $"{encoder} reached its peak rate of {maxKbps / 1000.0:0.#} Mbit/s at level {level:0.##} and still scored "
+                            + $"{score:0.00} PSNR-HVS against the target of {target:0.0}, so it was left alone.")
+                        : string.Create(CultureInfo.InvariantCulture,
+                            $"Keeping the original's quality would need more than twice its bitrate: {encoder} reached that peak of "
+                            + $"{maxKbps / 1000.0:0.#} Mbit/s at level {level:0.##} and still scored {score:0.00} PSNR-HVS against the "
+                            + $"target of {target:0.0}.")
+                          + " A re-encode cannot look better than its original, so a file that much larger would only lose quality, "
+                          + "and the video was left alone.", false);
                 }
             }
 
@@ -698,14 +734,14 @@ public sealed class VideoConversionJobService(
             {
                 return (null, search.Unreachable
                     ? $"Even {encoder}'s highest quality setting did not reach the target on this video's samples, so it was left alone."
-                    : $"The quality search did not settle within {VideoQualitySearch.MaxRounds} rounds, so the video was left alone.");
+                    : $"The quality search did not settle within {VideoQualitySearch.MaxRounds} rounds, so the video was left alone.", false);
             }
 
             var predictedBytes = VideoQualitySearch.PredictBytes(best.BytesPerSecond, outputDuration, audioKbps);
             if (kept is null && WorthItReason(sourceSize, predictedBytes, settings) is { } notWorth)
-                return (null, notWorth);
+                return (null, notWorth, true);
 
-            return (new QualityChoice(encoder, best.Level, best.Score, target, predictedBytes, maxKbps, search.Rounds.Count), string.Empty);
+            return (new QualityChoice(encoder, best.Level, best.Score, target, predictedBytes, maxKbps, search.Rounds.Count), string.Empty, false);
         }
         finally
         {
@@ -797,14 +833,26 @@ public sealed class VideoConversionJobService(
 
     /// <summary>
     /// The peak rate an encode may reach. NVENC needs one in constant-quality mode (see
-    /// <see cref="FfmpegHwAccel.ConversionQualityArgs"/>); twice the source's own rate leaves quality free
-    /// to rise wherever the search needs it, since an output needing more than that would not be a
-    /// conversion worth making anyway.
+    /// <see cref="FfmpegHwAccel.ConversionQualityArgs"/>). Twice the source's own rate leaves quality free
+    /// to rise wherever the search needs it when the output must come out smaller anyway.
+    ///
+    /// That holds even when a larger output is allowed: a re-encode cannot look better than its original,
+    /// so one needing more than twice the original's bitrate to keep its quality is never worth making.
+    /// (Re-encoding a 15 Mbit/s 4K H.264 file into H.264 hit 31 Mbit/s at every CQ from 15 to 22.5.)
+    /// A cut is the exception (<paramref name="lifted"/>): its re-encode is what was asked for, not a
+    /// saving, so the cap is lifted to the ceiling; constant quality still spends only what each scene needs.
     /// </summary>
-    private static int MaxRateFor(ProbedMedia source)
-        => source.VideoBitRateKbps > 0
-            ? (int)Math.Clamp(source.VideoBitRateKbps * 2, 8_000, 800_000)
-            : 400_000;
+    private static int MaxRateFor(ProbedMedia source, bool lifted)
+        => lifted ? PeakRateCeilingKbps
+            : source.VideoBitRateKbps > 0
+                ? (int)Math.Clamp(source.VideoBitRateKbps * 2, 8_000, PeakRateCeilingKbps)
+                : 400_000;
+
+    private const int PeakRateCeilingKbps = 800_000;
+
+    /// <summary>A sample within this share of the peak rate was held back by it rather than by its level.</summary>
+    private const double PeakRateBound = 0.9;
+
 
     /// <summary>Why a conversion predicted to come out at <paramref name="predictedBytes"/> is not worth running, or null.</summary>
     private static string? WorthItReason(long sourceSize, long predictedBytes, VideoConversionSettings settings)
@@ -842,7 +890,7 @@ public sealed class VideoConversionJobService(
     {
         var plan = VideoConversionPlanner.Build(
             source, sourcePath, partialPath, settings, encoder, config.FfmpegInputArgs,
-            choice?.Level ?? 0, choice?.MaxKbps ?? (encoder is null ? 0 : MaxRateFor(source)), EffectiveFrameRate(source, settings), cut);
+            choice?.Level ?? 0, choice?.MaxKbps ?? (encoder is null ? 0 : MaxRateFor(source, cut is not null)), EffectiveFrameRate(source, settings), cut);
         var action = (plan.CopiesVideo, cut is not null) switch
         {
             (true, true) => "Cutting",
