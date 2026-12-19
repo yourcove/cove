@@ -187,6 +187,23 @@ describe("PerformerDetailPage load state", () => {
     }
   });
 
+  it("places Career before Tattoos and Piercings in reading order", async () => {
+    mockPerformers.get.mockResolvedValue({
+      ...buildPerformer(),
+      careerStart: 2011,
+      tattoos: "A long description of tattoos across the shoulders and upper back",
+      piercings: "Ears",
+    });
+
+    renderPage();
+
+    const career = await screen.findByText("Career");
+    const tattoos = screen.getByText("Tattoos");
+    const piercings = screen.getByText("Piercings");
+    expect(career.compareDocumentPosition(tattoos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tattoos.compareDocumentPosition(piercings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it.each([
     ["videos", videos, "1m 0s · 1 KB"],
     ["images", images, "1 KB"],

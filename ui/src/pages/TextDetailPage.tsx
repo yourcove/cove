@@ -22,7 +22,6 @@ import { entityImages, fileOps, playback, texts } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
-import { BookmarkButton } from "../components/BookmarkButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NarrativeText } from "../components/NarrativeText";
 import { DetailSkeleton } from "../components/DetailSkeleton";
@@ -444,6 +443,7 @@ export function TextDetailPage({ id, onNavigate }: Props) {
         activeTab={activeTab}
         onTabChange={(key) => setActiveTab(key as TextTab)}
         engagement={{
+          bookmarkHost: { hostType: "text", hostId: text.id },
           primaryContent: (
             <InteractiveRating
               value={textRating}
@@ -479,7 +479,6 @@ export function TextDetailPage({ id, onNavigate }: Props) {
         }}
         actions={
           <>
-            <BookmarkButton hostType="text" hostId={text.id} compact />
             {canWriteText ? (
               <button
                 type="button"

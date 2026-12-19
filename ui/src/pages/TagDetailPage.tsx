@@ -427,11 +427,11 @@ export function TagDetailPage({ id, onNavigate }: Props) {
         }
         heroContent={
           <>
-            <div className="mb-3 shrink-0">
+            <div className="shrink-0">
               <InteractiveRating value={tagRating} onChange={(value) => setTagRating(value)} readOnly={!canEngageTag} />
             </div>
             <MetadataServerLinks
-              className="mb-3 flex flex-wrap gap-2"
+              className="flex flex-wrap gap-2"
               remoteIds={tag.remoteIds}
               entityType="tags"
               metadataServers={config?.scraping?.metadataServers}

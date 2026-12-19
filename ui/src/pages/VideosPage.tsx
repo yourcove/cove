@@ -45,7 +45,6 @@ import {
   VolumeX,
   ThumbsUp,
   Heart,
-  Shuffle,
 } from "lucide-react";
 import { useVideoQueue } from "../state/VideoQueueContext";
 import { VideoSelectionActions } from "../components/VideoSelectionActions";
@@ -1022,7 +1021,7 @@ export function VideosPage({ onNavigate }: Props) {
               {playRandomMutation.isPending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Shuffle className="h-3.5 w-3.5" />
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
               )}
             </button>
           </>

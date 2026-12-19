@@ -259,7 +259,10 @@ export function PerformerPairingsPanel({ performer, onNavigate }: PerformerPairi
     ]) {
       params.delete(key);
     }
-    if (navigateToUrl(buildCurrentUrl(window.location.pathname, params), { replace: true })) setDraft("");
+    navigateToUrl(buildCurrentUrl(window.location.pathname, params), {
+      replace: true,
+      onNavigated: () => setDraft(""),
+    });
   };
 
   // What the tab puts back when it is picked again after being left, the search being typed included.

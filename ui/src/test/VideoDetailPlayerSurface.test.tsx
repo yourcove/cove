@@ -465,6 +465,22 @@ describe("VideoDetailPage media-player extension surface", () => {
     expect(videoPlayerMock).toHaveBeenLastCalledWith(expect.objectContaining({ seekPreviewSprites: spriteSheet }));
   });
 
+  it("offers the external player link only inside Operations and closes the menu on activation", async () => {
+    mockSpriteVideo();
+    renderVideoDetail();
+
+    const operations = await screen.findByTitle("Operations");
+    const externalPlayer = () => screen.queryByRole("link", { name: "Open in external player" });
+    expect(externalPlayer()).not.toBeInTheDocument();
+    fireEvent.click(operations);
+    const link = screen.getByRole("link", { name: "Open in external player" });
+    expect(link).toHaveAttribute("href", "/video-14.mp4");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    fireEvent.click(link);
+    expect(externalPlayer()).not.toBeInTheDocument();
+  });
+
   it("shows the sprite strip below the player by default", async () => {
     mockSpriteVideo();
     layoutMock.renderWholeMediaColumn = true;

@@ -37,6 +37,7 @@ export const RECOMMENDATION_CARD_SHAPES = {
   tag: { width: W, media: "aspect-video", body: ONE_LINE_BODY, stats: false },
   gallery: { width: W, media: "aspect-video", body: TWO_LINE_BODY, stats: false },
   group: { width: W, media: "aspect-[2/3]", body: TWO_LINE_BODY, stats: false },
+  image: { width: W, media: "aspect-square", body: TWO_LINE_BODY, stats: false },
   audio: { width: W, media: "aspect-video", body: TWO_LINE_BODY, stats: false },
   text: { width: W, media: "aspect-video", body: TWO_LINE_BODY, stats: false },
   segment: { width: W, media: "aspect-video", body: TWO_LINE_BODY, stats: false },

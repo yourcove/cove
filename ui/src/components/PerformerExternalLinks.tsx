@@ -18,22 +18,20 @@ export function PerformerExternalLinks({ remoteIds, urls, metadataServers }: Pro
   const visibleUrls = expanded ? urls : urls.slice(0, Math.max(0, COLLAPSED_LINK_COUNT - remoteIds.length));
 
   return (
-    <>
-      <div className="flex flex-wrap gap-2">
-        <MetadataServerLinks remoteIds={visibleRemoteIds} entityType="performers" metadataServers={metadataServers} />
-        {visibleUrls.map((url, index) => (
-          <a
-            key={`${url}-${index}`}
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs text-accent hover:border-accent/60 hover:text-accent-hover"
-          >
-            <ExternalLink className="h-3 w-3" />
-            {formatUrlLabel(url)}
-          </a>
-        ))}
-      </div>
+    <div className="flex flex-wrap gap-2">
+      <MetadataServerLinks remoteIds={visibleRemoteIds} entityType="performers" metadataServers={metadataServers} />
+      {visibleUrls.map((url, index) => (
+        <a
+          key={`${url}-${index}`}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs text-accent hover:border-accent/60 hover:text-accent-hover"
+        >
+          <ExternalLink className="h-3 w-3" />
+          {formatUrlLabel(url)}
+        </a>
+      ))}
       {hasMore ? (
         <button
           type="button"
@@ -45,7 +43,7 @@ export function PerformerExternalLinks({ remoteIds, urls, metadataServers }: Pro
           {expanded ? "Show less" : <MoreHorizontal className="h-4 w-4" />}
         </button>
       ) : null}
-    </>
+    </div>
   );
 }
 

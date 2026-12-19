@@ -1,3 +1,4 @@
+import { useConfirmation } from "./useConfirmation";
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, Clapperboard } from "lucide-react";
 import { videoAlignments, videos } from "../api/client";
@@ -32,6 +33,7 @@ export function VideoAlignmentDialog({
   /** Opens a side-by-side comparison of the current primary file and the selected file; no button without it. */
   onCompare?: (primaryFileId: number) => void;
 }) {
+  const askConfirmation = useConfirmation(true, `${videoId}:${targetFileId}`);
   const [assessment, setAssessment] = useState<AlignmentAssessment>();
   const [anchors, setAnchors] = useState<AlignmentAnchor[]>([]);
   const [preview, setPreview] = useState<AlignmentPreview>();
@@ -137,12 +139,14 @@ export function VideoAlignmentDialog({
     ).length;
     if (
       deletedClips > 0 &&
-      !window.confirm(
-        `This will permanently delete ${deletedClips} clip video${deletedClips === 1 ? "" : "s"} and any content nested under them. Continue?`,
-      )
+      !(await askConfirmation({
+        title: "Delete unmapped clip videos",
+        confirmLabel: "Delete clips and apply",
+        message: `This will permanently delete ${deletedClips} clip video${deletedClips === 1 ? "" : "s"} and any content nested under them. Continue?`,
+      }))
     )
       return;
-    await apply("align", signal);
+    if (!signal.aborted) await apply("align", signal);
   }
   const close = () => {
     operation.current?.abort();
@@ -276,11 +280,14 @@ export function VideoAlignmentDialog({
                 <button
                   disabled={!!busy}
                   className={`${control} mt-4 border-red-500/60 text-red-300 hover:bg-red-500/10`}
-                  onClick={() => {
+                  onClick={async () => {
                     if (
-                      window.confirm(
-                        "Permanently delete all affected timed content, including clip videos and anything nested under them, then set this file as primary?",
-                      )
+                      await askConfirmation({
+                        title: "Remove all timed content",
+                        confirmLabel: "Remove and set primary",
+                        message:
+                          "Permanently delete all affected timed content, including clip videos and anything nested under them, then set this file as primary?",
+                      })
                     )
                       void run("Deleting timed content and setting primary file…", (signal) => apply("delete", signal));
                   }}

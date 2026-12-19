@@ -45,11 +45,15 @@
         },
         {
           "type": "paragraph",
-          "text": "The wizard also has you set the owner username and password and offers a theme. It runs once and does not come back."
+          "text": "Cove creates the owner account on first start. After you set up your library, you can choose the owner's username and password or select Skip, set it later. If you restore a backup whose owner already has a password, the wizard skips this step. You can then choose a theme."
         },
         {
           "type": "note",
-          "text": "Until an owner exists, anyone who can reach the server can finish setup. Do not leave a Cove that is reachable on your network at this step."
+          "text": "Set the owner's password before exposing Cove to the internet. Until you do, anyone who can reach Cove can set the password and take over the account."
+        },
+        {
+          "type": "paragraph",
+          "text": "While authentication is off, everyone on your local network who uses Cove acts as the owner. To set up sign-in later, tick Authentication required under Settings → Security & Access → Authentication. Cove asks for the owner's username and password and keeps your ratings, history, saved filters, dashboards and preferences on the same account."
         },
         {
           "type": "links",

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { authStore, hasPermission as hasPermImpl } from "./authStore";
 import type { AuthUser } from "./authStore";
@@ -6,6 +6,7 @@ import { auth, nextAccessTokenRefreshAt, refreshAccessTokenIfDue } from "../api/
 import type { MeResponse } from "../api/types";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { AuthContext } from "./optionalAuth";
+import { SharePasswordScreen } from "./SharePasswordScreen";
 
 interface AuthState {
   user: AuthUser | null;
@@ -73,6 +74,7 @@ function captureShareCredentialsFromUrl(): boolean {
   }
 
   if (shareToken) {
+    if (shareToken !== authStore.getShareToken()) authStore.setSharePassword(null);
     authStore.setShareToken(shareToken);
   }
   if (sharePassword) {
@@ -88,6 +90,8 @@ function captureShareCredentialsFromUrl(): boolean {
 export function AuthProvider({ children, authEnabled }: { children: ReactNode; authEnabled: boolean }) {
   const [user, setUser] = useState<AuthUser | null>(() => authStore.getUser());
   const [loading, setLoading] = useState(true);
+  const [resolveShare, setResolveShare] = useState<((me: MeResponse | null) => void) | null>(null);
+  const refreshInFlight = useRef<Promise<void> | null>(null);
   const userPermissions = user?.permissions;
   const userReadGrantedKinds = user?.readGrantedEntityKinds;
   const effectivePermissions = useMemo(
@@ -99,20 +103,17 @@ export function AuthProvider({ children, authEnabled }: { children: ReactNode; a
     [authEnabled, userReadGrantedKinds],
   );
 
-  const refreshMe = useCallback(async () => {
+  const loadMe = useCallback(async () => {
     let me = await fetchMe();
     if (!me && authStore.getShareToken()) {
-      if (!authStore.getSharePassword()) {
-        const password = window.prompt("Enter the password for this share link.");
-        if (password != null) {
-          authStore.setSharePassword(password);
-          me = await fetchMe();
-        }
-      }
+      authStore.setSharePassword(null);
+      me = await new Promise<MeResponse | null>((resolve) => setResolveShare(() => resolve));
+      setResolveShare(null);
 
       if (!me) {
         authStore.clearShareCredentials();
         if (authStore.getAccessToken()) {
+          await refreshAccessTokenIfDue();
           me = await fetchMe();
         }
       }
@@ -132,6 +133,13 @@ export function AuthProvider({ children, authEnabled }: { children: ReactNode; a
       setUser(null);
     }
   }, []);
+
+  const refreshMe = useCallback(() => {
+    refreshInFlight.current ??= loadMe().finally(() => {
+      refreshInFlight.current = null;
+    });
+    return refreshInFlight.current;
+  }, [loadMe]);
 
   // Probe /me once on every mount. Besides validating stored Cove/share credentials, this lets
   // request-level authentication extensions (for example, a trusted reverse-proxy assertion)
@@ -333,7 +341,11 @@ export function AuthProvider({ children, authEnabled }: { children: ReactNode; a
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {resolveShare ? <SharePasswordScreen onComplete={resolveShare} /> : children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthContextValue {

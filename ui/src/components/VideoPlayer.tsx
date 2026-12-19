@@ -30,10 +30,13 @@ import {
   VolumeX,
 } from "lucide-react";
 import { videos } from "../api/client";
-import { supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
 import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
+import { HLS_MIME_TYPE, supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
 import type { Detection, Face, Segment, VrDescriptor } from "../api/types";
 import { EnterVrButton } from "./EnterVrButton";
+import { ExtensionErrorBoundary } from "./ExtensionErrorBoundary";
+import { playsDirectFormat, type VideoEngineElement, type VideoEngineProps, type VideoStreamKind } from "./VideoEngine";
+import { useVideoEngines, type ResolvedVideoEngine } from "./useVideoEngines";
 import { FLAT_VR } from "../vr/immersiveVideo";
 import { createPlaybackTracker, trackInteraction, type PlaybackTrackingTarget } from "../utils/interactionTracking";
 import { useAppConfig } from "../state/AppConfigContext";
@@ -48,8 +51,18 @@ import {
   type MediaPlayerSurface,
 } from "./MediaPlayerExtension";
 import { useMediaRecoveryController } from "./useMediaRecoveryController";
+import { useFrozenVideoWatchdog } from "./useFrozenVideoWatchdog";
+import {
+  decideInitialPlayback,
+  needsCodecProbe,
+  probeVideoCodecDecoding,
+  staticTranscodeReason,
+  type CodecDecodeVerdict,
+} from "../utils/directPlayCapability";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { useKeySequence } from "../hooks/useKeySequence";
+import { useDoubleTapSeek } from "../hooks/useDoubleTapSeek";
+import { DoubleTapSeekIndicator } from "./DoubleTapSeekIndicator";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../hooks/useVideoSprites";
 import { usePopoverPosition } from "../hooks/usePopoverPosition";
 
@@ -68,7 +81,25 @@ const SEEK_PREVIEW_BOX = { width: 160, height: 90 };
 const SEEK_PREVIEW_COMPACT_BOX = { width: 120, height: 68 };
 /** Vertical space the preview needs besides its tile: margin above the bar, time label and border. */
 const SEEK_PREVIEW_CHROME_PX = 30;
+// The long skip (Shift+Up/Down), for jumping through a long video faster than the 10 s skip.
+const LONG_SKIP_SECONDS = 60;
 const SOURCE_PROBE_TIMEOUT_MS = 5_000;
+const MEDIA_EVENT_TYPES = [
+  "loadedmetadata",
+  "loadeddata",
+  "error",
+  "waiting",
+  "stalled",
+  "canplay",
+  "playing",
+  "play",
+  "pause",
+  "seeking",
+  "seeked",
+  "timeupdate",
+  "progress",
+  "ended",
+] as const;
 
 function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(
@@ -95,38 +126,6 @@ function useMediaQuery(query: string) {
 // Sentinel quality meaning "transcode at the source resolution" — used as a fallback when no
 // smaller transcode-ladder entries are available (e.g. a sub-360p source).
 const SOURCE_TRANSCODE_QUALITY = "Source";
-
-// Audio codecs that browsers generally cannot decode in a direct <video> playback. Files with
-// these codecs play with video but NO audio in Direct mode, and because playback does not error
-// the onError->transcode fallback never fires — so we proactively avoid defaulting to Direct.
-const INCOMPATIBLE_AUDIO_CODECS = new Set(["ac3", "eac3", "ec-3", "dts", "dts-hd", "truehd", "mlp"]);
-const TRANSCODE_PREFERRED_VIDEO_FORMATS = new Set(["wmv", "asf", "avi"]);
-
-// Video codecs Safari/WebKit advertises support for but frequently fails to play directly (HEVC is only
-// reliable as 8-bit hvc1-tagged MP4, which the library metadata cannot distinguish). Playback does not
-// error in those cases, so the onError->transcode fallback never fires; on native-HLS browsers these
-// default to the transcode and Direct stays available in the quality menu. Other browsers decode them.
-const NATIVE_HLS_TRANSCODE_PREFERRED_VIDEO_CODECS = new Set(["hevc", "h265"]);
-
-function prefersTranscodedVideoCodec(codec: string | undefined, nativeHls: boolean) {
-  const normalized = codec?.trim().toLowerCase();
-  return nativeHls && normalized ? NATIVE_HLS_TRANSCODE_PREFERRED_VIDEO_CODECS.has(normalized) : false;
-}
-
-function prefersTranscodedVideoFormat(format?: string) {
-  const normalized = format?.trim().toLowerCase();
-  return normalized ? TRANSCODE_PREFERRED_VIDEO_FORMATS.has(normalized) : false;
-}
-
-function isBrowserCompatibleAudio(codec?: string) {
-  const normalized = codec?.trim().toLowerCase();
-  if (!normalized) {
-    // Unknown codec — assume compatible and let the existing onError fallback handle real failures.
-    return true;
-  }
-
-  return !INCOMPATIBLE_AUDIO_CODECS.has(normalized);
-}
 
 function roundPlaybackTime(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -278,6 +277,8 @@ export function VideoPlayer({
   const effectiveResumeTime = automaticResumeEnabled ? resumeTime : undefined;
   const effectiveStartTime = navigationSeekTo ?? effectiveResumeTime;
   const videoRef = useRef<HTMLVideoElement>(null);
+  // The mounted media element (see attachMediaElement); videoRef always points at it.
+  const [mediaElement, setMediaElement] = useState<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const volumeTrackRef = useRef<HTMLDivElement>(null);
   const mobileOptionsButtonRef = useRef<HTMLButtonElement>(null);
@@ -345,22 +346,30 @@ export function VideoPlayer({
   const selectedQualityRef = useRef("Direct");
   // Safari cannot play the piped fragmented MP4 transcode; it gets the same encode as an HLS playlist.
   const nativeHlsSupported = useMemo(() => supportsNativeHls(), []);
-  const compatibilityRequired =
-    prefersTranscodedVideoFormat(format) ||
-    prefersTranscodedVideoCodec(videoCodec, nativeHlsSupported) ||
-    !isBrowserCompatibleAudio(audioCodec);
-  const compatibilityIdentity = `${videoId}:${fileId ?? "primary"}:${format?.trim().toLowerCase()}:${videoCodec?.trim().toLowerCase()}:${audioCodec?.trim().toLowerCase()}`;
+  // Video engines contributed by extensions replace the <video> element for the stream kinds they
+  // declare. An engine that fails for this video and file is skipped until a different one is shown.
+  const { engines: videoEngines, settled: videoEnginesSettled } = useVideoEngines();
+  const [failedEngineKeys, setFailedEngineKeys] = useState<string[]>([]);
+  const availableEngines = videoEngines.filter((engine) => !failedEngineKeys.includes(engine.key));
+  // An engine that declares this container as directly playable makes the browser's limits irrelevant,
+  // so the file is not moved to a transcode up front.
+  const directFormatEngine = availableEngines.find((engine) => playsDirectFormat(engine.Component.videoEngine, format));
+  const browserNeedsLookup =
+    staticTranscodeReason(format, videoCodec, audioCodec, nativeHlsSupported) !== null ||
+    needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+  const compatibilityRequired = browserNeedsLookup && !directFormatEngine;
+  const compatibilityIdentity = `${videoId}:${fileId ?? "primary"}:${format?.trim().toLowerCase()}:${videoCodec?.trim().toLowerCase()}:${audioCodec?.trim().toLowerCase()}:${directFormatEngine?.key ?? ""}`;
   const [compatibilityLookup, setCompatibilityLookup] = useState(() => ({
     identity: compatibilityIdentity,
     pending: compatibilityRequired,
   }));
+  // Until the extension runtime has loaded, an engine that plays this file may still arrive, so a file
+  // the browser cannot play waits rather than committing to a transcode.
   const compatibilityLookupPending =
-    compatibilityLookup.identity === compatibilityIdentity ? compatibilityLookup.pending : compatibilityRequired;
+    (browserNeedsLookup && !videoEnginesSettled) ||
+    (compatibilityLookup.identity === compatibilityIdentity ? compatibilityLookup.pending : compatibilityRequired);
   const [transcodeStartSec, setTranscodeStartSec] = useState(0);
   const [availableQualities, setAvailableQualities] = useState<string[]>([]);
-  const [compatibilityFallbackReason, setCompatibilityFallbackReason] = useState<
-    "video format" | "video codec" | "audio codec" | null
-  >(null);
   // Guards the one-shot automatic transcode fallback (on direct-play error). Reset per video.
   const autoTranscodeTriedRef = useRef(false);
   // Guards the one-shot compatibility default selection so a user can still pick Direct later.
@@ -374,7 +383,7 @@ export function VideoPlayer({
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const playTriggered = useRef(false);
-  const sourceRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const sourceRestoreRef = useRef<{ time?: number; shouldPlay: boolean } | null>(null);
   const lastLoadedSourceRef = useRef<string | null>(null);
   const lastLoadedVideoIdRef = useRef<number | null>(null);
   const sourceGenerationRef = useRef(0);
@@ -580,6 +589,7 @@ export function VideoPlayer({
   const [prevPlaybackIdentity, setPrevPlaybackIdentity] = useState({ videoId, fileId });
   if (videoId !== prevPlaybackIdentity.videoId || fileId !== prevPlaybackIdentity.fileId) {
     setPrevPlaybackIdentity({ videoId, fileId });
+    setFailedEngineKeys([]);
     if (videoId !== prevPlaybackIdentity.videoId) {
       setCurTime(0);
       setBuffered(0);
@@ -587,7 +597,6 @@ export function VideoPlayer({
       setIntrinsicSize({ width: 0, height: 0 });
     }
     setPlaying(false);
-    setCompatibilityFallbackReason(null);
     setSelectedQuality("Direct");
     setTranscodeStartSec(0);
     setCompatibilityLookup({ identity: compatibilityIdentity, pending: compatibilityRequired });
@@ -693,7 +702,7 @@ export function VideoPlayer({
   });
   useEffect(() => {
     applyInitialVolume();
-  }, []);
+  }, [mediaElement]);
 
   const toAbsoluteTime = useCallback(
     (mediaTime: number) => (selectedQuality === "Direct" ? mediaTime : transcodeStartSec + mediaTime),
@@ -717,7 +726,7 @@ export function VideoPlayer({
     for (let i = 0; i < v.textTracks.length; i++) {
       shiftTextTrackCues(v.textTracks[i], captionOffsetSec, captionCueOriginalsRef.current);
     }
-  }, [captionOffsetSec]);
+  }, [captionOffsetSec, mediaElement]);
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -729,7 +738,54 @@ export function VideoPlayer({
     };
     v.addEventListener("load", onTrackLoad, true);
     return () => v.removeEventListener("load", onTrackLoad, true);
-  }, []);
+  }, [mediaElement]);
+
+  // The mounted media element: the browser's <video> or an engine's element. Effects bound to the
+  // element depend on it, so they move over when an engine falls back to <video>. Leaving an element
+  // that had started records its position, so the next one resumes there.
+  // Ref detachment precedes layout effects. Discard the old element’s restore before
+  // the source effect runs if the queue advanced or the file or clip changed.
+  useLayoutEffect(() => {
+    sourceRestoreRef.current = null;
+  }, [mediaIdentity]);
+
+  const toAbsoluteTimeRef = useRef(toAbsoluteTime);
+  useLayoutEffect(() => {
+    toAbsoluteTimeRef.current = toAbsoluteTime;
+  }, [toAbsoluteTime]);
+  // A pre-metadata seek can expose a position while the element is still waiting to autoplay.
+  const shouldResumePlayback = useCallback(
+    (element: HTMLVideoElement) =>
+      !element.paused || (metadataHandledGenerationRef.current === null && pendingAutostartRef.current),
+    [],
+  );
+  const attachMediaElement = useCallback(
+    (attached: VideoEngineElement | null) => {
+      // An engine's element implements the media surface the player uses (VideoEngineElement); features
+      // beyond it, such as Picture-in-Picture, are only offered when the engine declares them.
+      const element = attached as HTMLVideoElement | null;
+      const previous = videoRef.current;
+      if (element === previous) return;
+      if (previous && !element && lastLoadedSourceRef.current !== null && !sourceRestoreRef.current) {
+        // Once metadata is handled, zero is a real position, including a paused seek back to the start.
+        const hasPosition =
+          metadataHandledGenerationRef.current === sourceGenerationRef.current || previous.currentTime > 0.01;
+        if (hasPosition || !previous.paused) {
+          sourceRestoreRef.current = {
+            time: hasPosition ? toAbsoluteTimeRef.current(previous.currentTime) : undefined,
+            shouldPlay: shouldResumePlayback(previous),
+          };
+        }
+      }
+      videoRef.current = element;
+      if (element) {
+        lastLoadedSourceRef.current = null;
+        metadataHandledGenerationRef.current = null;
+      }
+      setMediaElement(element);
+    },
+    [shouldResumePlayback],
+  );
 
   const handleRecoveryPlayFailed = useCallback(() => {
     setPlaying(false);
@@ -868,7 +924,7 @@ export function VideoPlayer({
       resizeObserver.disconnect();
       window.removeEventListener("resize", updateVideoBox);
     };
-  }, [videoId, selectedQuality, streamUrl, updateVideoBox]);
+  }, [mediaElement, videoId, selectedQuality, streamUrl, updateVideoBox]);
 
   const faceLabelsById = useMemo(() => {
     const labels = new Map<number, FaceOverlayInfo>();
@@ -1009,6 +1065,39 @@ export function VideoPlayer({
   // source before any request, which browsers do for the correct type of several containers we serve.
   const effectiveSourceType = transcode ? transcode.type : undefined;
   const effectiveSourceSignature = `${effectiveStreamUrl}|${effectiveSourceType ?? ""}`;
+  const sourceKind: VideoStreamKind = !transcode
+    ? "direct"
+    : transcode.type === HLS_MIME_TYPE
+      ? "hls"
+      : "transcode-mp4";
+  // The highest-priority engine that takes this kind of stream renders the media element; without one
+  // the browser's <video> does. An engine limited to some containers only takes direct streams of those.
+  const activeEngine: ResolvedVideoEngine | null =
+    availableEngines.find((engine) => {
+      const capabilities = engine.Component.videoEngine;
+      if (!capabilities.streams.includes(sourceKind)) return false;
+      return (
+        sourceKind !== "direct" || capabilities.directFormats === undefined || playsDirectFormat(capabilities, format)
+      );
+    }) ?? null;
+  const activeEngineFeatures = activeEngine?.Component.videoEngine.features;
+  const pictureInPictureAvailable = !activeEngine || activeEngineFeatures?.pictureInPicture === true;
+  const airplayAvailable = !activeEngine || activeEngineFeatures?.airplay === true;
+  const vrAvailable = !activeEngine || activeEngineFeatures?.vr === true;
+  const activeEngineKey = activeEngine?.key ?? null;
+
+  // Gives up on the active engine for this video and file. The next engine for the stream, or the
+  // browser's <video>, takes over and resumes from the same position (see attachMediaElement).
+  const failActiveEngine = useCallback(() => {
+    if (!activeEngineKey) return;
+    const video = videoRef.current;
+    if (sourceKind !== "direct") {
+      // A render error may have detached the engine before the boundary reports it.
+      const position = sourceRestoreRef.current?.time ?? (video ? toAbsoluteTime(video.currentTime) : undefined);
+      if (position != null && Number.isFinite(position)) setTranscodeStartSec(position);
+    }
+    setFailedEngineKeys((keys) => [...keys, activeEngineKey]);
+  }, [activeEngineKey, sourceKind, toAbsoluteTime]);
 
   const suspendedPlaybackRef = useRef<{ time: number; resume: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -1105,7 +1194,7 @@ export function VideoPlayer({
       resumeSettledRef.current = true;
     }
 
-    if (shouldSeek) {
+    if (shouldSeek && (hasNewNavigationSeek || sourceRestoreRef.current?.time == null)) {
       const nextTime = hasClip
         ? Math.min(Math.max(effectiveStartTime ?? clipStart, clipStart), clipEndProp ?? duration)
         : (effectiveStartTime ?? defaultPlaybackStartTime);
@@ -1220,7 +1309,7 @@ export function VideoPlayer({
     };
     v.addEventListener("webkitcurrentplaybacktargetchanged" as never, onTargetChanged as EventListener);
     return () => v.removeEventListener("webkitcurrentplaybacktargetchanged" as never, onTargetChanged as EventListener);
-  }, []);
+  }, [mediaElement]);
 
   useEffect(() => {
     if (abLoop.a == null || abLoop.b == null) return;
@@ -1233,7 +1322,7 @@ export function VideoPlayer({
     };
     v.addEventListener("timeupdate", handler);
     return () => v.removeEventListener("timeupdate", handler);
-  }, [abLoop, seekToAbsoluteTime, toAbsoluteTime]);
+  }, [abLoop, mediaElement, seekToAbsoluteTime, toAbsoluteTime]);
 
   useEffect(() => {
     if (journalFlushed.current) {
@@ -1361,6 +1450,7 @@ export function VideoPlayer({
     clipStart,
     flushInterval,
     loop,
+    mediaElement,
     onEndedProp,
     onTimeUpdateProp,
     seekToAbsoluteTime,
@@ -1487,58 +1577,94 @@ export function VideoPlayer({
     for (let i = 0; i < v.textTracks.length; i++) {
       v.textTracks[i].mode = showCaptions ? "showing" : "hidden";
     }
-  }, [showCaptions]);
+  }, [mediaElement, showCaptions]);
 
+  const plannedDirectEngine = directFormatEngine?.key ?? null;
   useEffect(() => {
+    // Decided once the extension runtime has loaded (see compatibilityLookupPending).
+    if (browserNeedsLookup && !videoEnginesSettled) return;
     let cancelled = false;
-    const fallbackReason = prefersTranscodedVideoFormat(format)
-      ? "video format"
-      : prefersTranscodedVideoCodec(videoCodec, nativeHlsSupported)
-        ? "video codec"
-        : !isBrowserCompatibleAudio(audioCodec)
-          ? "audio codec"
-          : null;
+    const probeNeeded = needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+    const settleLookup = () => setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
     // Moves a source the browser cannot play directly onto a transcode. An empty `resolutions`
-    // means no ladder rung is known, which selects a transcode at the source resolution.
+    // means no ladder rung is known, which selects a transcode at the source resolution. Nothing is
+    // shown about the switch: the quality indicator naming the transcode is the only visible change.
     const applyCompatibilityFallback = (resolutions: string[]) => {
       if (
         compatibilityFallbackAppliedRef.current ||
         autoTranscodeTriedRef.current ||
-        !fallbackReason ||
         selectedQualityRef.current !== "Direct"
       ) {
         return;
       }
       compatibilityFallbackAppliedRef.current = true;
+      // Piped transcodes must start at the engine position on the server.
+      const restoreTime = sourceRestoreRef.current?.time;
+      if (restoreTime != null) setTranscodeStartSec(restoreTime);
       const target = resolutions.length > 0 ? resolutions[resolutions.length - 1] : SOURCE_TRANSCODE_QUALITY;
       selectedQualityRef.current = target;
       setSelectedQuality(target);
-      setCompatibilityFallbackReason(fallbackReason);
     };
 
-    videos
-      .getResolutions(videoId, fileId)
-      .then((res) => {
-        if (cancelled) return;
-        const resolutions = res ?? [];
-        setAvailableQualities(resolutions);
-        applyCompatibilityFallback(resolutions);
-        setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          // With no ladder the transcode endpoint is unproven, so an incompatible container stays
-          // on Direct, where failing to decode still raises an error the player can act on. An
-          // unsupported audio codec has no such recovery: the video decodes and plays with silent
-          // audio and never fires an error, so transcode it at the source resolution instead.
-          if (fallbackReason === "audio codec") applyCompatibilityFallback([]);
-          setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
-        }
+    // null when the ladder could not be looked up.
+    const ladder = videos.getResolutions(videoId, fileId).then(
+      (res) => res ?? [],
+      () => null,
+    );
+    void ladder.then((resolutions) => {
+      if (!cancelled && resolutions) setAvailableQualities(resolutions);
+    });
+
+    // The browser's codec support does not constrain a decoder that claims this container.
+    // Keep the ladder request above so the viewer can still switch quality.
+    if (plannedDirectEngine) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const codecVerdict: Promise<CodecDecodeVerdict> = probeNeeded
+      ? probeVideoCodecDecoding(videoCodec).catch(() => "unknown" as const)
+      : Promise.resolve("unknown");
+    void codecVerdict.then(async (videoCodecVerdict) => {
+      if (cancelled) return;
+      const decision = decideInitialPlayback({
+        format,
+        videoCodec,
+        audioCodec,
+        nativeHls: nativeHlsSupported,
+        videoCodecVerdict,
       });
+      if (decision.start === "direct") {
+        // Only a lookup that held the source back has anything to release.
+        if (probeNeeded) settleLookup();
+        return;
+      }
+      const resolutions = await ladder;
+      if (cancelled) return;
+      // With no ladder the transcode endpoint is unproven, so an incompatible container stays on
+      // Direct, where failing to demux still raises an error the player can act on. A codec the
+      // browser cannot decode has no such recovery: it plays with silent audio, or with audio over a
+      // frozen picture, and never fires an error, so transcode it at the source resolution instead.
+      if (resolutions) applyCompatibilityFallback(resolutions);
+      else if (decision.failsSilently) applyCompatibilityFallback([]);
+      settleLookup();
+    });
     return () => {
       cancelled = true;
     };
-  }, [audioCodec, compatibilityIdentity, fileId, format, nativeHlsSupported, videoCodec, videoId]);
+  }, [
+    audioCodec,
+    compatibilityIdentity,
+    fileId,
+    format,
+    browserNeedsLookup,
+    nativeHlsSupported,
+    plannedDirectEngine,
+    videoCodec,
+    videoEnginesSettled,
+    videoId,
+  ]);
 
   const prepareClipForPlayback = useCallback(() => {
     const video = videoRef.current;
@@ -1694,6 +1820,18 @@ export function VideoPlayer({
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + 10)),
       },
       {
+        id: "player.seekBackwardLong",
+        keys: "Shift+ArrowDown",
+        surface: "player" as const,
+        action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - LONG_SKIP_SECONDS)),
+      },
+      {
+        id: "player.seekForwardLong",
+        keys: "Shift+ArrowUp",
+        surface: "player" as const,
+        action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + LONG_SKIP_SECONDS)),
+      },
+      {
         id: "player.volumeUp",
         keys: "ArrowUp",
         surface: "player" as const,
@@ -1760,6 +1898,8 @@ export function VideoPlayer({
       v.pause();
     }
   };
+
+  const doubleTapSeek = useDoubleTapSeek({ onTap: togglePlay, seekBy: seekByForRegisteredControl });
 
   const updateSeekHover = (event: React.PointerEvent<HTMLDivElement>) => {
     // Touch has no hover; a tap seeks straight away.
@@ -1830,27 +1970,34 @@ export function VideoPlayer({
   }, []);
 
   const changeQuality = (quality: string) => {
+    setShowQuality(false);
+    if (quality === selectedQuality) {
+      // Direct is also the initial placeholder while the compatibility lookup is in flight.
+      if (quality === "Direct" && compatibilityLookupPending) autoTranscodeTriedRef.current = true;
+      return;
+    }
     const v = videoRef.current;
-    const curTime = v ? toAbsoluteTime(v.currentTime) : currentTime;
-    const wasPlaying = v ? !v.paused : false;
+    // A replacement can fail before it consumes the previous element's restore.
+    const pending = sourceRestoreRef.current;
+    const curTime = pending?.time ?? (v ? toAbsoluteTime(v.currentTime) : currentTime);
+    const wasPlaying = pending?.shouldPlay ?? (v ? shouldResumePlayback(v) : false);
     sourceRestoreRef.current = { time: curTime, shouldPlay: wasPlaying };
     if (quality === "Direct") {
       setTranscodeStartSec(0);
-      setCompatibilityFallbackReason(null);
       autoTranscodeTriedRef.current = true;
     } else {
       setTranscodeStartSec(curTime);
     }
     selectedQualityRef.current = quality;
     setSelectedQuality(quality);
-    setShowQuality(false);
   };
 
   // Fall back to server-side transcoding when the source can't be played directly in the
   // browser — a non-native container (avi, wmv, …) or a native container with an unsupported
-  // codec that fails to load. Triggered from the <video> onError handler and after a reachable
-  // <source> is rejected twice (see handleDirectSourceRejected). Picks the highest
-  // available ladder rung, or a source-resolution transcode when no ladder entries exist.
+  // codec that fails to load. Triggered from the <video> onError handler, after a reachable
+  // <source> is rejected twice (see handleDirectSourceRejected), and by the frozen-video watchdog.
+  // Picks the highest available ladder rung, or a source-resolution transcode when no ladder
+  // entries exist. One-shot per file, and never after the viewer picked Direct themselves.
   const fallbackToTranscode = () => {
     if (autoTranscodeTriedRef.current) return;
     autoTranscodeTriedRef.current = true;
@@ -1858,6 +2005,17 @@ export function VideoPlayer({
       availableQualities.length > 0 ? availableQualities[availableQualities.length - 1] : SOURCE_TRANSCODE_QUALITY;
     changeQuality(target);
   };
+
+  // A browser that demuxes the container but cannot decode the video track raises no error: it plays
+  // the audio over a frozen picture. Watch Direct playback of a file with a video stream for that and
+  // move it to a transcode at the current position, with nothing shown beyond the quality indicator.
+  const hasVideoStream = !!videoCodec?.trim();
+  useFrozenVideoWatchdog(
+    videoRef,
+    !activeEngine && isDirectSource && hasVideoStream && !compatibilityLookupPending && !suspended,
+    `${videoId}|${fileId ?? ""}|${effectiveStreamUrl}`,
+    fallbackToTranscode,
+  );
 
   // A <source> that fails resource selection looks the same whether the browser cannot demux the
   // container or the request itself failed (an error status or a dropped connection). Probe the
@@ -1886,6 +2044,10 @@ export function VideoPlayer({
         } else if (directRetriedGenerationRef.current !== generation) {
           directRetriedGenerationRef.current = generation;
           recordMediaNetworkError(video, playIntent, false);
+        } else if (activeEngineKey) {
+          // The engine cannot open this file; let the next engine or the browser's <video> try it
+          // before giving up on direct playback.
+          failActiveEngine();
         } else {
           fallbackToTranscode();
         }
@@ -1893,7 +2055,8 @@ export function VideoPlayer({
   };
 
   useEffect(() => {
-    if (compatibilityLookupPending || suspended) return;
+    // Runs once the mounted element is tracked, and again for a new element (see attachMediaElement).
+    if (compatibilityLookupPending || suspended || !mediaElement || mediaElement !== videoRef.current) return;
     const video = videoRef.current;
     if (!video) {
       return;
@@ -1931,7 +2094,8 @@ export function VideoPlayer({
     const pendingNavigationSeek = navigationSeekIntentRef.current;
     const shouldAutoplayAfterLoad =
       pendingNavigationSeek?.play ??
-      (pendingRestore?.shouldPlay || pendingAutostartRef.current || (autostart && !isSameVideo));
+      pendingRestore?.shouldPlay ??
+      (pendingAutostartRef.current || (autostart && !isSameVideo));
 
     // Capture the current absolute playback position BEFORE video.load() resets the element. If a
     // source reload happens mid-playback (e.g. a transient src refresh) with no explicit restore /
@@ -1996,14 +2160,25 @@ export function VideoPlayer({
       return;
     }
 
-    video.addEventListener("loadedmetadata", handleLoadedMetadata, { once: true });
+    // Some engines synchronously apply their own initial seek after dispatching loadedmetadata.
+    // Let that finish before restoring the position and starting playback.
+    let cancelled = false;
+    const onMetadata = () => {
+      if (!activeEngineKey) return handleLoadedMetadata();
+      queueMicrotask(() => {
+        if (!cancelled && videoRef.current === video) handleLoadedMetadata();
+      });
+    };
+    video.addEventListener("loadedmetadata", onMetadata, { once: true });
     if (!sourceIsCurrent) {
       video.load();
     }
     return () => {
-      video.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      cancelled = true;
+      video.removeEventListener("loadedmetadata", onMetadata);
     };
   }, [
+    activeEngineKey,
     autostart,
     clipEndProp,
     clipStart,
@@ -2014,6 +2189,7 @@ export function VideoPlayer({
     effectiveSourceType,
     effectiveStreamUrl,
     hasClip,
+    mediaElement,
     mediaIdentity,
     navigationSeekTo,
     playerVideoStartMinDuration,
@@ -2024,13 +2200,14 @@ export function VideoPlayer({
     videoId,
   ]);
 
-  // Release the media element's network connection when the player unmounts. Without this, leaving a
+  // Release the media element's network connection when the player unmounts or moves to another
+  // element (an engine falling back to <video>). Without this, leaving a
   // video (back to the list, or advancing to the next item in a queue when the player is keyed by id)
   // leaves the browser holding the open stream/transcode connection until GC. That pins a server-side
   // transcode slot and, after several videos, can exhaust the browser's per-host connection pool so
   // subsequent requests — including the next video's metadata fetch — stall, leaving a blank page.
   useEffect(() => {
-    const video = videoRef.current;
+    const video = mediaElement;
     return () => {
       if (!video) return;
       try {
@@ -2046,7 +2223,7 @@ export function VideoPlayer({
         // Ignore — element may already be detached.
       }
     };
-  }, []);
+  }, [mediaElement]);
 
   const togglePip = async () => {
     const v = videoRef.current;
@@ -2199,6 +2376,236 @@ export function VideoPlayer({
     [acquireOwnerInteractionMode, interactionGeneration, releaseOwner],
   );
 
+  // The media element's handlers. Attached with addEventListener (below) rather than React props,
+  // because React only wires media events on native <video> and an engine renders its own element.
+  const mediaEventHandlers: Record<string, (event: Event) => void> = {
+    loadedmetadata: (event) => {
+      const video = event.currentTarget as HTMLVideoElement;
+      if (video && video.playbackRate !== rate) {
+        try {
+          video.playbackRate = rate;
+        } catch {
+          setRate(video.playbackRate);
+        }
+      }
+      directRetriedGenerationRef.current = null;
+      handleVideoMetricsReady();
+      recordMediaMetadataLoaded();
+    },
+    loadeddata: handleVideoMetricsReady,
+    error: (event) => {
+      const video = event.currentTarget as HTMLVideoElement;
+      const code = video.error?.code;
+      // An intentional unload while compatibility lookup is pending may emit ABORTED. It is
+      // not a playback failure and must not start media recovery for the previous resource.
+      if (compatibilityLookupPending || suspended) return;
+      // Only a genuine container/codec failure (DECODE / SRC_NOT_SUPPORTED) warrants swapping to a
+      // server transcode. MEDIA_ERR_NETWORK (2) / MEDIA_ERR_ABORTED (1) are transient buffering
+      // stalls — recover in place at the same position rather than reloading from 0.
+      if (code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+        // An engine that cannot play the stream hands it to the next engine or the browser's
+        // <video> first; only a failure there moves direct playback to a transcode.
+        if (activeEngineKey) failActiveEngine();
+        else if (selectedQuality === "Direct") fallbackToTranscode();
+      } else if (code === MediaError.MEDIA_ERR_NETWORK || code === MediaError.MEDIA_ERR_ABORTED) {
+        recordMediaNetworkError(
+          video,
+          playing || !video.paused ? "play" : "pause",
+          code === MediaError.MEDIA_ERR_NETWORK,
+        );
+      }
+    },
+    waiting: (event) => {
+      const video = event.currentTarget as HTMLVideoElement;
+      recordMediaWaiting(video, playing || !video.paused ? "play" : "pause");
+    },
+    stalled: (event) => {
+      const video = event.currentTarget as HTMLVideoElement;
+      recordMediaStalled(video, playing || !video.paused ? "play" : "pause");
+    },
+    canplay: (event) => {
+      recordMediaCanPlay(event.currentTarget as HTMLVideoElement);
+    },
+    playing: () => {
+      recordMediaPlaying();
+    },
+    play: () => {
+      navigationAutostartSuppressedRef.current = false;
+      setPlaying(true);
+      onPlaybackStateChange?.(true);
+      pendingAutostartRef.current = false;
+      const currentPos = prepareClipForPlayback();
+      if (!interactionSnapshotRef.current.pauseTracking) {
+        pendingTrackingStartRef.current = null;
+        startTrackedInterval(currentPos);
+      }
+      if (!playTriggered.current) {
+        playTriggered.current = true;
+        onPlay?.();
+      }
+    },
+    pause: () => {
+      setPlaying(false);
+      onPlaybackStateChange?.(false);
+      onPause?.();
+      if (intervalStart.current === null && pendingTrackingStartRef.current !== null) {
+        startTrackedInterval(pendingTrackingStartRef.current);
+      }
+      pendingTrackingStartRef.current = null;
+      flushInterval("paused");
+      intervalStart.current = null;
+      trackPlayerInteraction("pause", { positionSec: lastSeenTime.current });
+    },
+    seeking: () => {
+      if (intervalStart.current === null && pendingTrackingStartRef.current !== null) {
+        startTrackedInterval(pendingTrackingStartRef.current);
+      }
+      pendingTrackingStartRef.current = null;
+      if (intervalStart.current !== null) {
+        flushInterval("active");
+        intervalStart.current = null;
+      }
+      const video = videoRef.current;
+      const seekTarget = video ? toAbsoluteTime(video.currentTime) : undefined;
+      if (video && seekTarget != null && Number.isFinite(seekTarget)) recordMediaUserSeek(video);
+      trackPlayerInteraction("seek", {
+        fromSec: lastSeenTime.current,
+        toSec: seekTarget != null ? roundPlaybackTime(seekTarget) : undefined,
+      });
+    },
+    seeked: () => {
+      if (mediaRecoveryPhase === "healthy") setIsBuffering(false);
+      const video = videoRef.current;
+      if (video && !video.paused && !interactionSnapshotRef.current.pauseTracking) {
+        const time = roundPlaybackTime(toAbsoluteTime(video.currentTime));
+        startTrackedInterval(time);
+      }
+    },
+    timeupdate: () => {
+      const v = videoRef.current;
+      if (v) recordMediaProgress(v);
+      const time = roundPlaybackTime(v ? toAbsoluteTime(v.currentTime) : 0);
+      setCurTime(time);
+      onTimeUpdateProp?.(time);
+      // Don't accrue watch time while the tab is backgrounded: a <video> can keep playing and
+      // firing timeupdate in a hidden tab, and counting that pollutes engagement/watch data.
+      if (document.hidden) return;
+      if (intervalStart.current === null && pendingTrackingStartRef.current !== null) {
+        startTrackedInterval(pendingTrackingStartRef.current);
+      }
+      pendingTrackingStartRef.current = null;
+      const now = Date.now();
+      if (trackingEnabled && intervalStart.current !== null) {
+        const wallDt = lastTickAt.current > 0 ? (now - lastTickAt.current) / 1000 : 0;
+        const rate = v?.playbackRate ?? 1;
+        // Max contiguous media-time advance since the last tick (+ tolerance for jitter/buffering).
+        const maxAdvance = Math.max(1, wallDt * rate + 1);
+        const advance = time - lastSeenTime.current;
+        if (advance >= -0.5 && advance <= maxAdvance) {
+          // Contiguous playback → extend the watched interval.
+          lastSeenTime.current = time;
+          if (now - lastKeepaliveSentAt.current >= 10000) {
+            lastKeepaliveSentAt.current = now;
+            flushInterval("active");
+            intervalStart.current = time;
+          }
+        } else {
+          // Discontinuity (a seek): close the interval at the real last-watched position and reopen at
+          // the new one, so the skipped span is never counted as watched.
+          flushInterval("active");
+          startTrackedInterval(time);
+        }
+      } else {
+        lastSeenTime.current = time;
+      }
+      lastTickAt.current = now;
+    },
+    progress: () => {
+      const v = videoRef.current;
+      if (v && v.buffered.length > 0)
+        setBuffered(Math.min(duration, toAbsoluteTime(v.buffered.end(v.buffered.length - 1))));
+    },
+    ended: () => {
+      recordMediaEnded();
+      if (loop) {
+        flushInterval("active");
+        intervalStart.current = null;
+        seekToAbsoluteTime(timelineStart, true);
+        return;
+      }
+      // A native ended event is authoritative even if the browser's final timeupdate landed a
+      // little before the media boundary. Report the configured end so completed playback clears
+      // its resume position instead of reopening at the last fraction of a second.
+      lastSeenTime.current = roundPlaybackTime(duration || toAbsoluteTime(videoRef.current?.currentTime ?? 0));
+      setPlaying(false);
+      flushInterval("ended");
+      intervalStart.current = null;
+      onEndedProp?.();
+    },
+  };
+  const handleMediaEvent = useEffectEvent((event: Event) => {
+    mediaEventHandlers[event.type]?.(event);
+  });
+  // A layout effect, so these run before the timeupdate listeners of the clip boundary and A-B loop
+  // effects, as React's own media props did.
+  useLayoutEffect(() => {
+    if (!mediaElement) return;
+    const listener = (event: Event) => handleMediaEvent(event);
+    for (const type of MEDIA_EVENT_TYPES) mediaElement.addEventListener(type, listener);
+    return () => {
+      for (const type of MEDIA_EVENT_TYPES) mediaElement.removeEventListener(type, listener);
+    };
+  }, [mediaElement]);
+
+  // What the browser's <video> and an engine's element both receive: the same attributes, and the same
+  // <source> and <track> children, which an engine handles like <video> does.
+  const mediaElementProps: VideoEngineProps = {
+    className: "w-full h-full object-contain cursor-pointer",
+    style: showCursor ? videoStyle : { ...videoStyle, cursor: "none" },
+    preload: "metadata",
+    poster: posterUrl,
+    playsInline: true,
+    onPointerDown: doubleTapSeek.onPointerDown,
+    onClick: interactionSnapshot.active ? undefined : doubleTapSeek.onClick,
+    onDoubleClick: interactionSnapshot.active ? undefined : () => doubleTapSeek.onDoubleClick(toggleFullscreen),
+    ...(airplayAvailable ? ({ "x-webkit-airplay": "allow" } as Record<string, string>) : {}),
+  };
+  const mediaElementChildren = (
+    <>
+      <source
+        ref={sourceRef}
+        src={compatibilityLookupPending || suspended ? undefined : effectiveStreamUrl}
+        type={effectiveSourceType}
+        onError={(e) => {
+          // A source the browser cannot demux fails during resource selection, which fires
+          // `error` on the <source> and leaves video.error null — so the element's error handler
+          // never sees it and the player sits dead with no message. Containers such as flv,
+          // mpegts and mpeg-ps reach the user this way, but so does a failed request.
+          if (compatibilityLookupPending || suspended) return;
+          // Teardown clears the src to abort in-flight downloads; that is not a playback failure.
+          const src = e.currentTarget.getAttribute("src");
+          if (!src) return;
+          const video = videoRef.current;
+          if (video?.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) return;
+          if (selectedQuality === "Direct") handleDirectSourceRejected(video, src);
+          // A transcode cannot be range-probed like a direct file. Retry it on the next player.
+          else if (activeEngineKey) failActiveEngine();
+        }}
+      />
+      {captions?.map((cap, idx) => (
+        <track
+          key={cap.id}
+          kind="captions"
+          src={videos.captionUrl(videoId, cap.id, cap.captionType.toLowerCase() === "srt" ? "vtt" : undefined)}
+          srcLang={cap.languageCode === "00" ? "en" : cap.languageCode}
+          label={cap.languageCode === "00" ? cap.filename : cap.languageCode.toUpperCase()}
+          default={idx === 0 && showCaptions}
+        />
+      ))}
+    </>
+  );
+  const EngineComponent = activeEngine?.Component;
+
   return (
     <div
       ref={containerRef}
@@ -2211,200 +2618,23 @@ export function VideoPlayer({
         if (playing && !interactionSnapshotRef.current.active) setShowControls(false);
       }}
     >
-      <video
-        ref={videoRef}
-        className="w-full h-full object-contain cursor-pointer"
-        style={showCursor ? videoStyle : { ...videoStyle, cursor: "none" }}
-        preload="metadata"
-        poster={posterUrl}
-        playsInline
-        {...({ "x-webkit-airplay": "allow" } as Record<string, string>)}
-        onLoadedMetadata={() => {
-          directRetriedGenerationRef.current = null;
-          handleVideoMetricsReady();
-          recordMediaMetadataLoaded();
-        }}
-        onLoadedData={handleVideoMetricsReady}
-        onError={(e) => {
-          const code = e.currentTarget.error?.code;
-          // An intentional unload while compatibility lookup is pending may emit ABORTED. It is
-          // not a playback failure and must not start media recovery for the previous resource.
-          if (compatibilityLookupPending || suspended) return;
-          // Only a genuine container/codec failure (DECODE / SRC_NOT_SUPPORTED) warrants swapping to a
-          // server transcode. MEDIA_ERR_NETWORK (2) / MEDIA_ERR_ABORTED (1) are transient buffering
-          // stalls — recover in place at the same position rather than reloading from 0.
-          if (
-            selectedQuality === "Direct" &&
-            (code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
-          ) {
-            fallbackToTranscode();
-          } else if (code === MediaError.MEDIA_ERR_NETWORK || code === MediaError.MEDIA_ERR_ABORTED) {
-            const video = e.currentTarget;
-            recordMediaNetworkError(
-              video,
-              playing || !video.paused ? "play" : "pause",
-              code === MediaError.MEDIA_ERR_NETWORK,
-            );
-          }
-        }}
-        onClick={interactionSnapshot.active ? undefined : togglePlay}
-        onDoubleClick={interactionSnapshot.active ? undefined : toggleFullscreen}
-        onWaiting={(event) => {
-          recordMediaWaiting(event.currentTarget, playing || !event.currentTarget.paused ? "play" : "pause");
-        }}
-        onStalled={(event) => {
-          recordMediaStalled(event.currentTarget, playing || !event.currentTarget.paused ? "play" : "pause");
-        }}
-        onCanPlay={(event) => {
-          recordMediaCanPlay(event.currentTarget);
-        }}
-        onPlaying={() => {
-          recordMediaPlaying();
-        }}
-        onPlay={() => {
-          navigationAutostartSuppressedRef.current = false;
-          setPlaying(true);
-          onPlaybackStateChange?.(true);
-          pendingAutostartRef.current = false;
-          const currentPos = prepareClipForPlayback();
-          if (!interactionSnapshotRef.current.pauseTracking) {
-            pendingTrackingStartRef.current = null;
-            startTrackedInterval(currentPos);
-          }
-          if (!playTriggered.current) {
-            playTriggered.current = true;
-            onPlay?.();
-          }
-        }}
-        onPause={() => {
-          setPlaying(false);
-          onPlaybackStateChange?.(false);
-          onPause?.();
-          if (intervalStart.current === null && pendingTrackingStartRef.current !== null) {
-            startTrackedInterval(pendingTrackingStartRef.current);
-          }
-          pendingTrackingStartRef.current = null;
-          flushInterval("paused");
-          intervalStart.current = null;
-          trackPlayerInteraction("pause", { positionSec: lastSeenTime.current });
-        }}
-        onSeeking={() => {
-          if (intervalStart.current === null && pendingTrackingStartRef.current !== null) {
-            startTrackedInterval(pendingTrackingStartRef.current);
-          }
-          pendingTrackingStartRef.current = null;
-          if (intervalStart.current !== null) {
-            flushInterval("active");
-            intervalStart.current = null;
-          }
-          const video = videoRef.current;
-          const seekTarget = video ? toAbsoluteTime(video.currentTime) : undefined;
-          if (video && seekTarget != null && Number.isFinite(seekTarget)) recordMediaUserSeek(video);
-          trackPlayerInteraction("seek", {
-            fromSec: lastSeenTime.current,
-            toSec: seekTarget != null ? roundPlaybackTime(seekTarget) : undefined,
-          });
-        }}
-        onSeeked={() => {
-          if (mediaRecoveryPhase === "healthy") setIsBuffering(false);
-          const video = videoRef.current;
-          if (video && !video.paused && !interactionSnapshotRef.current.pauseTracking) {
-            const time = roundPlaybackTime(toAbsoluteTime(video.currentTime));
-            startTrackedInterval(time);
-          }
-        }}
-        onTimeUpdate={() => {
-          const v = videoRef.current;
-          if (v) recordMediaProgress(v);
-          const time = roundPlaybackTime(v ? toAbsoluteTime(v.currentTime) : 0);
-          setCurTime(time);
-          onTimeUpdateProp?.(time);
-          // Don't accrue watch time while the tab is backgrounded: a <video> can keep playing and
-          // firing timeupdate in a hidden tab, and counting that pollutes engagement/watch data.
-          if (document.hidden) return;
-          if (intervalStart.current === null && pendingTrackingStartRef.current !== null) {
-            startTrackedInterval(pendingTrackingStartRef.current);
-          }
-          pendingTrackingStartRef.current = null;
-          const now = Date.now();
-          if (trackingEnabled && intervalStart.current !== null) {
-            const wallDt = lastTickAt.current > 0 ? (now - lastTickAt.current) / 1000 : 0;
-            const rate = v?.playbackRate ?? 1;
-            // Max contiguous media-time advance since the last tick (+ tolerance for jitter/buffering).
-            const maxAdvance = Math.max(1, wallDt * rate + 1);
-            const advance = time - lastSeenTime.current;
-            if (advance >= -0.5 && advance <= maxAdvance) {
-              // Contiguous playback → extend the watched interval.
-              lastSeenTime.current = time;
-              if (now - lastKeepaliveSentAt.current >= 10000) {
-                lastKeepaliveSentAt.current = now;
-                flushInterval("active");
-                intervalStart.current = time;
-              }
-            } else {
-              // Discontinuity (a seek): close the interval at the real last-watched position and reopen at
-              // the new one, so the skipped span is never counted as watched.
-              flushInterval("active");
-              startTrackedInterval(time);
-            }
-          } else {
-            lastSeenTime.current = time;
-          }
-          lastTickAt.current = now;
-        }}
-        onProgress={() => {
-          const v = videoRef.current;
-          if (v && v.buffered.length > 0)
-            setBuffered(Math.min(duration, toAbsoluteTime(v.buffered.end(v.buffered.length - 1))));
-        }}
-        onEnded={() => {
-          recordMediaEnded();
-          if (loop) {
-            flushInterval("active");
-            intervalStart.current = null;
-            seekToAbsoluteTime(timelineStart, true);
-            return;
-          }
-          // A native ended event is authoritative even if the browser's final timeupdate landed a
-          // little before the media boundary. Report the configured end so completed playback clears
-          // its resume position instead of reopening at the last fraction of a second.
-          lastSeenTime.current = roundPlaybackTime(duration || toAbsoluteTime(videoRef.current?.currentTime ?? 0));
-          setPlaying(false);
-          flushInterval("ended");
-          intervalStart.current = null;
-          onEndedProp?.();
-        }}
-      >
-        <source
-          ref={sourceRef}
-          src={compatibilityLookupPending || suspended ? undefined : effectiveStreamUrl}
-          type={effectiveSourceType}
-          onError={(e) => {
-            // A source the browser cannot demux fails during resource selection, which fires
-            // `error` on the <source> and leaves video.error null — so the <video> onError below
-            // never sees it and the player sits dead with no message. Containers such as flv,
-            // mpegts and mpeg-ps reach the user this way, but so does a failed request.
-            if (compatibilityLookupPending || suspended) return;
-            if (selectedQuality !== "Direct") return;
-            // Teardown clears the src to abort in-flight downloads; that is not a playback failure.
-            const src = e.currentTarget.getAttribute("src");
-            if (!src) return;
-            const video = videoRef.current;
-            if (video?.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) return;
-            handleDirectSourceRejected(video, src);
-          }}
-        />
-        {captions?.map((cap, idx) => (
-          <track
-            key={cap.id}
-            kind="captions"
-            src={videos.captionUrl(videoId, cap.id)}
-            srcLang={cap.languageCode === "00" ? "en" : cap.languageCode}
-            label={cap.languageCode === "00" ? cap.filename : cap.languageCode.toUpperCase()}
-            default={idx === 0 && showCaptions}
-          />
-        ))}
-      </video>
+      {activeEngine && EngineComponent ? (
+        <ExtensionErrorBoundary
+          key={`${activeEngine.key}:${activeEngine.revision}`}
+          extensionId={activeEngine.extensionId}
+          fallbackRender={() => null}
+          onError={failActiveEngine}
+        >
+          <EngineComponent {...mediaElementProps} ref={attachMediaElement}>
+            {mediaElementChildren}
+          </EngineComponent>
+        </ExtensionErrorBoundary>
+      ) : (
+        <video {...mediaElementProps} ref={attachMediaElement}>
+          {mediaElementChildren}
+        </video>
+      )}
+      <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
 
       {activeDetections.length > 0 && videoBox.width > 0 && videoBox.height > 0 ? (
         <div className="pointer-events-none absolute inset-0 z-[2]">
@@ -2636,13 +2866,15 @@ export function VideoPlayer({
                         <Repeat1 className="h-4 w-4" />
                         {loop ? "Disable video loop" : "Loop video"}
                       </button>
-                      <button
-                        onClick={togglePip}
-                        className="flex w-full items-center gap-2 rounded px-2 py-2 hover:bg-card"
-                      >
-                        <PictureInPicture2 className="h-4 w-4" />
-                        Picture-in-Picture
-                      </button>
+                      {pictureInPictureAvailable ? (
+                        <button
+                          onClick={togglePip}
+                          className="flex w-full items-center gap-2 rounded px-2 py-2 hover:bg-card"
+                        >
+                          <PictureInPicture2 className="h-4 w-4" />
+                          Picture-in-Picture
+                        </button>
+                      ) : null}
                       {captions && captions.length > 0 ? (
                         <button
                           onClick={() => setShowCaptions((visible) => !visible)}
@@ -2759,13 +2991,15 @@ export function VideoPlayer({
               <Repeat1 className="w-4 h-4" />
             </button>
 
-            <button
-              onClick={togglePip}
-              className={`hidden hover:text-accent p-1 md:inline-flex ${pip ? "text-accent" : ""}`}
-              title="Picture-in-Picture"
-            >
-              <PictureInPicture2 className="w-4 h-4" />
-            </button>
+            {pictureInPictureAvailable ? (
+              <button
+                onClick={togglePip}
+                className={`hidden hover:text-accent p-1 md:inline-flex ${pip ? "text-accent" : ""}`}
+                title="Picture-in-Picture"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+            ) : null}
 
             {captions && captions.length > 0 && (
               <button
@@ -2789,7 +3023,7 @@ export function VideoPlayer({
               </button>
             ) : null}
 
-            {extensionSurface === "detail" ? (
+            {extensionSurface === "detail" && vrAvailable ? (
               <EnterVrButton
                 videoRef={videoRef}
                 vr={vr ?? FLAT_VR}
@@ -2836,12 +3070,6 @@ export function VideoPlayer({
       {isBuffering && mediaRecoveryPhase !== "exhausted" && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[3]">
           <div className="h-12 w-12 rounded-full border-4 border-white/30 border-t-white animate-spin" />
-        </div>
-      )}
-
-      {compatibilityFallbackReason && (
-        <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[3] pointer-events-none rounded bg-black/70 px-3 py-1 text-xs text-white/90">
-          Using transcoded stream for {compatibilityFallbackReason} compatibility
         </div>
       )}
 

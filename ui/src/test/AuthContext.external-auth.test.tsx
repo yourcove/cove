@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import { authStore } from "../auth/authStore";
@@ -124,5 +124,60 @@ describe("AuthProvider external authentication", () => {
     expect(authStore.getAccessToken()).toBeNull();
     expect(authStore.getRefreshToken()).toBeNull();
     expect(mocks.me).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AuthProvider share passwords", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authStore.clear();
+    authStore.setShareToken("test-share");
+  });
+
+  it("shows one masked field and allows a rejected password to be retried", async () => {
+    mocks.me.mockImplementation(async () => {
+      if (authStore.getSharePassword() === "accepted") return meResponse;
+      throw new Error("not authenticated");
+    });
+
+    render(
+      <StrictMode>
+        <AuthProvider authEnabled>
+          <ExternalLoginProbe />
+        </AuthProvider>
+      </StrictMode>,
+    );
+
+    const password = await screen.findByLabelText("Share password");
+    expect(password).toHaveAttribute("type", "password");
+    expect(mocks.me).toHaveBeenCalledTimes(1);
+    fireEvent.change(password, { target: { value: "rejected" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open share" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open this share");
+    expect(authStore.getSharePassword()).toBeNull();
+
+    fireEvent.change(password, { target: { value: "accepted" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open share" }));
+    expect(await screen.findByTestId("username")).toHaveTextContent("existing-user");
+    expect(authStore.getSharePassword()).toBe("accepted");
+  });
+
+  it("restores an existing session when the password screen is cancelled", async () => {
+    authStore.setTokens("existing-access", "existing-refresh");
+    mocks.me.mockImplementation(async () => {
+      if (!authStore.getShareToken()) return meResponse;
+      throw new Error("not authenticated");
+    });
+
+    render(
+      <AuthProvider authEnabled>
+        <ExternalLoginProbe />
+      </AuthProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(await screen.findByTestId("username")).toHaveTextContent("existing-user");
+    expect(authStore.getShareToken()).toBeNull();
+    expect(authStore.getAccessToken()).toBe("existing-access");
   });
 });

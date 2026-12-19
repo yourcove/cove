@@ -20,7 +20,6 @@ import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { AudioPlayer } from "../components/AudioPlayer";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
-import { BookmarkButton } from "../components/BookmarkButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NarrativeText } from "../components/NarrativeText";
 import { DetailSkeleton } from "../components/DetailSkeleton";
@@ -371,6 +370,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
         activeTab={activeTab}
         onTabChange={(key) => setActiveTab(key as AudioTab)}
         engagement={{
+          bookmarkHost: { hostType: "audio", hostId: audio.id },
           primaryContent: (
             <InteractiveRating
               value={audioRating}
@@ -394,7 +394,6 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
         }}
         actions={
           <>
-            <BookmarkButton hostType="audio" hostId={audio.id} compact />
             {canWriteAudio ? (
               <button
                 type="button"

@@ -1021,7 +1021,7 @@ public class ExtensionManager : IExtensionContributionRuntime
             : displayedRoutes;
         _logger?.LogWarning(
             "Extension {ExtensionId} registered {EndpointCount} endpoint(s) without a Cove authorization "
-            + "policy. They allow anonymous access for backward compatibility: {Endpoints}. Declare "
+            + "policy. They require a signed-in user but no specific permission: {Endpoints}. Declare "
             + "intent with RequireCovePermission, RequireCoveEntityAccess, "
             + "AllowWithoutCovePermission, or AllowCoveAnonymous.",
             extensionId,

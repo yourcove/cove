@@ -21,6 +21,10 @@ public sealed class FirstRunAuthenticationApiTests
         before.GetProperty("ownerExists").GetBoolean().Should().BeFalse();
         before.GetProperty("hasSetupToken").GetBoolean().Should().BeFalse();
 
+        var weak = await PostForJsonAsync(browser, "/api/auth/bootstrap-owner", new { username = "first-owner", password = "short" }, HttpStatusCode.BadRequest, TestContext.Current.CancellationToken);
+        weak.GetProperty("code").GetString().Should().Be("INVALID_OWNER_CREDENTIALS");
+        weak.GetProperty("message").GetString().Should().Be("Password must be 8-200 characters.");
+
         var username = $"first-owner-{Guid.NewGuid():N}";
         var login = await PostForJsonAsync(browser, "/api/auth/bootstrap-owner", new { username, password = ApiTestUsers.Password }, HttpStatusCode.OK, TestContext.Current.CancellationToken);
         AssertOwnerLogin(login, username);
@@ -90,6 +94,168 @@ public sealed class FirstRunAuthenticationApiTests
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await server.WaitForExitAsync(timeout.Token);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/auth/bootstrap-owner")]
+    public async Task GivenCoveUsedWithoutAuthentication_WhenTheOwnerSignInIsSetUp_ThenTheSameAccountKeepsItsData()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await CoveApiServer.StartAsync(
+            new Dictionary<string, string> { ["COVE__Auth__Enabled"] = "false" }, ct);
+        using var browser = new HttpClient { BaseAddress = server.BaseAddress };
+
+        var status = await GetBootstrapStatusAsync(browser, ct);
+        status.GetProperty("ownerExists").GetBoolean().Should().BeFalse();
+        status.GetProperty("authEnabled").GetBoolean().Should().BeFalse();
+
+        var me = await GetJsonAsync(browser, "/api/auth/me", ct);
+        var ownerId = int.Parse(me.GetProperty("user").GetProperty("id").GetString()!);
+        me.GetProperty("user").GetProperty("hasPassword").GetBoolean().Should().BeFalse();
+        me.GetProperty("user").GetProperty("isSystem").GetBoolean().Should().BeTrue();
+
+        using (var saved = await browser.PutAsJsonAsync("/api/auth/me/ui-preferences", new { renderMarkdown = true }, ApiJson.Options, ct))
+            saved.IsSuccessStatusCode.Should().BeTrue();
+        using (var dashboards = await browser.GetAsync("/api/dashboards", ct))
+            dashboards.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var username = $"claimed-owner-{Guid.NewGuid():N}";
+        var login = await PostForJsonAsync(browser, "/api/auth/bootstrap-owner", new { username, password = ApiTestUsers.Password }, HttpStatusCode.OK, ct);
+        AssertOwnerLogin(login, username);
+        login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(ownerId);
+
+        var after = await GetJsonAsync(browser, "/api/auth/me", ct);
+        after.GetProperty("user").GetProperty("id").GetString().Should().Be(ownerId.ToString());
+        after.GetProperty("user").GetProperty("username").GetString().Should().Be(username);
+        after.GetProperty("user").GetProperty("hasPassword").GetBoolean().Should().BeTrue();
+        after.GetProperty("user").GetProperty("uiPreferences").GetProperty("renderMarkdown").GetBoolean().Should().BeTrue();
+
+        (await server.DbUser.GetUsersAsync(ct)).Should().ContainSingle().Which.Id.Should().Be(ownerId);
+        (await GetBootstrapStatusAsync(browser, ct)).GetProperty("ownerExists").GetBoolean().Should().BeTrue();
+        var second = await PostForJsonAsync(browser, "/api/auth/bootstrap-owner", new { username = "second-owner", password = ApiTestUsers.Password }, HttpStatusCode.Conflict, ct);
+        second.GetProperty("code").GetString().Should().Be("OWNER_EXISTS");
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/auth/login")]
+    public async Task GivenOwnerWithoutPassword_WhenSomeoneTriesToSignInAsIt_ThenTheyAreRefusedAndTheAccountIsNotLocked()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await CoveApiServer.StartAsync(ct);
+        using var browser = new HttpClient { BaseAddress = server.BaseAddress };
+        // The owner is created during startup, shortly after the server starts answering.
+        var unclaimed = await WaitForUnclaimedOwnerAsync(server, ct);
+        unclaimed.IsSystem.Should().BeTrue();
+
+        foreach (var password in new[] { "", "owner", ApiTestUsers.Password })
+        {
+            var refused = await PostForJsonAsync(browser, "/api/auth/login", new { username = unclaimed.Username, password }, HttpStatusCode.Unauthorized, ct);
+            refused.GetProperty("code").GetString().Should().Be("INVALID_CREDENTIALS");
+        }
+        using (var anonymous = await browser.GetAsync("/api/auth/me", ct))
+            anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var stored = (await server.DbUser.GetUsersAsync(ct)).Should().ContainSingle().Subject;
+        stored.FailedLoginCount.Should().Be(0);
+        stored.HasPassword.Should().BeFalse();
+
+        // Owner setup still works and takes over that account.
+        var login = await PostForJsonAsync(browser, "/api/auth/bootstrap-owner", new { username = unclaimed.Username, password = ApiTestUsers.Password }, HttpStatusCode.OK, ct);
+        login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(unclaimed.Id);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/auth/setup-token-redeem")]
+    public async Task GivenOwnerWithoutPassword_WhenASetupTokenIsRedeemed_ThenThatAccountGetsTheSignIn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await CoveApiServer.StartAsync(ct);
+        using var outside = CreateOutsideClient(server.BaseAddress);
+        var unclaimed = await WaitForUnclaimedOwnerAsync(server, ct);
+
+        var setupToken = await server.DbUser.CreateSetupTokenAsync(ct);
+        var username = $"token-owner-{Guid.NewGuid():N}";
+        var login = await PostForJsonAsync(outside, "/api/auth/setup-token-redeem", new { token = setupToken, password = ApiTestUsers.Password, username }, HttpStatusCode.OK, ct);
+        AssertOwnerLogin(login, username);
+        login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(unclaimed.Id);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/auth/bootstrap-owner")]
+    public async Task GivenCoveReachedOnlyFromOutside_WhenOwnerSetupIsSubmitted_ThenItNeedsNoToken()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await CoveApiServer.StartAsync(ct);
+        using var outside = CreateOutsideClient(server.BaseAddress);
+        var unclaimed = await WaitForUnclaimedOwnerAsync(server, ct);
+
+        var username = $"remote-owner-{Guid.NewGuid():N}";
+        var login = await PostForJsonAsync(outside, "/api/auth/bootstrap-owner", new { username, password = ApiTestUsers.Password }, HttpStatusCode.OK, ct);
+
+        AssertOwnerLogin(login, username);
+        login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(unclaimed.Id);
+    }
+
+    [Fact]
+    [CoversEndpoint("GET", "/api/auth/bootstrap-status")]
+    public async Task GivenAuthenticationOff_WhenARequestArrivesFromOutside_ThenAuthenticationIsTurnedOnAndTheOwnerStaysUnclaimed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await CoveApiServer.StartAsync(
+            new Dictionary<string, string> { ["COVE__Auth__Enabled"] = "false" }, ct);
+        using var local = new HttpClient { BaseAddress = server.BaseAddress };
+        using var outside = CreateOutsideClient(server.BaseAddress);
+        var ownerId = int.Parse((await GetJsonAsync(local, "/api/auth/me", ct)).GetProperty("user").GetProperty("id").GetString()!);
+
+        using (var tripped = await outside.GetAsync("/api/auth/bootstrap-status", ct))
+        {
+            tripped.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await tripped.Content.ReadFromJsonAsync<JsonElement>(ApiJson.Options, ct)).GetProperty("code").GetString().Should().Be("AUTH_LOCKDOWN_TRIGGERED");
+        }
+
+        var status = await GetBootstrapStatusAsync(outside, ct);
+        status.GetProperty("authEnabled").GetBoolean().Should().BeTrue();
+        status.GetProperty("ownerExists").GetBoolean().Should().BeFalse();
+        using (var lockedOut = await local.GetAsync("/api/auth/me", ct))
+            lockedOut.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Whoever is using Cove recovers by setting the owner's sign-in, and is still the same account.
+        var login = await PostForJsonAsync(local, "/api/auth/bootstrap-owner", new { username = "owner", password = ApiTestUsers.Password }, HttpStatusCode.OK, ct);
+        login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(ownerId);
+    }
+
+    private static HttpClient CreateOutsideClient(Uri baseAddress)
+    {
+        // The test server trusts forwarding headers from loopback, as it would from a reverse proxy
+        // on the same machine, so this stands in for a caller on the public internet.
+        var client = new HttpClient { BaseAddress = baseAddress };
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "203.0.113.24");
+        return client;
+    }
+
+    private static async Task<DatabaseClient.StoredUser> WaitForUnclaimedOwnerAsync(CoveApiServer server, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var users = await server.DbUser.GetUsersAsync(cancellationToken);
+            if (users.Count > 0)
+            {
+                var owner = users.Should().ContainSingle().Subject;
+                owner.HasPassword.Should().BeFalse();
+                return owner;
+            }
+
+            if (attempt >= 100)
+                throw new TimeoutException("The API did not create the owner account after starting.");
+            await Task.Delay(100, cancellationToken);
+        }
+    }
+
+    private static async Task<JsonElement> GetJsonAsync(HttpClient browser, string route, CancellationToken cancellationToken)
+    {
+        using var response = await browser.GetAsync(route, cancellationToken);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await response.Content.ReadFromJsonAsync<JsonElement>(ApiJson.Options, cancellationToken);
     }
 
     private static async Task<JsonElement> GetBootstrapStatusAsync(

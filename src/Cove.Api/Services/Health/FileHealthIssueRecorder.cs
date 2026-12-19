@@ -15,19 +15,26 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
     public sealed record UnreadableFile(string EntityKind, int EntityId, int FileId, string Path, ScanFileValidationResult Validation);
 
     /// <summary>Runs a recording action in its own scope so callers outside a request (singletons, job workers) can use it.</summary>
-    public static async Task RunAsync(IServiceScopeFactory scopeFactory, Func<FileHealthIssueRecorder, Task> action)
+    /// <returns>False when the action threw or any recording inside it failed, so a caller can avoid relying on it.</returns>
+    public static async Task<bool> RunAsync(IServiceScopeFactory scopeFactory, Func<FileHealthIssueRecorder, Task> action)
     {
         try
         {
             using var scope = scopeFactory.CreateScope();
-            await action(scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>());
+            var recorder = scope.ServiceProvider.GetRequiredService<FileHealthIssueRecorder>();
+            await action(recorder);
+            return !recorder.RecordingFailed;
         }
         catch (Exception ex)
         {
             using var scope = scopeFactory.CreateScope();
             scope.ServiceProvider.GetService<ILogger<FileHealthIssueRecorder>>()?.LogDebug(ex, "Failed to record file health state.");
+            return false;
         }
     }
+
+    /// <summary>Set when a recording was attempted and failed. Failures are logged and not thrown, so this is how a caller learns of one.</summary>
+    public bool RecordingFailed { get; private set; }
 
     public Task RecordUnreadableAsync(IReadOnlyList<UnreadableFile> files, CancellationToken ct)
         => RecordFindingsAsync(HealthCheckIds.UnreadableMedia,
@@ -43,6 +50,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to record {CheckId} issues.", checkId);
         }
     }
@@ -66,6 +74,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve issues of files the scan has now imported.");
         }
     }
@@ -82,6 +91,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve validated file issues.");
         }
     }
@@ -108,6 +118,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to record an asset generation failure.");
         }
     }
@@ -138,6 +149,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve generated asset issues.");
         }
     }
@@ -155,6 +167,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve relinked file issues.");
         }
     }
@@ -197,6 +210,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to record unreadable media issues from a scan.");
         }
     }
@@ -219,6 +233,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve validated file issues from a scan.");
         }
     }
@@ -235,6 +250,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve relinked file issues from a scan.");
         }
     }
@@ -250,6 +266,7 @@ public sealed class FileHealthIssueRecorder(CoveContext db, IThumbnailService th
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            RecordingFailed = true;
             logger?.LogWarning(ex, "Failed to resolve issues of deleted entities.");
         }
     }

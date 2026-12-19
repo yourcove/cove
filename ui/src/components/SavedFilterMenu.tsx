@@ -632,7 +632,7 @@ export function SavedFilterMenu({
           }}
           aria-label={`Rename saved filter "${f.name}"`}
           title="Rename"
-          className="shrink-0 p-1 text-muted hover:text-accent transition-colors"
+          className="shrink-0 p-1 max-sm:p-2.5 text-muted hover:text-accent transition-colors"
         >
           <Pencil className="w-3 h-3" />
         </button>
@@ -645,7 +645,7 @@ export function SavedFilterMenu({
           disabled={updateMut.isPending}
           aria-label={`Update saved filter "${f.name}"`}
           title="Update with current filter"
-          className="shrink-0 p-1 text-muted hover:text-accent transition-colors disabled:opacity-50"
+          className="shrink-0 p-1 max-sm:p-2.5 max-sm:ml-1 text-muted hover:text-accent transition-colors disabled:opacity-50"
         >
           {updateMut.isPending && updateMut.variables === f.id ? (
             <Loader2 className="w-3 h-3 animate-spin" />
@@ -660,7 +660,7 @@ export function SavedFilterMenu({
           }}
           aria-label={`Delete saved filter "${f.name}"`}
           title="Delete saved filter"
-          className="shrink-0 p-1 text-muted hover:text-red-400 transition-colors"
+          className="shrink-0 p-1 max-sm:p-2.5 max-sm:ml-2 text-muted hover:text-red-400 transition-colors"
         >
           <Trash2 className="w-3 h-3" />
         </button>

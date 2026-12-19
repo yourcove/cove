@@ -520,7 +520,7 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
 
             {canReadPerformers && gallery.performers.length > 0 ? (
               <div
-                className={`mt-4 grid gap-3 ${gallery.performers.length > 1 ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "max-w-[220px]"}`}
+                className={`grid gap-3 ${gallery.performers.length > 1 ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "max-w-[220px]"}`}
               >
                 {gallery.performers.map((performer) => (
                   <PerformerTile
@@ -535,7 +535,7 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
             ) : null}
 
             {gallery.urls.length > 0 ? (
-              <FieldProvenanceHover fieldProvenance={gallery.fieldProvenance} fieldKey="urls" block className="mt-4">
+              <FieldProvenanceHover fieldProvenance={gallery.fieldProvenance} fieldKey="urls" block>
                 <div className="flex flex-wrap gap-2">
                   {gallery.urls.map((url, index) => (
                     <a
@@ -560,7 +560,7 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
             ) : null}
 
             {canReadTags && gallery.tags.length > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {gallery.tags.map((tag) => (
                   <TagBadge
                     key={tag.id}

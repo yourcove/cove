@@ -121,6 +121,24 @@ describe("GlobalSearch", () => {
     expect(input).not.toHaveFocus();
   });
 
+  it("focuses mobile search on open and returns focus to its button on Escape", () => {
+    renderSearch();
+    const desktopInput = screen.getByRole("combobox", { name: "Search all..." });
+    const opener = screen.getByRole("button", { name: "Search" });
+
+    fireEvent.click(opener);
+
+    const mobileInput = screen
+      .getAllByRole("combobox", { name: "Search all..." })
+      .find((input) => input !== desktopInput)!;
+    expect(mobileInput).toHaveFocus();
+
+    fireEvent.keyDown(mobileInput, { key: "Escape" });
+
+    expect(mobileInput).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
   it("clears, closes, and blurs global search on Escape", () => {
     renderSearch();
     const input = screen.getByRole("combobox", { name: "Search all..." });

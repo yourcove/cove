@@ -49,6 +49,7 @@ public static class AuditActions
     public const string UserInviteCreate = "user.invite.create";
     public const string UserInviteRedeem = "user.invite.redeem";
     public const string UserUnlock = "user.unlock";
+    public const string OwnerClaim = "user.owner.claim";
     public const string PasswordChange = "password.change";
     public const string ExternalIdentityLink = "external_identity.link";
     public const string ExternalIdentityUnlink = "external_identity.unlink";

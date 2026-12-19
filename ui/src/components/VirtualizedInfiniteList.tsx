@@ -681,9 +681,10 @@ function useInfiniteLoadTrigger({
   const lastIndex = virtualItems.length > 0 ? virtualItems[virtualItems.length - 1].index : -1;
   const shouldLoad = hasNextPage && !isFetchingNextPage && lastIndex >= itemCount - 1 - threshold && itemCount > 0;
 
+  // A synchronous page append may leave the last row inside the preload threshold.
   useEffect(() => {
     if (shouldLoad) loadMoreEvent();
-  }, [shouldLoad]);
+  }, [shouldLoad, itemCount]);
 }
 
 function useInfiniteLoadTriggerRows({

@@ -10,6 +10,8 @@ import {
   useContext,
   Children,
   isValidElement,
+  lazy,
+  Suspense,
 } from "react";
 import type { CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +22,7 @@ import {
   tags,
   galleries,
   groups,
+  images,
   audios,
   texts,
   faces,
@@ -42,8 +45,11 @@ import type {
   DashboardWidgetWidth,
   ExtensionDashboardWidgetContribution,
   GroupItem,
+  Image,
+  PaginatedResponse,
   SegmentSpanSearchRequest,
 } from "../api/types";
+import type { LightboxImage } from "../components/Lightbox";
 import {
   ChevronLeft,
   ChevronRight,
@@ -65,6 +71,9 @@ import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { useVideoQueueNavigation } from "../hooks/useVideoQueueNavigation";
 import { readAuthenticatedUserHomePageContent } from "../utils/userUiPreferences";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
+import { getImageDisplayTitle } from "../utils/imageDisplay";
+import { usePaginatedImageLightbox } from "../hooks/usePaginatedImageLightbox";
+import { useOptionalAppConfig } from "../state/AppConfigContext";
 import {
   DashboardSkeleton,
   RECOMMENDATION_CARD_SHAPES,
@@ -102,13 +111,20 @@ import {
   TextTile,
   VideoCard,
 } from "../components/EntityCards";
-import { groupFeedItemKey, useGroupFeedEntities, type GroupFeedEntity } from "../components/GroupItemFeed";
+import {
+  GroupItemFeed,
+  groupFeedItemKey,
+  useGroupFeedEntities,
+  type GroupFeedEntity,
+} from "../components/GroupItemFeed";
 import { useAuth } from "../auth/AuthContext";
 import { canReadEntity } from "../auth/visibility";
 import { resolveGroupFeedHost } from "../components/GroupItemFeed";
 import { canAccessExtensionContribution } from "../extensions/extension-permissions";
 import { ExtensionErrorBoundary } from "../components/ExtensionErrorBoundary";
-import { emitLocationChange, historyStateForNewEntry, registerNavigationBlocker, type Route } from "../router/location";
+import type { Route } from "../router/location";
+import { useConfirmation } from "../components/useConfirmation";
+import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { buildSpanSearchRequest } from "./segments/useDerivedSpansQuery";
 import { buildRawSegmentListOptions } from "./segments/useRawSegmentsQuery";
 import { createDefaultRawSegmentFilter, readRawSegmentListFilter } from "./segments/rawSegmentFilter";
@@ -143,6 +159,7 @@ type FilterMode =
   | "tags"
   | "galleries"
   | "groups"
+  | "images"
   | "audios"
   | "texts"
   | "segments"
@@ -162,6 +179,7 @@ interface SavedFilterRow {
 }
 
 interface GroupRow {
+  layout?: "feed" | "row";
   type: "group";
   groupId: number;
 }
@@ -196,6 +214,7 @@ const DEFAULT_SORT_BY_MODE: Record<FilterMode, string> = {
   tags: "latest_video_date",
   galleries: "date",
   groups: "date",
+  images: "date",
   audios: "date",
   texts: "date",
   segments: "updated_at",
@@ -211,6 +230,7 @@ function normalizeFilterMode(mode: string | undefined): FilterMode | null {
     normalized === "tags" ||
     normalized === "galleries" ||
     normalized === "groups" ||
+    normalized === "images" ||
     normalized === "audios" ||
     normalized === "texts" ||
     normalized === "segments" ||
@@ -387,7 +407,8 @@ function getWidgetLayout(widget: DashboardWidget): ResolvedWidgetLayout {
 
 /** Card-grid widgets are the core collection rows; only they take rows and card size. */
 function isCardGridWidget(widget: DashboardWidget) {
-  return widgetToContent(widget) !== null;
+  const content = widgetToContent(widget);
+  return content !== null && !(content.type === "group" && content.layout === "feed");
 }
 
 /** How many items a row fetches per API page; the row keeps fetching pages as the user pages through it. */
@@ -428,10 +449,16 @@ function useDashboardRowPages<TItem>({
     },
   });
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
-  const { fetchNextPage } = query;
+  const { fetchNextPage, hasNextPage } = query;
   const loadMore = useCallback(() => {
     void fetchNextPage();
   }, [fetchNextPage]);
+  /** Loads the next page and resolves with every item the row then holds, as an infinite list page would. */
+  const fetchMoreItems = useCallback(async () => {
+    if (!hasNextPage) return [];
+    const result = await fetchNextPage();
+    return result.data?.pages.flatMap((page) => page.items) ?? [];
+  }, [fetchNextPage, hasNextPage]);
   return {
     items,
     firstPage: query.data?.pages[0],
@@ -443,6 +470,7 @@ function useDashboardRowPages<TItem>({
     refetch: query.refetch,
     hasMore: query.hasNextPage,
     loadMore,
+    fetchMoreItems,
     loadingMore: query.isFetchingNextPage,
   };
 }
@@ -610,7 +638,11 @@ function contentToWidget(content: FrontPageContent, sourceName?: string): Dashbo
       owner: "cove.core",
       widgetKey: "collection",
       label: entityWidgetLabel(sourceName, content.groupId, "Group"),
-      configuration: { source: "group", groupId: content.groupId },
+      configuration: {
+        source: "group",
+        groupId: content.groupId,
+        ...(content.layout ? { layout: content.layout } : {}),
+      },
       presentation: FLOW_PRESENTATION,
     };
   }
@@ -639,7 +671,7 @@ function widgetToContent(widget: DashboardWidget): FrontPageContent | null {
     return { type: "saved", savedFilterId: config.savedFilterId };
   }
   if (config.source === "group" && typeof config.groupId === "number") {
-    return { type: "group", groupId: config.groupId };
+    return { type: "group", groupId: config.groupId, layout: config.layout === "feed" ? "feed" : "row" };
   }
   const mode = normalizeFilterMode(typeof config.mode === "string" ? config.mode : undefined);
   if (!mode || typeof config.sortBy !== "string" || (config.direction !== "asc" && config.direction !== "desc"))
@@ -665,6 +697,8 @@ function cardShapeForMode(mode: FilterMode): RecommendationCardShape {
       return RECOMMENDATION_CARD_SHAPES.gallery;
     case "groups":
       return RECOMMENDATION_CARD_SHAPES.group;
+    case "images":
+      return RECOMMENDATION_CARD_SHAPES.image;
     case "audios":
       return RECOMMENDATION_CARD_SHAPES.audio;
     case "texts":
@@ -1249,6 +1283,7 @@ function DashboardEditor({
     widgets: dashboard.widgets.map((widget) => ({ ...widget })),
   }));
   const [showCatalog, setShowCatalog] = useState(false);
+  const [showDuplicateDialog, setShowDuplicateDialog] = useState(false);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [operation, setOperation] = useState<"duplicate" | "delete" | "default" | null>(null);
@@ -1258,8 +1293,6 @@ function DashboardEditor({
   const widgetElements = useRef(new Map<string, HTMLElement>());
   const editorToolbar = useRef<HTMLElement | null>(null);
   const dashboardNameInput = useRef<HTMLInputElement | null>(null);
-  const editorUrl = useRef(`${window.location.pathname}${window.location.search}`);
-  const editorHistoryState = useRef(window.history.state);
   const dirty =
     JSON.stringify({ name: draft.name, widgets: draft.widgets }) !==
     JSON.stringify({ name: dashboard.name, widgets: dashboard.widgets });
@@ -1268,6 +1301,11 @@ function DashboardEditor({
   const { data: allSavedFilters } = useQuery({
     queryKey: ["saved-filters", "all", principalKey],
     queryFn: () => savedFilters.list(),
+  });
+  const { data: staticGroups } = useQuery({
+    queryKey: ["static-groups-all", "dashboard", principalKey],
+    queryFn: () => groups.find({ page: 1, perPage: 1000, sort: "name", direction: "asc" }, { kind: "static" }),
+    enabled: showCatalog,
   });
   const { data: dynamicGroups } = useQuery({
     queryKey: ["dynamic-groups-all", "dashboard", principalKey],
@@ -1284,28 +1322,8 @@ function DashboardEditor({
     dashboardNameInput.current?.select();
   }, [selectNameOnMount]);
 
-  useEffect(() => {
-    const confirmNavigation = () =>
-      allowNavigation.current || !dirty || window.confirm("Discard your unsaved dashboard changes?");
-    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const handlePopState = () => {
-      if (confirmNavigation()) return;
-      window.history.pushState(historyStateForNewEntry(editorHistoryState.current), "", editorUrl.current);
-      emitLocationChange();
-    };
-    const unregisterBlocker = registerNavigationBlocker(confirmNavigation);
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    window.addEventListener("popstate", handlePopState);
-    return () => {
-      unregisterBlocker();
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      window.removeEventListener("popstate", handlePopState);
-    };
-  }, [dirty]);
+  const askConfirmation = useConfirmation();
+  const confirmDiscard = useUnsavedChangesGuard(dirty, "Discard your unsaved dashboard changes?", allowNavigation);
 
   // Close the catalog and widget settings once an operation starts.
   const [prevBusy, setPrevBusy] = useState(busy);
@@ -1366,7 +1384,6 @@ function DashboardEditor({
     return stopObserving;
   }, [draft.widgets]);
 
-  const confirmDiscard = () => !dirty || window.confirm("Discard your unsaved dashboard changes?");
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -1383,7 +1400,11 @@ function DashboardEditor({
       const message = caught instanceof Error ? caught.message : "Dashboard save failed.";
       if (
         message.includes("DASHBOARD_VERSION_CONFLICT") &&
-        window.confirm("This dashboard changed elsewhere. Overwrite it with this draft?")
+        (await askConfirmation({
+          title: "Overwrite dashboard?",
+          message: "This dashboard changed elsewhere. Overwrite it with this draft?",
+          confirmLabel: "Overwrite",
+        }))
       ) {
         try {
           const current = await dashboards.get(draft.id);
@@ -1444,10 +1465,8 @@ function DashboardEditor({
     }));
   };
 
-  const duplicateDashboard = async () => {
-    if (!confirmDiscard()) return;
-    const name = window.prompt("Name for the duplicate", `${dashboard.name} Copy`)?.trim();
-    if (!name) return;
+  const duplicateDashboard = async (name: string) => {
+    setShowDuplicateDialog(false);
     setOperation("duplicate");
     setError(null);
     try {
@@ -1465,7 +1484,14 @@ function DashboardEditor({
       setError("The last dashboard cannot be deleted.");
       return;
     }
-    if (!window.confirm(`Delete dashboard “${dashboard.name}”?`)) return;
+    if (
+      !(await askConfirmation({
+        title: "Delete dashboard",
+        message: `Delete dashboard “${dashboard.name}”?`,
+        confirmLabel: "Delete",
+      }))
+    )
+      return;
     setOperation("delete");
     setError(null);
     try {
@@ -1480,7 +1506,7 @@ function DashboardEditor({
     }
   };
   const setDefault = async () => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setOperation("default");
     setError(null);
     try {
@@ -1534,7 +1560,9 @@ function DashboardEditor({
           ) : null}
           <button
             disabled={busy}
-            onClick={duplicateDashboard}
+            onClick={async () => {
+              if (await confirmDiscard()) setShowDuplicateDialog(true);
+            }}
             className="rounded border border-border px-3 py-2 text-sm text-foreground hover:border-accent disabled:opacity-50"
           >
             <Copy className="mr-1 inline h-4 w-4" />
@@ -1550,8 +1578,8 @@ function DashboardEditor({
           </button>
           <button
             disabled={busy}
-            onClick={() => {
-              if (confirmDiscard()) onCancel();
+            onClick={async () => {
+              if (await confirmDiscard()) onCancel();
             }}
             className="rounded px-3 py-2 text-sm text-muted hover:text-foreground disabled:opacity-50"
           >
@@ -1665,10 +1693,18 @@ function DashboardEditor({
         )}
       />
 
+      {showDuplicateDialog ? (
+        <DuplicateDashboardDialog
+          suggestedName={`${dashboard.name} Copy`}
+          onClose={() => setShowDuplicateDialog(false)}
+          onDuplicate={duplicateDashboard}
+        />
+      ) : null}
       {showCatalog ? (
         <WidgetCatalog
           currentWidgets={draft.widgets}
           savedFilters={allSavedFilters ?? []}
+          staticGroups={staticGroups?.items ?? []}
           dynamicGroups={dynamicGroups?.items ?? []}
           extensionDefinitions={definitions}
           disabled={busy}
@@ -1923,9 +1959,74 @@ function useDashboardDialog<T extends HTMLElement>(onClose: () => void) {
   return { dialogRef, onKeyDown };
 }
 
+function DuplicateDashboardDialog({
+  suggestedName,
+  onClose,
+  onDuplicate,
+}: {
+  suggestedName: string;
+  onClose: () => void;
+  onDuplicate: (name: string) => void;
+}) {
+  const titleId = useId();
+  const { dialogRef, onKeyDown } = useDashboardDialog<HTMLFormElement>(onClose);
+  const [name, setName] = useState(suggestedName);
+  const trimmedName = name.trim();
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4" onClick={onClose}>
+      <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (trimmedName) onDuplicate(trimmedName);
+        }}
+        className="w-full max-w-lg rounded-lg border border-border bg-surface p-5 shadow-xl"
+      >
+        <h2 id={titleId} className="mb-4 text-lg font-semibold text-foreground">
+          Duplicate dashboard
+        </h2>
+        <label className="block text-sm text-secondary">
+          Name for the duplicate
+          <input
+            data-dialog-initial-focus
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            className="mt-1 block w-full rounded border border-border bg-input px-3 py-2 text-foreground"
+          />
+        </label>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded border border-border px-3 py-2 text-sm text-foreground"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!trimmedName}
+            className="rounded bg-accent px-3 py-2 text-sm text-white disabled:opacity-50"
+          >
+            Duplicate
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function WidgetCatalog({
   currentWidgets,
   savedFilters: filters,
+  staticGroups,
   dynamicGroups,
   extensionDefinitions,
   disabled,
@@ -1934,6 +2035,7 @@ function WidgetCatalog({
 }: {
   currentWidgets: DashboardWidget[];
   savedFilters: SavedFilter[];
+  staticGroups: Group[];
   dynamicGroups: Group[];
   extensionDefinitions: ExtensionDashboardWidgetContribution[];
   disabled: boolean;
@@ -1967,15 +2069,19 @@ function WidgetCatalog({
       onClick: () => onAdd(contentToWidget({ type: "saved", savedFilterId: filter.id }, filter.name)),
     }))
     .filter((item) => matchesSearch(item.label, item.description));
-  const dynamicGroupItems = dynamicGroups
-    .map((group) => ({
-      key: `group:${group.id}`,
-      label: group.name,
-      description: hasCanvasWidget ? flowConflictDescription : "Dynamic group",
-      disabled: disabled || hasCanvasWidget,
-      onClick: () => onAdd(contentToWidget({ type: "group", groupId: group.id }, group.name)),
-    }))
-    .filter((item) => matchesSearch(item.label, item.description));
+  const groupItems = (entries: Group[], manual: boolean) =>
+    entries
+      .map((group) => ({
+        key: `group:${group.id}`,
+        label: group.name,
+        description: hasCanvasWidget ? flowConflictDescription : manual ? "Group feed" : "Dynamic group",
+        disabled: disabled || hasCanvasWidget,
+        onClick: () =>
+          onAdd(contentToWidget({ type: "group", groupId: group.id, layout: manual ? "feed" : undefined }, group.name)),
+      }))
+      .filter((item) => matchesSearch(item.label, item.description));
+  const dynamicGroupItems = groupItems(dynamicGroups, false);
+  const staticGroupItems = groupItems(staticGroups, true);
   const extensionItems = extensionDefinitions
     .map((definition) => {
       const alreadyAdded =
@@ -2015,7 +2121,12 @@ function WidgetCatalog({
     })
     .filter((item) => matchesSearch(item.label, item.description));
   const hasMatches =
-    builtInItems.length + savedFilterItems.length + dynamicGroupItems.length + extensionItems.length > 0;
+    builtInItems.length +
+      savedFilterItems.length +
+      staticGroupItems.length +
+      dynamicGroupItems.length +
+      extensionItems.length >
+    0;
   const onCatalogKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = Array.from(
@@ -2073,6 +2184,9 @@ function WidgetCatalog({
         ) : null}
         {savedFilterItems.length ? (
           <CatalogSection title="Saved Filters" items={savedFilterItems} onItemKeyDown={onCatalogKeyDown} />
+        ) : null}
+        {staticGroupItems.length ? (
+          <CatalogSection title="Groups" items={staticGroupItems} onItemKeyDown={onCatalogKeyDown} />
         ) : null}
         {dynamicGroupItems.length ? (
           <CatalogSection title="Dynamic Groups" items={dynamicGroupItems} onItemKeyDown={onCatalogKeyDown} />
@@ -2221,6 +2335,18 @@ function WidgetConfigurationDialog({
                 </select>
               </label>
             </div>
+          ) : widget.owner === "cove.core" && coreContent?.type === "group" ? (
+            <label className="block text-sm text-secondary">
+              Group layout
+              <select
+                className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-foreground"
+                value={coreContent.layout}
+                onChange={(event) => setConfiguration({ ...(configuration as object), layout: event.target.value })}
+              >
+                <option value="row">Row</option>
+                <option value="feed">Feed</option>
+              </select>
+            </label>
           ) : Editor && definition ? (
             <ExtensionErrorBoundary
               extensionId={definition.extensionId}
@@ -2308,6 +2434,22 @@ function RecommendationRow({
     );
   }
   if (content.type === "group") {
+    if (content.layout === "feed")
+      return (
+        <GroupItemFeed
+          missingGroupFallback={
+            <MissingSourceWidget
+              label={widgetLabel ?? "Group"}
+              reason="The group was deleted or is not visible to you."
+              onRemove={onRemove}
+            />
+          }
+          key={content.groupId}
+          contained
+          groupId={content.groupId}
+          onNavigate={onNavigate}
+        />
+      );
     return (
       <GroupRecommendationRow
         principalKey={principalKey}
@@ -2345,6 +2487,8 @@ function CustomFilterRecommendationRow({ filter, onNavigate }: { filter: CustomF
         return (page: number) => galleries.find({ ...findFilter, page });
       case "groups":
         return (page: number) => groups.find({ ...findFilter, page });
+      case "images":
+        return (page: number) => images.find({ ...findFilter, page });
       default:
         return async () => ({ items: [], totalCount: 0 });
     }
@@ -2478,6 +2622,12 @@ function SavedFilterRecommendationRow({
     [hasObjectFilter, parsedObjectFilter],
   );
 
+  const queryImagePage = useCallback(
+    (page: FindFilter) =>
+      hasObjectFilter ? images.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : images.find(page),
+    [hasObjectFilter, parsedObjectFilter],
+  );
+
   const fetchFn = useMemo((): ((page: number) => Promise<any>) => {
     if (!mode) return async () => ({ items: [], totalCount: 0 });
     const fetchMap: Record<string, (page: number) => Promise<any>> = {
@@ -2501,6 +2651,7 @@ function SavedFilterRecommendationRow({
         ? (page: number) =>
             groups.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
         : (page: number) => groups.find({ ...findFilter, page }),
+      images: (page: number) => queryImagePage({ ...findFilter!, page }),
       audios: hasObjectFilter
         ? (page: number) =>
             audios.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
@@ -2612,6 +2763,7 @@ function SavedFilterRecommendationRow({
     segmentProfileId,
     perPage,
     queryVideoPage,
+    queryImagePage,
     queryClient,
     principalKey,
   ]);
@@ -2638,6 +2790,13 @@ function SavedFilterRecommendationRow({
     infinitePageSize: false,
     queryPage: queryVideoPage,
     onNavigate,
+  });
+  const imageLightbox = useDashboardImageLightbox({
+    items: mode === "images" ? items : [],
+    filter: findFilter,
+    totalCount: itemQuery.totalCount,
+    queryPage: queryImagePage,
+    fetchMoreItems: itemQuery.fetchMoreItems,
   });
   if (isApiNotFoundError(filterQuery.error)) {
     return <MissingSourceWidget label={errorLabel} reason="The saved filter was deleted." onRemove={onRemove} />;
@@ -2676,41 +2835,97 @@ function SavedFilterRecommendationRow({
   }
 
   return (
-    <RecommendationRowShell
-      header={filter.name}
-      viewAllPage={mode === "segments" || mode === "rawsegments" ? "segments" : (mode ?? "videos")}
-      viewAllFilter={{
-        ...parsedFilter,
-        q: parsedFilter.q ?? "",
-        page: 1,
-        sort: parsedFilter.sort ?? DEFAULT_SORT_BY_MODE[mode],
-        direction: parsedFilter.direction ?? "desc",
-        ...(findFilter?.seed != null ? { seed: findFilter.seed } : {}),
-      }}
-      viewAllObjectFilter={parsedObjectFilter ?? {}}
-      viewAllView={typeof parsedUIOptions?.displayMode === "string" ? parsedUIOptions.displayMode : undefined}
-      viewAllProfileId={mode === "segments" ? segmentProfileId : undefined}
-      viewAllSegmentsView={mode === "rawsegments" ? "raw" : undefined}
-      onNavigate={onNavigate}
-      loading={isLoading}
-      cardShape={cardShapeForMode(mode)}
-      count={items.length}
-      totalCount={totalCount}
-      hasMore={itemQuery.hasMore}
-      loadMore={itemQuery.loadMore}
-      loadingMore={itemQuery.loadingMore}
-    >
-      {items.map((item: any) => (
-        <EntityCard
-          key={item.id}
-          item={item}
-          engagement={engagementById.get(item.id)}
-          mode={mode!}
-          onNavigate={navigateFromList}
-        />
-      ))}
-    </RecommendationRowShell>
+    <>
+      <RecommendationRowShell
+        header={filter.name}
+        viewAllPage={mode === "segments" || mode === "rawsegments" ? "segments" : (mode ?? "videos")}
+        viewAllFilter={{
+          ...parsedFilter,
+          q: parsedFilter.q ?? "",
+          page: 1,
+          sort: parsedFilter.sort ?? DEFAULT_SORT_BY_MODE[mode],
+          direction: parsedFilter.direction ?? "desc",
+          ...(findFilter?.seed != null ? { seed: findFilter.seed } : {}),
+        }}
+        viewAllObjectFilter={parsedObjectFilter ?? {}}
+        viewAllView={typeof parsedUIOptions?.displayMode === "string" ? parsedUIOptions.displayMode : undefined}
+        viewAllProfileId={mode === "segments" ? segmentProfileId : undefined}
+        viewAllSegmentsView={mode === "rawsegments" ? "raw" : undefined}
+        onNavigate={onNavigate}
+        loading={isLoading}
+        cardShape={cardShapeForMode(mode)}
+        count={items.length}
+        totalCount={totalCount}
+        hasMore={itemQuery.hasMore}
+        loadMore={itemQuery.loadMore}
+        loadingMore={itemQuery.loadingMore}
+      >
+        {items.map((item: any) => (
+          <EntityCard
+            key={item.id}
+            item={item}
+            engagement={engagementById.get(item.id)}
+            mode={mode!}
+            onNavigate={navigateFromList}
+            onPreviewImage={mode === "images" ? imageLightbox.openImage : undefined}
+          />
+        ))}
+      </RecommendationRowShell>
+      {imageLightbox.element}
+    </>
   );
+}
+
+// ─── Image Lightbox ─────────────────────────────────────────────────────────
+
+const Lightbox = lazy(() => import("../components/Lightbox").then((module) => ({ default: module.Lightbox })));
+
+function toDashboardLightboxImage(image: Image): LightboxImage {
+  return {
+    id: image.id,
+    src: images.imageUrl(image.id),
+    title: getImageDisplayTitle(image),
+    interactionSource: "dashboard",
+    interactionMeta: { pageKey: "dashboard" },
+    references: image,
+  };
+}
+
+/**
+ * The Images page's lightbox for an image row: it opens on the clicked card and pages on through the
+ * row's own query, loading further row pages as it goes.
+ */
+function useDashboardImageLightbox({
+  items,
+  filter,
+  totalCount,
+  queryPage,
+  fetchMoreItems,
+}: {
+  items: Image[];
+  filter: FindFilter | undefined;
+  totalCount: number | undefined;
+  queryPage: (filter: FindFilter) => Promise<PaginatedResponse<Image>>;
+  fetchMoreItems: () => Promise<Image[]>;
+}) {
+  const config = useOptionalAppConfig()?.config;
+  const { hasPermission, user } = useAuth();
+  const canEngage = canReadEntity("image", hasPermission) && (user?.kind === "user" || user?.kind === "system");
+  const lightbox = usePaginatedImageLightbox({
+    items,
+    filter: filter ?? {},
+    totalCount: totalCount ?? items.length,
+    infinitePageSize: true,
+    queryPage,
+    toLightboxImage: toDashboardLightboxImage,
+    fetchMoreItems,
+  });
+  const element = lightbox.lightboxProps.open ? (
+    <Suspense fallback={null}>
+      <Lightbox {...lightbox.lightboxProps} slideshowDelay={config?.ui.slideshowDelay} canEngage={canEngage} />
+    </Suspense>
+  ) : null;
+  return { openImage: lightbox.openImage, element };
 }
 
 // ─── Group Row ──────────────────────────────────────────────────────────────
@@ -3159,11 +3374,14 @@ function EntityCard({
   engagement,
   mode,
   onNavigate,
+  onPreviewImage,
 }: {
   item: any;
   engagement?: EntityEngagement;
   mode: FilterMode;
   onNavigate: (r: any) => void;
+  /** Opens an image card's picture in the row's lightbox, as the Images page does; without it the card opens the image page. */
+  onPreviewImage?: (imageId: number) => void;
 }) {
   const open = (page: string) => () => onNavigate({ page, id: item.id });
   switch (mode) {
@@ -3181,6 +3399,17 @@ function EntityCard({
       return <GalleryTile gallery={item} engagement={engagement} onClick={open("gallery")} onNavigate={onNavigate} />;
     case "groups":
       return <GroupTile group={item} engagement={engagement} onClick={open("group")} onNavigate={onNavigate} />;
+    case "images":
+      return (
+        <ImageTile
+          image={item}
+          engagement={engagement}
+          onClick={open("image")}
+          onPreview={onPreviewImage ? () => onPreviewImage(item.id) : undefined}
+          onDetails={open("image")}
+          onNavigate={onNavigate}
+        />
+      );
     case "audios":
       return <AudioTile audio={item} engagement={engagement} onClick={open("audio")} onNavigate={onNavigate} />;
     case "texts":
@@ -3307,6 +3536,8 @@ function getRecommendationEngagementHostType(mode: FilterMode | undefined): Affi
       return "gallery";
     case "groups":
       return "group";
+    case "images":
+      return "image";
     case "audios":
       return "audio";
     case "texts":

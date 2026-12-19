@@ -125,7 +125,7 @@ public sealed class StreamDeliveryApiTests(
         var vttFilename = $"stream-caption-{video.Id}.en.vtt";
         var srtFilename = $"stream-caption-{video.Id}.es.srt";
         const string vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nEnglish fixture caption\n";
-        const string srt = "1\n00:00:00,000 --> 00:00:01,000\nSpanish fixture caption\n";
+        const string srt = "1\r\n00:00:00,000 --> 00:00:01,000\r\nSpanish fixture caption\r\nLine 2,000\r\n\r\n2\r\n00:00:02,450 --> 00:00:03,999\r\nFinal cue";
         fileSystem.CreateLibraryFile(vttFilename, Encoding.UTF8.GetBytes(vtt));
         var srtPath = fileSystem.CreateLibraryFile(srtFilename, Encoding.UTF8.GetBytes(srt));
         await AsDbUser().AttachStreamVideoFileAsync(video.Id, sourcePath, width: 1280, height: 720, duration: 12, cancellationToken: TestContext.Current.CancellationToken);
@@ -180,6 +180,12 @@ public sealed class StreamDeliveryApiTests(
             (await srtResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be(srt);
             srtResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/x-subrip");
             srtResponse.Headers.CacheControl?.ToString().Should().Be("public, max-age=3600");
+        }
+        using (var converted = await client.GetAsync($"/api/stream/video/{video.Id}/caption/{srtCaptionId}?format=vtt", TestContext.Current.CancellationToken))
+        {
+            converted.Content.Headers.ContentType?.MediaType.Should().Be("text/vtt");
+            (await converted.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be(
+                "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\nSpanish fixture caption\nLine 2,000\n\n2\n00:00:02.450 --> 00:00:03.999\nFinal cue\n");
         }
         fileSystem.DeleteLibraryFile(srtPath);
         using var missingSidecarResponse = await client.GetAsync($"/api/stream/video/{video.Id}/caption/{srtCaptionId}", TestContext.Current.CancellationToken);

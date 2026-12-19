@@ -1,5 +1,6 @@
+import { ConfirmationProvider } from "../components/ConfirmationProvider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SegmentDisplayProfile, SegmentDisplayRule } from "../api/types";
@@ -42,7 +43,9 @@ function profile(id: number, isDefault = false): SegmentDisplayProfile {
 
 function renderSettingsHook(queryClient: QueryClient) {
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <ConfirmationProvider>{children}</ConfirmationProvider>
+    </QueryClientProvider>
   );
   return renderHook(() => useDisplayProfilesSettings(), { wrapper });
 }
@@ -248,17 +251,16 @@ describe("useDisplayProfilesSettings rule changes", () => {
   it("asks before switching profiles with unsaved edits", async () => {
     const { result } = await renderWithRules();
     act(() => result.current.deleteRule(10));
-    const confirm = vi.spyOn(window, "confirm");
-
-    confirm.mockReturnValueOnce(false);
     act(() => result.current.setSelectedProfileId(2));
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await act(async () => {
+      fireEvent.click(cancel);
+    });
     expect(result.current.selectedProfileId).toBe(1);
     expect(result.current.hasUnsavedChanges).toBe(true);
 
-    confirm.mockReturnValueOnce(true);
     act(() => result.current.setSelectedProfileId(2));
-    expect(result.current.selectedProfileId).toBe(2);
-    expect(confirm).toHaveBeenCalledTimes(2);
-    confirm.mockRestore();
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(result.current.selectedProfileId).toBe(2));
   });
 });

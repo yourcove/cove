@@ -441,9 +441,13 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var finding = Describe(HealthEntityKinds.Unimported, 0, 0, path, validation);
         var reason = (finding.Detail ?? string.Empty).TrimEnd('.');
         if (reason.Length > 0) reason = char.ToUpperInvariant(reason[0]) + reason[1..];
+        // A scan remembers a verdict on the file's content and leaves the file alone until it changes; anything else it retries.
+        var retry = validation is { Status: ScanFileValidationStatus.Invalid, ContentConfirmed: true }
+            ? "it is tried again when its size or modified time changes, or on a forced rescan"
+            : "it is tried again on every scan";
         return finding with
         {
-            Detail = $"{reason}. The scan skipped this file, so it is not in the library; it is tried again on every scan.",
+            Detail = $"{reason}. The scan skipped this file, so it is not in the library; {retry}.",
             DataJson = JsonSerializer.Serialize(new UnimportedData(mediaKind.ToString()), JsonOptions.Web),
             ApplicableFixes = UnimportedFixes,
             SubjectKey = LibraryRootAvailability.SubjectKey(path),
@@ -454,7 +458,8 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// Re-validates a file the scan refused. The issue closes once the file is readable, gone, imported (its row is then
     /// probed like any other), or no longer something a scan would try: outside every library folder, or left out by the
     /// folder's media types, the exclude patterns or an ignore file. It stays as recorded while its folder is unreachable
-    /// or when the validator itself fails, which says nothing about the file.
+    /// or when the validator itself fails, which says nothing about the file. It also stays while the scan remembers
+    /// refusing the file as it is now, even if validation passes, because the scan will not import it.
     /// </summary>
     private async Task<HealthFinding?> ProbeUnimportedAsync(HealthCheckContext context, FileHealthIssue issue, CancellationToken ct)
     {
@@ -469,6 +474,15 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         if (!info.Exists) return null;
         var kind = ReadMediaKind(issue.DataJson) ?? ScanMediaKind.Video;
         var validation = await validator.ValidateAsync(nativePath, info.Length, info.LastWriteTimeUtc, kind, ct);
+        // Validation does not read everything importing does: an archive can list its images and still fail when they are
+        // extracted. While the scan remembers refusing this very file, it stays out of the library, so the issue stays too.
+        if (validation.Status == ScanFileValidationStatus.Ready
+            && await context.Db.ScanRejectedFiles.AsNoTracking().FirstOrDefaultAsync(file => file.Path == issue.Path, ct) is { } rejection
+            && ScanRejectedFileIndex.IsSameFile(rejection, info.Length, info.LastWriteTimeUtc))
+        {
+            return new HealthFinding(issue.EntityKind, 0, 0, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
+        }
+
         return validation.Status switch
         {
             ScanFileValidationStatus.Ready or ScanFileValidationStatus.Deferred => null,
