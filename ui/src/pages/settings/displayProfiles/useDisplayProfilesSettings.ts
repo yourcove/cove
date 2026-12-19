@@ -488,7 +488,6 @@ export function useDisplayProfilesSettings() {
 
     const payload = ruleFormToPayload(ruleForm, editingRule?.priority ?? getNextPriority(rules));
     if (!isRulePayloadMeaningful(payload)) {
-      window.alert("Choose at least one source key, kind, tag, or host type before saving a rule.");
       return;
     }
 

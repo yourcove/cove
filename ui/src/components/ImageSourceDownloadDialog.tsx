@@ -2,9 +2,10 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Download, FolderOpen, Image as ImageIcon, Layers3, Loader2, X } from "lucide-react";
+import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { galleries, groups, system } from "../api/client";
 import type { DownloaderMatch, ImageCreate } from "../api/types";
-import { formatBatchDownloadSummary, type BatchDownloadResult } from "../utils/batchDownloads";
+import type { BatchDownloadResult } from "../utils/batchDownloads";
 
 type ContainerMode = "none" | "existing" | "create";
 
@@ -257,7 +258,7 @@ export function ImageSourceDownloadDialog({
       };
     },
     onSuccess: (result) => {
-      window.alert(formatBatchDownloadSummary("image", result));
+      reportBatchDownload("image", result);
       onQueued();
     },
   });
@@ -433,7 +434,10 @@ export function ImageSourceDownloadDialog({
           </label>
 
           {queueMutation.error ? (
-            <div className="rounded-lg border border-red-800/60 bg-red-950/30 px-3 py-2 text-sm text-red-300">
+            <div
+              role="alert"
+              className="rounded-lg border border-red-800/60 bg-red-950/30 px-3 py-2 text-sm text-red-300"
+            >
               {(queueMutation.error as Error).message || "Failed to queue downloads."}
             </div>
           ) : null}

@@ -46,6 +46,7 @@ import { DetailListStateCacheProvider } from "./hooks/useDetailListUrlState";
 import { AppFloatingUI } from "./components/AppFloatingUI";
 import { ServerAvailabilityBanner } from "./components/ServerAvailabilityBanner";
 import { MutationFailureNotice } from "./components/MutationFailureNotice";
+import { ActionStatusNotices } from "./components/ActionStatusNotices";
 import { StartupGate } from "./components/StartupGate";
 import { getApiValidationFailureDetail } from "./utils/requestFailure";
 import { ExtensionKeyboardActions } from "./extensions/ExtensionKeyboardActions";
@@ -282,6 +283,7 @@ export default function App() {
       <AppConfigProvider>
         <ServerAvailabilityBanner />
         <MutationFailureNotice />
+        <ActionStatusNotices />
         <StartupGate>
           <AuthGate>
             <ExtensionLoaderProvider>

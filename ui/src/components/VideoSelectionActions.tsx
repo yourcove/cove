@@ -1,3 +1,4 @@
+import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { VideoMergeEditor } from "./VideoMergeEditor";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -14,7 +15,6 @@ import { BulkEditDialog, VIDEO_BULK_FIELDS } from "./BulkEditDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
 import {
-  formatBatchDownloadSummary,
   getBatchDownloadOptionsStorageKey,
   getUndownloadedSelectionItems,
   loadStoredBatchDownloadOptions,
@@ -156,16 +156,12 @@ export function VideoSelectionActions({
   });
 
   const batchDownloadMut = useMutation({
-    meta: { suppressGlobalError: true },
     mutationFn: async (options: BatchDownloadOptions) => queueBatchDownloads("Video", selectedDownloadTargets, options),
     onSuccess: (result) => {
       for (const key of ["jobs", "jobs-history"]) queryClient.invalidateQueries({ queryKey: [key] });
       invalidate();
-      window.alert(formatBatchDownloadSummary("video", result));
+      reportBatchDownload("video", result);
       onSelectNone();
-    },
-    onError: (error: Error) => {
-      window.alert(error.message || "Failed to queue the selected downloads.");
     },
   });
 

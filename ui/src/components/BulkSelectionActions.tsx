@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -71,7 +72,6 @@ import { MergeDialog } from "./MergeDialog";
 import { VideoMergeEditor } from "./VideoMergeEditor";
 import {
   DEFAULT_BATCH_DOWNLOAD_OPTIONS,
-  formatBatchDownloadSummary,
   getBatchDownloadOptionsStorageKey,
   getUndownloadedSelectionItems,
   loadStoredBatchDownloadOptions,
@@ -577,7 +577,6 @@ export function BulkSelectionActions({
   }, [batchDownloadStorageKey]);
 
   const batchDownloadMut = useMutation({
-    meta: { suppressGlobalError: true },
     mutationFn: async (options: BatchDownloadOptions) => {
       if (!downloadEntity) {
         throw new Error("Bulk download is not available for this entity type.");
@@ -589,11 +588,8 @@ export function BulkSelectionActions({
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
       queryClient.invalidateQueries({ queryKey: ["jobs-history"] });
       queryClient.invalidateQueries();
-      window.alert(formatBatchDownloadSummary(downloadEntity!.toLowerCase(), result));
+      reportBatchDownload(downloadEntity!.toLowerCase(), result);
       onDone();
-    },
-    onError: (error: Error) => {
-      window.alert(error.message || "Failed to queue the selected downloads.");
     },
   });
 

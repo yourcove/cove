@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { galleries } from "../api/client";
 import type { EntityEngagement, Gallery, GalleryCreate, GalleryFilterCriteria } from "../api/types";
 import { ListPage, type DisplayMode } from "../components/ListPage";
@@ -39,7 +40,6 @@ import { CustomFieldsEditor } from "../components/shared";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { VirtualizedEntityGrid, VirtualizedWallColumns } from "../components/VirtualizedEntityLayouts";
 import {
-  formatBatchDownloadSummary,
   getBatchDownloadOptionsStorageKey,
   getUndownloadedSelectionItems,
   loadStoredBatchDownloadOptions,
@@ -159,18 +159,14 @@ export function GalleriesPage({ onNavigate }: Props) {
   });
 
   const batchDownloadMut = useMutation({
-    meta: { suppressGlobalError: true },
     mutationFn: async (options: BatchDownloadOptions) =>
       queueBatchDownloads("Gallery", selectedDownloadTargets, options),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
       queryClient.invalidateQueries({ queryKey: ["jobs-history"] });
       queryClient.invalidateQueries({ queryKey: ["galleries"] });
-      window.alert(formatBatchDownloadSummary("gallery", result));
+      reportBatchDownload("gallery", result);
       selectNone();
-    },
-    onError: (error: Error) => {
-      window.alert(error.message || "Failed to queue the selected downloads.");
     },
   });
 

@@ -74,14 +74,7 @@ export function DisplayProfilesSettingsPanel({ canWrite, canDelete, canWriteShar
         form={state.bulkWizardForm}
         setForm={state.setBulkWizardForm}
         onClose={state.closeBulkWizard}
-        onSave={() => {
-          if (state.bulkWizardForm.tagIds.length === 0) {
-            window.alert("Choose at least one tag for the bulk rule generator.");
-            return;
-          }
-
-          state.createBulkRules();
-        }}
+        onSave={state.createBulkRules}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">

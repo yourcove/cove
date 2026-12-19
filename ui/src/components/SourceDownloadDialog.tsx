@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Download, FileText, Headphones, Image as ImageIcon, Layers3, Loader2, X } from "lucide-react";
+import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { groups, system } from "../api/client";
 import type { DownloaderMatch } from "../api/types";
-import { formatBatchDownloadSummary, type BatchDownloadResult } from "../utils/batchDownloads";
+import type { BatchDownloadResult } from "../utils/batchDownloads";
 
 type SourceDownloadEntity = "Audio" | "Image" | "Text";
 type GroupMode = "none" | "existing" | "create";
@@ -225,7 +226,7 @@ export function SourceDownloadDialog({
       };
     },
     onSuccess: (result) => {
-      window.alert(formatBatchDownloadSummary(entity.toLowerCase(), result));
+      reportBatchDownload(entity.toLowerCase(), result);
       onQueued();
     },
   });
@@ -382,7 +383,10 @@ export function SourceDownloadDialog({
           </label>
 
           {queueMutation.error ? (
-            <div className="rounded-lg border border-red-800/60 bg-red-950/30 px-3 py-2 text-sm text-red-300">
+            <div
+              role="alert"
+              className="rounded-lg border border-red-800/60 bg-red-950/30 px-3 py-2 text-sm text-red-300"
+            >
               {(queueMutation.error as Error).message || "Failed to queue downloads."}
             </div>
           ) : null}

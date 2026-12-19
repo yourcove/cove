@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Puzzle } from "lucide-react";
+import { reportActionStatus } from "../state/actionStatus";
 import { extensions } from "../api/client";
 import type { ExtensionAction } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
@@ -126,7 +127,6 @@ export function ExtensionEntityActions({
   }, [getActionsForContext, normalizedEntityType, normalizedPageType]);
 
   const invokeActionMut = useMutation<unknown, Error, ExtensionAction>({
-    meta: { suppressGlobalError: true },
     mutationFn: async (action) => {
       const payload = buildActionPayload(action, normalizedEntityType, normalizedPageType, entityId);
 
@@ -154,10 +154,7 @@ export function ExtensionEntityActions({
       }
 
       queryClient.invalidateQueries();
-      window.alert(formatQueuedMessage(action, result, normalizedEntityType));
-    },
-    onError: (error) => {
-      window.alert(error.message || "Failed to run the extension action.");
+      reportActionStatus(formatQueuedMessage(action, result, normalizedEntityType));
     },
     onSettled: () => {
       unregisterManualContextRef.current?.();
