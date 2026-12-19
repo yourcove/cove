@@ -524,6 +524,42 @@ describe("entity list media contexts", () => {
     expect(nativeFallback.querySelector("svg")).toBeInTheDocument();
   });
 
+  it("shows an image row's parent folder on its details line", () => {
+    render(
+      <RelatedEntityListRow
+        entityType="images"
+        item={
+          {
+            id: 21,
+            title: "Folder Image",
+            studioName: "Folder Studio",
+            organized: false,
+            urls: [],
+            tags: [],
+            performers: [],
+            galleryCount: 0,
+            galleryIds: [],
+            galleries: [],
+            files: [
+              {
+                id: 5,
+                path: "D:\\collections\\shoot-7\\folder.jpg",
+                basename: "folder.jpg",
+                format: "jpg",
+                width: 1920,
+                height: 1080,
+                size: 1000,
+              },
+            ],
+          } as any
+        }
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Folder Studio · .* · shoot-7/)).toBeInTheDocument();
+  });
+
   it("preserves the native tag icon when a list thumbnail has no image", () => {
     overrideRenderState.replace = false;
     const { container } = render(

@@ -10,6 +10,8 @@ import {
   useContext,
   Children,
   isValidElement,
+  lazy,
+  Suspense,
 } from "react";
 import type { CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +22,7 @@ import {
   tags,
   galleries,
   groups,
+  images,
   audios,
   texts,
   faces,
@@ -42,8 +45,11 @@ import type {
   DashboardWidgetWidth,
   ExtensionDashboardWidgetContribution,
   GroupItem,
+  Image,
+  PaginatedResponse,
   SegmentSpanSearchRequest,
 } from "../api/types";
+import type { LightboxImage } from "../components/Lightbox";
 import {
   ChevronLeft,
   ChevronRight,
@@ -65,6 +71,9 @@ import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { useVideoQueueNavigation } from "../hooks/useVideoQueueNavigation";
 import { readAuthenticatedUserHomePageContent } from "../utils/userUiPreferences";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
+import { getImageDisplayTitle } from "../utils/imageDisplay";
+import { usePaginatedImageLightbox } from "../hooks/usePaginatedImageLightbox";
+import { useOptionalAppConfig } from "../state/AppConfigContext";
 import {
   DashboardSkeleton,
   RECOMMENDATION_CARD_SHAPES,
@@ -150,6 +159,7 @@ type FilterMode =
   | "tags"
   | "galleries"
   | "groups"
+  | "images"
   | "audios"
   | "texts"
   | "segments"
@@ -204,6 +214,7 @@ const DEFAULT_SORT_BY_MODE: Record<FilterMode, string> = {
   tags: "latest_video_date",
   galleries: "date",
   groups: "date",
+  images: "date",
   audios: "date",
   texts: "date",
   segments: "updated_at",
@@ -219,6 +230,7 @@ function normalizeFilterMode(mode: string | undefined): FilterMode | null {
     normalized === "tags" ||
     normalized === "galleries" ||
     normalized === "groups" ||
+    normalized === "images" ||
     normalized === "audios" ||
     normalized === "texts" ||
     normalized === "segments" ||
@@ -437,10 +449,16 @@ function useDashboardRowPages<TItem>({
     },
   });
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
-  const { fetchNextPage } = query;
+  const { fetchNextPage, hasNextPage } = query;
   const loadMore = useCallback(() => {
     void fetchNextPage();
   }, [fetchNextPage]);
+  /** Loads the next page and resolves with every item the row then holds, as an infinite list page would. */
+  const fetchMoreItems = useCallback(async () => {
+    if (!hasNextPage) return [];
+    const result = await fetchNextPage();
+    return result.data?.pages.flatMap((page) => page.items) ?? [];
+  }, [fetchNextPage, hasNextPage]);
   return {
     items,
     firstPage: query.data?.pages[0],
@@ -452,6 +470,7 @@ function useDashboardRowPages<TItem>({
     refetch: query.refetch,
     hasMore: query.hasNextPage,
     loadMore,
+    fetchMoreItems,
     loadingMore: query.isFetchingNextPage,
   };
 }
@@ -678,6 +697,8 @@ function cardShapeForMode(mode: FilterMode): RecommendationCardShape {
       return RECOMMENDATION_CARD_SHAPES.gallery;
     case "groups":
       return RECOMMENDATION_CARD_SHAPES.group;
+    case "images":
+      return RECOMMENDATION_CARD_SHAPES.image;
     case "audios":
       return RECOMMENDATION_CARD_SHAPES.audio;
     case "texts":
@@ -2466,6 +2487,8 @@ function CustomFilterRecommendationRow({ filter, onNavigate }: { filter: CustomF
         return (page: number) => galleries.find({ ...findFilter, page });
       case "groups":
         return (page: number) => groups.find({ ...findFilter, page });
+      case "images":
+        return (page: number) => images.find({ ...findFilter, page });
       default:
         return async () => ({ items: [], totalCount: 0 });
     }
@@ -2599,6 +2622,12 @@ function SavedFilterRecommendationRow({
     [hasObjectFilter, parsedObjectFilter],
   );
 
+  const queryImagePage = useCallback(
+    (page: FindFilter) =>
+      hasObjectFilter ? images.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : images.find(page),
+    [hasObjectFilter, parsedObjectFilter],
+  );
+
   const fetchFn = useMemo((): ((page: number) => Promise<any>) => {
     if (!mode) return async () => ({ items: [], totalCount: 0 });
     const fetchMap: Record<string, (page: number) => Promise<any>> = {
@@ -2622,6 +2651,7 @@ function SavedFilterRecommendationRow({
         ? (page: number) =>
             groups.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
         : (page: number) => groups.find({ ...findFilter, page }),
+      images: (page: number) => queryImagePage({ ...findFilter!, page }),
       audios: hasObjectFilter
         ? (page: number) =>
             audios.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
@@ -2733,6 +2763,7 @@ function SavedFilterRecommendationRow({
     segmentProfileId,
     perPage,
     queryVideoPage,
+    queryImagePage,
     queryClient,
     principalKey,
   ]);
@@ -2759,6 +2790,13 @@ function SavedFilterRecommendationRow({
     infinitePageSize: false,
     queryPage: queryVideoPage,
     onNavigate,
+  });
+  const imageLightbox = useDashboardImageLightbox({
+    items: mode === "images" ? items : [],
+    filter: findFilter,
+    totalCount: itemQuery.totalCount,
+    queryPage: queryImagePage,
+    fetchMoreItems: itemQuery.fetchMoreItems,
   });
   if (isApiNotFoundError(filterQuery.error)) {
     return <MissingSourceWidget label={errorLabel} reason="The saved filter was deleted." onRemove={onRemove} />;
@@ -2797,41 +2835,97 @@ function SavedFilterRecommendationRow({
   }
 
   return (
-    <RecommendationRowShell
-      header={filter.name}
-      viewAllPage={mode === "segments" || mode === "rawsegments" ? "segments" : (mode ?? "videos")}
-      viewAllFilter={{
-        ...parsedFilter,
-        q: parsedFilter.q ?? "",
-        page: 1,
-        sort: parsedFilter.sort ?? DEFAULT_SORT_BY_MODE[mode],
-        direction: parsedFilter.direction ?? "desc",
-        ...(findFilter?.seed != null ? { seed: findFilter.seed } : {}),
-      }}
-      viewAllObjectFilter={parsedObjectFilter ?? {}}
-      viewAllView={typeof parsedUIOptions?.displayMode === "string" ? parsedUIOptions.displayMode : undefined}
-      viewAllProfileId={mode === "segments" ? segmentProfileId : undefined}
-      viewAllSegmentsView={mode === "rawsegments" ? "raw" : undefined}
-      onNavigate={onNavigate}
-      loading={isLoading}
-      cardShape={cardShapeForMode(mode)}
-      count={items.length}
-      totalCount={totalCount}
-      hasMore={itemQuery.hasMore}
-      loadMore={itemQuery.loadMore}
-      loadingMore={itemQuery.loadingMore}
-    >
-      {items.map((item: any) => (
-        <EntityCard
-          key={item.id}
-          item={item}
-          engagement={engagementById.get(item.id)}
-          mode={mode!}
-          onNavigate={navigateFromList}
-        />
-      ))}
-    </RecommendationRowShell>
+    <>
+      <RecommendationRowShell
+        header={filter.name}
+        viewAllPage={mode === "segments" || mode === "rawsegments" ? "segments" : (mode ?? "videos")}
+        viewAllFilter={{
+          ...parsedFilter,
+          q: parsedFilter.q ?? "",
+          page: 1,
+          sort: parsedFilter.sort ?? DEFAULT_SORT_BY_MODE[mode],
+          direction: parsedFilter.direction ?? "desc",
+          ...(findFilter?.seed != null ? { seed: findFilter.seed } : {}),
+        }}
+        viewAllObjectFilter={parsedObjectFilter ?? {}}
+        viewAllView={typeof parsedUIOptions?.displayMode === "string" ? parsedUIOptions.displayMode : undefined}
+        viewAllProfileId={mode === "segments" ? segmentProfileId : undefined}
+        viewAllSegmentsView={mode === "rawsegments" ? "raw" : undefined}
+        onNavigate={onNavigate}
+        loading={isLoading}
+        cardShape={cardShapeForMode(mode)}
+        count={items.length}
+        totalCount={totalCount}
+        hasMore={itemQuery.hasMore}
+        loadMore={itemQuery.loadMore}
+        loadingMore={itemQuery.loadingMore}
+      >
+        {items.map((item: any) => (
+          <EntityCard
+            key={item.id}
+            item={item}
+            engagement={engagementById.get(item.id)}
+            mode={mode!}
+            onNavigate={navigateFromList}
+            onPreviewImage={mode === "images" ? imageLightbox.openImage : undefined}
+          />
+        ))}
+      </RecommendationRowShell>
+      {imageLightbox.element}
+    </>
   );
+}
+
+// ─── Image Lightbox ─────────────────────────────────────────────────────────
+
+const Lightbox = lazy(() => import("../components/Lightbox").then((module) => ({ default: module.Lightbox })));
+
+function toDashboardLightboxImage(image: Image): LightboxImage {
+  return {
+    id: image.id,
+    src: images.imageUrl(image.id),
+    title: getImageDisplayTitle(image),
+    interactionSource: "dashboard",
+    interactionMeta: { pageKey: "dashboard" },
+    references: image,
+  };
+}
+
+/**
+ * The Images page's lightbox for an image row: it opens on the clicked card and pages on through the
+ * row's own query, loading further row pages as it goes.
+ */
+function useDashboardImageLightbox({
+  items,
+  filter,
+  totalCount,
+  queryPage,
+  fetchMoreItems,
+}: {
+  items: Image[];
+  filter: FindFilter | undefined;
+  totalCount: number | undefined;
+  queryPage: (filter: FindFilter) => Promise<PaginatedResponse<Image>>;
+  fetchMoreItems: () => Promise<Image[]>;
+}) {
+  const config = useOptionalAppConfig()?.config;
+  const { hasPermission, user } = useAuth();
+  const canEngage = canReadEntity("image", hasPermission) && (user?.kind === "user" || user?.kind === "system");
+  const lightbox = usePaginatedImageLightbox({
+    items,
+    filter: filter ?? {},
+    totalCount: totalCount ?? items.length,
+    infinitePageSize: true,
+    queryPage,
+    toLightboxImage: toDashboardLightboxImage,
+    fetchMoreItems,
+  });
+  const element = lightbox.lightboxProps.open ? (
+    <Suspense fallback={null}>
+      <Lightbox {...lightbox.lightboxProps} slideshowDelay={config?.ui.slideshowDelay} canEngage={canEngage} />
+    </Suspense>
+  ) : null;
+  return { openImage: lightbox.openImage, element };
 }
 
 // ─── Group Row ──────────────────────────────────────────────────────────────
@@ -3280,11 +3374,14 @@ function EntityCard({
   engagement,
   mode,
   onNavigate,
+  onPreviewImage,
 }: {
   item: any;
   engagement?: EntityEngagement;
   mode: FilterMode;
   onNavigate: (r: any) => void;
+  /** Opens an image card's picture in the row's lightbox, as the Images page does; without it the card opens the image page. */
+  onPreviewImage?: (imageId: number) => void;
 }) {
   const open = (page: string) => () => onNavigate({ page, id: item.id });
   switch (mode) {
@@ -3302,6 +3399,17 @@ function EntityCard({
       return <GalleryTile gallery={item} engagement={engagement} onClick={open("gallery")} onNavigate={onNavigate} />;
     case "groups":
       return <GroupTile group={item} engagement={engagement} onClick={open("group")} onNavigate={onNavigate} />;
+    case "images":
+      return (
+        <ImageTile
+          image={item}
+          engagement={engagement}
+          onClick={open("image")}
+          onPreview={onPreviewImage ? () => onPreviewImage(item.id) : undefined}
+          onDetails={open("image")}
+          onNavigate={onNavigate}
+        />
+      );
     case "audios":
       return <AudioTile audio={item} engagement={engagement} onClick={open("audio")} onNavigate={onNavigate} />;
     case "texts":
@@ -3428,6 +3536,8 @@ function getRecommendationEngagementHostType(mode: FilterMode | undefined): Affi
       return "gallery";
     case "groups":
       return "group";
+    case "images":
+      return "image";
     case "audios":
       return "audio";
     case "texts":
