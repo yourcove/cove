@@ -1002,18 +1002,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         </a>
       ) : null}
 
-      {file && video.parentVideoId == null ? (
-        <a
-          href={streamUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center justify-center rounded p-1 text-secondary transition hover:bg-card hover:text-foreground"
-          title="Open in external player"
-        >
-          <ExternalLink className="h-4 w-4" />
-        </a>
-      ) : null}
-
       {queueLength > 1 ? (
         <button
           type="button"
@@ -1047,6 +1035,17 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
           onClose={() => setShowOpsMenu(false)}
           className="min-w-[220px] py-1"
         >
+          {file && video.parentVideoId == null ? (
+            <a
+              href={streamUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShowOpsMenu(false)}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground hover:bg-surface"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Open in external player
+            </a>
+          ) : null}
           {!file && canDownloadVideo ? (
             <button
               onClick={() => {
