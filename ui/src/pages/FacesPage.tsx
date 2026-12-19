@@ -1,6 +1,6 @@
 import { AssignmentReview, useAssignmentCount } from "../components/AssignmentReview";
-import { useCallback, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import type {
   BoolCriterion,
@@ -23,7 +23,7 @@ import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
 import { createNestedRouteLinkProps } from "../components/cardNavigation";
-import { FaceCompareDialog, readReferenceLinkInfo } from "../components/FaceCompareDialog";
+import { FaceCompareDialog, preloadImages, readReferenceLinkInfo } from "../components/FaceCompareDialog";
 import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonImages";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { FaceTile } from "../components/EntityCards";
@@ -56,6 +56,7 @@ interface Props {
 
 type FaceSort = string;
 
+const FACE_DECISION_MUTATION_KEY = ["face-suggestion-decision"];
 const defaultFaceSort: FaceSort = "suggestion_confidence";
 const defaultFaceDirection = "desc";
 const FACE_CRITERIA: CriterionDefinition[] = [
@@ -65,6 +66,7 @@ const FACE_CRITERIA: CriterionDefinition[] = [
   // The key of the provider that produced the cluster (for example an AI Faces identity key), not a file path.
   { id: "source", label: "Source Key", type: "string", filterKey: "primarySourceKeyCriterion" },
   { id: "hasCover", label: "Has Cover", type: "bool", filterKey: "hasCoverCriterion" },
+  { id: "hasSuggestion", label: "Has Suggestion", type: "bool", filterKey: "hasSuggestionCriterion" },
   { id: "ignored", label: "Ignored", type: "bool", filterKey: "ignoredCriterion" },
   {
     id: "performers",
@@ -239,6 +241,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   const primarySourceKeyCriterion = readStringCriterion(filter.primarySourceKeyCriterion);
   const pathCriterion = readPathCriterion(filter.pathCriterion);
   const hasCoverCriterion = readBoolCriterion(filter.hasCoverCriterion);
+  const hasSuggestionCriterion = readBoolCriterion(filter.hasSuggestionCriterion);
   const ignoredCriterion = readBoolCriterion(filter.ignoredCriterion);
   const detectionCountCriterion = readCountCriterion(filter.detectionCountCriterion);
   const appearanceCountCriterion = readCountCriterion(filter.appearanceCountCriterion);
@@ -262,6 +265,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   if (primarySourceKeyCriterion) next.primarySourceKeyCriterion = primarySourceKeyCriterion;
   if (pathCriterion) next.pathCriterion = pathCriterion;
   if (hasCoverCriterion) next.hasCoverCriterion = hasCoverCriterion;
+  if (hasSuggestionCriterion) next.hasSuggestionCriterion = hasSuggestionCriterion;
   if (ignoredCriterion) next.ignoredCriterion = ignoredCriterion;
   if (detectionCountCriterion) next.detectionCountCriterion = detectionCountCriterion;
   if (appearanceCountCriterion) next.appearanceCountCriterion = appearanceCountCriterion;
@@ -378,6 +382,7 @@ export function FacesPage({ onNavigate }: Props) {
   const primarySourceKeyCriterion = readStringCriterion(objectFilter.primarySourceKeyCriterion);
   const pathCriterion = readPathCriterion(objectFilter.pathCriterion);
   const hasCoverCriterion = readBoolCriterion(objectFilter.hasCoverCriterion);
+  const hasSuggestionCriterion = readBoolCriterion(objectFilter.hasSuggestionCriterion);
   const ignoredCriterion = readBoolCriterion(objectFilter.ignoredCriterion);
   const detectionCountCriterion = readCountCriterion(objectFilter.detectionCountCriterion);
   const appearanceCountCriterion = readCountCriterion(objectFilter.appearanceCountCriterion);
@@ -418,6 +423,7 @@ export function FacesPage({ onNavigate }: Props) {
       path: pathCriterion?.value,
       pathModifier: pathCriterion?.modifier,
       hasCover: hasCoverCriterion?.value,
+      hasSuggestion: hasSuggestionCriterion?.value,
       ignored: ignoredCriterion?.value,
       detectionCount: detectionCountCriterion?.value,
       detectionCount2: detectionCountCriterion?.value2,
@@ -465,6 +471,7 @@ export function FacesPage({ onNavigate }: Props) {
       frameSampleCountCriterion?.value,
       frameSampleCountCriterion?.value2,
       hasCoverCriterion?.value,
+      hasSuggestionCriterion?.value,
       ignoredCriterion?.value,
       imageCountCriterion?.modifier,
       imageCountCriterion?.value,
@@ -536,6 +543,37 @@ export function FacesPage({ onNavigate }: Props) {
     queryFn: () => faces.detections(comparisonFaceId!),
     enabled: comparisonFaceId != null,
   });
+  // While one face is compared, fetch the next one in the batch and start its images loading, so moving on
+  // shows it at once.
+  const nextBatchFace =
+    batchCompareFaceIds.length > batchCompareIndex + 1
+      ? items.find((face) => face.id === batchCompareFaceIds[batchCompareIndex + 1])
+      : undefined;
+  useEffect(() => {
+    if (!nextBatchFace) return;
+    let cancelled = false;
+    const nextId = nextBatchFace.id;
+    void queryClient
+      .fetchQuery({ queryKey: ["face", nextId, "detections"], queryFn: () => faces.detections(nextId) })
+      .then((detections) => {
+        if (!cancelled)
+          preloadImages([
+            nextBatchFace.coverImageUrl,
+            ...buildFaceCarouselSampleImageUrls(nextBatchFace, detections, faces.detectionCropUrl),
+          ]);
+      })
+      .catch(() => undefined);
+    void queryClient
+      .fetchQuery({ queryKey: ["face", nextId, "suggestions"], queryFn: () => faces.suggestions(nextId) })
+      .then((suggestions) => {
+        const top = suggestions.find((item) => item.performerId === nextBatchFace.topSuggestion?.performerId);
+        if (!cancelled && top) preloadImages([top.coverImageUrl, ...top.evidence.map((item) => item.thumbnailUrl)]);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [nextBatchFace, queryClient]);
   const comparisonFaceImageUrls = useMemo(
     () => buildFaceCarouselSampleImageUrls(activeComparison?.face, comparisonFaceDetections, faces.detectionCropUrl),
     [activeComparison?.face, comparisonFaceDetections],
@@ -573,7 +611,11 @@ export function FacesPage({ onNavigate }: Props) {
     [queryClient],
   );
 
+  // Decisions go to the server one at a time, in the order made, so reviewing never waits on the previous
+  // face's save (which re-scores other faces' suggestions); only the face whose own decision is saving is busy.
   const suggestionDecisionMutation = useMutation({
+    mutationKey: FACE_DECISION_MUTATION_KEY,
+    scope: { id: "face-suggestion-decisions" },
     mutationFn: (data: {
       faceId: number;
       performerId: number;
@@ -639,7 +681,36 @@ export function FacesPage({ onNavigate }: Props) {
     [setObjectFilter],
   );
 
-  const compareBusy = suggestionDecisionMutation.isPending;
+  // People who keep appearing and match no one: unlinked faces in more than one video with no suggestion,
+  // the most videos first.
+  const showRecurringUnidentified = useCallback(() => {
+    setObjectFilter({
+      linkedCriterion: { value: false },
+      ignoredCriterion: { value: false },
+      hasSuggestionCriterion: { value: false },
+      videoCountCriterion: { modifier: "GREATER_THAN", value: 1 },
+    });
+    setFilter({ ...filter, page: 1, sort: "video_count", direction: "desc" });
+  }, [filter, setFilter, setObjectFilter]);
+
+  const deleteComparedFaceMutation = useMutation({
+    mutationFn: (faceId: number) => faces.delete(faceId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["faces"] });
+    },
+  });
+
+  const pendingDecisionFaceIds = useMutationState({
+    filters: { mutationKey: FACE_DECISION_MUTATION_KEY, status: "pending" },
+    select: (mutation) => (mutation.state.variables as { faceId: number } | undefined)?.faceId,
+  });
+  const pendingDecisionFaces = useMemo(
+    () => new Set(pendingDecisionFaceIds.filter((id): id is number => id != null)),
+    [pendingDecisionFaceIds],
+  );
+  const compareBusy =
+    (activeComparison != null && pendingDecisionFaces.has(activeComparison.face.id)) ||
+    deleteComparedFaceMutation.isPending;
 
   const finishBatchCompare = useCallback(() => {
     setBatchCompareFaceIds([]);
@@ -689,17 +760,27 @@ export function FacesPage({ onNavigate }: Props) {
   return (
     <>
       <ListPage
-        renderOperations={() =>
-          assignmentCount ? (
+        renderOperations={() => (
+          <>
             <button
               type="button"
-              className="rounded-lg border border-border px-3 py-1.5 text-sm text-accent hover:bg-card-hover"
-              onClick={() => setReviewingAssignments(true)}
+              className="rounded-lg border border-border px-3 py-1.5 text-sm text-secondary hover:bg-card-hover hover:text-accent"
+              title="Unlinked faces in more than one video that match no performer: people who keep appearing and have not been identified"
+              onClick={showRecurringUnidentified}
             >
-              Suspicious assignments ({assignmentCount})
+              Recurring, not identified
             </button>
-          ) : null
-        }
+            {assignmentCount ? (
+              <button
+                type="button"
+                className="rounded-lg border border-border px-3 py-1.5 text-sm text-accent hover:bg-card-hover"
+                onClick={() => setReviewingAssignments(true)}
+              >
+                Suspicious assignments ({assignmentCount})
+              </button>
+            ) : null}
+          </>
+        )}
         title="Faces"
         pageKey="faces"
         filterMode="faces"
@@ -739,7 +820,7 @@ export function FacesPage({ onNavigate }: Props) {
                   batchComparableFaces.length === 0 ||
                   batchLinkTopSuggestionMutation.isPending ||
                   batchDeleteMutation.isPending ||
-                  compareBusy
+                  deleteComparedFaceMutation.isPending
                 }
                 className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-accent hover:bg-accent/10 hover:text-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                 title="Compare selected unlinked faces that have top suggestions"
@@ -835,7 +916,7 @@ export function FacesPage({ onNavigate }: Props) {
                     canWriteFaces={canWriteFaces}
                     onOpenCompare={(suggestion) => setComparison({ face, suggestion })}
                     onLinkSuggestion={(suggestion) => handleConfirmSuggestion(face, suggestion)}
-                    actionDisabled={compareBusy}
+                    actionDisabled={pendingDecisionFaces.has(face.id)}
                   />
                 )}
               </FaceTile>
@@ -849,7 +930,7 @@ export function FacesPage({ onNavigate }: Props) {
             canWriteFaces={canWriteFaces}
             onOpenCompare={(face, suggestion) => setComparison({ face, suggestion })}
             onLinkSuggestion={(face, suggestion) => handleConfirmSuggestion(face, suggestion)}
-            actionDisabled={compareBusy}
+            busyFaceIds={pendingDecisionFaces}
             selectedIds={selectedIds}
             onToggle={toggle}
             selecting={selecting}
@@ -975,6 +1056,19 @@ export function FacesPage({ onNavigate }: Props) {
           batchCompareFaceIds.length > 0 ? `${batchCompareIndex + 1} of ${batchCompareFaceIds.length}` : undefined
         }
         onSkip={batchCompareFaceIds.length > 0 ? advanceBatchCompare : undefined}
+        onDelete={
+          canDeleteFaces && activeComparison
+            ? () => {
+                const faceId = activeComparison.face.id;
+                deleteComparedFaceMutation.mutate(faceId, {
+                  onSuccess: () => {
+                    if (batchCompareFaceIds.length > 0) advanceBatchCompare();
+                    else setComparison(null);
+                  },
+                });
+              }
+            : undefined
+        }
         onClose={() => {
           setComparison(null);
           setBatchCompareFaceIds([]);
@@ -1038,7 +1132,7 @@ function FaceListTable({
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
-  actionDisabled,
+  busyFaceIds,
   selectedIds,
   onToggle,
   selecting,
@@ -1049,7 +1143,7 @@ function FaceListTable({
   canWriteFaces: boolean;
   onOpenCompare: (face: Face, suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
-  actionDisabled?: boolean;
+  busyFaceIds: Set<number>;
   selectedIds: Set<number>;
   onToggle: MultiSelectToggleHandler;
   selecting: boolean;
@@ -1075,7 +1169,7 @@ function FaceListTable({
             canWriteFaces={canWriteFaces}
             onOpenCompare={(suggestion) => onOpenCompare(face, suggestion)}
             onLinkSuggestion={(suggestion) => onLinkSuggestion(face, suggestion)}
-            actionDisabled={actionDisabled}
+            actionDisabled={busyFaceIds.has(face.id)}
             selected={selectedIds.has(face.id)}
             onToggle={(toggleOptions) => onToggle(face.id, toggleOptions)}
             selecting={selecting}

@@ -16,7 +16,8 @@ namespace Cove.Data.Services;
 public sealed class FacePerformerPropagationService(
     CoveContext db,
     IFieldProvenanceBatchRecorder? fieldProvenance = null,
-    FaceLinkChangeLog? linkChanges = null) : IFacePerformerPropagationService
+    FaceLinkChangeLog? linkChanges = null,
+    FaceAssignmentReviewRunner? assignmentReview = null) : IFacePerformerPropagationService
 {
     private const string ExtensionDataOwner = FacePerformerAssignmentData.ExtensionId;
     private const string SourceKey = "face-performer-propagation";
@@ -34,6 +35,7 @@ public sealed class FacePerformerPropagationService(
         }
 
         linkChanges?.Record(new FaceLinkChange(faceId, oldPerformerId, newPerformerId));
+        assignmentReview?.LinkedFacesChanged();
 
         using var changeDetection = PauseChangeDetection();
         AssignmentSet? assignments = null;
@@ -152,6 +154,8 @@ public sealed class FacePerformerPropagationService(
         IEnumerable<(FaceAppearanceHostType HostType, int HostId)> hosts,
         CancellationToken cancellationToken)
     {
+        // The faces on these hosts were just (re)written, so linked faces may have gained or lost tracks.
+        assignmentReview?.LinkedFacesChanged();
         var hostRefs = hosts
             .Select(host => (Kind: ToHostKind(host.HostType), host.HostId))
             .Distinct()

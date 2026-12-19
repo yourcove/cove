@@ -35,15 +35,6 @@ public sealed class FaceReviewAndSimilarityApiTests(
     }
 
     [Fact]
-    [CoversEndpoint("GET", "/api/faces/review/performer/{performerId:int}/consolidation")]
-    public async Task PerformerReview_ReportsIdleWithoutAConsolidationProvider()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().Build(), ct);
-        (await AsUser().GetFaceConsolidationAsync(performer.Id, ct)).State.Should().Be("idle");
-    }
-
-    [Fact]
     [CoversEndpoint("GET", "/api/faces/review/unlinked")]
     public async Task GivenMixedFaceStates_WhenUnlinkedReviewIsRead_ThenOnlyReviewableFacesAreReturned()
     {

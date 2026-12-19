@@ -29,6 +29,21 @@ public sealed class FaceTopSuggestionService(
     // controller's TopSuggestionCandidateCount so list and detail agree on ranking.
     private const int CandidateCount = 3;
 
+    /// <summary>
+    /// The lowest confidence a face's top suggestion is shown with. Confidence is the share of suggestions at that
+    /// score that were right, so one below this is wrong far more often than right: shown as a name on the card it
+    /// is noise that invites wrong links, and it hides the faces that match no one. Below it, a face has no top
+    /// suggestion; its page still lists every candidate.
+    /// </summary>
+    public const float MinimumConfidence = 30f;
+
+    /// <summary>The top suggestion to show, or null when it falls below <see cref="MinimumConfidence"/>.</summary>
+    public static T? Shown<T>(T? top) where T : FaceSuggestionDto
+        => top is not null && top.Confidence >= MinimumConfidence ? top : null;
+
+    /// <summary>Whether any face provider can suggest performers yet.</summary>
+    public bool HasSuggesters => ActiveSuggesters().Count > 0;
+
     private IReadOnlyList<IFaceSuggester> ActiveSuggesters()
         => faceSuggesters
             .Concat(serviceExchange?.GetAll<IFaceSuggester>() ?? [])
@@ -110,6 +125,7 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.TopSuggestionLocalPerformerIsLocalOnly, false)
                 .SetProperty(face => face.TopSuggestionComputedAt, (DateTime?)null),
                 cancellationToken);
+        FaceTopSuggestionBacklog.Signal();
     }
 
     /// <inheritdoc />
@@ -128,6 +144,7 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.TopSuggestionLocalPerformerIsLocalOnly, false)
                 .SetProperty(face => face.TopSuggestionComputedAt, (DateTime?)null),
                 cancellationToken);
+        FaceTopSuggestionBacklog.Signal();
     }
 
     /// <inheritdoc />
@@ -173,11 +190,17 @@ public sealed class FaceTopSuggestionService(
         foreach (var provider in providers)
             named.UnionWith(await provider.FindFacesToRescoreAsync(changes, cancellationToken));
         named.ExceptWith(changes.Select(static change => change.FaceId));
-        if (named.Count == 0)
+        // A face just unlinked carries no suggestion (linked faces never do), so it gets its own.
+        var unlinked = changes.Where(static change => change.NewPerformerId is null).Select(static change => change.FaceId).ToArray();
+        var unlinkedIds = unlinked.Length == 0 ? [] : await db.Faces.AsNoTracking()
+            .Where(face => unlinked.Contains(face.Id) && face.PerformerId == null && face.MergedIntoFaceId == null)
+            .Select(face => face.Id)
+            .ToListAsync(cancellationToken);
+        if (named.Count == 0 && unlinkedIds.Count == 0)
             return 0;
 
         var candidateIds = named.ToArray();
-        var faceIds = await db.Faces
+        var faceIds = candidateIds.Length == 0 ? [] : await db.Faces
             .AsNoTracking()
             .Where(face => candidateIds.Contains(face.Id)
                 && face.PerformerId == null
@@ -185,6 +208,7 @@ public sealed class FaceTopSuggestionService(
                 && face.TopSuggestionComputedAt != null)
             .Select(face => face.Id)
             .ToListAsync(cancellationToken);
+        faceIds.AddRange(unlinkedIds);
         return faceIds.Count == 0 ? 0 : await MaterializeAsync(faceIds, cancellationToken);
     }
 
@@ -225,8 +249,8 @@ public sealed class FaceTopSuggestionService(
                 .ThenBy(item => item.PerformerName)
                 .FirstOrDefault();
 
-            if (top is not null)
-                topByFaceId[faceId] = top;
+            if (Shown(top) is { } shown)
+                topByFaceId[faceId] = shown;
         }
 
         return topByFaceId;

@@ -11,19 +11,6 @@ namespace Cove.Api.Controllers;
 
 public partial class FacesController
 {
-    [HttpGet("review/performer/{performerId:int}/consolidation")]
-    [RequiresPermission(Permissions.FacesWrite, Permissions.PerformersRead)]
-    [ResponseCache(NoStore = true)]
-    public async Task<ActionResult<FaceConsolidationStatus>> GetConsolidationStatus(int performerId, CancellationToken cancellationToken)
-    {
-        if (!await db.Performers.AnyAsync(p => p.Id == performerId, cancellationToken))
-            return NotFound();
-
-        var providers = serviceExchange?.GetAll<IFaceConsolidationStatusProvider>() ?? [];
-        return providers.Select(provider => provider.GetStatus(performerId)).FirstOrDefault(status => status is not null)
-            ?? new FaceConsolidationStatus("idle");
-    }
-
     private IFaceReviewEvidenceProvider? ReviewEvidenceProvider()
     {
         // Face embeddings can outlive a user's access to the underlying media. Partial visibility
@@ -48,9 +35,14 @@ public partial class FacesController
         if (ids.Length == 0)
             return [];
 
-        var scores = await provider.CompareAsync(performerId, reviewerId, ids, category == "limited", ct);
-        return ids.Where(id => scores.TryGetValue(id, out var support)
-                && (category is "limited" or "strong" || support.SharesMedia == (category == "shared")))
+        var scores = await provider.CompareAsync(performerId, reviewerId, ids, ct);
+        return ids.Where(id => scores.TryGetValue(id, out var support) && category switch
+            {
+                "all" => true,
+                "limited" => !support.Strong,
+                "strong" => support.Strong,
+                _ => support.Strong && support.SharesMedia == (category == "shared"),
+            })
             .ToDictionary(id => id, id => scores[id]);
     }
 
@@ -98,11 +90,12 @@ public partial class FacesController
                 && !decisions.Any(d => d.FaceId == f.Id && d.PerformerId == f.TopSuggestionPerformerId));
             if (category is "ready" or "review")
             {
-                var strong = await GroupSuggestionsAsync(performerId, query, "strong", cancellationToken);
-                var readyIds = strong.Where(pair => !pair.Value.SharesMedia).Select(pair => pair.Key).ToArray();
+                // One comparison answers both groups.
+                var all = await GroupSuggestionsAsync(performerId, query, "all", cancellationToken);
+                var readyIds = all.Where(pair => pair.Value.Strong && !pair.Value.SharesMedia).Select(pair => pair.Key).ToArray();
                 if (category == "ready")
                 {
-                    support = strong.Where(pair => !pair.Value.SharesMedia).ToDictionary();
+                    support = all.Where(pair => pair.Value.Strong && !pair.Value.SharesMedia).ToDictionary();
                     query = query.Where(f => readyIds.Contains(f.Id));
                     sort ??= "support";
                 }
@@ -110,9 +103,7 @@ public partial class FacesController
                 {
                     query = query.Where(f => !readyIds.Contains(f.Id));
                     // Show what evidence there is: strong matches held back for a shared file, and weaker ones.
-                    support = strong.Where(pair => pair.Value.SharesMedia).ToDictionary();
-                    foreach (var (id, weaker) in await GroupSuggestionsAsync(performerId, query, "limited", cancellationToken))
-                        support.TryAdd(id, weaker);
+                    support = all.Where(pair => !pair.Value.Strong || pair.Value.SharesMedia).ToDictionary();
                     sort ??= "confidence";
                 }
             }

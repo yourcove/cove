@@ -136,7 +136,6 @@ export function FaceReviewPanel({
     JSON.stringify([performerId, category, filter.perPage, query.infiniteFilterKey, path, pathModifier]),
     query.infinitePageSize ? 1 : (filter.page ?? 1),
   );
-  const [linkBatch, setLinkBatch] = useState(0);
   const [outcome, setOutcome] = useState<FaceBatchLinkResult | null>(null);
   const saving = useIsMutating({ mutationKey: batchKey }) > 0;
   const batch = useMutation({
@@ -145,7 +144,6 @@ export function FaceReviewPanel({
     meta: { suppressGlobalError: true },
     onSuccess: (result) => {
       setOutcome(result);
-      if (result.linked.length) setLinkBatch((value) => value + 1);
     },
     onSettled: async (_result, _error, request) => {
       // Even a failed batch may have saved part of the selection. Refresh every affected review
@@ -342,14 +340,6 @@ export function FaceReviewPanel({
           </button>
         </div>
       </div>
-      {linkBatch > 0 && (
-        <ConsolidationNotice
-          key={linkBatch}
-          performerId={performerId}
-          batch={linkBatch}
-          deferRefresh={!!evidenceFace || selection.selectedIds.size > 0 || saving}
-        />
-      )}
       {issues ? (
         <div className="space-y-4">
           {canGroupSuggestions && (
@@ -746,86 +736,6 @@ function ReviewBar({
         </>
       ) : null}
     </div>
-  );
-}
-
-function ConsolidationNotice({
-  performerId,
-  batch,
-  deferRefresh,
-}: {
-  performerId: number;
-  batch: number;
-  deferRefresh: boolean;
-}) {
-  const client = useQueryClient();
-  const [discoveryDeadline] = useState(() => Date.now() + 10_000);
-  const observed = useRef(false);
-  const status = useQuery({
-    queryKey: ["face-consolidation", performerId, batch],
-    queryFn: async () => {
-      const current = await faces.consolidation(performerId);
-      // The event arrives asynchronously. Until this panel sees an active check, the provider
-      // may still be reporting the outcome of an earlier batch for the same performer.
-      if (current.state === "waiting" || current.state === "running") observed.current = true;
-      return observed.current ? current : null;
-    },
-    gcTime: 0,
-    retry: false,
-    meta: { suppressGlobalError: true },
-    refetchInterval: (query) => {
-      if (query.state.status === "error") return false;
-      if (!query.state.data) return Date.now() < discoveryDeadline ? 2000 : false;
-      const state = query.state.data?.state;
-      return state === "waiting" || state === "running" ? 5000 : false;
-    },
-  });
-  const result = status.data;
-  const merged = result?.state === "completed" && result.merged;
-  useEffect(() => {
-    if (!merged) return;
-    void client.invalidateQueries({ queryKey: ["performer", performerId] });
-    void client.invalidateQueries({ queryKey: ["face"] });
-  }, [client, merged, performerId]);
-  const refreshed = useRef(false);
-  useEffect(() => {
-    if (result?.state === "waiting" || result?.state === "running") refreshed.current = false;
-    // Merging changes the active face and its neighbours. Keep the next selection stable until
-    // the reviewer has finished with it, even when they cannot see the background job.
-    if (!merged || deferRefresh || refreshed.current) return;
-    refreshed.current = true;
-    void client.invalidateQueries({ queryKey: ["faces"] });
-  }, [client, merged, deferRefresh, result?.state]);
-
-  if (status.isError || !result || result.state === "idle") return null;
-  let message: string;
-  switch (result.state) {
-    case "waiting":
-      message = result.quietSeconds
-        ? `Automatic merge check queued. It can start ${result.quietSeconds} seconds after the last link to this performer.`
-        : "Automatic merge check queued.";
-      break;
-    case "running":
-      message = "Checking linked faces for safe merges. You can continue reviewing.";
-      break;
-    case "failed":
-      message = "The automatic merge check did not finish. Your links were saved.";
-      break;
-    case "completed":
-      message = result.merged
-        ? "The latest automatic check merged matching faces."
-        : "The latest automatic check merged no faces.";
-      message += result.keptForReview
-        ? " Some faces looked too different from the main face and stayed separate for review."
-        : " Faces can stay separate if evidence is limited or you previously split them.";
-      break;
-    default:
-      return null;
-  }
-  return (
-    <p role="status" className="text-sm text-secondary">
-      {message}
-    </p>
   );
 }
 

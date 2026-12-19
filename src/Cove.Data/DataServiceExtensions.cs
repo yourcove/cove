@@ -120,6 +120,7 @@ services.AddScoped<ITextEncoderRegistry>(sp => sp.GetRequiredService<EmbeddingSe
         // materializer keeps the backlog drained off the request path. (Replaces the in-memory
         // FaceTopSuggestionCache, which could not scale past its entry cap.)
         services.AddScoped<FaceLinkChangeLog>();
+        services.AddSingleton<FaceAssignmentReviewRunner>();
         services.AddScoped<FaceTopSuggestionService>();
         services.AddScoped<IFaceTopSuggestionMaintenance>(sp => sp.GetRequiredService<FaceTopSuggestionService>());
         if (runBackgroundMaterializers)

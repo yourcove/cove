@@ -612,6 +612,12 @@ public partial class CoveContext : DbContext
     private static Vector CloneVector(Vector vector) =>
         new(vector.ToArray());
 
+    // A new or changed face that is unlinked, unmerged and has no computed suggestion is work for the
+    // top-suggestion materializer, which sleeps until told.
+    private bool FacesNeedSuggestions()
+        => ChangeTracker.Entries<Face>().Any(entry => entry.State is EntityState.Added or EntityState.Modified
+            && entry.Entity.TopSuggestionComputedAt == null && entry.Entity.PerformerId == null && entry.Entity.MergedIntoFaceId == null);
+
     public override int SaveChanges()
     {
         if (_persistingDerivedCounts)
@@ -651,6 +657,7 @@ public partial class CoveContext : DbContext
                         && video.PrimaryFileId == null && !VideoFiles.Any(file => file.VideoId == video.Id) && !existingIds.Contains(video.Id)).ToList());
                 }
                 var tagApplicationHosts = CollectTagApplicationHosts();
+                var facesNeedSuggestions = FacesNeedSuggestions();
                 var result = SaveChangesWithNameConstraintTranslation();
                 AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
                 MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
@@ -659,6 +666,8 @@ public partial class CoveContext : DbContext
                 if (ChangeTracker.HasChanges())
                     base.SaveChanges();
                 StampTagApplicationHosts(tagApplicationHosts);
+                if (facesNeedSuggestions)
+                    FaceTopSuggestionBacklog.Signal();
                 return result;
             }
             finally
@@ -718,8 +727,11 @@ public partial class CoveContext : DbContext
                         && video.PrimaryFileId == null && !VideoFiles.Any(file => file.VideoId == video.Id) && !existingIds.Contains(video.Id)).ToListAsync(cancellationToken));
                 }
                 var tagApplicationHosts = CollectTagApplicationHosts();
+                var facesNeedSuggestions = FacesNeedSuggestions();
                 var result = await SaveChangesWithDerivedCountsAsync(derivedCountTargets, postSaveDerivedCountTargets, newVideosWithoutPrimary, cancellationToken);
                 await StampTagApplicationHostsAsync(tagApplicationHosts, cancellationToken);
+                if (facesNeedSuggestions)
+                    FaceTopSuggestionBacklog.Signal();
                 return result;
             }
             finally

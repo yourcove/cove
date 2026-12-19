@@ -403,6 +403,7 @@ public partial class FacesController(
         [FromQuery] string? path = null,
         [FromQuery] string? pathModifier = null,
         [FromQuery] bool? hasCover = null,
+        [FromQuery] bool? hasSuggestion = null,
         [FromQuery] int? detectionCount = null,
         [FromQuery] int? detectionCount2 = null,
         [FromQuery] string? detectionCountModifier = null,
@@ -451,6 +452,7 @@ public partial class FacesController(
             PrimarySourceKeyCriterion = BuildStringCriterion(primarySourceKey, primarySourceKeyModifier),
             PathCriterion = pathCriterion,
             HasCoverCriterion = BuildBoolCriterion(hasCover),
+            HasSuggestionCriterion = BuildBoolCriterion(hasSuggestion),
             DetectionCountCriterion = BuildIntCriterion(detectionCount, detectionCount2, detectionCountModifier),
             AppearanceCountCriterion = BuildIntCriterion(appearanceCount, appearanceCount2, appearanceCountModifier),
             FrameSampleCountCriterion = BuildIntCriterion(frameSampleCount, frameSampleCount2, frameSampleCountModifier),
@@ -2782,7 +2784,7 @@ public partial class FacesController(
         foreach (var faceId in decidedFaceIds)
         {
             var top = rankedSuggestionsByFaceId.TryGetValue(faceId, out var suggestions)
-                ? suggestions.FirstOrDefault()
+                ? FaceTopSuggestionService.Shown(suggestions.FirstOrDefault())
                 : null;
             overrides[faceId] = top is null ? null : MapTopSuggestion(top);
         }
@@ -2797,31 +2799,10 @@ public partial class FacesController(
 
     private async Task SaveLinkedBatchAsync(int[] ids, IReadOnlyDictionary<int, Face> faces, CancellationToken ct)
     {
-        var queue = serviceExchange?.GetAll<IFaceConsolidationQueue>().FirstOrDefault();
-        var receipts = new List<ExtensionData>();
-        // Reference providers can save a link in their own context. Keep the existing event
-        // and invalidation for those links, without guessing their destination here.
-        foreach (var group in ids.Select(id => faces[id]).Where(f => f.PerformerId.HasValue)
-            .GroupBy(f => f.PerformerId!.Value))
-        {
-            foreach (var face in group)
-                FaceTopSuggestionService.ClearProjection(face, DateTime.UtcNow);
-            if (queue != null)
-                receipts.Add(FaceLinkChecks.Stage(db, group.Key, group.Select(f => f.Id).ToArray()));
-        }
+        foreach (var face in ids.Select(id => faces[id]).Where(f => f.PerformerId.HasValue))
+            FaceTopSuggestionService.ClearProjection(face, DateTime.UtcNow);
         await db.SaveChangesAsync(ct);
         await PublishFacesLinkedAsync(ids);
-        if (queue != null && receipts.Count > 0)
-        {
-            try
-            {
-                await FaceLinkChecks.DeliverAsync(db, queue, receipts, CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "The face suggestion worker will retry the saved link check");
-            }
-        }
         foreach (var id in ids)
             await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
     }
@@ -2899,6 +2880,7 @@ public partial class FacesController(
     {
         if (suggestionMaintenance is not FaceTopSuggestionService service || face.TopSuggestionComputedAt is null)
             return;
+        current = FaceTopSuggestionService.Shown(current);
         var stored = face.TopSuggestionPerformerId;
         if (stored == current?.PerformerId
             && (current is null || MathF.Abs((face.TopSuggestionConfidence ?? 0) - current.Confidence) < 1f))
@@ -2947,7 +2929,7 @@ public partial class FacesController(
         var topSuggestions = new Dictionary<int, FaceTopSuggestionDto>(rankedSuggestionsByFaceId.Count);
         foreach (var (faceId, suggestions) in rankedSuggestionsByFaceId)
         {
-            var top = suggestions.FirstOrDefault();
+            var top = FaceTopSuggestionService.Shown(suggestions.FirstOrDefault());
             if (top is not null)
             {
                 topSuggestions[faceId] = MapTopSuggestion(top);

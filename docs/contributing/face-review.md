@@ -85,7 +85,7 @@ Select one or more samples and choose **Separate selected** to move them off the
 
 On a single-appearance finding, compare the flagged appearance in the middle with examples of the assigned performer and a possible alternative. **Inspect source** opens the original image or video in another tab. **Keep assignment** dismisses this finding for you. When the provider supports editing, you can separate the appearance or move it to the suggested performer. Review the confirmation before proceeding. The provider can also move related appearances or reuse an existing face.
 
-The existing suggestion worker checks for changed evidence about once a minute. It matches linked appearances to embeddings by source, run, asset and track, then compares each observation with the remaining samples for that performer. It requires a consistent majority and support from at least three other media items for an alternative. It skips close ties. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
+The [review runner](../../src/Cove.Data/Services/FaceAssignmentReviewRunner.cs) does not poll. Link changes, AI runs over a file and face edits mark the findings out of date, and the next read of the findings brings them up to date first, recomputing only the performers whose linked tracks changed. The review matches linked appearances to embeddings by source, run, asset and track, then compares each observation with the remaining samples for that performer. It requires a consistent majority and support from at least three other media items for an alternative. It skips close ties. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
 
 For face-level checks the worker uses the linked face with the most distinct files. A majority of those files must supply a consistent sample, with at least three files contributing. The comparison excludes the sample’s own file from the reference. A mixed finding needs similarity of at least 0.55 and at most 0.10 on different files. A weak link needs a low of at most 0.10, a high of at most 0.25 and mutual similarity of at least 0.40 across two files. These are review thresholds. Cove stores at most six sample references per card.
 
@@ -109,7 +109,7 @@ To reject a match, select the face and choose **Mark 1 as not** followed by the 
 
 ## Saved suggestions and current evidence
 
-The [background service](../../src/Cove.Data/Services/FaceTopSuggestionMaterializerService.cs) starts after 10 seconds. It checks up to 200 unlinked, unmerged faces without a completed calculation per batch. It waits 5 seconds when idle and 30 seconds after a processing error.
+The [background service](../../src/Cove.Data/Services/FaceTopSuggestionMaterializerService.cs) starts after 10 seconds. It checks up to 200 unlinked, unmerged faces without a completed calculation per batch. When nothing is left it sleeps until a saved face needs a calculation, stored suggestions are cleared, or a face provider is published; it does not poll. It waits 30 seconds after a processing error.
 
 The [suggestion service](../../src/Cove.Data/Services/FaceTopSuggestionService.cs) requests up to three suggestions per face from each active [suggestion provider](../../src/Cove.Core/Interfaces/IFaceSuggester.cs). It includes reference matches. It groups results by performer ID and stores the first choice by confidence. The performer name breaks a tie between performers.
 
@@ -170,23 +170,11 @@ Cove uses a limit of 2,500 host changes per save. If the next face exceeds the a
 
 Earlier saves can succeed before a later failure. A concurrent rejection can also arrive after the check for the current group. Check the current links before you repeat a request.
 
-## Automatic checks after a link
+## After a link
 
-Cove publishes `performer.faces-linked` for each affected performer after a save. The event contains only the IDs from that save that still have a link and remain active. To check all links, the provider must read the current faces for the performer.
+Cove publishes `performer.faces-linked` for each affected performer after a save. The event contains only the IDs from that save that still have a link and remain active. Linking never merges faces; a provider offers merging as a task the user runs.
 
-A provider can schedule a merge check. Each provider controls its delay, merge criteria and recovery procedure. If the event fails, the link stays in effect. A provider can also complete a check without a merge.
-
-The review panel checks for a new job every 2 seconds for up to 10 seconds. After it observes `waiting` or `running`, it checks every 5 seconds during activity. It ignores an old result until it observes activity. The status endpoint returns `idle` if no [status provider](../../src/Cove.Core/Interfaces/IFaceConsolidationStatusProvider.cs) reports a status.
-
-After a merge, Cove immediately requests new face and performer details. It delays the review list update during selection, evidence inspection or a save.
-
-An idle face page opens the merge target automatically when the target becomes available. If the page is busy, Cove shows a link to the target. The page stays open after the edit ends.
-
-### Review faces held apart
-
-Open **Review Faces → Potential Issues → Held Apart** for a performer with a supported provider. An earlier check found that these linked faces looked different from the main face. The link can still be correct. Open either thumbnail to inspect the appearances. The provider can explain why a pair must remain separate or offer **Review merge** when independent evidence supports the match.
-
-Confirmation checks the selected face and main face again. A changed link, a recorded separation or insufficient evidence can block the merge. Other held faces stay separate. This review runs on demand.
+After the request, Cove re-scores only the unlinked faces whose stored suggestion the change can affect. A [link impact provider](../../src/Cove.Core/Interfaces/IFaceLinkImpactProvider.cs) names them; Cove adds faces that were just unlinked.
 
 ## Correct a face or a merge
 
@@ -223,7 +211,6 @@ For a provider merge, the [merge provider](../../src/Cove.Core/Interfaces/IFaceM
 | --- | --- | --- |
 | A suggestion has no result yet. | A calculation can still be in the queue. | Wait for the background service. Use **Check evidence** for a current comparison. |
 | A save stopped before the result appeared. | An earlier part of the batch can have a permanent result. | Refresh the list. Check the performer links before you retry. |
-| The merge check failed or no status appeared. | The provider can be absent, busy or unable to start the check. | Check **Jobs** and the provider log. Use the recovery procedure for that provider. |
 | A merge has no undo action. | The source can lack a record or recoverable evidence. | Check the merge order and the available provider. Do not assume that another analysis can restore the source. |
 
 ## API and verification

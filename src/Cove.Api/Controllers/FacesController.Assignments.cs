@@ -72,6 +72,8 @@ public partial class FacesController
             return Forbid();
         page = Math.Max(1, page);
         perPage = Math.Clamp(perPage, 0, 25);
+        if (HttpContext?.RequestServices.GetService<FaceAssignmentReviewRunner>() is { } assignmentReview)
+            await assignmentReview.EnsureCurrentAsync(db);
         var query = CurrentFindings(reviewer, performerId);
         var count = await query.CountAsync(ct);
         if (perPage == 0 || (long)(page - 1) * perPage >= count)

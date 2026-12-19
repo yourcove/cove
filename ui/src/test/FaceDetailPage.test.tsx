@@ -29,7 +29,6 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     update: vi.fn(),
     link: vi.fn(),
     batchLink: vi.fn(),
-    consolidation: vi.fn(),
     recordSuggestionDecision: vi.fn(),
     setIgnored: vi.fn(),
     mergeInto: vi.fn(),
@@ -111,7 +110,6 @@ function renderPage() {
 describe("FaceDetailPage", () => {
   beforeEach(() => {
     mockFaces.mergedFaces.mockResolvedValue([]);
-    mockFaces.consolidation.mockResolvedValue({ state: "idle" });
     mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
   });
 
@@ -641,11 +639,8 @@ describe("FaceDetailPage", () => {
       similarFace({ id: 22, label: "Ignored one", ignored: true }),
     ]);
     mockFaces.batchLink.mockResolvedValue({ linked: [19], rejected: [], skipped: [], failed: [] });
-    mockFaces.consolidation
-      .mockResolvedValueOnce({ state: "failed" })
-      .mockResolvedValue({ state: "waiting", quietSeconds: 30 });
 
-    const { queryClient } = renderPage();
+    renderPage();
     await screen.findByRole("heading", { name: "Jane Doe" });
     fireEvent.click(screen.getByRole("tab", { name: /Review Faces/i }));
     const bar = await screen.findByRole("region", { name: "Link faces to Jane Doe" });
@@ -671,20 +666,6 @@ describe("FaceDetailPage", () => {
     );
     expect(mockFaces.link).not.toHaveBeenCalled();
     expect(await within(bar).findByRole("status")).toHaveTextContent("Linked 1 face to Jane Doe.");
-    await waitFor(() => expect(mockFaces.consolidation).toHaveBeenCalledWith(12));
-    expect(screen.queryByText(/automatic merge check did not finish/i)).not.toBeInTheDocument();
-    await act(() => queryClient.invalidateQueries({ queryKey: ["face-consolidation", 12] }));
-    expect(await screen.findByText(/30 seconds after the last link/i)).toBeInTheDocument();
-    const previousReads = mockFaces.get.mock.calls.length;
-    const previousReviews = mockFaces.review.mock.calls.length;
-    mockFaces.consolidation.mockResolvedValue({ state: "completed", merged: true, keptForReview: true });
-    await act(() => queryClient.invalidateQueries({ queryKey: ["face-consolidation", 12] }));
-    expect(await screen.findByText(/merged matching faces.*stayed separate for review/i)).toBeInTheDocument();
-    expect(screen.queryByText(/30 seconds after the last link/i)).not.toBeInTheDocument();
-    await waitFor(() => {
-      expect(mockFaces.get.mock.calls.length).toBeGreaterThan(previousReads);
-      expect(mockFaces.review.mock.calls.length).toBeGreaterThan(previousReviews);
-    });
     // The faces left unselected were not marked as someone else, and the selection is cleared for the next pick.
     expect(within(bar).queryByText("1 selected")).not.toBeInTheDocument();
   });
@@ -770,7 +751,6 @@ describe("FaceDetailPage", () => {
     await waitFor(() =>
       expect(mockFaces.batchLink).toHaveBeenCalledWith({ performerId: 12, faceIds: [], rejectFaceIds: [19] }),
     );
-    expect(mockFaces.consolidation).not.toHaveBeenCalled();
     expect(await within(bar).findByRole("status")).toHaveTextContent("Remembered 1 face as not Jane Doe.");
   });
 
@@ -1184,19 +1164,17 @@ describe("FaceDetailPage", () => {
     await waitFor(() => expect(screen.queryByText("Possible Conflicts")).toBeNull());
   });
 
-  it("keeps checking merges after the final possible conflict is linked", async () => {
+  it("hides possible conflicts once the last one is linked", async () => {
     mockLinkedFaceWithSimilar([]);
     const items = [similarFace({ id: 28, label: "Close match" })];
     mockFaces.review.mockResolvedValueOnce({ items, totalCount: 1, page: 1, perPage: 18 });
     mockFaces.batchLink.mockResolvedValue({ linked: [28], rejected: [], skipped: [], failed: [] });
-    mockFaces.consolidation.mockResolvedValue({ state: "waiting" });
     window.history.replaceState(null, "", "/face/7?tab=review&searchMode=conflicts");
     renderPage();
     fireEvent.click(await findSelectButton("Close match"));
     fireEvent.click(screen.getByRole("button", { name: "Link 1 face to Jane Doe" }));
     expect(await screen.findByText("Linked 1 face to Jane Doe.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Possible Conflicts")).toBeNull());
-    expect(await screen.findByText("Automatic merge check queued.")).toBeInTheDocument();
   });
 
   it("offers individual confirmation only for independently supported held faces", async () => {

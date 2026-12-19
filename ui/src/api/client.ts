@@ -107,7 +107,6 @@ import type {
   FaceBatchLinkTopSuggestionRequest,
   FaceBatchLinkRequest,
   FaceBatchLinkResult,
-  FaceConsolidationStatus,
   FaceBatchDeleteRequest,
   FaceBatchOperationResult,
   FaceCreatePerformer,
@@ -1036,6 +1035,7 @@ type FaceListOptions = {
   path?: string;
   pathModifier?: string;
   hasCover?: boolean;
+  hasSuggestion?: boolean;
   detectionCount?: number;
   detectionCount2?: number;
   detectionCountModifier?: string;
@@ -1101,7 +1101,6 @@ export const faces: {
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
   held: (performerId: number) => Promise<HeldFaceReviewRow[]>;
   mergeHeld: (performerId: number, faceId: number, mainFaceId: number) => Promise<void>;
-  consolidation: (performerId: number) => Promise<FaceConsolidationStatus>;
   assignments: (
     performerId: number | undefined,
     page: number,
@@ -1185,6 +1184,7 @@ export const faces: {
           path: opts?.path,
           pathModifier: opts?.pathModifier,
           hasCover: opts?.hasCover,
+          hasSuggestion: opts?.hasSuggestion,
           detectionCount: opts?.detectionCount,
           detectionCount2: opts?.detectionCount2,
           detectionCountModifier: opts?.detectionCountModifier,
@@ -1331,8 +1331,6 @@ export const faces: {
       method: "POST",
       timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
     }),
-  consolidation: (performerId) =>
-    request<FaceConsolidationStatus>(`/faces/review/performer/${performerId}/consolidation`),
   assignments: (performerId, page, perPage) =>
     request<PaginatedResponse<AssignmentEvidence>>(
       `/faces/review/assignments${buildQuery({ page, perPage }, { performerId })}`,

@@ -7,6 +7,7 @@ import {
   GitMerge,
   Link2,
   SkipForward,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import type { Face, FaceSuggestion, FaceSuggestionEvidence, FaceTopSuggestion } from "../api/types";
@@ -31,6 +32,8 @@ interface Props {
   onNavigate: (route: any) => void;
   batchLabel?: string;
   onSkip?: () => void;
+  // Deletes the face itself (a bad angle, a partial face, not a face). The dialog asks for a second click.
+  onDelete?: () => void;
   // Other suggestions for the same face. When the opened suggestion shares a conflictGroupId with one or
   // more of these, the dialog offers a "use one / use the other / merge both" choice.
   siblingSuggestions?: FaceSuggestion[];
@@ -52,6 +55,7 @@ export function FaceCompareDialog({
   onNavigate,
   batchLabel,
   onSkip,
+  onDelete,
   siblingSuggestions,
   onMerge,
 }: Props) {
@@ -78,6 +82,7 @@ export function FaceCompareDialog({
   const [setPerformerImage, setSetPerformerImage] = useState(false);
   const [faceImageIndex, setFaceImageIndex] = useState(0);
   const [suggestionImageIndex, setSuggestionImageIndex] = useState(0);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   // The candidate currently shown in the right-hand pane. With no conflict this is just the opened
   // suggestion; with a conflict it follows the radio selection.
@@ -118,6 +123,12 @@ export function FaceCompareDialog({
     [evidence, active?.coverImageUrl],
   );
 
+  // Start every carousel image loading as soon as the dialog shows the face, so paging through them is
+  // instant. Video-frame crops are cut on request and can take a moment each.
+  useEffect(() => {
+    if (open) preloadImages([...faceImages, ...suggestionImages]);
+  }, [open, faceImages, suggestionImages]);
+
   // Reset the selection, the image checkbox and the carousels when what they depend on changes. The
   // key starts out null so the first render applies the defaults too (the checkbox defaults to
   // canSetPerformerImage, not to its initial false).
@@ -147,6 +158,7 @@ export function FaceCompareDialog({
     }
     if (openOrFaceChanged) {
       setFaceImageIndex(0);
+      setConfirmingDelete(false);
     }
   }
 
@@ -277,6 +289,44 @@ export function FaceCompareDialog({
               />
               Use face image for this local performer
             </label>
+          ) : onDelete ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {confirmingDelete ? (
+                <>
+                  <span className="text-sm text-secondary">
+                    Delete this face and its {face.appearanceCount ?? 0} appearance
+                    {(face.appearanceCount ?? 0) === 1 ? "" : "s"}? This cannot be undone.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onDelete}
+                    disabled={disabled}
+                    className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete face
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    className="rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent"
+                  >
+                    Keep
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  disabled={disabled}
+                  title="Delete this face, for a bad angle, a partly hidden face or something that is not a face"
+                  className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-secondary transition-colors hover:border-red-500/60 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete face
+                </button>
+              )}
+            </div>
           ) : (
             <span />
           )}
@@ -529,6 +579,16 @@ function CompareImage({ src, alt, alignTop }: { src: string; alt: string; alignT
       />
     </div>
   );
+}
+
+/** Starts loading images into the browser cache without showing them. */
+export function preloadImages(urls: Array<string | undefined>) {
+  for (const url of urls) {
+    if (!url) continue;
+    const image = new Image();
+    image.decoding = "async";
+    image.src = url;
+  }
 }
 
 function readEvidence(suggestion: ComparableSuggestion): FaceSuggestionEvidence[] {

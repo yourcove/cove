@@ -11,7 +11,7 @@ namespace Cove.Data.Services;
 /// Drains the face top-suggestion backlog off the request path. It repeatedly picks up a batch of
 /// unlinked faces whose projection is missing or has been invalidated
 /// (<c>TopSuggestionComputedAt == null</c>), recomputes them via <see cref="FaceTopSuggestionService"/>,
-/// and idles when there is nothing to do. Invalidation triggers (link/accept/reject, reference-pack
+/// and sleeps until <see cref="FaceTopSuggestionBacklog"/> is signalled when there is nothing to do. Invalidation triggers (link/accept/reject, reference-pack
 /// import, new faces) simply null the stamp; this service does the heavy compute that the faces list
 /// no longer does on the request thread.
 /// </summary>
@@ -23,8 +23,6 @@ public sealed class FaceTopSuggestionMaterializerService(
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ErrorDelay = TimeSpan.FromSeconds(30);
-    private FaceAssignmentReview _assignments = new();
-    private DateTime _nextAssignmentCheck;
     private bool _loggedWaitingForMigrations;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -57,32 +55,6 @@ public sealed class FaceTopSuggestionMaterializerService(
                     var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
                     var service = scope.ServiceProvider.GetRequiredService<FaceTopSuggestionService>();
 
-                    if (DateTime.UtcNow >= _nextAssignmentCheck)
-                    {
-                        try
-                        {
-                            using var recovery = scopeFactory.CreateScope();
-                            var exchange = recovery.ServiceProvider.GetService<IExtensionServiceExchange>();
-                            if (exchange?.GetAll<IFaceConsolidationQueue>().FirstOrDefault() is { } queue)
-                                await FaceLinkChecks.RecoverAsync(recovery.ServiceProvider.GetRequiredService<CoveContext>(), queue, stoppingToken);
-                        }
-                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-                        {
-                            logger.LogWarning(ex, "Unable to recover saved face link checks");
-                        }
-                        try
-                        {
-                            using var reviewScope = scopeFactory.CreateScope();
-                            await _assignments.RefreshAsync(reviewScope.ServiceProvider.GetRequiredService<CoveContext>(), stoppingToken);
-                        }
-                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-                        {
-                            _assignments = new();
-                            logger.LogWarning(ex, "Unable to refresh suspicious face assignments");
-                        }
-                        _nextAssignmentCheck = DateTime.UtcNow.AddMinutes(1);
-                    }
-
                     var batch = await db.Faces
                         .AsNoTracking()
                         .Where(face => face.PerformerId == null
@@ -93,11 +65,23 @@ public sealed class FaceTopSuggestionMaterializerService(
                         .Take(BatchSize)
                         .ToListAsync(stoppingToken);
 
-                    processed = batch.Count == 0 ? 0 : await service.MaterializeAsync(batch, stoppingToken);
+                    if (batch.Count > 0 && !service.HasSuggesters)
+                    {
+                        // No face provider has published a suggester yet (extensions still starting, or none
+                        // installed). Leave the faces unstamped and wake when one is published.
+                        scope.ServiceProvider.GetService<IExtensionServiceExchange>()?.GetChangeToken()
+                            .RegisterChangeCallback(static _ => FaceTopSuggestionBacklog.Signal(), null);
+                        processed = 0;
+                    }
+                    else
+                    {
+                        processed = batch.Count == 0 ? 0 : await service.MaterializeAsync(batch, stoppingToken);
+                    }
                 }
 
+                // Nothing to do: sleep until a face needs a suggestion, rather than checking on a timer.
                 if (processed == 0)
-                    await Task.Delay(IdleDelay, stoppingToken);
+                    await FaceTopSuggestionBacklog.WaitAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

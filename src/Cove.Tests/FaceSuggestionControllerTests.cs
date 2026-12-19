@@ -44,52 +44,6 @@ public sealed class FaceSuggestionControllerTests
         Assert.Null(saved.TopSuggestionConfidence);
     }
 
-    private sealed class CheckQueue : IFaceConsolidationQueue
-    {
-        public bool Accept { get; set; }
-        public List<int> Requests { get; } = [];
-        public Task<bool> EnsureQueuedAsync(int performerId)
-        {
-            Requests.Add(performerId);
-            return Task.FromResult(Accept);
-        }
-    }
-
-    [Fact]
-    public async Task BatchLink_SavesSuggestionCleanupAndRecoversUnacknowledgedChecksOnce()
-    {
-        await using var scope = await CreateContextAsync();
-        var db = scope.Context;
-        var ct = TestContext.Current.CancellationToken;
-        var target = new Performer { Name = "Reviewed" };
-        var first = new Face();
-        var second = new Face();
-        var stale = new Face { Performer = target, TopSuggestionComputedAt = DateTime.UtcNow.AddDays(-1) };
-        db.AddRange(target, first, second, stale);
-        await db.SaveChangesAsync(ct);
-        stale.TopSuggestionLocalPerformerId = target.Id;
-        db.Add(new FieldProvenance { HostType = AffinityHostType.Face, HostId = stale.Id, FieldKey = "performer_id",
-            SourceKey = "user", ValueJson = target.Id.ToString() });
-        await db.SaveChangesAsync(ct);
-        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
-        var queue = new CheckQueue();
-        var exchange = new Cove.Plugins.ExtensionServiceExchange();
-        exchange.Publish<IFaceConsolidationQueue>("test", queue);
-        var controller = CreateController(db, scope.PrincipalAccessor, null, exchange);
-        await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id, second.Id]), ct);
-        Assert.Equal([target.Id], queue.Requests);
-        db.ChangeTracker.Clear();
-        var old = DateTime.UtcNow.AddHours(-1);
-        await db.ExtensionData.Where(r => r.ExtensionId == FaceLinkChecks.Owner).ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, old), ct);
-        await db.Faces.Where(f => f.Id == stale.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, old), ct);
-        queue.Accept = true;
-        await FaceLinkChecks.RecoverAsync(db, queue, ct);
-        await FaceLinkChecks.RecoverAsync(db, queue, ct);
-        Assert.Equal([target.Id, target.Id], queue.Requests);
-        Assert.False(await db.ExtensionData.AnyAsync(r => r.ExtensionId == FaceLinkChecks.Owner, ct));
-        Assert.Null((await db.Faces.AsNoTracking().SingleAsync(f => f.Id == stale.Id, ct)).TopSuggestionLocalPerformerId);
-    }
-
     [Fact]
     public async Task AssignmentReview_FindsMixedAndWeakLinksWithoutAnotherPerformer()
     {
@@ -286,10 +240,14 @@ public sealed class FaceSuggestionControllerTests
     private sealed class ReviewEvidence : IFaceReviewEvidenceProvider
     {
         public Dictionary<int, FaceReviewSupport> Matches { get; } = [];
+        public int Calls { get; set; }
         public Task<IReadOnlyDictionary<int, FaceReviewSupport>> CompareAsync(
-            int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, bool limitedOnly, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyDictionary<int, FaceReviewSupport>>(Matches
-                .Where(pair => candidateIds.Contains(pair.Key) && (pair.Value.SupportingAssets < 3) == limitedOnly).ToDictionary(pair => pair.Key, pair => pair.Value));
+            int performerId, int reviewerId, IReadOnlyCollection<int> candidateIds, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult<IReadOnlyDictionary<int, FaceReviewSupport>>(Matches
+                .Where(pair => candidateIds.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value));
+        }
     }
 
     [Fact]
@@ -321,7 +279,7 @@ public sealed class FaceSuggestionControllerTests
         var exchange = new Cove.Plugins.ExtensionServiceExchange();
         var evidence = new ReviewEvidence();
         foreach (var face in new[] { first, second, shared, rejected, elsewhere })
-            evidence.Matches[face.Id] = new(face == second ? .75f : .65f, .3f, 4, face == shared);
+            evidence.Matches[face.Id] = new(face == second ? .75f : .65f, .3f, 4, face == shared, Strong: true);
         exchange.Publish<IFaceReviewEvidenceProvider>("test", evidence);
         var controller = CreateController(context, scope.PrincipalAccessor, null, exchange,
             new StubFaceSuggester([new FaceSuggestionDto(target.Id, target.Name, null, 90, "match", [])]));
@@ -355,8 +313,12 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(1, review.TotalCount);
         Assert.Empty(await context.Faces.Where(face => face.PerformerId != null).ToListAsync(ct));
 
-        evidence.Matches[second.Id] = new(.58f, .32f, 1, true);
+        evidence.Matches[second.Id] = new(.58f, .32f, 1, true, Strong: false);
         Assert.Equal(second.Id, Assert.Single((await Page("limited")).Items).Face.Id);
+        // Needs a look holds both the strong match held back for a shared file and the weaker one, from one comparison.
+        evidence.Calls = 0;
+        Assert.Equal(2, (await Page("review")).TotalCount);
+        Assert.Equal(1, evidence.Calls);
         Assert.Single((await Page("shared")).Items);
         var result = await controller.BatchLink(new FaceBatchLinkDto(target.Id, [first.Id, second.Id, shared.Id, elsewhere.Id])
         { ReviewCategory = "supported" }, ct);
@@ -368,27 +330,6 @@ public sealed class FaceSuggestionControllerTests
         var saved = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(limited.Result).Value);
         Assert.Equal([second.Id], saved.Linked);
         Assert.Equal(shared.Id, Assert.Single(saved.Skipped).FaceId);
-    }
-
-    private sealed class PendingConsolidation(int performerId) : IFaceConsolidationStatusProvider
-    {
-        public FaceConsolidationStatus? GetStatus(int id) => id == performerId ? new("waiting", QuietSeconds: 30) : null;
-    }
-
-    [Fact]
-    public async Task Consolidation_ReportsProviderActivityOnlyForVisiblePerformers()
-    {
-        await using var scope = await CreateContextAsync();
-        var ct = TestContext.Current.CancellationToken;
-        var performer = new Performer { Name = "Performer" };
-        scope.Context.Add(performer);
-        await scope.Context.SaveChangesAsync(ct);
-        var exchange = new Cove.Plugins.ExtensionServiceExchange();
-        exchange.Publish<IFaceConsolidationStatusProvider>("test", new PendingConsolidation(performer.Id));
-        var controller = CreateController(scope.Context, scope.PrincipalAccessor, null, exchange);
-        var response = await controller.GetConsolidationStatus(performer.Id, ct);
-        Assert.Equal(new FaceConsolidationStatus("waiting", QuietSeconds: 30), response.Value);
-        Assert.IsType<NotFoundResult>((await controller.GetConsolidationStatus(performer.Id + 1, ct)).Result);
     }
 
     [Fact]
@@ -1108,7 +1049,6 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(external.Id, Assert.Single(limited.Items).Face.Id);
         Assert.Equal(1, (await Page("visual")).TotalCount);
         Assert.IsType<NotFoundResult>((await controller.GetPerformerReview(other.Id, cancellationToken: ct)).Result);
-        Assert.IsType<NotFoundResult>((await controller.GetConsolidationStatus(other.Id, ct)).Result);
 
         scope.PrincipalAccessor.Set(new CovePrincipal
         {
