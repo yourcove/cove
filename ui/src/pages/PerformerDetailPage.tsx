@@ -27,7 +27,6 @@ import {
   resolveTagProvenance,
 } from "../components/shared";
 import {
-  Calendar,
   FileText,
   Film,
   FolderOpen,
@@ -35,12 +34,9 @@ import {
   Headphones,
   ImageIcon,
   Layers,
-  MapPin,
   MoreVertical,
   Music,
   Pencil,
-  Ruler,
-  Scale,
   Search,
   Sparkles,
   ThumbsUp,
@@ -435,10 +431,9 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
               />
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="grid grid-cols-2 items-start gap-3 empty:hidden @[27rem]:grid-cols-3 @[36rem]:grid-cols-4">
               {performer.gender && (
                 <InfoItem
-                  icon={<UserRound className="h-4 w-4" />}
                   label="Gender"
                   value={performer.gender}
                   fieldProvenance={performer.fieldProvenance}
@@ -447,7 +442,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
               )}
               {performer.birthdate && (
                 <InfoItem
-                  icon={<Calendar className="h-4 w-4" />}
                   label="Born"
                   value={`${formatDate(performer.birthdate)}${!deceased && age != null ? ` (${age})` : ""}`}
                   fieldProvenance={performer.fieldProvenance}
@@ -456,7 +450,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
               )}
               {performer.deathDate && (
                 <InfoItem
-                  icon={<Calendar className="h-4 w-4" />}
                   label="Died"
                   value={`${formatDate(performer.deathDate)}${deceased && age != null ? ` (age ${age})` : ""}`}
                   fieldProvenance={performer.fieldProvenance}
@@ -465,7 +458,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
               )}
               {performer.country && (
                 <InfoItem
-                  icon={<MapPin className="h-4 w-4" />}
                   label="Country"
                   value={<CountryLabel value={performer.country} />}
                   fieldProvenance={performer.fieldProvenance}
@@ -482,7 +474,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
               )}
               {performer.heightCm && (
                 <InfoItem
-                  icon={<Ruler className="h-4 w-4" />}
                   label="Height"
                   value={`${performer.heightCm} cm`}
                   fieldProvenance={performer.fieldProvenance}
@@ -491,7 +482,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
               )}
               {performer.weight && (
                 <InfoItem
-                  icon={<Scale className="h-4 w-4" />}
                   label="Weight"
                   value={`${performer.weight} kg`}
                   fieldProvenance={performer.fieldProvenance}
@@ -546,22 +536,6 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
                   fieldKey="circumcised"
                 />
               )}
-              {!sfwMode && performer.tattoos && (
-                <InfoItem
-                  label="Tattoos"
-                  value={performer.tattoos}
-                  fieldProvenance={performer.fieldProvenance}
-                  fieldKey="tattoos"
-                />
-              )}
-              {!sfwMode && performer.piercings && (
-                <InfoItem
-                  label="Piercings"
-                  value={performer.piercings}
-                  fieldProvenance={performer.fieldProvenance}
-                  fieldKey="piercings"
-                />
-              )}
               {performer.careerStart && (
                 <InfoItem
                   label="Career"
@@ -570,15 +544,28 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
                   fieldKey={["career_start", "careerStart"]}
                 />
               )}
+              {!sfwMode && performer.tattoos && (
+                <InfoItem
+                  fullWidth
+                  label="Tattoos"
+                  value={performer.tattoos}
+                  fieldProvenance={performer.fieldProvenance}
+                  fieldKey="tattoos"
+                />
+              )}
+              {!sfwMode && performer.piercings && (
+                <InfoItem
+                  fullWidth
+                  label="Piercings"
+                  value={performer.piercings}
+                  fieldProvenance={performer.fieldProvenance}
+                  fieldKey="piercings"
+                />
+              )}
             </div>
 
             {performer.urls.length > 0 || performer.remoteIds.length > 0 ? (
-              <FieldProvenanceHover
-                fieldProvenance={performer.fieldProvenance}
-                fieldKey="urls"
-                block
-                className="mt-4 space-y-2"
-              >
+              <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="urls" block>
                 <PerformerExternalLinks
                   key={id}
                   remoteIds={performer.remoteIds}
@@ -589,7 +576,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
             ) : null}
 
             {canReadTags && performer.tags.length > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {performer.tags.map((tag) => (
                   <TagBadge
                     key={tag.id}
@@ -604,7 +591,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
 
             {performer.details ? (
               <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="details" block>
-                <NarrativeText className="mt-4 max-w-4xl text-sm leading-6 text-secondary">
+                <NarrativeText className="max-w-4xl text-sm leading-6 text-secondary">
                   {performer.details}
                 </NarrativeText>
               </FieldProvenanceHover>
@@ -1281,17 +1268,17 @@ const EMPTY_SELECTION = new Set<number>();
 const noop = () => {};
 
 function InfoItem({
-  icon,
   label,
   value,
   fieldProvenance,
   fieldKey,
+  fullWidth,
 }: {
-  icon?: React.ReactNode;
   label: string;
   value: React.ReactNode;
   fieldProvenance?: FieldProvenance[];
   fieldKey?: string | string[];
+  fullWidth?: boolean;
 }) {
   const valueNode = fieldKey ? (
     <FieldProvenanceHover fieldProvenance={fieldProvenance} fieldKey={fieldKey}>
@@ -1302,12 +1289,9 @@ function InfoItem({
   );
 
   return (
-    <div className="flex items-center gap-2 text-sm">
-      {icon && <span className="text-muted">{icon}</span>}
-      <div>
-        <div className="text-xs text-muted">{label}</div>
-        <div className="text-foreground">{valueNode}</div>
-      </div>
+    <div className={`min-w-0 wrap-break-word text-sm ${fullWidth ? "col-span-full" : ""}`}>
+      <div className="text-xs text-muted">{label}</div>
+      <div className="text-foreground">{valueNode}</div>
     </div>
   );
 }

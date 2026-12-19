@@ -60,6 +60,7 @@ export interface EntityHeroLayoutProps {
   organizedPending?: boolean;
   onOrganizedToggle?: (organized: boolean) => void;
   titleActions?: ReactNode;
+  /** Pass sections as siblings. The layout supplies the vertical gap between them. */
   heroContent?: ReactNode;
   actions?: ReactNode;
   heroRowClassName?: string;
@@ -397,7 +398,9 @@ export function EntityHeroLayout({
               {metaRow ? (
                 <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted">{metaRow}</div>
               ) : null}
-              {heroContent ? <div className="mt-4">{heroContent}</div> : null}
+              {heroContent ? (
+                <div className="@container mt-4 flex flex-col gap-4 empty:hidden">{heroContent}</div>
+              ) : null}
             </div>
           </div>
         </div>

@@ -670,7 +670,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
               />
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <InfoItem
                 icon={<Layers className="h-4 w-4" />}
                 label="Kind"
@@ -686,7 +686,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
             </div>
 
             {group.urls.length > 0 ? (
-              <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="urls" block className="mt-4">
+              <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="urls" block>
                 <div className="flex flex-wrap gap-2">
                   {group.urls.map((url, index) => (
                     <a
@@ -711,7 +711,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
             ) : null}
 
             {canReadTags && group.tags.length > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {group.tags.map((tag) => (
                   <TagBadge
                     key={tag.id}
