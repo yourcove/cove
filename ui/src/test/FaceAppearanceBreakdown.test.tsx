@@ -9,10 +9,7 @@ import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonIm
 const api = vi.hoisted(() => ({
   imageSources: vi.fn(),
   hostTracks: vi.fn(),
-  split: vi.fn(),
-  markNotPresent: vi.fn(),
-  link: vi.fn(),
-  mergeInto: vi.fn(),
+  moveAppearances: vi.fn(),
   setCoverFromDetection: vi.fn(),
   deleteCover: vi.fn(),
   uploadCover: vi.fn(),
@@ -150,7 +147,9 @@ describe("FaceAppearanceBreakdown", () => {
     api.hostTracks.mockImplementation(async (_faceId: number, host: { hostId: number }) =>
       host.hostId === 70 ? Array.from({ length: 30 }, (_, index) => track(`t${index}`, 100 + index, index * 60)) : [],
     );
-    api.markNotPresent.mockResolvedValue({ targetFaceId: 40, createdNewFace: true });
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [{ hostType: "video", hostId: 70, createdNewFace: true, alreadyMoved: false, targetFaceId: 40 }],
+    });
     renderBreakdown();
 
     const first = await screen.findByRole("region", { name: "First video" });
@@ -170,11 +169,19 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(within(first).getByRole("button", { name: "Select all 30" }));
     fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
-    await waitFor(() => expect(api.markNotPresent).toHaveBeenCalledWith(5, { hostType: "video", hostId: 70 }));
+    // Every appearance there is selected, so the whole video moves: no appearances are named.
+    await waitFor(() =>
+      expect(api.moveAppearances).toHaveBeenCalledWith(5, {
+        moves: [{ hostType: "video", hostId: 70, groupKeys: undefined }],
+        performerId: undefined,
+      }),
+    );
   });
 
   it("moves one of a video's appearances off the face and reports where it went", async () => {
-    api.split.mockResolvedValue({ targetFaceId: 40, createdNewFace: false });
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [{ hostType: "video", hostId: 70, createdNewFace: false, alreadyMoved: false, targetFaceId: 40 }],
+    });
     const { onChanged } = renderBreakdown();
 
     await screen.findByRole("button", { name: /Select the appearance in First video at 10:00/ });
@@ -182,17 +189,31 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
-    await waitFor(() => expect(api.split).toHaveBeenCalledWith(5, { hostType: "video", hostId: 70, groupKeys: ["a"] }));
-    expect(api.markNotPresent).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.moveAppearances).toHaveBeenCalledWith(5, {
+        moves: [{ hostType: "video", hostId: 70, groupKeys: ["a"] }],
+        performerId: undefined,
+      }),
+    );
     expect(await screen.findByText(/joined the/)).toBeTruthy();
     expect(screen.getByText(/which was left as it is/)).toBeTruthy();
     expect(onChanged).toHaveBeenCalledWith(["video"]);
   });
 
-  it("says who the selected appearances are: whole videos are marked not present and new faces are linked", async () => {
-    api.split.mockResolvedValue({ targetFaceId: 40, createdNewFace: false });
-    api.markNotPresent.mockResolvedValue({ targetFaceId: 41, createdNewFace: true });
-    api.link.mockResolvedValue({});
+  it("says who the selected appearances are, in one request that moves whole videos whole", async () => {
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [
+        { hostType: "video", hostId: 70, createdNewFace: false, alreadyMoved: false, targetFaceId: 40 },
+        {
+          hostType: "video",
+          hostId: 71,
+          createdNewFace: true,
+          alreadyMoved: false,
+          targetFaceId: 41,
+          linkedPerformerName: "Right Person",
+        },
+      ],
+    });
     api.findPerformers.mockResolvedValue({ items: [{ id: 9, name: "Right Person" }] });
     renderBreakdown();
 
@@ -204,12 +225,20 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Right Person" }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
-    await waitFor(() => expect(api.link).toHaveBeenCalledWith(41, { performerId: 9 }));
-    expect(api.split).toHaveBeenCalledWith(5, { hostType: "video", hostId: 70, groupKeys: ["b"] });
-    expect(api.markNotPresent).toHaveBeenCalledWith(5, { hostType: "video", hostId: 71 });
+    await waitFor(() =>
+      expect(api.moveAppearances).toHaveBeenCalledWith(5, {
+        moves: [
+          { hostType: "video", hostId: 70, groupKeys: ["b"] },
+          { hostType: "video", hostId: 71, groupKeys: undefined },
+        ],
+        performerId: 9,
+      }),
+    );
+    expect(api.moveAppearances).toHaveBeenCalledTimes(1);
     // The appearances that joined a face which already existed do not relabel that face.
-    expect(api.link).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(/linked to Right Person/)).toBeTruthy();
+    const moved = await screen.findByRole("status", { name: "Moved appearances" });
+    expect(within(moved).getAllByText(/linked to Right Person/)).toHaveLength(1);
+    expect(within(moved).getByText(/which was left as it is/)).toBeTruthy();
   });
 
   it("keeps the performer results in place while the next keystroke's search loads", async () => {
@@ -269,11 +298,27 @@ describe("FaceAppearanceBreakdown", () => {
     expect(await screen.findByRole("button", { name: "Right Person" })).toBeEnabled();
   });
 
-  it("combines the new faces made by naming one person into a single face", async () => {
-    api.split.mockResolvedValue({ targetFaceId: 41, createdNewFace: true });
-    api.markNotPresent.mockResolvedValue({ targetFaceId: 42, createdNewFace: true });
-    api.mergeInto.mockResolvedValue({});
-    api.link.mockResolvedValue({});
+  it("shows the new faces made by naming one person as the single face the server combined them into", async () => {
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [
+        {
+          hostType: "video",
+          hostId: 70,
+          createdNewFace: true,
+          alreadyMoved: false,
+          targetFaceId: 41,
+          linkedPerformerName: "Right Person",
+        },
+        {
+          hostType: "video",
+          hostId: 71,
+          createdNewFace: true,
+          alreadyMoved: false,
+          targetFaceId: 41,
+          linkedPerformerName: "Right Person",
+        },
+      ],
+    });
     api.findPerformers.mockResolvedValue({ items: [{ id: 9, name: "Right Person" }] });
     renderBreakdown();
 
@@ -285,19 +330,22 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Right Person" }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
-    await waitFor(() => expect(api.mergeInto).toHaveBeenCalledWith(42, { targetFaceId: 41 }));
-    // Both are linked before they are combined, so the merged face's own segments are named too.
-    expect(api.link.mock.calls).toEqual([
-      [41, { performerId: 9 }],
-      [42, { performerId: 9 }],
-    ]);
-    expect(Math.max(...api.link.mock.invocationCallOrder)).toBeLessThan(api.mergeInto.mock.invocationCallOrder[0]);
-    expect(await screen.findAllByText(/linked to Right Person/)).toHaveLength(2);
+    const moved = await screen.findByRole("status", { name: "Moved appearances" });
+    expect(within(moved).getAllByText(/linked to Right Person/)).toHaveLength(2);
+    expect(
+      within(moved)
+        .getAllByRole("link", { name: "new face" })
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(["/face/41", "/face/41"]);
   });
 
   it("does not combine new faces when no person is named, since they may be different people", async () => {
-    api.split.mockResolvedValue({ targetFaceId: 41, createdNewFace: true });
-    api.markNotPresent.mockResolvedValue({ targetFaceId: 42, createdNewFace: true });
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [
+        { hostType: "video", hostId: 70, createdNewFace: true, alreadyMoved: false, targetFaceId: 41 },
+        { hostType: "video", hostId: 71, createdNewFace: true, alreadyMoved: false, targetFaceId: 42 },
+      ],
+    });
     renderBreakdown();
 
     await screen.findByRole("button", { name: /Select the appearance in Second video/ });
@@ -307,8 +355,7 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
     expect(await screen.findAllByText(/moved to a/)).toHaveLength(2);
-    expect(api.mergeInto).not.toHaveBeenCalled();
-    expect(api.link).not.toHaveBeenCalled();
+    expect(api.moveAppearances.mock.calls[0][1].performerId).toBeUndefined();
   });
 
   it("shows an appearance that came with a merged face by one of the face's own detections", async () => {
@@ -324,29 +371,13 @@ describe("FaceAppearanceBreakdown", () => {
     );
   });
 
-  it("marks a video not present when the ticked appearances turn out to be all of them", async () => {
-    api.split.mockRejectedValue(
-      new Error(
-        'API Error 400: {"error":"Separating every appearance would leave the face empty here — mark it not present instead."}',
-      ),
-    );
-    api.markNotPresent.mockResolvedValue({ targetFaceId: 41, createdNewFace: true });
-    renderBreakdown();
-
-    await screen.findByRole("button", { name: /Select the appearance in First video at 10:00/ });
-    select(/Select the appearance in First video at 10:00/);
-    fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
-
-    await waitFor(() => expect(api.markNotPresent).toHaveBeenCalledWith(5, { hostType: "video", hostId: 70 }));
-    expect(await screen.findByText(/moved to a/)).toBeTruthy();
-  });
-
   it("says so when a video's appearances had already moved with an earlier one, and shows a server error plainly", async () => {
-    api.split.mockRejectedValue(
-      new Error('API Error 400: {"error":"That face is not present on the specified host."}'),
-    );
-    api.markNotPresent.mockRejectedValue(new Error('API Error 500: {"error":"The provider failed."}'));
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [
+        { hostType: "video", hostId: 70, createdNewFace: false, alreadyMoved: true },
+        { hostType: "video", hostId: 71, createdNewFace: false, alreadyMoved: false, error: "The provider failed." },
+      ],
+    });
     renderBreakdown();
 
     await screen.findByRole("button", { name: /Select the appearance in Second video/ });
@@ -359,6 +390,20 @@ describe("FaceAppearanceBreakdown", () => {
     expect(screen.getByText("The provider failed.")).toBeTruthy();
     // What failed stays ticked for another try; what is done does not.
     expect(screen.getByText(/1 appearance in 1 place selected/)).toBeTruthy();
+  });
+
+  it("reports a request that failed as a whole against every video in it, and keeps them ticked", async () => {
+    api.moveAppearances.mockRejectedValue(new Error('API Error 500: {"error":"The server is restarting."}'));
+    renderBreakdown();
+
+    await screen.findByRole("button", { name: /Select the appearance in Second video/ });
+    select(/Select the appearance in First video at 10:00/);
+    select(/Select the appearance in Second video/);
+    fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+
+    expect(await screen.findAllByText("The server is restarting.")).toHaveLength(2);
+    expect(screen.getByText(/2 appearances in 2 places selected/)).toBeTruthy();
   });
 
   it("says when the cover's source is not recorded, removes it, and sets it from an appearance", async () => {
@@ -379,7 +424,9 @@ describe("FaceAppearanceBreakdown", () => {
 
   it("does not take one ticked detection group for the whole video when the extension reports no appearances", async () => {
     api.hostTracks.mockResolvedValue([]);
-    api.split.mockResolvedValue({ targetFaceId: 40, createdNewFace: true });
+    api.moveAppearances.mockResolvedValue({
+      outcomes: [{ hostType: "video", hostId: 70, createdNewFace: true, alreadyMoved: false, targetFaceId: 40 }],
+    });
     renderBreakdown({ detections: [detection(11, 70, 600, 0.9, "a"), detection(12, 70, 1844, 0.8, "b")] });
 
     await screen.findByRole("button", { name: /Select the appearance in First video at 10:00/ });
@@ -387,8 +434,12 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
-    await waitFor(() => expect(api.split).toHaveBeenCalledWith(5, { hostType: "video", hostId: 70, groupKeys: ["a"] }));
-    expect(api.markNotPresent).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.moveAppearances).toHaveBeenCalledWith(5, {
+        moves: [{ hostType: "video", hostId: 70, groupKeys: ["a"] }],
+        performerId: undefined,
+      }),
+    );
   });
 
   it("without an extension that edits appearances, groups the face's own detections and offers no selection", async () => {

@@ -1,3 +1,4 @@
+import { faces } from "../api/client";
 import { fireEvent, render as renderWithoutProviders, screen, type RenderOptions } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
@@ -627,4 +628,68 @@ describe("entity list media contexts", () => {
     expect(onToggle).toHaveBeenCalledWith(31, { range: true });
     expect(onNavigate).not.toHaveBeenCalled();
   });
+});
+
+describe("face source links", () => {
+  it.each([
+    ["image", "Images", undefined, "/image/42"],
+    ["video", "Videos", 12.5, "/video/42?t=12.5"],
+    ["video", "Videos", undefined, "/video/42"],
+  ] as const)(
+    "opens %s from %s with start time %s in a new tab without changing selection",
+    async (hostType, title, firstSeenAtSec, href) => {
+      const onClick = vi.fn();
+      const onSelect = vi.fn();
+      const appearances = vi.spyOn(faces, "appearances").mockResolvedValue({
+        items: [
+          {
+            appearanceId: 7,
+            hostType,
+            hostId: 42,
+            title: "Sample source",
+            thumbnailUrl: "/thumbnail.jpg",
+            frameSampleCount: 1,
+            retainedSpatialSampleCount: 1,
+            segmentCount: 1,
+            firstSeenAtSec,
+          },
+        ],
+        totalCount: 1,
+        page: 1,
+        perPage: 24,
+      });
+      try {
+        render(
+          <FaceTile
+            face={{
+              id: 2,
+              label: "Sample face",
+              ignored: false,
+              detectionCount: 1,
+              videoCount: hostType === "video" ? 1 : 0,
+              imageCount: hostType === "image" ? 1 : 0,
+              createdAt: "2026-07-11",
+              updatedAt: "2026-07-11",
+              appearanceCount: 1,
+              frameSampleCount: 1,
+            }}
+            onClick={onClick}
+            selecting
+            selected
+            onSelect={onSelect}
+          />,
+        );
+        fireEvent.click(screen.getByTitle(title));
+        const link = await screen.findByRole("link", { name: /Sample source.*new tab/i });
+        expect(link).toHaveAttribute("href", href);
+        expect(link).toHaveAttribute("target", "_blank");
+        expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+        fireEvent.click(link);
+        expect(onClick).not.toHaveBeenCalled();
+        expect(onSelect).not.toHaveBeenCalled();
+      } finally {
+        appearances.mockRestore();
+      }
+    },
+  );
 });

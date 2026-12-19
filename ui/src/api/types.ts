@@ -1800,6 +1800,8 @@ export interface FaceUpdate {
 }
 
 export interface FaceLink {
+  assignmentFindingId?: number;
+  assignmentVersion?: string;
   performerId?: number;
   setPerformerImage?: boolean;
 }
@@ -1830,7 +1832,56 @@ export interface FaceBatchFailed {
   error: string;
 }
 
+export interface AssignmentEvidence {
+  assignmentVersion?: string;
+  id: number;
+  performerId: number;
+  performerName: string;
+  faceId: number;
+  hostType: "video" | "image";
+  hostId: number;
+  seconds?: number;
+  detectionId?: number;
+  ownDetectionId?: number;
+  otherPerformerId?: number | null;
+  otherName?: string | null;
+  otherDetectionId?: number | null;
+  concern?: "mixed" | "weakLink" | null;
+  sampleCount?: number;
+  fileCount?: number;
+  samples?: {
+    appearanceId: number;
+    detectionId?: number | null;
+    similarity: number;
+    hostType: "video" | "image";
+    hostId: number;
+    seconds?: number;
+    flagged: boolean;
+  }[];
+  supportingFiles: number;
+}
+
+export type FaceReviewCategory =
+  | "ready"
+  | "review"
+  | "suggested"
+  | "supported"
+  | "shared"
+  | "limited"
+  | "visual"
+  | "conflicts"
+  | "rejected";
+
+export interface FaceReviewCandidate extends Face {
+  sourceSamples?: number | null;
+  matchSamples?: number | null;
+  support?: { similarity: number; competingSimilarity: number; supportingAssets: number; sharesMedia: boolean };
+  distance?: number;
+  rejectedForSourcePerformer?: boolean;
+}
+
 export interface FaceBatchLinkRequest {
+  reviewCategory?: FaceReviewCategory;
   performerId: number;
   faceIds: number[];
   // Faces the reviewer marked as not being this performer; each is remembered as a reject decision.
@@ -1838,6 +1889,17 @@ export interface FaceBatchLinkRequest {
   // Faces marked "not this performer" that the reviewer chose to link after all. Without this, the server leaves
   // such a face in faceIds alone.
   overrideRejectFaceIds?: number[];
+}
+
+export interface HeldFaceReviewRow {
+  evidence: {
+    faceId: number;
+    mainFaceId?: number | null;
+    reason: "ready" | "weak" | "direction" | "insufficient" | "missing" | "separated";
+    supportingFiles: number;
+  };
+  cover?: string | null;
+  mainCover?: string | null;
 }
 
 export interface FaceBatchLinkResult {
@@ -1896,6 +1958,36 @@ export interface FaceDeleteImpact {
   releasedMergedFaceCount: number;
 }
 
+/** A face that was merged into another face, and whether that merge can be undone. */
+export interface FaceMergedFace {
+  id: number;
+  label?: string | null;
+  mergedAt?: string | null;
+  /** In a few words what made the merge: a user, or what a face extension says about its own merge. */
+  cause?: string | null;
+  canUndo: boolean;
+}
+
+export interface FaceMoveAppearancesRequest {
+  /** Without groupKeys, everything the face has on that video or image moves. */
+  moves: { hostType: "video" | "image"; hostId: number; groupKeys?: string[] }[];
+  /** Who the appearances are: the faces the move creates are linked to this performer and combined. */
+  performerId?: number;
+}
+
+export interface FaceMoveAppearancesResult {
+  /** One per move, in the order asked. */
+  outcomes: {
+    hostType: "video" | "image";
+    hostId: number;
+    targetFaceId?: number | null;
+    createdNewFace: boolean;
+    alreadyMoved: boolean;
+    linkedPerformerName?: string | null;
+    error?: string | null;
+  }[];
+}
+
 export interface FaceNotPresentResult {
   faceFound: boolean;
   hostHadFace: boolean;
@@ -1911,6 +2003,8 @@ export interface FaceNotPresentResult {
  * IFaceOccurrenceEditor; with none installed the related actions are hidden rather than failing.
  */
 export interface FaceCapabilities {
+  canGroupSuggestions?: boolean;
+  canReviewHeldFaces?: boolean;
   canEditOccurrences: boolean;
   canSuggest: boolean;
 }
@@ -1963,6 +2057,8 @@ export interface AiFaceCoverRepairResult {
 }
 
 export interface FaceSimilar {
+  sourceSamples?: number | null;
+  matchSamples?: number | null;
   id: number;
   label?: string;
   performerId?: number;

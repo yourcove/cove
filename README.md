@@ -108,6 +108,7 @@ Want to contribute code? Cove can also **pay contributors** for delivered work. 
 
 - [User docs](https://yourcove.net/docs/user/): installing, scanning, organizing, sharing.
 - [Developer docs](https://yourcove.net/docs/developer/): extensions and the API.
+- [Face review](docs/contributing/face-review.md) covers suggestions, link checks, provider interfaces and merge recovery.
 - [Contribution Guide](CONTRIBUTING.md): how to contribute, the AI policy, and how contributors get paid.
 
 ## License

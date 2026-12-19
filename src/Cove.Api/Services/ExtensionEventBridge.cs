@@ -104,6 +104,7 @@ public sealed partial class ExtensionEventBridge : IHostedService, IDisposable
         EventType.RatingDeleted => "rating.deleted",
         EventType.ScanStarted => "scan.started",
         EventType.ScanCompleted => "scan.completed",
+        EventType.PerformerFacesLinked => "performer.faces-linked",
         _ => type.ToString().ToLowerInvariant(),
     };
 

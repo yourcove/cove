@@ -22,7 +22,7 @@ namespace Cove.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("Npgsql:CollationDefinition:cove_natural", "und-u-kn,und-u-kn,icu,True")
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
@@ -195,7 +195,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Details\", '')), 'B') ||\r\nsetweight(to_tsvector('simple', coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Details\", '')), 'B') ||\nsetweight(to_tsvector('simple', coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
 
                     b.Property<int?>("StudioId")
                         .HasColumnType("integer");
@@ -1878,7 +1878,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Label\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"PrimarySourceKey\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Label\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"PrimarySourceKey\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
 
                     b.Property<DateTime?>("TopSuggestionComputedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2526,7 +2526,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"Photographer\", '')), 'B') ||\r\nsetweight(to_tsvector('simple', coalesce(\"SearchText\", '')), 'C')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"Photographer\", '')), 'B') ||\nsetweight(to_tsvector('simple', coalesce(\"SearchText\", '')), 'C')", true);
 
                     b.Property<int?>("StudioId")
                         .HasColumnType("integer");
@@ -2738,7 +2738,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '') || ' ' || coalesce(\"Aliases\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Synopsis\", '') || ' ' || coalesce(\"Director\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '') || ' ' || coalesce(\"Aliases\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Synopsis\", '') || ' ' || coalesce(\"Director\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
 
                     b.Property<bool>("ShowInVideoLists")
                         .HasColumnType("boolean");
@@ -3011,7 +3011,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"Photographer\", '')), 'B') ||\r\nsetweight(to_tsvector('simple', coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"Photographer\", '')), 'B') ||\nsetweight(to_tsvector('simple', coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
 
                     b.Property<int?>("StudioId")
                         .HasColumnType("integer");
@@ -3398,7 +3398,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Disambiguation\", '') || ' ' || coalesce(\"Details\", '') || ' ' || coalesce(\"SearchText\", '')), 'B') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Country\", '') || ' ' || coalesce(\"Ethnicity\", '') || ' ' || coalesce(\"Tattoos\", '') || ' ' || coalesce(\"Piercings\", '')), 'C')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Disambiguation\", '') || ' ' || coalesce(\"Details\", '') || ' ' || coalesce(\"SearchText\", '')), 'B') ||\nsetweight(to_tsvector('simple', coalesce(\"Country\", '') || ' ' || coalesce(\"Ethnicity\", '') || ' ' || coalesce(\"Tattoos\", '') || ' ' || coalesce(\"Piercings\", '')), 'C')", true);
 
                     b.Property<int>("TagCount")
                         .ValueGeneratedOnAdd()
@@ -4346,7 +4346,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
 
                     b.Property<int>("TagCount")
                         .ValueGeneratedOnAdd()
@@ -4543,7 +4543,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '') || ' ' || coalesce(\"SortName\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Description\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Name\", '') || ' ' || coalesce(\"SortName\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Description\", '') || ' ' || coalesce(\"SearchText\", '')), 'B')", true);
 
                     b.Property<string>("SegmentColorOverride")
                         .HasColumnType("text");
@@ -4867,7 +4867,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Details\", '')), 'B') ||\r\nsetweight(to_tsvector('simple', coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Details\", '')), 'B') ||\nsetweight(to_tsvector('simple', coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
 
                     b.Property<int?>("StudioId")
                         .HasColumnType("integer");
@@ -5302,7 +5302,7 @@ namespace Cove.Data.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"Director\", '')), 'B') ||\r\nsetweight(to_tsvector('simple', coalesce(\"Captions\", '') || ' ' || coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
+                        .HasComputedColumnSql("setweight(to_tsvector('simple', coalesce(\"Title\", '') || ' ' || coalesce(\"Code\", '')), 'A') ||\nsetweight(to_tsvector('simple', coalesce(\"Details\", '') || ' ' || coalesce(\"Director\", '')), 'B') ||\nsetweight(to_tsvector('simple', coalesce(\"Captions\", '') || ' ' || coalesce(\"FileSearchText\", '') || ' ' || coalesce(\"SearchText\", '')), 'C')", true);
 
                     b.Property<int?>("StudioId")
                         .HasColumnType("integer");
@@ -5715,7 +5715,7 @@ namespace Cove.Data.Migrations
 
                     b.ToTable("video_shot_sets", null, t =>
                         {
-                            t.HasCheckConstraint("CK_video_shot_sets_array_shapes", "cardinality(\"ShotTypes\") = \"ShotCount\" AND cardinality(\"CutTimes\") = \"ShotCount\" - 1\r\nAND cardinality(\"Transitions\") = \"ShotCount\" - 1\r\nAND (\"CutFrames\" IS NULL OR cardinality(\"CutFrames\") = \"ShotCount\" - 1)\r\nAND coalesce(array_ndims(\"ShotTypes\"), 1) = 1 AND coalesce(array_ndims(\"CutTimes\"), 1) = 1\r\nAND coalesce(array_ndims(\"Transitions\"), 1) = 1 AND coalesce(array_ndims(\"CutFrames\"), 1) = 1");
+                            t.HasCheckConstraint("CK_video_shot_sets_array_shapes", "cardinality(\"ShotTypes\") = \"ShotCount\" AND cardinality(\"CutTimes\") = \"ShotCount\" - 1\nAND cardinality(\"Transitions\") = \"ShotCount\" - 1\nAND (\"CutFrames\" IS NULL OR cardinality(\"CutFrames\") = \"ShotCount\" - 1)\nAND coalesce(array_ndims(\"ShotTypes\"), 1) = 1 AND coalesce(array_ndims(\"CutTimes\"), 1) = 1\nAND coalesce(array_ndims(\"Transitions\"), 1) = 1 AND coalesce(array_ndims(\"CutFrames\"), 1) = 1");
 
                             t.HasCheckConstraint("CK_video_shot_sets_cut_frames", "\"CutFrames\" IS NULL OR (\"FrameCount\" IS NOT NULL AND public.cove_video_shot_cut_frames_valid(\"CutFrames\", \"FrameCount\"))");
 
@@ -5770,6 +5770,99 @@ namespace Cove.Data.Migrations
                     b.ToTable("video_urls", (string)null);
                 });
 
+            modelBuilder.Entity("Cove.Data.Services.AssignmentSample", b =>
+                {
+                    b.Property<int>("FindingId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AppearanceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("EmbeddingId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("EmbeddingUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<float>("Similarity")
+                        .HasColumnType("real");
+
+                    b.HasKey("FindingId", "AppearanceId");
+
+                    b.ToTable("face_assignment_samples", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AppearanceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ComparisonId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Concern")
+                        .HasColumnType("text");
+
+                    b.Property<int>("EmbeddingId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("EmbeddingUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FaceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FileCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HostId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HostType")
+                        .HasColumnType("integer");
+
+                    b.Property<float>("Margin")
+                        .HasColumnType("real");
+
+                    b.Property<int?>("OtherAppearanceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("OtherPerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SampleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SupportingFiles")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppearanceId");
+
+                    b.HasIndex("ComparisonId");
+
+                    b.HasIndex("EmbeddingId");
+
+                    b.HasIndex("OtherAppearanceId");
+
+                    b.HasIndex("OtherPerformerId");
+
+                    b.HasIndex("PerformerId", "AppearanceId")
+                        .IsUnique();
+
+                    b.ToTable("face_assignment_findings", (string)null);
+                });
+
             modelBuilder.Entity("Cove.Data.UnfilteredVideoPerformerLink", b =>
                 {
                     b.Property<int>("PerformerId")
@@ -5783,6 +5876,21 @@ namespace Cove.Data.Migrations
                     b.ToTable((string)null);
 
                     b.ToView("video_performers", (string)null);
+                });
+
+            modelBuilder.Entity("face_assignment_confirmations", b =>
+                {
+                    b.Property<int>("FaceAssignmentFindingId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("KeptById")
+                        .HasColumnType("integer");
+
+                    b.HasKey("FaceAssignmentFindingId", "KeptById");
+
+                    b.HasIndex("KeptById");
+
+                    b.ToTable("face_assignment_confirmations");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.AudioFile", b =>
@@ -7302,6 +7410,67 @@ namespace Cove.Data.Migrations
                     b.Navigation("Video");
                 });
 
+            modelBuilder.Entity("Cove.Data.Services.AssignmentSample", b =>
+                {
+                    b.HasOne("Cove.Data.Services.FaceAssignmentFinding", null)
+                        .WithMany("Samples")
+                        .HasForeignKey("FindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
+                        .WithMany()
+                        .HasForeignKey("AppearanceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
+                        .WithMany()
+                        .HasForeignKey("ComparisonId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.Embedding", null)
+                        .WithMany()
+                        .HasForeignKey("EmbeddingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
+                        .WithMany()
+                        .HasForeignKey("OtherAppearanceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Performer", null)
+                        .WithMany()
+                        .HasForeignKey("OtherPerformerId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Cove.Core.Entities.Performer", null)
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("face_assignment_confirmations", b =>
+                {
+                    b.HasOne("Cove.Data.Services.FaceAssignmentFinding", null)
+                        .WithMany()
+                        .HasForeignKey("FaceAssignmentFindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("KeptById")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.AudioFile", b =>
                 {
                     b.HasOne("Cove.Core.Entities.Audio", "Audio")
@@ -7587,6 +7756,11 @@ namespace Cove.Data.Migrations
                     b.Navigation("VideoPerformers");
 
                     b.Navigation("VideoTags");
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
+                {
+                    b.Navigation("Samples");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.VideoFile", b =>

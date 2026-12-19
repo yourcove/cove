@@ -34,9 +34,10 @@ internal static class MediaCacheRevisions
 
     /// <summary>
     /// <c>/api/stream/detection/{id}/crop</c>. 2: cut from each detection's exact frame (sent as <c>frame</c>,
-    /// so moving it to <c>r</c> already refreshes cached crops once).
+    /// so moving it to <c>r</c> already refreshes cached crops once). 3: a VR video's crops come from its whole
+    /// stereo frame, the one its boxes are measured on, instead of the flattened one-eye frame.
     /// </summary>
-    internal const int DetectionCrops = 2;
+    internal const int DetectionCrops = 3;
 
     /// <summary>Every family by its key in the UI's contract file.</summary>
     internal static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>

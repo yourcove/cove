@@ -27,6 +27,8 @@ interface Props {
   onChanged: (hostTypes: FaceAppearance["hostType"][]) => void;
   /** Called with what a move did. The page shows it, since a move can leave nothing here to show it next to. */
   onMoved: (outcomes: FaceMoveOutcome[]) => void;
+  /** Told whether the user has unfinished work here: appearances ticked, a move being set up, or one running. */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 /** What happened to the selected appearances of one video or image. */
@@ -106,81 +108,46 @@ function apiErrorMessage(error: unknown) {
 }
 
 /**
- * Moves the selected appearances off the face, one video or image at a time, and optionally links the faces
- * they land on to a performer. Only faces created by the move are linked, after being combined into one:
- * appearances that joined a face which already existed leave that face alone.
+ * Moves the selected appearances off the face and optionally links the faces they land on to a performer. The
+ * server does all of it in one request: only faces created by the move are linked, after being combined into
+ * one, and appearances that joined a face which already existed leave that face alone.
  */
 export async function moveFaceAppearances(
   faceId: number,
   requests: MoveRequest[],
   performer?: { id: number; name: string },
 ): Promise<FaceMoveOutcome[]> {
-  const outcomes: FaceMoveOutcome[] = [];
-  for (const request of requests) {
-    const host = { hostType: request.host.hostType, hostId: request.host.hostId };
-    try {
-      let result;
-      if (request.wholeHost) {
-        result = await faces.markNotPresent(faceId, host);
-      } else {
-        try {
-          result = await faces.split(faceId, { ...host, groupKeys: request.groupKeys });
-        } catch (error) {
-          // The selection turned out to be everything the face has there.
-          if (!/mark it not present/i.test(apiErrorMessage(error))) throw error;
-          result = await faces.markNotPresent(faceId, host);
-        }
-      }
-      outcomes.push({
+  try {
+    const result = await faces.moveAppearances(faceId, {
+      moves: requests.map((request) => ({
+        hostType: request.host.hostType,
+        hostId: request.host.hostId,
+        // Left out for a whole video or image: everything the face has there moves.
+        groupKeys: request.wholeHost ? undefined : request.groupKeys,
+      })),
+      performerId: performer?.id,
+    });
+    // Answered in the order asked, one outcome for each video or image.
+    return requests.map((request, index): FaceMoveOutcome => {
+      const outcome = result.outcomes[index];
+      if (!outcome) return { host: request.host, error: "The server did not say what happened here." };
+      return {
         host: request.host,
-        targetFaceId: result.targetFaceId ?? undefined,
-        createdNewFace: result.createdNewFace,
-      });
-    } catch (error) {
-      const message = apiErrorMessage(error);
-      outcomes.push(
-        /not present on the specified host/i.test(message)
-          ? { host: request.host, alreadyMoved: true }
-          : { host: request.host, error: message },
-      );
-    }
+        targetFaceId: outcome.targetFaceId ?? undefined,
+        createdNewFace: outcome.createdNewFace,
+        linkedPerformerName: outcome.linkedPerformerName ?? undefined,
+        alreadyMoved: outcome.alreadyMoved || undefined,
+        error: outcome.error ?? undefined,
+      };
+    });
+  } catch (error) {
+    // The server finishes a move it has begun whether or not anyone waits for the answer.
+    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+    const message = timedOut
+      ? "This is taking long and may still be finishing. Reload the page in a moment to see what was moved."
+      : apiErrorMessage(error);
+    return requests.map((request) => ({ host: request.host, error: message }));
   }
-
-  if (performer) {
-    const created = outcomes.filter((outcome) => outcome.createdNewFace && outcome.targetFaceId != null);
-    const [keptFaceId, ...otherFaceIds] = [...new Set(created.map((outcome) => outcome.targetFaceId!))];
-    const note = (faceIdToNote: number, change: (outcome: FaceMoveOutcome) => void) =>
-      outcomes.filter((outcome) => outcome.targetFaceId === faceIdToNote).forEach(change);
-    // Every new face is linked before any is combined: a merged face keeps its own detections and segments, and
-    // those are named after the performer of the face they refer to.
-    for (const createdFaceId of [keptFaceId, ...otherFaceIds].filter((id) => id != null)) {
-      try {
-        await faces.link(createdFaceId, { performerId: performer.id });
-        note(createdFaceId, (outcome) => {
-          outcome.linkedPerformerName = performer.name;
-        });
-      } catch (error) {
-        note(createdFaceId, (outcome) => {
-          outcome.error = `Moved, but linking failed: ${apiErrorMessage(error)}`;
-        });
-      }
-    }
-    // Naming one person for all of them says the new faces are the same person, so they become one face. A face
-    // that already existed is someone's own cluster and is neither folded in nor relabelled.
-    for (const otherFaceId of otherFaceIds) {
-      try {
-        await faces.mergeInto(otherFaceId, { targetFaceId: keptFaceId });
-        note(otherFaceId, (outcome) => {
-          outcome.targetFaceId = keptFaceId;
-        });
-      } catch (error) {
-        note(otherFaceId, (outcome) => {
-          outcome.error = `Moved, but it could not be combined with the other new face: ${apiErrorMessage(error)}`;
-        });
-      }
-    }
-  }
-  return outcomes;
 }
 
 /**
@@ -198,6 +165,7 @@ export function FaceAppearanceBreakdown({
   onNavigate,
   onChanged,
   onMoved,
+  onBusyChange,
 }: Props) {
   const queryClient = useQueryClient();
   const canMove = canWrite && canEditOccurrences;
@@ -240,6 +208,12 @@ export function FaceAppearanceBreakdown({
       onChanged([...new Set(result.map((outcome) => outcome.host.hostType))]);
     },
   });
+
+  const busy = selectedCount > 0 || pendingMove != null || choosingPerformer || moveMutation.isPending;
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const toggleTrack = (host: AppearanceHost, groupKey: string) =>
     setSelection((current) => {
@@ -741,7 +715,7 @@ function spreadSample<T>(items: T[], limit: number) {
   return Array.from({ length: limit }, (_, index) => items[Math.round((index * (items.length - 1)) / (limit - 1))]);
 }
 
-function PerformerChoice({ onChoose }: { onChoose: (performer: { id: number; name: string }) => void }) {
+export function PerformerChoice({ onChoose }: { onChoose: (performer: { id: number; name: string }) => void }) {
   const [search, setSearch] = useState("");
   const term = search.trim();
   const query = useQuery({

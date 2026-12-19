@@ -1,3 +1,4 @@
+using System.Net;
 using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.DTOs;
@@ -8,6 +9,31 @@ public sealed class FaceReviewAndSimilarityApiTests(
     ITestOutputHelper output,
     CoveApiTestFixture fixture) : ApiTest(output, fixture)
 {
+    [Fact]
+    [CoversEndpoint("GET", "/api/faces/review/assignments")]
+    [CoversEndpoint("POST", "/api/faces/review/performer/{performerId:int}/assignments/{findingId:int}/keep")]
+    [CoversEndpoint("POST", "/api/faces/{id:int}/assignments/{findingId:int}/move")]
+    [CoversEndpoint("GET", "/api/faces/review/performer/{performerId:int}/held")]
+    [CoversEndpoint("POST", "/api/faces/{id:int}/review/performer/{performerId:int}/merge-held/{mainFaceId:int}")]
+    public async Task AssignmentReview_WithoutEvidenceProvider_BlocksReadsAndDecisions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = AsUser();
+        var performer = await client.CreatePerformerAsync(new PerformerBuilder().Build(), ct);
+        var face = await client.CreateFaceAsync(new FaceCreateDto("Linked face", performer.Id, false, null), ct);
+
+        (await client.SendStatusAsync(HttpMethod.Get, $"/api/faces/review/performer/{performer.Id}/held", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/{face.Id}/review/performer/{performer.Id}/merge-held/1", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Get, "/api/faces/review/assignments", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/review/performer/{performer.Id}/assignments/1/keep", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/{face.Id}/assignments/1/move?unlink=false", null, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+    }
+
     [Fact]
     [CoversEndpoint("GET", "/api/faces/review/unlinked")]
     public async Task GivenMixedFaceStates_WhenUnlinkedReviewIsRead_ThenOnlyReviewableFacesAreReturned()
@@ -31,6 +57,28 @@ public sealed class FaceReviewAndSimilarityApiTests(
             && !face.Ignored
             && face.MergedIntoFaceId == null);
         review.Should().NotContain(face => face.Id == linked.Id || face.Id == ignored.Id || face.Id == merged.Id);
+    }
+
+    [Fact]
+    [CoversEndpoint("GET", "/api/faces/review/performer/{performerId:int}")]
+    public async Task PerformerReview_DeduplicatesVisualCandidatesAcrossLinkedFacesAndKeepsRejections()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().Build(), ct);
+        var first = await AsUser().CreateFaceAsync(new FaceCreateDto("First", performer.Id, false, null), ct);
+        var second = await AsUser().CreateFaceAsync(new FaceCreateDto("Second", performer.Id, false, null), ct);
+        var candidate = await AsUser().CreateFaceAsync(new FaceCreateDto("Candidate", null, false, null), ct);
+        var ignored = await AsUser().CreateFaceAsync(new FaceCreateDto("Ignored", null, true, null), ct);
+        foreach (var face in new[] { first, second, candidate, ignored })
+            await AsDbUser().CreateFaceEmbeddingAsync(face.Id, [1f, 0.1f, 0f], "face.review.v1", ct);
+
+        var visual = await AsUser().GetPerformerFaceReviewAsync(performer.Id, "visual", ct);
+        visual.Items.Select(row => row.Face.Id).Should().Equal(candidate.Id);
+        visual.Items[0].Distance.Should().NotBeNull();
+        await AsUser().BatchLinkFacesAsync(new FaceBatchLinkDto(performer.Id, [], [candidate.Id]), ct);
+        (await AsUser().GetPerformerFaceReviewAsync(performer.Id, "visual", ct)).Items.Should().BeEmpty();
+        var rejected = await AsUser().GetPerformerFaceReviewAsync(performer.Id, "rejected", ct);
+        rejected.Items.Select(row => row.Face.Id).Should().Equal(candidate.Id);
     }
 
     [Fact]

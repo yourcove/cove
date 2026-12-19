@@ -60,6 +60,48 @@ public sealed class FacePerformerPropagationServiceTests
         Assert.Equal(["Alex"], Names(imageRow));
     }
 
+    // An appearance can outlive its video or image. Linking such a face must not fail on the missing one: the
+    // performer has nothing to be added to there, and the face's other videos and images still get it.
+    [Fact]
+    public async Task Link_SkipsAppearancesOnVideosAndImagesThatNoLongerExist()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Alex" };
+        var image = new Image { Title = "Image" };
+        var face = new Face { Label = "Alex Face" };
+        var otherFace = new Face { Label = "Alex Again" };
+        context.AddRange(performer, image, face, otherFace);
+        await context.SaveChangesAsync(ct);
+
+        const int MissingVideoId = 987_654;
+        const int MissingImageId = 987_655;
+        AddAppearance(context, face.Id, FaceAppearanceHostType.Video, MissingVideoId);
+        AddAppearance(context, face.Id, FaceAppearanceHostType.Image, MissingImageId);
+        AddAppearance(context, face.Id, FaceAppearanceHostType.Image, image.Id);
+        AddAppearance(context, otherFace.Id, FaceAppearanceHostType.Video, MissingVideoId);
+        await context.SaveChangesAsync(ct);
+
+        var service = new FacePerformerPropagationService(context, new FieldProvenanceService(context));
+        await service.ApplyLinkChangeAsync(face.Id, null, performer.Id, ct);
+        face.PerformerId = performer.Id;
+        await context.SaveChangesAsync(ct);
+
+        Assert.True(await context.Set<ImagePerformer>().AnyAsync(item => item.ImageId == image.Id && item.PerformerId == performer.Id, ct));
+        Assert.Equal([$"performer-assignment:{face.Id}:{performer.Id}:image:{image.Id}"], await AssignmentKeysAsync(context, ct));
+
+        // Reconciling the missing video, as a face merge or delete does for every host of the face, does not fail either.
+        otherFace.PerformerId = performer.Id;
+        await context.SaveChangesAsync(ct);
+        await service.ReconcileHostAsync(FaceAppearanceHostType.Video, MissingVideoId, ct);
+        await context.SaveChangesAsync(ct);
+
+        Assert.False(await context.Set<VideoPerformer>().AnyAsync(item => item.VideoId == MissingVideoId, ct));
+        Assert.Equal([$"performer-assignment:{face.Id}:{performer.Id}:image:{image.Id}"], await AssignmentKeysAsync(context, ct));
+    }
+
     [Fact]
     public async Task Link_DoesNotAdoptPerformerPlacedByOtherMeans()
     {
@@ -121,6 +163,7 @@ public sealed class FacePerformerPropagationServiceTests
         await service.ApplyLinkChangeAsync(otherFace.Id, null, other.Id, ct);
         await service.ApplyLinkChangeAsync(firstFace.Id, null, performer.Id, ct);
         await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
 
         await service.ApplyLinkChangeAsync(secondFace.Id, null, performer.Id, ct);
         await context.SaveChangesAsync(ct);

@@ -22,6 +22,11 @@ public interface IFaceSuggestionDecisionHandler
     Task<FaceSuggestionDecisionOutcome> TryHandleAsync(FaceSuggestionDecisionRequest request, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Suggests performers for a face. <see cref="FaceSuggestionDto.Confidence"/> is a score from 0 to 100, shown to
+/// users as a percentage; Cove does not show a face's stored top suggestion below 30. It ranks matches and need
+/// not be a calibrated probability.
+/// </summary>
 public interface IFaceSuggester
 {
     Task<IReadOnlyList<FaceSuggestionDto>> SuggestForAsync(int faceId, int maxResults, CancellationToken cancellationToken = default);

@@ -6,6 +6,7 @@ using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Enums;
+using Cove.Core.Events;
 using Cove.Core.Interfaces;
 using Cove.Data;
 using Cove.Data.Repositories;
@@ -20,7 +21,7 @@ namespace Cove.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [RequiresPermission(Permissions.FacesRead)]
-public class FacesController(
+public partial class FacesController(
     CoveContext db,
     IEmbeddingService embeddingService,
     IBlobService blobService,
@@ -39,9 +40,11 @@ public class FacesController(
     IThumbnailService? thumbnailService = null,
     IFaceRepository? faceRepository = null,
     FaceCoverService? faceCoverService = null,
-    Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>? jsonOptions = null) : ControllerBase
+    Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>? jsonOptions = null,
+    IEventBus? eventBus = null) : ControllerBase
 {
     private const int TopSuggestionCandidateCount = 3;
+    private const int ReviewSuggestionCount = 5;
     // Reads the related performer filter when no MVC JSON options were injected, as in a controller a test builds by hand.
     private static readonly JsonSerializerOptions FallbackFilterJsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -113,7 +116,7 @@ public class FacesController(
     public ActionResult<FaceCapabilitiesDto> GetCapabilities()
         => Ok(new FaceCapabilitiesDto(
             CanEditOccurrences: ActiveOccurrenceEditor() is not null,
-            CanSuggest: ActiveSuggesters().Count > 0));
+            CanSuggest: ActiveSuggesters().Count > 0) { CanGroupSuggestions = ReviewEvidenceProvider() is not null, CanReviewHeldFaces = HeldFaceProvider() is not null });
 
     /// <summary>The face's separate tracked appearances on one host, for the occurrence-split UI.</summary>
     [HttpGet("{id:int}/host-tracks")]
@@ -196,6 +199,194 @@ public class FacesController(
         return Ok(result);
     }
 
+    /// <summary>
+    /// Moves selected appearances off a face, one video or image at a time, and optionally says who they are: the
+    /// faces the move created are linked to that performer and combined into one. A face that already existed and
+    /// took some of the appearances is someone's own cluster, so it is neither relabelled nor folded in. Doing all
+    /// of it in one request means the link is announced to face providers only once the new faces are combined,
+    /// so a provider that reacts to the link never works on faces this request is still changing.
+    /// </summary>
+    [HttpPost("{id:int}/move-appearances")]
+    [RequiresPermission(Permissions.FacesWrite)]
+    [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite)]
+    public async Task<ActionResult<FaceMoveAppearancesResultDto>> MoveAppearances(
+        int id,
+        [FromBody] FaceMoveAppearancesDto request,
+        CancellationToken cancellationToken)
+    {
+        var editor = ActiveOccurrenceEditor();
+        if (editor is null)
+            return StatusCode(StatusCodes.Status501NotImplemented, new { error = "No installed extension provides face occurrence editing." });
+
+        if (request?.Moves is not { Count: > 0 })
+            return BadRequest(new { error = "At least one video or image to move appearances on is required." });
+
+        var moves = new List<(string HostType, int HostId, IReadOnlyList<string> GroupKeys)>();
+        foreach (var move in request.Moves)
+        {
+            var normalizedHostType = NormalizeOccurrenceHostType(move?.HostType);
+            if (normalizedHostType is null || move is null || move.HostId <= 0)
+                return BadRequest(new { error = "Each move needs a hostType of 'video' or 'image' and a positive hostId." });
+            // Naming no appearances means all of them; an empty list is more likely a caller's mistake.
+            if (move.GroupKeys is { Count: 0 })
+                return BadRequest(new { error = "A move that names appearances needs at least one groupKey. Leave groupKeys out to move everything the face has there." });
+            moves.Add((normalizedHostType, move.HostId, move.GroupKeys ?? []));
+        }
+
+        if (!await db.Faces.AnyAsync(face => face.Id == id, cancellationToken))
+            return NotFound(new { error = "Face was not found." });
+
+        Performer? performer = null;
+        if (request.PerformerId is int performerId)
+        {
+            performer = await db.Performers.FirstOrDefaultAsync(item => item.Id == performerId, cancellationToken);
+            if (performer is null)
+                return ValidationProblem($"Performer {performerId} was not found.");
+        }
+
+        // From the first move on, the request finishes what it started even if the client goes away: stopping
+        // between the moves and the link would leave new faces behind that nobody was told about.
+        var outcomes = new List<FaceMoveAppearancesOutcomeDto>();
+        var anyMoved = false;
+        foreach (var (hostType, hostId, groupKeys) in moves)
+        {
+            FaceMoveAppearancesOutcomeDto Outcome(int? targetFaceId = null, bool createdNewFace = false, bool alreadyMoved = false, string? error = null)
+                => new(hostType, hostId, targetFaceId, createdNewFace, alreadyMoved, null, error);
+
+            try
+            {
+                FaceOccurrenceSplitResultDto? split = null;
+                if (groupKeys.Count > 0)
+                {
+                    split = await editor.SplitAsync(id, hostType, hostId, groupKeys, CancellationToken.None);
+                    if (!split.FaceFound)
+                    {
+                        outcomes.Add(Outcome(error: "Face was not found."));
+                        continue;
+                    }
+                    if (!split.HostHadFace)
+                    {
+                        outcomes.Add(Outcome(alreadyMoved: true));
+                        continue;
+                    }
+                    if (!split.GroupKeysMatched)
+                    {
+                        outcomes.Add(Outcome(error: "None of the supplied appearances belong to that face on that host."));
+                        continue;
+                    }
+                }
+
+                // No appearances named, or the ones named turned out to be everything the face has there.
+                if (split is null || split.WouldEmptyFace)
+                {
+                    var notPresent = await editor.MarkNotPresentAsync(id, hostType, hostId, CancellationToken.None);
+                    if (!notPresent.FaceFound)
+                        outcomes.Add(Outcome(error: "Face was not found."));
+                    else if (!notPresent.HostHadFace)
+                        outcomes.Add(Outcome(alreadyMoved: true));
+                    else
+                    {
+                        anyMoved = true;
+                        outcomes.Add(Outcome(notPresent.TargetFaceId, notPresent.CreatedNewFace));
+                    }
+                    continue;
+                }
+
+                anyMoved = true;
+                outcomes.Add(Outcome(split.TargetFaceId, split.CreatedNewFace));
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not move appearances of face {FaceId} on {HostType} {HostId}", id, hostType, hostId);
+                outcomes.Add(Outcome(error: ex.Message));
+            }
+        }
+
+        if (anyMoved)
+            await ReleaseCoverIfSourceLeftAsync(id);
+
+        if (performer is null)
+            return Ok(new FaceMoveAppearancesResultDto(outcomes));
+
+        void Note(int faceId, Func<FaceMoveAppearancesOutcomeDto, FaceMoveAppearancesOutcomeDto> change)
+        {
+            for (var index = 0; index < outcomes.Count; index++)
+            {
+                if (outcomes[index].TargetFaceId == faceId)
+                    outcomes[index] = change(outcomes[index]);
+            }
+        }
+
+        var createdFaceIds = outcomes
+            .Where(outcome => outcome is { CreatedNewFace: true, TargetFaceId: not null })
+            .Select(outcome => outcome.TargetFaceId!.Value)
+            .Distinct()
+            .ToArray();
+        var linkedFaceIds = new List<int>();
+
+        // Every new face is linked before any is combined: a merged face keeps its own detections and segments, and
+        // those are named after the performer of the face they refer to.
+        foreach (var createdFaceId in createdFaceIds)
+        {
+            try
+            {
+                var created = await db.Faces.FirstOrDefaultAsync(face => face.Id == createdFaceId && face.MergedIntoFaceId == null, CancellationToken.None)
+                    ?? throw new InvalidOperationException("The new face no longer exists.");
+                await SaveFaceLinkAsync(created, performer, setPerformerImage: false, CancellationToken.None);
+                linkedFaceIds.Add(createdFaceId);
+                Note(createdFaceId, outcome => outcome with { LinkedPerformerName = performer.Name });
+                try
+                {
+                    await CleanUpAfterFaceLinkAsync(created);
+                }
+                catch (Exception ex)
+                {
+                    // The face is linked; only its old reject marks or stored suggestion may be stale.
+                    logger.LogWarning(ex, "Could not clean up after linking face {FaceId} to performer {PerformerId}", createdFaceId, performer.Id);
+                    db.ChangeTracker.Clear();
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not link face {FaceId}, created by moving appearances, to performer {PerformerId}", createdFaceId, performer.Id);
+                db.ChangeTracker.Clear();
+                Note(createdFaceId, outcome => outcome with { Error = $"Moved, but linking failed: {ex.Message}" });
+            }
+        }
+
+        // Naming one person for all of them says the new faces are the same person, so they become one face. The
+        // one kept is a face that was linked, so the face users see carries the link; one whose link failed still
+        // joins it.
+        if (createdFaceIds.Length > 1)
+        {
+            var keptFaceId = linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0];
+            foreach (var otherFaceId in createdFaceIds.Where(faceId => faceId != keptFaceId))
+            {
+                string? mergeError;
+                try
+                {
+                    (mergeError, _) = await MergeFaceIntoAsync(otherFaceId, keptFaceId, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Could not combine face {FaceId} into face {TargetFaceId} after moving appearances", otherFaceId, keptFaceId);
+                    db.ChangeTracker.Clear();
+                    mergeError = ex.Message;
+                }
+
+                Note(otherFaceId, outcome => mergeError is null
+                    ? outcome with { TargetFaceId = keptFaceId }
+                    : outcome with { Error = $"Moved, but it could not be combined with the other new face: {mergeError}" });
+            }
+        }
+
+        // Announced last, and for every new face: the announcement reads the links back, so it reports those that
+        // ended up linked, whatever failed on the way, and leaves out any that were merged away.
+        await PublishFacesLinkedAsync(createdFaceIds);
+        await InvalidateSuggestionAsync(createdFaceIds, CancellationToken.None);
+        return Ok(new FaceMoveAppearancesResultDto(outcomes));
+    }
+
     [HttpGet]
     public async Task<ActionResult<PaginatedResponse<FaceDto>>> List(
         [FromQuery] string? q = null,
@@ -212,6 +403,7 @@ public class FacesController(
         [FromQuery] string? path = null,
         [FromQuery] string? pathModifier = null,
         [FromQuery] bool? hasCover = null,
+        [FromQuery] bool? hasSuggestion = null,
         [FromQuery] int? detectionCount = null,
         [FromQuery] int? detectionCount2 = null,
         [FromQuery] string? detectionCountModifier = null,
@@ -260,6 +452,7 @@ public class FacesController(
             PrimarySourceKeyCriterion = BuildStringCriterion(primarySourceKey, primarySourceKeyModifier),
             PathCriterion = pathCriterion,
             HasCoverCriterion = BuildBoolCriterion(hasCover),
+            HasSuggestionCriterion = BuildBoolCriterion(hasSuggestion),
             DetectionCountCriterion = BuildIntCriterion(detectionCount, detectionCount2, detectionCountModifier),
             AppearanceCountCriterion = BuildIntCriterion(appearanceCount, appearanceCount2, appearanceCountModifier),
             FrameSampleCountCriterion = BuildIntCriterion(frameSampleCount, frameSampleCount2, frameSampleCountModifier),
@@ -693,7 +886,7 @@ public class FacesController(
     [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesRead)]
     public async Task<ActionResult<IReadOnlyList<FaceSuggestionDto>>> GetSuggestions(
         int id,
-        [FromQuery] int maxResults = 5,
+        [FromQuery] int maxResults = ReviewSuggestionCount,
         CancellationToken cancellationToken = default)
     {
         var face = await db.Faces
@@ -705,7 +898,17 @@ public class FacesController(
         if (face.PerformerId.HasValue)
             return Ok(Array.Empty<FaceSuggestionDto>());
 
-        return Ok(await BuildRankedSuggestionsAsync(id, maxResults, cancellationToken));
+        var ranked = await BuildRankedSuggestionsAsync(id, maxResults, cancellationToken);
+        await SyncStoredTopSuggestionAsync(face, ranked.FirstOrDefault(), cancellationToken);
+        if (principalAccessor?.Current is { } principal
+            && (!principal.Has(Permissions.PerformersRead) || principal.ReadRestrictedEntityKinds.Contains(EntityKinds.Performer)
+                || principal.Kind == PrincipalKind.ShareLink))
+        {
+            var ids = ranked.Select(ResolveLocalPerformerId).OfType<int>().ToArray();
+            var visible = await db.Performers.Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToListAsync(cancellationToken);
+            ranked = ranked.Where(s => ResolveLocalPerformerId(s) is not int local || visible.Contains(local)).ToList();
+        }
+        return Ok(ranked);
     }
 
     [HttpPost]
@@ -729,6 +932,8 @@ public class FacesController(
 
         db.Faces.Add(face);
         await db.SaveChangesAsync(cancellationToken);
+        if (face.PerformerId.HasValue)
+            await PublishFacesLinkedAsync([face.Id]);
 
         var created = await db.Faces
             .AsNoTracking()
@@ -752,7 +957,7 @@ public class FacesController(
                 .Where(face => requestedFaceIds.Contains(face.Id))
                 .ToDictionaryAsync(face => face.Id, cancellationToken);
         var eligibleFaceIds = facesById.Values
-            .Where(face => !face.PerformerId.HasValue)
+            .Where(face => !face.PerformerId.HasValue && !face.MergedIntoFaceId.HasValue)
             .Select(face => face.Id)
             .ToArray();
         var blockedByFaceId = await LoadBlockedSuggestionIdsAsync(eligibleFaceIds, cancellationToken);
@@ -768,12 +973,14 @@ public class FacesController(
         var hostCountsByFace = await facePerformerPropagationService.CountFaceHostsAsync(eligibleFaceIds, cancellationToken);
         var pendingHostChanges = 0;
         var invalidatedCount = 0;
+        var changedTopMatchFaceIds = new List<int>();
 
+        // Each save announces the links it saved before anything else can stop the request, so a client that
+        // disconnects part-way through a long selection does not leave saved links unannounced.
         async Task SaveAsync()
         {
-            await db.SaveChangesAsync(cancellationToken);
-            for (; invalidatedCount < succeeded.Count; invalidatedCount++)
-                await InvalidateSuggestionForLinkChangeAsync(succeeded[invalidatedCount], cancellationToken);
+            await SaveLinkedBatchAsync(succeeded.Skip(invalidatedCount).ToArray(), facesById, cancellationToken);
+            invalidatedCount = succeeded.Count;
         }
 
         async Task SaveChunkAsync(int nextFaceIndex)
@@ -805,6 +1012,12 @@ public class FacesController(
                     continue;
                 }
 
+                if (face.MergedIntoFaceId.HasValue)
+                {
+                    skipped.Add(new FaceBatchSkippedDto(faceId, "Face was merged into another face."));
+                    continue;
+                }
+
                 if (face.PerformerId.HasValue)
                 {
                     skipped.Add(new FaceBatchSkippedDto(faceId, "Face is already linked."));
@@ -818,6 +1031,22 @@ public class FacesController(
                 // more than one performer) needs an explicit choice: skip it, link the top directly, or
                 // merge the competing matches into the top one.
                 var top = ordered.Count > 0 ? ordered[0] : null;
+
+                // The faces list shows each face's stored top match, while this ranks afresh, and the two can differ:
+                // the stored match is not recomputed when, say, another face's link tags this face's videos. Linking
+                // a performer other than the one the user saw next to the face is never what they asked for, so the
+                // face is left for review and its stored match is recomputed. A stored match the user has since
+                // rejected was already replaced in their list, so it says nothing about what they saw.
+                if (top is not null
+                    && face.TopSuggestionPerformerId is int shownPerformerId
+                    && shownPerformerId != top.PerformerId
+                    && (face.TopSuggestionLocalPerformerId is not int shownLocalPerformerId || shownLocalPerformerId != ResolveLocalPerformerId(top))
+                    && !(blockedByFaceId.TryGetValue(faceId, out var blockedPerformerIds) && blockedPerformerIds.Contains(shownPerformerId)))
+                {
+                    skipped.Add(new FaceBatchSkippedDto(faceId, "The top match changed. Review this face again."));
+                    changedTopMatchFaceIds.Add(faceId);
+                    continue;
+                }
                 var conflictGroupId = top?.ConflictGroupId;
                 var conflictCandidates = string.IsNullOrEmpty(conflictGroupId)
                     ? []
@@ -915,6 +1144,8 @@ public class FacesController(
         }
 
         await SaveAsync();
+        if (changedTopMatchFaceIds.Count > 0)
+            await InvalidateSuggestionAsync(changedTopMatchFaceIds, CancellationToken.None);
         return Ok(new FaceBatchOperationResultDto(succeeded, skipped, failed));
     }
 
@@ -932,6 +1163,13 @@ public class FacesController(
     [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite, ActionArgumentName = "dto", PropertyName = "OverrideRejectFaceIds")]
     public async Task<ActionResult<FaceBatchLinkResultDto>> BatchLink([FromBody] FaceBatchLinkDto dto, CancellationToken cancellationToken)
     {
+        // Ready to link is rechecked like Strong matches; faces from Needs a look are chosen one at a time, so they
+        // get the per-face recheck of All suggestions.
+        var reviewCategory = dto.ReviewCategory switch { "ready" => "supported", "review" => "suggested", var other => other };
+        if (reviewCategory is not (null or "suggested" or "supported" or "shared" or "limited" or "visual" or "conflicts" or "rejected"))
+            return BadRequest("Unknown face review category.");
+        if (reviewCategory is "supported" or "shared" or "limited" && dto.OverrideRejectFaceIds is { Count: > 0 })
+            return BadRequest("Reverse a rejection from the Rejected list.");
         var overrideRejectFaceIds = (dto.OverrideRejectFaceIds ?? []).ToHashSet();
         // A face listed both to link and to override its reject is taken as the override, the more explicit of the two.
         var linkFaceIds = dto.FaceIds.Concat(overrideRejectFaceIds).Distinct().ToArray();
@@ -1063,14 +1301,47 @@ public class FacesController(
         var hostCountsByFace = await facePerformerPropagationService.CountFaceHostsAsync(
             facesById.Values.Where(face => SkipReason(face.Id, face) is null).Select(face => face.Id).ToArray(),
             cancellationToken);
+        // An explicit choice in Conflicts or Rejected may override the ranking. Suggested and
+        // visual bulk selections must not silently accept new evidence for a different person.
+        var changedTopMatchFaceIds = new HashSet<int>();
+        var conflictingFaceIds = new HashSet<int>();
+        var changedGroup = new HashSet<int>();
+        if (reviewCategory is "suggested" or "supported" or "shared" or "limited" or "visual" && linkFaceIds.Length > 0)
+        {
+            var eligible = facesById.Values.Where(f => SkipReason(f.Id, f) is null).Select(f => f.Id).ToArray();
+            if (reviewCategory is "supported" or "shared" or "limited")
+            {
+                // A grouped preview is advisory. Recheck both the saved suggestion and its independent
+                // support before asking the suggesters for the current winner and reference conflicts.
+                var candidates = db.Faces.AsNoTracking().Where(f => eligible.Contains(f.Id)
+                    && f.TopSuggestionPerformerId != null && f.TopSuggestionLocalPerformerId == dto.PerformerId
+                    && f.PerformerId == null && !f.Ignored && f.MergedIntoFaceId == null);
+                var group = await GroupSuggestionsAsync(dto.PerformerId, candidates, reviewCategory, cancellationToken);
+                changedGroup.UnionWith(eligible.Where(id => !group.ContainsKey(id)));
+                eligible = eligible.Where(group.ContainsKey).ToArray();
+            }
+            var blocked = await LoadBlockedSuggestionIdsAsync(eligible, cancellationToken);
+            var current = await BuildRankedSuggestionsByFaceAsync(eligible, blocked, ReviewSuggestionCount,
+                cancellationToken, includeReferenceMatches: true);
+            foreach (var faceId in eligible)
+            {
+                var suggestions = current.GetValueOrDefault(faceId) ?? [];
+                var top = suggestions.FirstOrDefault();
+                if (top is null ? reviewCategory != "visual" : ResolveLocalPerformerId(top) != dto.PerformerId)
+                    changedTopMatchFaceIds.Add(faceId);
+                else if (top?.ConflictGroupId is { Length: > 0 } group && suggestions.Count(s => s.ConflictGroupId == group) > 1)
+                    conflictingFaceIds.Add(faceId);
+            }
+            if (changedTopMatchFaceIds.Count > 0)
+                await InvalidateSuggestionAsync(changedTopMatchFaceIds.ToArray(), cancellationToken);
+        }
         var pendingHostChanges = 0;
         var invalidatedCount = 0;
 
         async Task SaveAsync()
         {
-            await db.SaveChangesAsync(cancellationToken);
-            for (; invalidatedCount < linked.Count; invalidatedCount++)
-                await InvalidateSuggestionForLinkChangeAsync(linked[invalidatedCount], cancellationToken);
+            await SaveLinkedBatchAsync(linked.Skip(invalidatedCount).ToArray(), facesById, cancellationToken);
+            invalidatedCount = linked.Count;
         }
 
         for (var faceIndex = 0; faceIndex < linkFaceIds.Length; faceIndex++)
@@ -1096,6 +1367,22 @@ public class FacesController(
                 continue;
             }
 
+            if (changedGroup.Contains(faceId))
+            {
+                skipped.Add(new FaceBatchSkippedDto(faceId, "The evidence for this group changed. Review this face again."));
+                continue;
+            }
+            if (conflictingFaceIds.Contains(faceId))
+            {
+                skipped.Add(new FaceBatchSkippedDto(faceId, "Competing reference matches need a decision on the face overview."));
+                continue;
+            }
+            if (changedTopMatchFaceIds.Contains(faceId))
+            {
+                skipped.Add(new FaceBatchSkippedDto(faceId, "The suggested match changed. Review this face again."));
+                continue;
+            }
+
             pendingHostChanges += faceHostCount;
             try
             {
@@ -1113,7 +1400,7 @@ public class FacesController(
         await SaveAsync();
         // Only an overridden face had a reject when the marks were read. A reject found later on any other linked
         // face was written meanwhile by another request, such as another face's review skipping it, and stays.
-        await SupersedeRejectsByLinkAsync(linked.Where(overrideRejectFaceIds.Contains).ToArray(), dto.PerformerId, cancellationToken);
+        await SupersedeRejectsByLinkAsync(linked.Where(overrideRejectFaceIds.Contains).ToArray(), dto.PerformerId, CancellationToken.None);
         return Ok(new FaceBatchLinkResultDto(linked, rejected, skipped, failed));
     }
 
@@ -1144,6 +1431,8 @@ public class FacesController(
         var face = await db.Faces.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (face is null)
             return NotFound();
+        if (face.MergedIntoFaceId is int mergedIntoFaceId)
+            return ValidationProblem($"Face {id} was merged into face {mergedIntoFaceId}. Change that face's link instead.");
         if (face.PerformerId.HasValue)
             return ValidationProblem("This face is already linked to a performer.");
 
@@ -1164,7 +1453,8 @@ public class FacesController(
         face.PerformerId = performer.Id;
         await RecordManualFaceFieldProvenanceAsync(face.Id, new Dictionary<string, object?> { ["performer_id"] = performer.Id }, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        await InvalidateSuggestionForLinkChangeAsync(id, cancellationToken);
+        await PublishFacesLinkedAsync([id]);
+        await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
 
         var updated = await db.Faces
             .AsNoTracking()
@@ -1182,6 +1472,8 @@ public class FacesController(
         var face = await db.Faces.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (face is null)
             return NotFound();
+        if (face.MergedIntoFaceId is int mergedIntoFaceId)
+            return ValidationProblem($"Face {id} was merged into face {mergedIntoFaceId}. Change that face's link instead.");
 
         var originalLabel = face.Label;
         var originalPerformerId = face.PerformerId;
@@ -1215,9 +1507,10 @@ public class FacesController(
         await db.SaveChangesAsync(cancellationToken);
         if (originalPerformerId != face.PerformerId)
         {
+            await PublishFacesLinkedAsync([id]);
             if (face.PerformerId is int linkedPerformerId)
-                await SupersedeRejectsByLinkAsync([id], linkedPerformerId, cancellationToken);
-            await InvalidateSuggestionForLinkChangeAsync(id, cancellationToken);
+                await SupersedeRejectsByLinkAsync([id], linkedPerformerId, CancellationToken.None);
+            await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
         }
 
         var updated = await db.Faces
@@ -1280,6 +1573,21 @@ public class FacesController(
         if (face is null)
             return NotFound();
 
+        if (dto.AssignmentFindingId is int findingId)
+        {
+            if (ReviewEvidenceProvider() is null || principalAccessor?.Current?.UserId is not int reviewer)
+                return Forbid();
+            if (!await CurrentFindings(reviewer, face.PerformerId).AnyAsync(x => x.Id == findingId && x.FaceId == id
+                    && x.Concern != null, cancellationToken)
+                || dto.AssignmentVersion != (await AssignmentVersions([id], cancellationToken))[id])
+                return Conflict(new { error = "The face assignment changed. Refresh the review." });
+        }
+
+        // A merged face is a hidden tombstone: its appearances belong to the face it was merged into, so changing
+        // its link would report success and change nothing the user can see. The link to change is that face's.
+        if (face.MergedIntoFaceId is int mergedIntoFaceId)
+            return ValidationProblem($"Face {id} was merged into face {mergedIntoFaceId}. Change that face's link instead.");
+
         Performer? performer = null;
         if (dto.PerformerId.HasValue)
         {
@@ -1290,15 +1598,9 @@ public class FacesController(
                 return ValidationProblem($"Performer {dto.PerformerId.Value} was not found.");
         }
 
-        await facePerformerPropagationService.ApplyLinkChangeAsync(id, face.PerformerId, dto.PerformerId, cancellationToken);
-        face.PerformerId = dto.PerformerId;
-        if (performer is not null)
-            await TrySetLocalPerformerImageFromFaceAsync(face, performer, dto.SetPerformerImage, cancellationToken);
-        await RecordManualFaceFieldProvenanceAsync(face.Id, new Dictionary<string, object?> { ["performer_id"] = face.PerformerId }, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        if (face.PerformerId is int linkedPerformerId)
-            await SupersedeRejectsByLinkAsync([id], linkedPerformerId, cancellationToken);
-        await InvalidateSuggestionForLinkChangeAsync(id, cancellationToken);
+        if (await SaveFaceLinkAsync(face, performer, dto.SetPerformerImage, cancellationToken))
+            await PublishFacesLinkedAsync([id]);
+        await CleanUpAfterFaceLinkAsync(face);
 
         var linked = await db.Faces
             .AsNoTracking()
@@ -1323,6 +1625,9 @@ public class FacesController(
         var face = await db.Faces.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (face is null)
             return NotFound();
+        if (face.MergedIntoFaceId is int mergedIntoFaceId)
+            return ValidationProblem($"Face {id} was merged into face {mergedIntoFaceId}. Change that face's link instead.");
+        var previousPerformerId = face.PerformerId;
 
         // Merging competing reference matches is always provider business (the ids may be reference-encoded
         // and the fold-in logic lives in the reference suggester), so route it straight to the handler.
@@ -1333,7 +1638,8 @@ public class FacesController(
                 return ValidationProblem("No provider is available to merge these matches.");
             if (mergeOutcome.Succeeded)
             {
-                await InvalidateSuggestionForLinkChangeAsync(id, cancellationToken);
+                await PublishFacesLinkedIfChangedAsync(id, previousPerformerId);
+                await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
                 return Ok(await LoadFaceDtoAsync(id, cancellationToken));
             }
             return StatusCode(mergeOutcome.StatusCode ?? StatusCodes.Status400BadRequest, new { error = mergeOutcome.Error ?? "Merge was not accepted by the provider." });
@@ -1354,9 +1660,12 @@ public class FacesController(
                     // still holds the decided match until it is recomputed. Drop it so the faces list
                     // stops offering a reference match the user just rejected.
                     if (normalizedDecision == FaceSuggestionDecisionValues.Accept)
-                        await InvalidateSuggestionForLinkChangeAsync(id, cancellationToken);
+                    {
+                        await PublishFacesLinkedIfChangedAsync(id, previousPerformerId);
+                        await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
+                    }
                     else
-                        await InvalidateSuggestionAsync(new[] { id }, cancellationToken);
+                        await InvalidateSuggestionAsync(new[] { id }, CancellationToken.None);
 
                     return Ok(await LoadFaceDtoAsync(id, cancellationToken));
                 }
@@ -1385,6 +1694,7 @@ public class FacesController(
             decision.Decision = normalizedDecision;
         }
 
+        var acceptChangesLink = normalizedDecision == FaceSuggestionDecisionValues.Accept && face.PerformerId != dto.PerformerId;
         if (normalizedDecision == FaceSuggestionDecisionValues.Accept)
         {
             await facePerformerPropagationService.ApplyLinkChangeAsync(id, face.PerformerId, dto.PerformerId, cancellationToken);
@@ -1395,14 +1705,16 @@ public class FacesController(
         await db.SaveChangesAsync(cancellationToken);
         if (normalizedDecision == FaceSuggestionDecisionValues.Accept)
         {
+            if (acceptChangesLink)
+                await PublishFacesLinkedAsync([id]);
+            await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
             // A reference (metadata-server) match that resolved to an existing local performer arrives
             // here as a plain positive-id accept, so the reference enrichment was skipped. Record this
             // server's remote id on the performer (and scrape it when enabled).
             await RecordReferencePerformerLinkAsync(dto.PerformerId, dto.ReferenceEndpoint, dto.ReferenceExternalId, dto.ReferenceUpdateMetadata, cancellationToken);
-            await InvalidateSuggestionForLinkChangeAsync(id, cancellationToken);
         }
         else
-            await InvalidateSuggestionAsync(new[] { id }, cancellationToken);
+            await InvalidateSuggestionAsync(new[] { id }, CancellationToken.None);
         return Ok(await LoadFaceDtoAsync(id, cancellationToken));
     }
 
@@ -1447,6 +1759,28 @@ public class FacesController(
         return null;
     }
 
+    // Saves a face's link to a performer, or its removal, and says whether the link changed. The caller announces a
+    // changed link and then calls CleanUpAfterFaceLinkAsync, in that order: the announcement must follow the save
+    // with nothing in between that a disconnecting client could stop.
+    private async Task<bool> SaveFaceLinkAsync(Face face, Performer? performer, bool setPerformerImage, CancellationToken cancellationToken)
+    {
+        var previousPerformerId = face.PerformerId;
+        await facePerformerPropagationService.ApplyLinkChangeAsync(face.Id, face.PerformerId, performer?.Id, cancellationToken);
+        face.PerformerId = performer?.Id;
+        if (performer is not null)
+            await TrySetLocalPerformerImageFromFaceAsync(face, performer, setPerformerImage, cancellationToken);
+        await RecordManualFaceFieldProvenanceAsync(face.Id, new Dictionary<string, object?> { ["performer_id"] = face.PerformerId }, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return previousPerformerId != face.PerformerId;
+    }
+
+    private async Task CleanUpAfterFaceLinkAsync(Face face)
+    {
+        if (face.PerformerId is int linkedPerformerId)
+            await SupersedeRejectsByLinkAsync([face.Id], linkedPerformerId, CancellationToken.None);
+        await InvalidateSuggestionForLinkChangeAsync(face.Id, CancellationToken.None);
+    }
+
     [HttpPost("{id:int}/merge-into")]
     [RequiresPermission(Permissions.FacesWrite)]
     [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite)]
@@ -1455,18 +1789,42 @@ public class FacesController(
         if (id == dto.TargetFaceId)
             return ValidationProblem("A face cannot be merged into itself.");
 
-        var face = await db.Faces.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (face is null)
+        if (!await db.Faces.AnyAsync(item => item.Id == id, cancellationToken))
             return NotFound();
-        if (face.MergedIntoFaceId.HasValue)
-            return ValidationProblem("Cannot merge a face that has already been merged.");
 
-        var target = await db.Faces.AsNoTracking().FirstOrDefaultAsync(item => item.Id == dto.TargetFaceId, cancellationToken);
+        var (error, targetGainedPerformer) = await MergeFaceIntoAsync(id, dto.TargetFaceId, cancellationToken);
+        if (error is not null)
+            return ValidationProblem(error);
+        if (targetGainedPerformer)
+        {
+            await PublishFacesLinkedAsync([dto.TargetFaceId]);
+            await InvalidateSuggestionForLinkChangeAsync(dto.TargetFaceId, CancellationToken.None);
+        }
+
+        var merged = await db.Faces
+            .AsNoTracking()
+            .Include(item => item.Performer)
+            .FirstAsync(item => item.Id == id, cancellationToken);
+
+        return Ok(MapToDto(merged));
+    }
+
+    // Merges one face into another and reports whether the target took over the merged face's performer link, which
+    // the caller then announces. Returns a message instead when the two faces cannot be merged.
+    private async Task<(string? Error, bool TargetGainedPerformer)> MergeFaceIntoAsync(int id, int targetFaceId, CancellationToken cancellationToken)
+    {
+        var face = await db.Faces.AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (face is null)
+            return ($"Face {id} was not found.", false);
+        if (face.MergedIntoFaceId.HasValue)
+            return ("Cannot merge a face that has already been merged.", false);
+
+        var target = await db.Faces.AsNoTracking().FirstOrDefaultAsync(item => item.Id == targetFaceId, cancellationToken);
         if (target is null)
-            return ValidationProblem($"Target face {dto.TargetFaceId} was not found.");
+            return ($"Target face {targetFaceId} was not found.", false);
 
         if (target.MergedIntoFaceId.HasValue)
-            return ValidationProblem("Cannot merge into a face that has already been merged.");
+            return ("Cannot merge into a face that has already been merged.", false);
 
         var strategy = db.Database.CreateExecutionStrategy();
         var targetGainedPerformer = false;
@@ -1477,7 +1835,7 @@ public class FacesController(
 
             var workingFace = await db.Faces.FirstOrDefaultAsync(item => item.Id == id, cancellationToken)
                 ?? throw new InvalidOperationException("The source face changed while the merge was being applied.");
-            var workingTarget = await db.Faces.FirstOrDefaultAsync(item => item.Id == dto.TargetFaceId, cancellationToken)
+            var workingTarget = await db.Faces.FirstOrDefaultAsync(item => item.Id == targetFaceId, cancellationToken)
                 ?? throw new InvalidOperationException("The target face changed while the merge was being applied.");
             if (workingFace.MergedIntoFaceId.HasValue || workingTarget.MergedIntoFaceId.HasValue)
                 throw new InvalidOperationException("A face changed merge state while the merge was being applied.");
@@ -1499,7 +1857,7 @@ public class FacesController(
                 .Distinct()
                 .ToArray();
 
-            db.FaceAppearances.AddRange(sourceAppearances.Select(appearance => new FaceAppearance
+            var copiedAppearances = sourceAppearances.Select(appearance => new FaceAppearance
             {
                 FaceId = workingTarget.Id,
                 HostType = appearance.HostType,
@@ -1517,7 +1875,8 @@ public class FacesController(
                     : JsonDocument.Parse(appearance.Payload.RootElement.GetRawText()),
                 SourceKey = appearance.SourceKey,
                 SourceRunId = appearance.SourceRunId,
-            }));
+            }).ToList();
+            db.FaceAppearances.AddRange(copiedAppearances);
 
             workingFace.MergedIntoFaceId = workingTarget.Id;
             targetGainedPerformer = false;
@@ -1531,20 +1890,262 @@ public class FacesController(
 
             await db.SaveChangesAsync(cancellationToken);
 
+            // What undoing this merge has to take back: the copies, and the link if the target took it over.
+            await SaveMergeRecordAsync(
+                new FaceMergeRecord(workingTarget.Id, copiedAppearances.Select(appearance => appearance.Id).ToArray(), targetGainedPerformer ? workingTarget.PerformerId : null, DateTime.UtcNow)
+                {
+                    SourceAppearanceIds = sourceAppearances.Select(appearance => appearance.Id).ToArray(),
+                },
+                workingFace.Id,
+                cancellationToken);
+
             await facePerformerPropagationService.ReconcileHostsUnscopedAsync(affectedHosts, cancellationToken);
 
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         });
-        if (targetGainedPerformer)
-            await InvalidateSuggestionForLinkChangeAsync(dto.TargetFaceId, cancellationToken);
+        return (null, targetGainedPerformer);
+    }
 
-        var merged = await db.Faces
+    // A merge made on a face's page copies the merged face's appearances to the target. The record of which copies
+    // those were is what lets the merge be undone; merges made before records were kept cannot be.
+    private const string FaceMergeRecordOwner = "cove.face-merges";
+
+    // The copies are listed in the order of the merged face's own appearances they were made from.
+    private sealed record FaceMergeRecord(int TargetFaceId, int[] CopiedAppearanceIds, int? TargetGainedPerformerId, DateTime MergedAt)
+    {
+        public int[] SourceAppearanceIds { get; init; } = [];
+    }
+
+    private static string FaceMergeRecordKey(int mergedFaceId)
+        => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"merge:{mergedFaceId}");
+
+    private async Task SaveMergeRecordAsync(FaceMergeRecord record, int mergedFaceId, CancellationToken cancellationToken)
+    {
+        var key = FaceMergeRecordKey(mergedFaceId);
+        var value = JsonSerializer.Serialize(record);
+        var row = await db.ExtensionData.FirstOrDefaultAsync(item => item.ExtensionId == FaceMergeRecordOwner && item.Key == key, cancellationToken);
+        if (row is null)
+            db.ExtensionData.Add(new ExtensionData { ExtensionId = FaceMergeRecordOwner, Key = key, Value = value });
+        else
+        {
+            row.Value = value;
+            row.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    // The records of the given merged faces that still describe their merge: a face merged again elsewhere since
+    // its record was written is not described by it.
+    private async Task<Dictionary<int, FaceMergeRecord>> LoadMergeRecordsAsync(IReadOnlyCollection<Face> mergedFaces, CancellationToken cancellationToken)
+    {
+        var keys = mergedFaces.Select(face => FaceMergeRecordKey(face.Id)).ToArray();
+        var rows = await db.ExtensionData
             .AsNoTracking()
-            .Include(item => item.Performer)
-            .FirstAsync(item => item.Id == id, cancellationToken);
+            .Where(item => item.ExtensionId == FaceMergeRecordOwner && keys.Contains(item.Key))
+            .ToDictionaryAsync(item => item.Key, item => item.Value, cancellationToken);
+        var records = new Dictionary<int, FaceMergeRecord>();
+        foreach (var face in mergedFaces)
+        {
+            if (!rows.TryGetValue(FaceMergeRecordKey(face.Id), out var value))
+                continue;
+            try
+            {
+                if (JsonSerializer.Deserialize<FaceMergeRecord>(value) is { } record && record.TargetFaceId == face.MergedIntoFaceId)
+                    records[face.Id] = record;
+            }
+            catch (JsonException)
+            {
+                // An unreadable record is the same as none: the merge cannot be undone.
+            }
+        }
 
-        return Ok(MapToDto(merged));
+        return records;
+    }
+
+    private IReadOnlyList<IFaceMergeUndoer> ActiveMergeUndoers()
+        => serviceExchange?.GetAll<IFaceMergeUndoer>() ?? [];
+
+    /// <summary>The faces merged directly into this face, and whether each merge can be undone.</summary>
+    [HttpGet("{id:int}/merged-faces")]
+    public async Task<ActionResult<IReadOnlyList<FaceMergedFaceDto>>> GetMergedFaces(int id, CancellationToken cancellationToken)
+    {
+        if (!await db.Faces.AnyAsync(face => face.Id == id, cancellationToken))
+            return NotFound();
+
+        // A merged face is part of its target, so the target's visibility is the one that counts.
+        var mergedFaces = await db.Faces
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(face => face.MergedIntoFaceId == id)
+            .OrderBy(face => face.Id)
+            .ToListAsync(cancellationToken);
+        if (mergedFaces.Count == 0)
+            return Ok(Array.Empty<FaceMergedFaceDto>());
+
+        var records = await LoadMergeRecordsAsync(mergedFaces, cancellationToken);
+        var described = new Dictionary<int, FaceMergeDescription>();
+        var unrecordedIds = mergedFaces.Select(face => face.Id).Where(faceId => !records.ContainsKey(faceId)).ToArray();
+        if (unrecordedIds.Length > 0)
+        {
+            foreach (var undoer in ActiveMergeUndoers())
+            {
+                try
+                {
+                    foreach (var description in await undoer.DescribeAsync(unrecordedIds, cancellationToken))
+                        described.TryAdd(description.MergedFaceId, description);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "A face provider could not describe the merges into face {FaceId}", id);
+                }
+            }
+        }
+
+        return Ok(mergedFaces
+            .Select(face => records.TryGetValue(face.Id, out var record)
+                ? new FaceMergedFaceDto(face.Id, face.Label, record.MergedAt, "Merged by a user", true)
+                : described.TryGetValue(face.Id, out var description)
+                    ? new FaceMergedFaceDto(face.Id, face.Label, description.MergedAt, description.Cause, true)
+                    : new FaceMergedFaceDto(face.Id, face.Label, null, null, false))
+            .ToArray());
+    }
+
+    /// <summary>
+    /// Undoes the merge of this face into another: the face becomes a face of its own again with what it brought,
+    /// and the face it was merged into keeps only its own. The face keeps the link it had when it was merged.
+    /// </summary>
+    [HttpPost("{id:int}/undo-merge")]
+    [RequiresPermission(Permissions.FacesWrite)]
+    [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite)]
+    public async Task<ActionResult<FaceDto>> UndoMerge(int id, CancellationToken cancellationToken)
+    {
+        var face = await db.Faces.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (face is null)
+            return NotFound();
+        if (face.MergedIntoFaceId is not int targetFaceId)
+            return ValidationProblem($"Face {id} is not merged into another face.");
+
+        // The merged face is hidden, so what the user may change is judged by the face it is part of.
+        var target = await db.Faces.AsNoTracking().FirstOrDefaultAsync(item => item.Id == targetFaceId, cancellationToken);
+        if (target is null)
+            return NotFound();
+        if (target.MergedIntoFaceId is int furtherFaceId)
+            return ValidationProblem($"Face {targetFaceId} was itself merged into face {furtherFaceId}. Undo that merge first.");
+
+        string? providerError = null;
+        var records = await LoadMergeRecordsAsync([face], cancellationToken);
+        if (records.TryGetValue(id, out var record))
+        {
+            // Record the decision while the source is still hidden. A queued merge could pick it up as
+            // soon as the transaction commits. If a provider fails, the merge is still available to undo.
+            if (!string.IsNullOrWhiteSpace(face.PrimarySourceKey) && !string.IsNullOrWhiteSpace(target.PrimarySourceKey))
+            {
+                foreach (var undoer in ActiveMergeUndoers())
+                    await undoer.KeepApartAsync(face.PrimarySourceKey, target.PrimarySourceKey, CancellationToken.None);
+            }
+            await UndoRecordedMergeAsync(id, targetFaceId, record, CancellationToken.None);
+        }
+        else
+        {
+            FaceMergeUndoOutcome? outcome = null;
+            foreach (var undoer in ActiveMergeUndoers())
+            {
+                // A provider's undo is several steps; once begun it must not stop half-way because the client left.
+                outcome = await undoer.TryUndoAsync(id, targetFaceId, CancellationToken.None);
+                if (outcome.Handled)
+                    break;
+            }
+
+            if (outcome is not { Handled: true })
+                return ValidationProblem("Undo is currently unavailable for this merge.");
+            db.ChangeTracker.Clear();
+            if (!outcome.Succeeded)
+            {
+                // A provider can commit separation before a later step fails. Only refresh the
+                // two faces if separation persisted, and still report the provider's error.
+                providerError = outcome.Error ?? "The face provider could not undo this merge.";
+                if (!await db.Faces.IgnoreQueryFilters().AnyAsync(f => f.Id == id && f.MergedIntoFaceId == null, CancellationToken.None))
+                    return ValidationProblem(providerError);
+            }
+        }
+
+        // The target's cover may have been cut from a detection that is the restored face's again.
+        await ReleaseCoverIfSourceLeftAsync(targetFaceId);
+        await InvalidateSuggestionAsync([id, targetFaceId], CancellationToken.None);
+        if (providerError != null)
+            return ValidationProblem(providerError);
+        return Ok(await LoadFaceDtoAsync(id, CancellationToken.None));
+    }
+
+    private async Task UndoRecordedMergeAsync(int id, int targetFaceId, FaceMergeRecord record, CancellationToken cancellationToken)
+    {
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+
+            var workingFace = await db.Faces.IgnoreQueryFilters().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+            var workingTarget = await db.Faces.IgnoreQueryFilters().FirstOrDefaultAsync(item => item.Id == targetFaceId, cancellationToken);
+            if (workingFace is null || workingTarget is null || workingFace.MergedIntoFaceId != targetFaceId || workingTarget.MergedIntoFaceId.HasValue)
+                throw new InvalidOperationException("A face changed merge state while the merge was being undone.");
+
+            // Only copies still on the target are taken back. A copy that is gone was moved off the target since, or
+            // written again by a later analysis: those appearances belong where they are now, so the merged face
+            // does not get its own row for them back either, or the same appearance would be on two faces.
+            var copies = await db.FaceAppearances
+                .IgnoreQueryFilters()
+                .Where(appearance => record.CopiedAppearanceIds.Contains(appearance.Id) && appearance.FaceId == targetFaceId)
+                .ToListAsync(cancellationToken);
+            var remainingCopyIds = copies.Select(appearance => appearance.Id).ToHashSet();
+            var orphanedSourceIds = record.SourceAppearanceIds
+                .Where((_, index) => index < record.CopiedAppearanceIds.Length && !remainingCopyIds.Contains(record.CopiedAppearanceIds[index]))
+                .ToArray();
+            if (orphanedSourceIds.Length > 0)
+            {
+                db.FaceAppearances.RemoveRange(await db.FaceAppearances
+                    .IgnoreQueryFilters()
+                    .Where(appearance => orphanedSourceIds.Contains(appearance.Id) && appearance.FaceId == id)
+                    .ToListAsync(cancellationToken));
+            }
+            var ownAppearanceHosts = await db.FaceAppearances
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(appearance => appearance.FaceId == id)
+                .Select(appearance => new { appearance.HostType, appearance.HostId })
+                .ToListAsync(cancellationToken);
+            var affectedHosts = copies
+                .Select(appearance => (appearance.HostType, appearance.HostId))
+                .Concat(ownAppearanceHosts.Select(host => (host.HostType, host.HostId)))
+                .Distinct()
+                .ToArray();
+            db.FaceAppearances.RemoveRange(copies);
+            workingFace.MergedIntoFaceId = null;
+
+            // A target that had no link took over the merged face's. It gives it back unless it was changed since.
+            var unlinkTarget = record.TargetGainedPerformerId is int gainedPerformerId && workingTarget.PerformerId == gainedPerformerId;
+            if (unlinkTarget)
+            {
+                var targetHosts = await db.FaceAppearances
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(appearance => appearance.FaceId == targetFaceId)
+                    .Select(appearance => new { appearance.HostType, appearance.HostId })
+                    .ToListAsync(cancellationToken);
+                affectedHosts = affectedHosts.Concat(targetHosts.Select(host => (host.HostType, host.HostId))).Distinct().ToArray();
+                workingTarget.PerformerId = null;
+            }
+
+            var key = FaceMergeRecordKey(id);
+            db.ExtensionData.RemoveRange(await db.ExtensionData
+                .Where(item => item.ExtensionId == FaceMergeRecordOwner && item.Key == key)
+                .ToListAsync(cancellationToken));
+            await db.SaveChangesAsync(cancellationToken);
+
+            await facePerformerPropagationService.ReconcileHostsUnscopedAsync(affectedHosts, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        });
     }
 
     [HttpPost("{id:int}/ignore")]
@@ -1567,6 +2168,38 @@ public class FacesController(
         return Ok(MapToDto(updated));
     }
 
+    private async Task<IReadOnlyList<EmbeddingSearchResult>> NearestFacesAsync(int id, string? kindFamily, int candidateCount, CancellationToken cancellationToken)
+    {
+        Embedding? sourceEmbedding;
+        using (db.SuppressEmbeddingReadAuthorizationFilter())
+        {
+            sourceEmbedding = await db.Embeddings
+                .AsNoTracking()
+                .Where(embedding =>
+                    embedding.HostType == EmbeddingHostType.Face &&
+                    embedding.HostId == id &&
+                    embedding.Modality == EmbeddingModality.Face &&
+                    (kindFamily == null || embedding.KindFamily == kindFamily))
+                .OrderByDescending(embedding => embedding.CreatedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (sourceEmbedding is null)
+                return [];
+
+            return await embeddingService.KnnAsync(
+                sourceEmbedding.Vector,
+                candidateCount,
+                new EmbeddingSearchOptions
+                {
+                    HostType = EmbeddingHostType.Face,
+                    ExcludeHostId = id,
+                    KindFamily = sourceEmbedding.KindFamily,
+                    Modality = EmbeddingModality.Face,
+                },
+                cancellationToken);
+        }
+    }
+
     [HttpGet("{id:int}/similar")]
     public async Task<ActionResult<PaginatedResponse<FaceSimilarDto>>> GetSimilar(
         int id,
@@ -1582,6 +2215,7 @@ public class FacesController(
         [FromQuery] int page = 1,
         [FromQuery] int perPage = 18,
         [FromQuery] int k = 80,
+        [FromQuery] bool? otherPerformer = null,
         CancellationToken cancellationToken = default)
     {
         page = Math.Max(page, 1);
@@ -1602,73 +2236,57 @@ public class FacesController(
         if (sourceFace is null)
             return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
 
-        Embedding? sourceEmbedding;
-        IReadOnlyList<EmbeddingSearchResult> results;
-        using (db.SuppressEmbeddingReadAuthorizationFilter())
-        {
-            sourceEmbedding = await db.Embeddings
-                .AsNoTracking()
-                .Where(embedding =>
-                    embedding.HostType == EmbeddingHostType.Face &&
-                    embedding.HostId == id &&
-                    embedding.Modality == EmbeddingModality.Face &&
-                    (kindFamily == null || embedding.KindFamily == kindFamily))
-                .OrderByDescending(embedding => embedding.CreatedAt)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (sourceEmbedding is null)
-                return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
-
-            results = await embeddingService.KnnAsync(
-                sourceEmbedding.Vector,
-                candidateCount + 1,
-                new EmbeddingSearchOptions
-                {
-                    HostType = EmbeddingHostType.Face,
-                    KindFamily = sourceEmbedding.KindFamily,
-                    Modality = EmbeddingModality.Face,
-                },
-                cancellationToken);
-        }
-
-        var faceIds = results
-            .Where(result => result.Embedding.HostId != id)
-            .Select(result => result.Embedding.HostId)
-            .Distinct()
-            .Take(candidateCount)
-            .ToArray();
-
-        if (faceIds.Length == 0)
-            return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
-
         var similarFaceQuery = db.Faces
             .AsNoTracking()
             .Include(face => face.Performer)
             // Merged faces are absorbed into their target, so they must not appear as similar-face results.
-            .Where(face => faceIds.Contains(face.Id) && face.MergedIntoFaceId == null);
-        // Filters narrow the nearest-neighbour candidates; they never widen the search beyond k.
+            .Where(face => face.Id != id && face.MergedIntoFaceId == null);
         if (linked.HasValue)
             similarFaceQuery = linked.Value
                 ? similarFaceQuery.Where(face => face.PerformerId != null)
                 : similarFaceQuery.Where(face => face.PerformerId == null);
+        if (otherPerformer.HasValue)
+            similarFaceQuery = otherPerformer.Value
+                ? similarFaceQuery.Where(f => f.PerformerId != null && f.PerformerId != sourceFace.PerformerId)
+                : similarFaceQuery.Where(f => f.PerformerId == null || f.PerformerId == sourceFace.PerformerId);
         similarFaceQuery = FaceQueryHelpers.ApplyAppearancePathCriterion(db, similarFaceQuery, pathCriterion);
 
-        var faces = await similarFaceQuery.ToDictionaryAsync(face => face.Id, cancellationToken);
-
+        List<FaceProfileSearch.Match> matches;
+        if (otherPerformer == true)
+        {
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.ToLowerInvariant();
+                similarFaceQuery = similarFaceQuery.Where(f => (f.Label != null && f.Label.ToLower().Contains(term))
+                    || (f.Performer != null && f.Performer.Name.ToLower().Contains(term)));
+            }
+            if (markedNotPerformer.HasValue)
+            {
+                var reviewer = principalAccessor?.Current?.UserId;
+                similarFaceQuery = similarFaceQuery.Where(f => db.FaceSuggestionDecisions.Any(d => d.FaceId == f.Id
+                    && d.PerformerId == sourceFace.PerformerId && d.UserId == reviewer
+                    && d.Decision == FaceSuggestionDecisionValues.Reject) == markedNotPerformer.Value);
+            }
+            matches = await FaceProfileSearch.SearchAsync(db, id, kindFamily, similarFaceQuery, candidateCount, cancellationToken);
+        }
+        else
+        {
+            var results = await NearestFacesAsync(id, kindFamily, candidateCount, cancellationToken);
+            matches = results.Where(r => r.Embedding.HostId != id).OrderBy(r => r.Distance)
+                .DistinctBy(r => r.Embedding.HostId).Take(candidateCount)
+                .Select(r => new FaceProfileSearch.Match(r.Embedding.HostId, r.Distance, 0, 0)).ToList();
+        }
+        var faceIds = matches.Select(m => m.Id).ToArray();
+        if (faceIds.Length == 0)
+            return Ok(new PaginatedResponse<FaceSimilarDto>(Array.Empty<FaceSimilarDto>(), 0, page, perPage));
+        var faces = await similarFaceQuery.Where(f => faceIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, cancellationToken);
         var computedCounts = await LoadComputedCountsAsync(faceIds, cancellationToken);
-
-        var response = results
-            .Where(result => result.Embedding.HostId != id)
-            .GroupBy(result => result.Embedding.HostId)
-            .Select(group => group.OrderBy(result => result.Distance).First())
-            .OrderBy(result => result.Distance)
-            .Take(candidateCount)
-            .Where(result => faces.ContainsKey(result.Embedding.HostId))
-            .Select(result => MapToSimilarDto(
-                faces[result.Embedding.HostId],
-                computedCounts.GetValueOrDefault(result.Embedding.HostId),
-                result.Distance))
-            .ToList();
+        var response = matches.Where(m => faces.ContainsKey(m.Id))
+            .Select(m => MapToSimilarDto(faces[m.Id], computedCounts.GetValueOrDefault(m.Id), m.Distance) with
+            {
+                SourceSamples = m.SourceSamples > 0 ? m.SourceSamples : null,
+                MatchSamples = m.MatchSamples > 0 ? m.MatchSamples : null
+            }).ToList();
 
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -2166,7 +2784,7 @@ public class FacesController(
         foreach (var faceId in decidedFaceIds)
         {
             var top = rankedSuggestionsByFaceId.TryGetValue(faceId, out var suggestions)
-                ? suggestions.FirstOrDefault()
+                ? FaceTopSuggestionService.Shown(suggestions.FirstOrDefault())
                 : null;
             overrides[faceId] = top is null ? null : MapTopSuggestion(top);
         }
@@ -2179,8 +2797,101 @@ public class FacesController(
             ? replacement
             : MapStoredTopSuggestion(face);
 
+    private async Task SaveLinkedBatchAsync(int[] ids, IReadOnlyDictionary<int, Face> faces, CancellationToken ct)
+    {
+        foreach (var face in ids.Select(id => faces[id]).Where(f => f.PerformerId.HasValue))
+            FaceTopSuggestionService.ClearProjection(face, DateTime.UtcNow);
+        await db.SaveChangesAsync(ct);
+        await PublishFacesLinkedAsync(ids);
+        foreach (var id in ids)
+            await InvalidateSuggestionForLinkChangeAsync(id, CancellationToken.None);
+    }
+
+    // For a link a provider may have made in its own store: announces it only when the face ended up linked to
+    // someone other than before, so a decision that left the link alone does not start the providers' work again.
+    private async Task PublishFacesLinkedIfChangedAsync(int faceId, int? previousPerformerId)
+    {
+        try
+        {
+            var performerId = await db.Faces
+                .AsNoTracking()
+                .IgnoreQueryFilters()
+                .Where(face => face.Id == faceId)
+                .Select(face => face.PerformerId)
+                .FirstOrDefaultAsync(CancellationToken.None);
+            if (performerId is null || performerId == previousPerformerId)
+                return;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not read the link of face {FaceId} to tell face providers about it", faceId);
+            return;
+        }
+
+        await PublishFacesLinkedAsync([faceId]);
+    }
+
+    // Tells face providers which performers just gained linked faces, one event per performer. A provider can
+    // then fold the newly linked faces into the performer's existing ones, so linking a batch of similar faces
+    // leaves the performer with one face rather than one per linked face. Reads the links back after saving,
+    // so it reports what was actually linked, including links a provider made while handling a decision.
+    //
+    // The links are already saved when this runs, so it never fails the request: a client that disconnects or a
+    // failed read only costs the providers this notification, and is logged.
+    private async Task PublishFacesLinkedAsync(IReadOnlyCollection<int> faceIds)
+    {
+        if (eventBus is null || faceIds.Count == 0)
+            return;
+
+        try
+        {
+            var ids = faceIds.Distinct().ToArray();
+            var links = await db.Faces
+                .AsNoTracking()
+                .IgnoreQueryFilters()
+                .Where(face => ids.Contains(face.Id) && face.PerformerId != null && face.MergedIntoFaceId == null)
+                .Select(face => new { face.Id, PerformerId = face.PerformerId!.Value })
+                .ToListAsync(CancellationToken.None);
+            foreach (var performer in links.GroupBy(link => link.PerformerId))
+            {
+                eventBus.Publish(new EntityEvent(
+                    EventType.PerformerFacesLinked,
+                    "performer",
+                    performer.Key,
+                    new Dictionary<string, object?> { ["faceIds"] = performer.Select(link => link.Id).ToArray() }));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not tell face providers about {Count} newly linked faces", faceIds.Count);
+        }
+    }
+
     private Task InvalidateSuggestionForLinkChangeAsync(int faceId, CancellationToken cancellationToken)
         => suggestionMaintenance?.InvalidateForLinkChangeAsync(faceId, cancellationToken) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// The face page ranks afresh while the faces list shows the stored top suggestion, which is only
+    /// recomputed on demand. When the two disagree, the stored one is recomputed the way the materializer does,
+    /// so the card shows what the page shows. A stored match this user rejected is already hidden from them,
+    /// so that difference alone recomputes nothing.
+    /// </summary>
+    private async Task SyncStoredTopSuggestionAsync(Face face, FaceSuggestionDto? current, CancellationToken cancellationToken)
+    {
+        if (suggestionMaintenance is not FaceTopSuggestionService service || face.TopSuggestionComputedAt is null)
+            return;
+        current = FaceTopSuggestionService.Shown(current);
+        var stored = face.TopSuggestionPerformerId;
+        if (stored == current?.PerformerId
+            && (current is null || MathF.Abs((face.TopSuggestionConfidence ?? 0) - current.Confidence) < 1f))
+            return;
+        if (stored is int storedPerformerId && principalAccessor?.Current?.UserId is int userId
+            && await db.FaceSuggestionDecisions.AsNoTracking().AnyAsync(decision => decision.FaceId == face.Id
+                && decision.PerformerId == storedPerformerId && decision.UserId == userId
+                && decision.Decision == FaceSuggestionDecisionValues.Reject, cancellationToken))
+            return;
+        await service.MaterializeAsync([face.Id], cancellationToken);
+    }
 
     private Task InvalidateSuggestionAsync(IReadOnlyCollection<int> faceIds, CancellationToken cancellationToken)
         => suggestionMaintenance?.InvalidateAsync(faceIds, cancellationToken) ?? Task.CompletedTask;
@@ -2218,7 +2929,7 @@ public class FacesController(
         var topSuggestions = new Dictionary<int, FaceTopSuggestionDto>(rankedSuggestionsByFaceId.Count);
         foreach (var (faceId, suggestions) in rankedSuggestionsByFaceId)
         {
-            var top = suggestions.FirstOrDefault();
+            var top = FaceTopSuggestionService.Shown(suggestions.FirstOrDefault());
             if (top is not null)
             {
                 topSuggestions[faceId] = MapTopSuggestion(top);

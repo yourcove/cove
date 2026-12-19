@@ -13,6 +13,11 @@ export function isApiNotFoundError(error: unknown): boolean {
   return normalized ? /^API Error 404\b/i.test(normalized.message) : false;
 }
 
+export function isApiForbiddenError(error: unknown): boolean {
+  const normalized = normalizeQueryError(error);
+  return normalized ? /^API Error 403\b/i.test(normalized.message) : false;
+}
+
 export type QueryLoadState<TData> =
   | { status: "pending" }
   | { status: "error"; error: Error; retry?: () => void }

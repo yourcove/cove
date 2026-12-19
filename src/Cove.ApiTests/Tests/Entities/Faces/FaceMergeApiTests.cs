@@ -52,6 +52,42 @@ public sealed class FaceMergeApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("GET", "/api/faces/{id:int}/merged-faces")]
+    [CoversEndpoint("POST", "/api/faces/{id:int}/undo-merge")]
+    public async Task GivenAMergedFace_WhenTheMergeIsUndone_ThenBothFacesAreAsTheyWereBefore()
+    {
+        // Arrange
+        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().Build(), TestContext.Current.CancellationToken);
+        var sourceOnlyImage = await AsUser().CreateImageAsync($"Merge undo source host {Guid.NewGuid():N}", TestContext.Current.CancellationToken);
+        var targetOnlyImage = await AsUser().CreateImageAsync($"Merge undo target host {Guid.NewGuid():N}", TestContext.Current.CancellationToken);
+        var source = await AsUser().CreateFaceAsync(new FaceCreateDto("Source", null, false, null), TestContext.Current.CancellationToken);
+        var target = await AsUser().CreateFaceAsync(new FaceCreateDto("Target", null, false, null), TestContext.Current.CancellationToken);
+        await AsDbUser().CreateFaceAppearanceAsync(source.Id, FaceAppearanceHostType.Image, sourceOnlyImage.Id, sampleCount: 2, retainedSpatialSampleCount: 2, segmentCount: 0, firstSeenAtSec: null, lastSeenAtSec: null, topConfidence: 0.90f, cancellationToken: TestContext.Current.CancellationToken);
+        await AsDbUser().CreateFaceAppearanceAsync(target.Id, FaceAppearanceHostType.Image, targetOnlyImage.Id, sampleCount: 1, retainedSpatialSampleCount: 1, segmentCount: 0, firstSeenAtSec: null, lastSeenAtSec: null, topConfidence: 0.80f, cancellationToken: TestContext.Current.CancellationToken);
+        await AsUser().LinkFaceAsync(source.Id, new FaceLinkDto(performer.Id, SetPerformerImage: false), TestContext.Current.CancellationToken);
+        await AsUser(ApiTestUsers.Eva).MergeFaceIntoAsync(source.Id, target.Id, TestContext.Current.CancellationToken);
+
+        // Act
+        var mergedBefore = await AsUser().GetMergedFacesAsync(target.Id, TestContext.Current.CancellationToken);
+        var restored = await AsUser(ApiTestUsers.Eva).UndoFaceMergeAsync(source.Id, TestContext.Current.CancellationToken);
+
+        // Assert
+        var mergedAfter = await AsUser().GetMergedFacesAsync(target.Id, TestContext.Current.CancellationToken);
+        var targetAfter = await AsUser().GetFaceByIdAsync(target.Id, TestContext.Current.CancellationToken);
+        var sourceHostFaces = await AsUser().GetImageFacesAsync(sourceOnlyImage, TestContext.Current.CancellationToken);
+        var targetHostFaces = await AsUser().GetImageFacesAsync(targetOnlyImage, TestContext.Current.CancellationToken);
+        var performerImages = await AsUser().GetImagesByPerformerAsync(performer.Id, TestContext.Current.CancellationToken);
+        mergedBefore.Should().ContainSingle(candidate => candidate.Id == source.Id && candidate.CanUndo);
+        mergedAfter.Should().BeEmpty();
+        restored.MergedIntoFaceId.Should().BeNull();
+        restored.PerformerId.Should().Be(performer.Id);
+        targetAfter.PerformerId.Should().BeNull();
+        sourceHostFaces.Should().ContainSingle(candidate => candidate.Id == source.Id);
+        targetHostFaces.Should().ContainSingle(candidate => candidate.Id == target.Id);
+        performerImages.Should().ContainSingle(candidate => candidate.Id == sourceOnlyImage.Id);
+    }
+
+    [Fact]
     public async Task GivenMergedFaces_WhenSurvivorIsDeleted_ThenSourceReturnsWithItsOriginalEvidence()
     {
         // Arrange

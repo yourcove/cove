@@ -4,9 +4,9 @@ public sealed record EndpointCoverageException(ApiEndpointId Endpoint, string Re
 
 public static class EndpointCoverageProgress
 {
-    public const int ExpectedMappedEndpoints = 595;
+    public const int ExpectedMappedEndpoints = 603;
 
-    public const int ExpectedTemporarilyUnmappedEndpoints = 6;
+    public const int ExpectedTemporarilyUnmappedEndpoints = 7;
 
     public static IReadOnlySet<ApiEndpointId> TemporarilyUnmapped { get; } =
         TemporaryUnmappedEndpointText
@@ -20,6 +20,7 @@ public static class EndpointCoverageProgress
         DELETE /api/tags/{id:int}
         GET /api/faces/capabilities
         GET /api/faces/{id:int}/host-tracks
+        POST /api/faces/{id:int}/move-appearances
         POST /api/faces/{id:int}/not-present
         POST /api/faces/{id:int}/split
         POST /api/tags/merge

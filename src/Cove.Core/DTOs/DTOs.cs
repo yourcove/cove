@@ -1235,7 +1235,11 @@ public record FaceUpdateDto(
     bool Ignored,
     string? PrimarySourceKey);
 
-public record FaceLinkDto(int? PerformerId, bool SetPerformerImage = false);
+public record FaceLinkDto(int? PerformerId, bool SetPerformerImage = false)
+{
+    public int? AssignmentFindingId { get; init; }
+    public string? AssignmentVersion { get; init; }
+}
 
 public record FaceBatchLinkTopSuggestionDto(
     IReadOnlyList<int> FaceIds,
@@ -1263,7 +1267,15 @@ public record FaceBatchLinkDto(
     int PerformerId,
     IReadOnlyList<int> FaceIds,
     IReadOnlyList<int>? RejectFaceIds = null,
-    IReadOnlyList<int>? OverrideRejectFaceIds = null);
+    IReadOnlyList<int>? OverrideRejectFaceIds = null)
+{
+    public string? ReviewCategory { get; init; }
+}
+
+public record FaceReviewItemDto(FaceDto Face, float? Distance)
+{
+    public FaceReviewSupport? Support { get; init; }
+}
 
 public record FaceBatchLinkResultDto(
     IReadOnlyList<int> Linked,
@@ -1348,10 +1360,44 @@ public record FaceNotPresentResultDto(
     bool MergedIntoTarget,
     bool SourceFaceEmptied);
 
+/// <summary>
+/// Appearances of a face to move off it, and optionally the performer they really are. A host with no
+/// <see cref="FaceMoveAppearancesHostDto.GroupKeys"/> moves everything the face has there.
+/// </summary>
+public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null);
+
+public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null);
+
+public record FaceMoveAppearancesResultDto(IReadOnlyList<FaceMoveAppearancesOutcomeDto> Outcomes);
+
+/// <summary>What happened to the appearances asked to move on one video or image.</summary>
+public record FaceMoveAppearancesOutcomeDto(
+    string HostType,
+    int HostId,
+    int? TargetFaceId,
+    bool CreatedNewFace,
+    // Nothing was left to move: an earlier move in the same request had already taken these along.
+    bool AlreadyMoved,
+    string? LinkedPerformerName,
+    string? Error);
+
 /// <summary>What the installed face providers can do, so the UI shows only actions that will work.</summary>
-public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest);
+public record FaceCapabilitiesDto(bool CanEditOccurrences, bool CanSuggest)
+{
+    public bool CanGroupSuggestions { get; init; }
+    public bool CanReviewHeldFaces { get; init; }
+}
 
 public record FaceMergeDto(int TargetFaceId);
+
+/// <summary>A face that was merged into the face being looked at, and whether that merge can be undone.</summary>
+public record FaceMergedFaceDto(
+    int Id,
+    string? Label,
+    DateTime? MergedAt,
+    // In a few words what made the merge: the user, or what a face provider says about its own merge.
+    string? Cause,
+    bool CanUndo);
 
 public record FaceIgnoreDto(bool Ignored);
 
@@ -1433,6 +1479,8 @@ public record FaceSimilarDto(
     /// faces were searched from.
     /// </summary>
     public bool RejectedForSourcePerformer { get; init; }
+    public int? SourceSamples { get; init; }
+    public int? MatchSamples { get; init; }
 }
 
 public record EmbeddingDto(

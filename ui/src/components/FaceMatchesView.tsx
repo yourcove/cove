@@ -1,0 +1,284 @@
+import { Fingerprint, UserX } from "lucide-react";
+import type { FaceReviewCandidate } from "../api/types";
+import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
+import { toggleOptionsFromEvent, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
+import { faceDisplayName } from "../utils/faceDisplay";
+import { FaceTile } from "./EntityCards";
+import { LoadedImage } from "./LoadedImage";
+import { VirtualizedEntityGrid } from "./VirtualizedEntityLayouts";
+
+function matchRoute(faceId: number, reviewing: boolean) {
+  return reviewing ? { page: "face", id: faceId } : { page: "face", id: faceId, detailTab: "similar" };
+}
+
+function MatchEvidence({ face }: { face: FaceReviewCandidate }) {
+  const suggestion = face.topSuggestion;
+  const value = suggestion?.confidence ?? 0;
+  const percent = Math.round(value <= 1 ? value * 100 : value);
+  return (
+    <>
+      {suggestion && (
+        <span className="block font-medium text-foreground">
+          Suggested for {suggestion.performerName} · {percent}% confidence
+        </span>
+      )}
+      {face.support && (
+        <span
+          className="block"
+          title="Cosine similarity to accepted faces compared with the closest other linked performer. Higher scores indicate a closer visual match."
+        >
+          {face.support.sharesMedia && "Shared media · "}
+          {face.support.supportingAssets} supporting {face.support.supportingAssets === 1 ? "file" : "files"} ·{" "}
+          {face.support.similarity.toFixed(2)} vs {face.support.competingSimilarity.toFixed(2)}
+        </span>
+      )}
+      {face.matchSamples != null && face.sourceSamples != null && (
+        <span className="block">
+          Samples · source {face.sourceSamples} · match {face.matchSamples}
+        </span>
+      )}
+      {face.distance != null && <span className="block">Distance {face.distance.toFixed(3)}</span>}
+    </>
+  );
+}
+
+/** An unlinked similar face that can be selected and linked, including one already marked as someone else. */
+export function isReviewCandidate(face: FaceReviewCandidate) {
+  return face.performerId == null && face.mergedIntoFaceId == null && !face.ignored;
+}
+
+export interface FaceReviewTarget {
+  performerId: number;
+  performerName: string;
+}
+
+export function FaceMatchesView({
+  faces: faceItems,
+  displayMode,
+  onNavigate,
+  canReadPerformers,
+  reviewTarget,
+  onEvidence,
+  selectedIds = new Set<number>(),
+  onToggle,
+  reviewDisabled,
+  zoomLevel,
+  infinitePageSize,
+  hasNextPage,
+  isFetchingNextPage,
+  loadMore,
+}: {
+  faces: FaceReviewCandidate[];
+  displayMode: "grid" | "list";
+  onNavigate: (r: any) => void;
+  canReadPerformers: boolean;
+  /** Only the review queue exposes selection and performer decisions. */
+  reviewTarget?: FaceReviewTarget;
+  onEvidence?: (face: FaceReviewCandidate) => void;
+  selectedIds?: ReadonlySet<number>;
+  onToggle?: (faceId: number, options?: MultiSelectToggleOptions) => void;
+  reviewDisabled?: boolean;
+  zoomLevel: number;
+  infinitePageSize: boolean;
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  loadMore: () => void;
+}) {
+  const isSelectable = (face: FaceReviewCandidate) => reviewTarget != null && isReviewCandidate(face);
+  // As in the other grids, once anything is selected a click on a face selects it instead of opening it.
+  const selecting = reviewTarget != null && faceItems.some((face) => isSelectable(face) && selectedIds.has(face.id));
+  const evidenceButton = (face: FaceReviewCandidate) =>
+    onEvidence && (
+      <button
+        type="button"
+        className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent hover:bg-accent/10"
+        aria-label={"Check evidence for " + faceDisplayName(face)}
+        onClick={(event) => {
+          event.stopPropagation();
+          onEvidence(face);
+        }}
+      >
+        Check evidence
+      </button>
+    );
+  const markedBadge = (face: FaceReviewCandidate, className: string) =>
+    reviewTarget && isReviewCandidate(face) && face.rejectedForSourcePerformer ? (
+      <span
+        title={`You marked this face as not ${reviewTarget.performerName}. Select it and link it to link it after all.`}
+        className={`inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-secondary ${className}`}
+      >
+        <UserX className="h-3 w-3 shrink-0" />
+        <span className="truncate">Not {reviewTarget.performerName}</span>
+      </span>
+    ) : null;
+
+  if (displayMode === "list") {
+    return (
+      <div className="overflow-hidden rounded-lg border border-border bg-card/60">
+        <div className="divide-y divide-border/70">
+          {faceItems.map((face) => {
+            const title = faceDisplayName(face);
+            const selectable = isSelectable(face);
+            const selected = selectable && selectedIds.has(face.id);
+            return (
+              <div
+                key={face.id}
+                className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm transition-colors hover:bg-card-hover ${selected ? "bg-accent/10" : ""}`}
+              >
+                {reviewTarget ? (
+                  selectable ? (
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      disabled={reviewDisabled}
+                      onChange={() => {}}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onToggle?.(face.id, toggleOptionsFromEvent(event));
+                      }}
+                      aria-label={`Select ${title}`}
+                      className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+                    />
+                  ) : (
+                    <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )
+                ) : null}
+                <button
+                  type="button"
+                  onClick={(event) =>
+                    selecting
+                      ? selectable && onToggle?.(face.id, toggleOptionsFromEvent(event))
+                      : onNavigate(matchRoute(face.id, !!reviewTarget))
+                  }
+                  className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left"
+                >
+                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface">
+                    {face.coverImageUrl ? (
+                      <LoadedImage
+                        src={face.coverImageUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-muted">
+                        <Fingerprint className="h-4 w-4" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-accent">{title}</div>
+                    <div className="mt-0.5 wrap-anywhere text-xs text-muted">
+                      <MatchEvidence face={face} />
+                      {face.appearanceCount} appearances
+                    </div>
+                  </div>
+                  {face.performerId ? (
+                    <span
+                      className={`max-w-[35%] truncate text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}
+                    >
+                      {face.performerName || `Performer #${face.performerId}`}
+                    </span>
+                  ) : null}
+                </button>
+                {evidenceButton(face)}
+                {markedBadge(face, "max-w-40 shrink-0")}
+              </div>
+            );
+          })}
+          {infinitePageSize && hasNextPage && (
+            <button
+              type="button"
+              className="w-full p-3 text-sm text-accent hover:bg-card-hover"
+              disabled={isFetchingNextPage}
+              onClick={loadMore}
+            >
+              {isFetchingNextPage ? "Loading faces..." : "Load more faces"}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <VirtualizedEntityGrid
+      items={faceItems}
+      getItemKey={(candidate) => candidate.id}
+      minCardWidth={`${getEntityCardMinWidthPx("faces", zoomLevel)}px`}
+      virtualMinColumnWidth={getEntityCardMinWidthPx("faces", zoomLevel)}
+      estimateRowHeight={360}
+      gap={16}
+      gapClassName="gap-4"
+      infinitePageSize={infinitePageSize}
+      hasNextPage={hasNextPage}
+      isFetchingNextPage={isFetchingNextPage}
+      loadMore={loadMore}
+      renderItem={(candidate) => {
+        const selectable = isSelectable(candidate);
+        return (
+          <SimilarFaceTile
+            face={candidate}
+            reviewing={!!reviewTarget}
+            onNavigate={onNavigate}
+            canReadPerformers={canReadPerformers}
+            selected={selectable ? selectedIds.has(candidate.id) : undefined}
+            selecting={selecting}
+            onSelect={selectable ? (options) => onToggle?.(candidate.id, options) : undefined}
+          >
+            {evidenceButton(candidate)}
+            {markedBadge(candidate, "mt-2 max-w-full")}
+          </SimilarFaceTile>
+        );
+      }}
+    />
+  );
+}
+
+function SimilarFaceTile({
+  reviewing,
+  face,
+  onNavigate,
+  canReadPerformers,
+  selected,
+  selecting,
+  onSelect,
+  children,
+}: {
+  reviewing: boolean;
+  face: FaceReviewCandidate;
+  onNavigate: (r: any) => void;
+  canReadPerformers: boolean;
+  selected?: boolean;
+  selecting?: boolean;
+  onSelect?: (options?: MultiSelectToggleOptions) => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <FaceTile
+      face={face}
+      detailTab={reviewing ? undefined : "similar"}
+      selected={selected}
+      selecting={selecting}
+      onSelect={onSelect}
+      selectionLabel={faceDisplayName(face)}
+      // While selecting, a card selects instead of opening, and a face that cannot be selected does nothing, as in
+      // the other grids, so a stray click does not leave the page and drop the selection.
+      onClick={(options) => (selecting ? onSelect?.(options) : onNavigate(matchRoute(face.id, reviewing)))}
+    >
+      <div className="space-y-1 text-xs text-secondary">
+        <MatchEvidence face={face} />
+        {face.performerId ? (
+          <button
+            type="button"
+            onClick={() => !selecting && canReadPerformers && onNavigate({ page: "performer", id: face.performerId })}
+            className={`mt-2 text-left text-xs ${canReadPerformers ? "text-accent hover:underline" : "text-secondary"}`}
+          >
+            {face.performerName || `Performer #${face.performerId}`}
+          </button>
+        ) : null}
+        {children}
+      </div>
+    </FaceTile>
+  );
+}

@@ -26,12 +26,20 @@ public static class DetectionFrame
         if (sourceVideoId is null)
             return null;
 
-        var framePath = thumbnailService.GetTimestampedThumbnailPath(sourceVideoId.Value, seconds);
+        // A VR video's shared frames are flattened to one eye, while its boxes are measured on the whole
+        // stereo frame, so its crops come from a frame of their own. Other videos' frames are the raw frame.
+        var isVr = await db.Videos.AsNoTracking().AnyAsync(video => video.Id == sourceVideoId && video.IsVr, ct);
+        var framePath = isVr
+            ? thumbnailService.GetRawFramePath(sourceVideoId.Value, seconds)
+            : thumbnailService.GetTimestampedThumbnailPath(sourceVideoId.Value, seconds);
         if (!File.Exists(framePath))
         {
             try
             {
-                await thumbnailService.GenerateVideoThumbnailAsync(sourceVideoId.Value, seconds, ct);
+                if (isVr)
+                    await thumbnailService.GenerateRawFrameAsync(sourceVideoId.Value, seconds, ct);
+                else
+                    await thumbnailService.GenerateVideoThumbnailAsync(sourceVideoId.Value, seconds, ct);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

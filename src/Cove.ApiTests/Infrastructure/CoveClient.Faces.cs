@@ -199,6 +199,24 @@ public sealed partial class CoveClient
             new FaceMergeDto(targetFaceId),
             cancellationToken);
 
+    public Task<IReadOnlyList<FaceMergedFaceDto>> GetMergedFacesAsync(
+        int faceId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<IReadOnlyList<FaceMergedFaceDto>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/faces/{faceId}/merged-faces"),
+            payload: null,
+            cancellationToken);
+
+    public Task<FaceDto> UndoFaceMergeAsync(
+        int faceId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<FaceDto>(
+            HttpMethod.Post,
+            $"/api/faces/{faceId}/undo-merge",
+            payload: null,
+            cancellationToken);
+
     public Task<FaceDeleteImpactDto> GetFaceDeleteImpactAsync(
         int faceId,
         CancellationToken cancellationToken = default)
@@ -254,6 +272,10 @@ public sealed partial class CoveClient
             "/api/faces/batch/link-top-suggestion",
             request,
             cancellationToken);
+
+    public Task<PaginatedResponse<FaceReviewItemDto>> GetPerformerFaceReviewAsync(int performerId, string category, CancellationToken ct)
+        => SendAsync<PaginatedResponse<FaceReviewItemDto>>(
+            HttpMethod.Get, WithCacheNonce($"/api/faces/review/performer/{performerId}?category={category}"), payload: null, ct);
 
     public Task<PaginatedResponse<FaceSimilarDto>> GetSimilarFacesAsync(
         int faceId,

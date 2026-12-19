@@ -117,8 +117,15 @@ import type {
   FaceIgnore,
   FaceDeleteImpact,
   FaceImageSources,
+  FaceMergedFace,
+  FaceMoveAppearancesRequest,
+  FaceMoveAppearancesResult,
   FaceNotPresentResult,
   FaceSimilar,
+  FaceReviewCandidate,
+  FaceReviewCategory,
+  AssignmentEvidence,
+  HeldFaceReviewRow,
   FaceSplitResult,
   FaceSuggestion,
   EntityEngagement,
@@ -1029,6 +1036,7 @@ type FaceListOptions = {
   path?: string;
   pathModifier?: string;
   hasCover?: boolean;
+  hasSuggestion?: boolean;
   detectionCount?: number;
   detectionCount2?: number;
   detectionCountModifier?: string;
@@ -1089,7 +1097,36 @@ export const faces: {
   createPerformer: (id: number, data: FaceCreatePerformer) => Promise<Face>;
   link: (id: number, data: FaceLink) => Promise<Face>;
   mergeInto: (id: number, data: FaceMerge) => Promise<Face>;
+  mergedFaces: (id: number) => Promise<FaceMergedFace[]>;
+  undoMerge: (id: number) => Promise<Face>;
   setIgnored: (id: number, data: FaceIgnore) => Promise<Face>;
+  held: (performerId: number) => Promise<HeldFaceReviewRow[]>;
+  mergeHeld: (performerId: number, faceId: number, mainFaceId: number) => Promise<void>;
+  assignments: (
+    performerId: number | undefined,
+    page: number,
+    perPage: number,
+  ) => Promise<PaginatedResponse<AssignmentEvidence>>;
+  keepAssignment: (performerId: number, findingId: number) => Promise<void>;
+  moveAssignment: (
+    faceId: number,
+    findingId: number,
+    unlink: boolean,
+    selection?: number[],
+  ) => Promise<FaceMoveAppearancesResult>;
+  review: (
+    performerId: number,
+    opts: {
+      category: FaceReviewCategory;
+      page?: number;
+      perPage?: number;
+      sort?: string;
+      direction?: "asc" | "desc";
+      q?: string;
+      path?: string;
+      pathModifier?: string;
+    },
+  ) => Promise<PaginatedResponse<FaceReviewCandidate>>;
   similar: (
     id: number,
     opts?: {
@@ -1101,6 +1138,7 @@ export const faces: {
       seed?: number;
       linked?: boolean;
       markedNotPerformer?: boolean;
+      otherPerformer?: boolean;
       path?: string;
       pathModifier?: string;
       page?: number;
@@ -1121,6 +1159,7 @@ export const faces: {
     },
   ) => Promise<Face>;
   markNotPresent: (id: number, data: { hostType: "video" | "image"; hostId: number }) => Promise<FaceNotPresentResult>;
+  moveAppearances: (id: number, data: FaceMoveAppearancesRequest) => Promise<FaceMoveAppearancesResult>;
   hostTracks: (id: number, opts: { hostType: "video" | "image"; hostId: number }) => Promise<FaceHostTrack[]>;
   split: (
     id: number,
@@ -1146,6 +1185,7 @@ export const faces: {
           path: opts?.path,
           pathModifier: opts?.pathModifier,
           hasCover: opts?.hasCover,
+          hasSuggestion: opts?.hasSuggestion,
           detectionCount: opts?.detectionCount,
           detectionCount2: opts?.detectionCount2,
           detectionCountModifier: opts?.detectionCountModifier,
@@ -1232,13 +1272,22 @@ export const faces: {
       body: JSON.stringify(data),
     }),
   batchLink: (data: FaceBatchLinkRequest) =>
-    request<FaceBatchLinkResult>("/faces/batch/link", { method: "POST", body: JSON.stringify(data) }),
+    request<FaceBatchLinkResult>("/faces/batch/link", {
+      method: "POST",
+      body: JSON.stringify(data),
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
   batchDelete: (data: FaceBatchDeleteRequest) =>
     request<BulkDeletionJobStart>("/faces/batch/delete", { method: "POST", body: JSON.stringify(data) }),
   createPerformer: (id: number, data: FaceCreatePerformer) =>
     request<Face>(`/faces/${id}/create-performer`, { method: "POST", body: JSON.stringify(data) }),
   link: (id: number, data: FaceLink) =>
     request<Face>(`/faces/${id}/link`, { method: "POST", body: JSON.stringify(data) }),
+  // The faces merged into a face, and the undo of one such merge (called on the merged face).
+  mergedFaces: (id: number) => request<FaceMergedFace[]>(`/faces/${id}/merged-faces`),
+  // An undo moves everything the merged face brought back and re-tags its videos, which can outlast the usual 15 s.
+  undoMerge: (id: number) =>
+    request<Face>(`/faces/${id}/undo-merge`, { method: "POST", timeoutMs: LONG_API_REQUEST_TIMEOUT_MS }),
   mergeInto: (id: number, data: FaceMerge) =>
     request<Face>(`/faces/${id}/merge-into`, { method: "POST", body: JSON.stringify(data) }),
   setIgnored: (id: number, data: FaceIgnore) =>
@@ -1254,6 +1303,7 @@ export const faces: {
       seed?: number;
       linked?: boolean;
       markedNotPerformer?: boolean;
+      otherPerformer?: boolean;
       path?: string;
       pathModifier?: string;
       page?: number;
@@ -1270,11 +1320,47 @@ export const faces: {
           direction: opts?.direction,
           linked: opts?.linked,
           markedNotPerformer: opts?.markedNotPerformer,
+          otherPerformer: opts?.otherPerformer,
           path: opts?.path,
           pathModifier: opts?.pathModifier,
         },
       )}`,
     ),
+  held: (performerId) => request<HeldFaceReviewRow[]>(`/faces/review/performer/${performerId}/held`),
+  mergeHeld: (performerId, faceId, mainFaceId) =>
+    request<void>(`/faces/${faceId}/review/performer/${performerId}/merge-held/${mainFaceId}`, {
+      method: "POST",
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
+  assignments: (performerId, page, perPage) =>
+    request<PaginatedResponse<AssignmentEvidence>>(
+      `/faces/review/assignments${buildQuery({ page, perPage }, { performerId })}`,
+    ),
+  keepAssignment: (performerId, findingId) =>
+    request<void>(`/faces/review/performer/${performerId}/assignments/${findingId}/keep`, { method: "POST" }),
+  moveAssignment: (faceId, findingId, unlink, selection = []) =>
+    request<FaceMoveAppearancesResult>(
+      `/faces/${faceId}/assignments/${findingId}/move?unlink=${unlink}${selection.map((id) => "&appearanceIds=" + id).join("")}`,
+      {
+        method: "POST",
+        timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+      },
+    ),
+  review: async (performerId, opts) => {
+    const { page, perPage, q, ...filters } = opts;
+    const result = await request<
+      PaginatedResponse<{ face: Face; distance?: number; support?: FaceReviewCandidate["support"] }>
+    >(`/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`);
+    return {
+      ...result,
+      items: result.items.map(({ face, distance, support }) => ({
+        ...face,
+        distance,
+        support,
+        rejectedForSourcePerformer: opts.category === "rejected",
+      })),
+    };
+  },
   suggestions: (id: number, maxResults?: number) =>
     request<FaceSuggestion[]>(`/faces/${id}/suggestions${buildQuery(undefined, { maxResults })}`),
   recordSuggestionDecision: (
@@ -1295,6 +1381,15 @@ export const faces: {
   // provides the capability they answer 501, and faces.capabilities() lets the UI hide the actions.
   markNotPresent: (id: number, data: { hostType: "video" | "image"; hostId: number }) =>
     request<FaceNotPresentResult>(`/faces/${id}/not-present`, { method: "POST", body: JSON.stringify(data) }),
+  // Moves appearances off a face on several videos or images at once and, when a performer is named, links and
+  // combines the faces the move created. One request, so the link is announced only when the faces are settled.
+  moveAppearances: (id: number, data: FaceMoveAppearancesRequest) =>
+    // One request moves every selected video and image, links the new faces and merges them: not a 15 s job.
+    request<FaceMoveAppearancesResult>(`/faces/${id}/move-appearances`, {
+      method: "POST",
+      body: JSON.stringify(data),
+      timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
+    }),
   // The face's separate tracked appearances on one host, and the finer-grained counterpart to
   // markNotPresent: it moves only the named appearances, so two performers tangled inside one video can
   // be pulled apart without rejecting the face from the whole video.

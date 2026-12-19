@@ -91,6 +91,31 @@ public sealed class EntityMergeEventTests
             events.Select(evt => (evt.Type, evt.EntityId)).ToArray());
     }
 
+    // The surviving performer gains the merged performers' faces, which is a link a face provider has to hear about.
+    [Fact]
+    public async Task PerformerMergeTellsFaceProvidersWhichFacesTheSurvivorGained()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = database.CreateContext();
+        var target = new Performer { Name = "Target" };
+        var source = new Performer { Name = "Source" };
+        var targetFace = new Face { Label = "Already the target's", Performer = target };
+        var movedFace = new Face { Label = "Moves with the source", Performer = source };
+        db.AddRange(target, source, targetFace, movedFace);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var events = new List<EntityEvent>();
+        var eventBus = new EventBus();
+        using var subscription = eventBus.Subscribe<EntityEvent>(events.Add);
+        var service = new PerformerMergeService(db, eventBus);
+
+        Assert.NotNull(await service.MergeAsync(target.Id, [source.Id], CancellationToken.None));
+
+        var linked = Assert.Single(events, evt => evt.Type == EventType.PerformerFacesLinked);
+        Assert.Equal(("performer", target.Id), (linked.EntityType, linked.EntityId));
+        Assert.Equal([movedFace.Id], Assert.IsType<int[]>(Assert.IsType<Dictionary<string, object?>>(linked.Entity)["faceIds"]));
+    }
+
     [Fact]
     public async Task PerformerMergeWithNoPersistedSourcesPublishesNothing()
     {

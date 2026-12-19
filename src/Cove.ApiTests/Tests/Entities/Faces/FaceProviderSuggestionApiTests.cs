@@ -26,10 +26,10 @@ public sealed class FaceProviderSuggestionApiTests(
         {
             [candidate.Id] =
             [
-                Suggest(third, 0.4f),
-                Suggest(highest, 0.6f),
-                Suggest(highest, 0.95f, evidenceCount: 2),
-                Suggest(second, 0.9f),
+                Suggest(third, 40f),
+                Suggest(highest, 60f),
+                Suggest(highest, 95f, evidenceCount: 2),
+                Suggest(second, 90f),
             ],
         }, TestContext.Current.CancellationToken);
 
@@ -40,7 +40,7 @@ public sealed class FaceProviderSuggestionApiTests(
 
         // Assert
         suggestions.Select(item => item.PerformerId).Should().Equal(highest.Id, second.Id);
-        suggestions.Select(item => item.Confidence).Should().Equal(0.95f, 0.9f);
+        suggestions.Select(item => item.Confidence).Should().Equal(95f, 90f);
         suggestions[0].Evidence.Should().HaveCount(2);
         linkedSuggestions.Should().BeEmpty();
         await missing.Should().ThrowAsync<InvalidOperationException>()
@@ -64,14 +64,14 @@ public sealed class FaceProviderSuggestionApiTests(
         {
             [linkable.Id] =
             [
-                Suggest(competing, 0.4f),
-                Suggest(top, 0.94f),
-                Suggest(top, 0.8f),
+                Suggest(competing, 40f),
+                Suggest(top, 94f),
+                Suggest(top, 80f),
             ],
             [conflict.Id] =
             [
-                Suggest(competing, 0.93f, conflictGroupId: "planned-conflict"),
-                Suggest(top, 0.9f, conflictGroupId: "planned-conflict"),
+                Suggest(competing, 93f, conflictGroupId: "planned-conflict"),
+                Suggest(top, 90f, conflictGroupId: "planned-conflict"),
             ],
         }, TestContext.Current.CancellationToken);
 
@@ -144,10 +144,10 @@ public sealed class FaceProviderSuggestionApiTests(
 
         await ConfigureFaceSuggestionPlanAsync(new Dictionary<int, IReadOnlyList<FaceSuggestionDto>>
         {
-            [included.Id] = [Suggest(performer, 0.96f)],
-            [hiddenFace.Id] = [Suggest(performer, 0.99f)],
-            [outOfWindowFace.Id] = [Suggest(performer, 0.8f)],
-            [nonMediaFace.Id] = [Suggest(performer, 0.8f)],
+            [included.Id] = [Suggest(performer, 96f)],
+            [hiddenFace.Id] = [Suggest(performer, 99f)],
+            [outOfWindowFace.Id] = [Suggest(performer, 80f)],
+            [nonMediaFace.Id] = [Suggest(performer, 80f)],
         }, TestContext.Current.CancellationToken);
 
         // Act
@@ -171,8 +171,8 @@ public sealed class FaceProviderSuggestionApiTests(
         await AsDbUser().CreateCompletedAiRunAsync(secondTargetRunKey, AiRunTargetType.Video, secondTargetVideo.Id, startedAt, completedAt, TestContext.Current.CancellationToken);
         await ConfigureFaceSuggestionPlanAsync(new Dictionary<int, IReadOnlyList<FaceSuggestionDto>>
         {
-            [included.Id] = [Suggest(performer, 0.96f)],
-            [secondTargetFace.Id] = [Suggest(performer, 0.85f)],
+            [included.Id] = [Suggest(performer, 96f)],
+            [secondTargetFace.Id] = [Suggest(performer, 85f)],
         }, TestContext.Current.CancellationToken);
 
         var ambiguousReview = await AsUser(ApiTestUsers.Eva).GetAiRunFaceReviewAsync(startedAt, completedAt, cancellationToken: TestContext.Current.CancellationToken);
@@ -190,7 +190,7 @@ public sealed class FaceProviderSuggestionApiTests(
         var face = await AsUser().CreateFaceAsync(new FaceCreateDto(label, null, false, null), TestContext.Current.CancellationToken);
         await ConfigureFaceSuggestionPlanAsync(new Dictionary<int, IReadOnlyList<FaceSuggestionDto>>
         {
-            [face.Id] = [Suggest(rejectedPerformer, 0.72f), Suggest(nextBest, 0.324f)],
+            [face.Id] = [Suggest(rejectedPerformer, 72f), Suggest(nextBest, 32.4f)],
         }, TestContext.Current.CancellationToken);
 
         var member = AsUser(ApiTestUsers.Eva);
@@ -198,7 +198,7 @@ public sealed class FaceProviderSuggestionApiTests(
 
         // The projection is global and is recomputed from the global ranking, so the rejected performer
         // lands back in the cached columns — the state that used to resurface it on the faces list.
-        await AsDbUser().MaterializeFaceTopSuggestionAsync(face.Id, rejectedPerformer.Id, rejectedPerformer.Name, 0.72f, TestContext.Current.CancellationToken);
+        await AsDbUser().MaterializeFaceTopSuggestionAsync(face.Id, rejectedPerformer.Id, rejectedPerformer.Name, 72f, TestContext.Current.CancellationToken);
 
         // Act
         var listed = await member.FindFacesAsync(label: label, cancellationToken: TestContext.Current.CancellationToken);
@@ -212,7 +212,7 @@ public sealed class FaceProviderSuggestionApiTests(
         var listedFace = listed.Items.Should().ContainSingle(item => item.Id == face.Id).Subject;
         listedFace.TopSuggestion.Should().NotBeNull();
         listedFace.TopSuggestion!.PerformerId.Should().Be(nextBest.Id);
-        listedFace.TopSuggestion.Confidence.Should().Be(0.324f);
+        listedFace.TopSuggestion.Confidence.Should().Be(32.4f);
         detail.TopSuggestion.Should().NotBeNull();
         detail.TopSuggestion!.PerformerId.Should().Be(nextBest.Id);
         live.Select(item => item.PerformerId).Should().NotContain(rejectedPerformer.Id);
@@ -225,6 +225,7 @@ public sealed class FaceProviderSuggestionApiTests(
         otherUserFilteredOnRejected.Items.Should().ContainSingle(item => item.Id == face.Id);
     }
 
+    // Confidence is a 0-100 score, as providers report it; evidence similarity is a 0-1 cosine.
     private static FaceSuggestionDto Suggest(
         PerformerDto performer,
         float confidence,
@@ -237,7 +238,7 @@ public sealed class FaceProviderSuggestionApiTests(
             Confidence: confidence,
             Why: "api-test-provider",
             Evidence: Enumerable.Range(0, evidenceCount)
-                .Select(index => new FaceSuggestionEvidenceDto(index + 1, null, confidence))
+                .Select(index => new FaceSuggestionEvidenceDto(index + 1, null, confidence / 100f))
                 .ToList(),
             ConflictGroupId: conflictGroupId);
 }

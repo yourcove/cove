@@ -45,6 +45,12 @@ public sealed class FaceFilter
     /// </summary>
     public StringCriterion? PathCriterion { get; init; }
     public BoolCriterion? HasCoverCriterion { get; init; }
+    /// <summary>
+    /// Whether the face has a stored top suggestion (unlinked faces only carry one). False finds the faces that
+    /// match no one well enough to suggest: with few appearances they are noise, with many they are someone who
+    /// keeps appearing and has not been identified.
+    /// </summary>
+    public BoolCriterion? HasSuggestionCriterion { get; init; }
     public BoolCriterion? IgnoredCriterion { get; init; }
     /// <summary>The linked performer.</summary>
     public MultiIdCriterion? PerformersCriterion { get; init; }

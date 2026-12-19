@@ -16,6 +16,8 @@ public class ExtensionEventContractTests
     [InlineData(EventType.TextDeleted, "textdeleted", "text.deleted")]
     [InlineData(EventType.VideoUpdated, "video.updated", "video.updated")]
     [InlineData(EventType.RatingDeleted, "rating.deleted", "rating.deleted")]
+    // AI Faces matches this name to merge a performer's newly linked faces.
+    [InlineData(EventType.PerformerFacesLinked, "performer.faces-linked", "performer.faces-linked")]
     public void BridgePreservesWireNameAndProvidesCanonicalName(
         EventType type,
         string expectedWireName,

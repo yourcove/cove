@@ -108,6 +108,11 @@ public sealed class EmbeddingService(
 
         if (options.HostType.HasValue) Add("HostType", (int)options.HostType.Value);
         if (options.HostId.HasValue) Add("HostId", options.HostId.Value);
+        if (options.ExcludeHostId is int excluded)
+        {
+            conditions.Add($"\"HostId\" <> {{{args.Count}}}");
+            args.Add(excluded);
+        }
         if (!string.IsNullOrWhiteSpace(options.Kind)) Add("Kind", options.Kind!);
         if (options.IsSemantic.HasValue) Add("IsSemantic", options.IsSemantic.Value);
         if (!string.IsNullOrWhiteSpace(options.SourceKey)) Add("SourceKey", options.SourceKey!);
@@ -140,6 +145,9 @@ public sealed class EmbeddingService(
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('hnsw.ef_search', {efSearch.ToString(System.Globalization.CultureInfo.InvariantCulture)}, true)",
                 cancellationToken);
+            // Filtering a heavily sampled source can exhaust the initial HNSW candidates.
+            if (options.ExcludeHostId.HasValue)
+                await db.Database.ExecuteSqlRawAsync("SET LOCAL hnsw.iterative_scan = strict_order", cancellationToken);
             var list = await db.Embeddings.FromSqlRaw(sql, args.ToArray()).AsNoTracking().ToListAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return list;
@@ -164,6 +172,8 @@ public sealed class EmbeddingService(
 
         if (options.HostId.HasValue)
             query = query.Where(embedding => embedding.HostId == options.HostId.Value);
+        if (options.ExcludeHostId.HasValue)
+            query = query.Where(embedding => embedding.HostId != options.ExcludeHostId.Value);
 
         if (!string.IsNullOrWhiteSpace(options.Kind))
             query = query.Where(embedding => embedding.Kind == options.Kind);

@@ -81,6 +81,7 @@ public class FaceRepository : IFaceRepository
         query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, face => face.ImageCount);
         query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Face, null, filter.CustomFieldCriteria);
         query = FilterHelpers.ApplyBool(query, filter.HasCoverCriterion, face => face.CoverBlobId != null && face.CoverBlobId != "");
+        query = FilterHelpers.ApplyBool(query, filter.HasSuggestionCriterion, face => face.TopSuggestionPerformerId != null);
 
         var hasTopSuggestionFilter = filter.MinSuggestionConfidence.HasValue
             || filter.SuggestionConfidenceCriterion != null

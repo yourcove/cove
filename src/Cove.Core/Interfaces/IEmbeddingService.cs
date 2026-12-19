@@ -7,6 +7,8 @@ public sealed class EmbeddingSearchOptions
 {
     public EmbeddingHostType? HostType { get; init; }
     public int? HostId { get; init; }
+    /// <summary>Exclude every observation of the source host before limiting the neighbor list.</summary>
+    public int? ExcludeHostId { get; init; }
     public string? Kind { get; init; }
     public string? KindFamily { get; init; }
     public EmbeddingModality? Modality { get; init; }

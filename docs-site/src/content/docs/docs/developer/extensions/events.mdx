@@ -119,6 +119,14 @@ Ratings have their own lifecycle because they are scoped to the current user and
 
 `EntityType` and `EntityId` identify the rated entity. `Data["entity"]` contains `userId`, the normalized `aspect`, and `value`; the deletion value is `null`. Clearing an aspect that has no rating is a no-op and does not publish an event.
 
+## Face link events
+
+Cove publishes `performer.faces-linked` when faces become linked to a performer: a user links one or many faces, accepts a suggested match, edits a face's performer, moves appearances to a named performer, merges a linked face into an unlinked one, or merges performers that have faces.
+
+`EntityType` is `performer` and `EntityId` is the performer that gained the faces. `Data["entity"]` contains `faceIds`, an `int[]` of the faces now linked to that performer. A request that links faces to several performers publishes one event per performer, and a large batch can publish more than one event for the same performer.
+
+The event is published only when a link changed. Linking a face to the performer it already has, and unlinking a face, publish nothing. Faces that were merged into another face are left out; the face they were merged into is reported instead when it gained the link.
+
 ## Delivery behavior
 
 Extension events are best-effort process-local notifications. Cove does not persist, replay, retry, or globally order them. The host queues each event independently after publication so an extension handler does not block the mutation request. Multiple handlers or events—including events from one bulk request—can therefore run concurrently. A host shutdown or process failure can lose an event that has already been published but not dispatched.
