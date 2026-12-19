@@ -59,10 +59,9 @@ internal sealed class ScanDiscoveryService(
             directoryScanStates);
 
         // A forced rescan validates every file again, whatever earlier scans made of it.
-        var rejectedFiles = ScanRejectedFileIndex.Empty(matchingEnabled: !options.Rescan);
-        if (scanTargets.Count > 0)
+        ScanRejectedFileIndex rejectedFiles;
+        await using (var rejectedScope = scopeFactory.CreateAsyncScope())
         {
-            await using var rejectedScope = scopeFactory.CreateAsyncScope();
             var rejectedDb = rejectedScope.ServiceProvider.GetRequiredService<CoveContext>();
             if (rejectedDb.Database.IsRelational())
                 rejectedDb.Database.SetCommandTimeout(ScanCommandTimeout);
@@ -495,7 +494,9 @@ internal sealed class ScanDiscoveryService(
                         }
                         else
                         {
-                            rejectedFiles.Forget(ScanPath.NormalizeStoredFilePath(ScanPath.Normalize(rejectedPath)));
+                            // Missing, or a lookup that failed: Exists does not tell them apart. List the directory in full
+                            // next time, which forgets the file only if it really is gone.
+                            observation.MarkRequiresConfirmation();
                         }
                     }
                     catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)

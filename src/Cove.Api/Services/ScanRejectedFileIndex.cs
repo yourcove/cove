@@ -41,8 +41,6 @@ internal sealed class ScanRejectedFileIndex
 
     public int Count => _known.Count;
 
-    public static ScanRejectedFileIndex Empty(bool matchingEnabled) => new([], matchingEnabled);
-
     /// <param name="matchingEnabled">False for a forced rescan, which validates every file again whatever is remembered.</param>
     public static async Task<ScanRejectedFileIndex> LoadAsync(CoveContext db, bool matchingEnabled, CancellationToken ct)
         => new(await db.ScanRejectedFiles.AsNoTracking().ToListAsync(ct), matchingEnabled);
@@ -55,8 +53,9 @@ internal sealed class ScanRejectedFileIndex
         => _matchingEnabled && _nativePathsByFolder.TryGetValue(storedFolderPath, out var paths) ? paths : [];
 
     /// <summary>
-    /// Notes that discovery found this path and says whether it is still the file that was rejected: same size, and a
-    /// modified time that did not advance.
+    /// Notes that discovery found this path and says whether it is still the file that was rejected: same size and the same
+    /// modified time. Any difference counts, also an older time, because a replacement copied with its original time is a
+    /// different file.
     /// </summary>
     public bool IsUnchangedRejection(DiscoveredFile file)
     {
@@ -64,8 +63,7 @@ internal sealed class ScanRejectedFileIndex
             return false;
 
         _seen.TryAdd(known.Path, 0);
-        return _matchingEnabled
-            && ScanExistingFileIndex.GetChangeReason(known.Size, known.ModTime, file.Size, file.ModTime) == ScanFileChangeReason.Unchanged;
+        return _matchingEnabled && known.Size == file.Size && known.ModTime == StoredModTime(file);
     }
 
     /// <summary>Remembers that the file, as discovery saw it, cannot be imported.</summary>
@@ -77,10 +75,30 @@ internal sealed class ScanRejectedFileIndex
         {
             Path = path,
             Size = file.Size,
-            ModTime = file.ModTime,
-            Reason = reason is { Length: > 500 } ? reason[..500] : reason,
+            ModTime = StoredModTime(file),
+            Reason = Truncate(reason),
             RejectedAt = DateTime.UtcNow,
         };
+    }
+
+    /// <summary>
+    /// The modified time as the filesystem reports it, not rounded to seconds like an imported file's: a same-size
+    /// replacement written within the same second has to count as a change. Cut to the microseconds the database keeps,
+    /// so the value read back compares equal.
+    /// </summary>
+    private static DateTime StoredModTime(DiscoveredFile file)
+    {
+        var observed = file.ObservedModTime.Kind == DateTimeKind.Utc ? file.ObservedModTime : file.ObservedModTime.ToUniversalTime();
+        return new DateTime(observed.Ticks - (observed.Ticks % TimeSpan.TicksPerMicrosecond), DateTimeKind.Utc);
+    }
+
+    private static string? Truncate(string? reason)
+    {
+        const int MaxLength = 500;
+        if (reason is not { Length: > MaxLength })
+            return reason;
+        // Half of a surrogate pair cannot be stored.
+        return char.IsHighSurrogate(reason[MaxLength - 1]) ? reason[..(MaxLength - 1)] : reason[..MaxLength];
     }
 
     /// <summary>Forgets a path that validated or is no longer on disk.</summary>

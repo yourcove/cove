@@ -109,7 +109,6 @@ internal sealed class ScanJobRunner(
             var validatedKnownPaths = new ConcurrentBag<string>();
             var validatedNewPaths = new ConcurrentBag<string>();
             var relinkedEntities = new ConcurrentBag<(string Kind, int EntityId)>();
-            var rejectedFilesSaved = false;
             var knownRejectedCount = 0;
 
             if (files.Count > 0)
@@ -624,9 +623,6 @@ internal sealed class ScanJobRunner(
                     typeMismatchCount,
                     failedCount);
 
-                await rejectedFiles.SaveAsync(scopeFactory, directoryScanContext, logger, ct);
-                rejectedFilesSaved = true;
-
                 // Phase 3: Create galleries from folders (if enabled)
                 var phaseStopwatch = Stopwatch.StartNew();
                 if (cfg.CreateGalleriesFromFolders || discovery.HasForceGalleryHints)
@@ -652,9 +648,6 @@ internal sealed class ScanJobRunner(
                 assetGenerationFailureCount += assetSummary.FailedItems;
                 logger.LogInformation("Scan phase asset generation completed in {ElapsedMs} ms.", phaseStopwatch.ElapsedMilliseconds);
             }
-
-            if (!rejectedFilesSaved)
-                await rejectedFiles.SaveAsync(scopeFactory, directoryScanContext, logger, ct);
 
             if (directoryScanContext.Enabled)
                 await discoveryService.PersistDirectoryScanStatesAsync(directoryScanContext, ct);
@@ -694,13 +687,21 @@ internal sealed class ScanJobRunner(
             }
 
             var healthStopwatch = Stopwatch.StartNew();
-            await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
+            var healthRecorded = await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
             {
                 await recorder.RecordUnreadablePathsAsync(unreadableFiles.ToArray(), ct);
                 await recorder.RecordValidatedPathsAsync(validatedKnownPaths.ToArray(), ct, validatedNewPaths.ToArray());
                 await recorder.RecordRelinkedEntitiesAsync(relinkedEntities.ToArray(), ct);
             });
             logger.LogInformation("Scan phase file health recording completed in {ElapsedMs} ms.", healthStopwatch.ElapsedMilliseconds);
+
+            // Saved only after File Health has its findings, and only if it has them: once a rejection is remembered, later
+            // scans leave the file alone and would never report it. A scan that stops before this point, or whose findings
+            // could not be recorded, validates the same files again next time.
+            if (healthRecorded)
+                await rejectedFiles.SaveAsync(scopeFactory, directoryScanContext, logger, ct);
+            else
+                logger.LogWarning("File Health could not record this scan's findings, so the files it rejected are not remembered and will be validated again by the next scan.");
 
             var completionSummary = $"Scan complete: {importedCount:N0} imported, {updatedCount:N0} updated, {FormatCount(invalidMediaSkippedCount, "invalid media file", "invalid media files")} skipped, {FormatCount(deferredFileCount, "unsettled file", "unsettled files")} deferred, {FormatCount(failedCount, "file failure", "file failures")}, {FormatCount(assetGenerationFailureCount, "asset generation failure", "asset generation failures")}.";
             if (knownRejectedCount > 0)
@@ -738,18 +739,31 @@ internal sealed class ScanJobRunner(
                     case ScanFileValidationStatus.Deferred:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
                         // An empty file stays empty until its size changes; other deferrals are about timing and must be retried.
-                        if (file.Size == 0)
+                        var emptyFile = validation.Reason == ScanFileValidator.EmptyFileReason;
+                        if (emptyFile)
                             rejectedFiles.Reject(file, validation.Reason);
                         Interlocked.Increment(ref deferredFileCount);
-                        logger.LogInformation("Deferring unsettled scan file; it will be retried on the next scan. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
+                        logger.LogInformation(
+                            emptyFile
+                                ? "Deferring empty scan file; it will be retried when its size or modified time changes. Path={Path}, Reason={Reason}"
+                                : "Deferring unsettled scan file; it will be retried on the next scan. Path={Path}, Reason={Reason}",
+                            file.Path,
+                            validation.Reason);
                         progress.Report(0.85, $"Deferred unsettled file {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                     case ScanFileValidationStatus.Invalid:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
-                        rejectedFiles.Reject(file, validation.Reason);
+                        var remembered = validation.ContentConfirmed;
+                        if (remembered)
+                            rejectedFiles.Reject(file, validation.Reason);
                         unreadableFiles.Add((file.StoredPath, mediaKind, validation));
                         Interlocked.Increment(ref invalidMediaSkippedCount);
-                        logger.LogWarning("Skipping invalid media file; it will be retried when its size or modified time changes. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
+                        logger.LogWarning(
+                            remembered
+                                ? "Skipping invalid media file; it will be retried when its size or modified time changes. Path={Path}, Reason={Reason}"
+                                : "Skipping media file whose rejection may not be about its content; it will be retried on the next scan. Path={Path}, Reason={Reason}",
+                            file.Path,
+                            validation.Reason);
                         progress.Report(0.85, $"Skipped invalid media file {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                     default:
