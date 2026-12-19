@@ -108,6 +108,7 @@ internal sealed class ScanJobRunner(
             var unreadableFiles = new ConcurrentBag<(string Path, ScanMediaKind Kind, ScanFileValidationResult Validation)>();
             var validatedKnownPaths = new ConcurrentBag<string>();
             var validatedNewPaths = new ConcurrentBag<string>();
+            var corruptContentPaths = new ConcurrentDictionary<string, byte>(FilesystemPaths.PathComparer);
             var relinkedEntities = new ConcurrentBag<(string Kind, int EntityId)>();
             var knownRejectedCount = 0;
 
@@ -502,7 +503,7 @@ internal sealed class ScanJobRunner(
                                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                                 {
                                     directoryScanContext.MarkRequiresConfirmation(file.Path);
-                                    RememberCorruptContent(file, ex);
+                                    RememberCorruptContent(file, isKnownFile, ex);
                                     Interlocked.Increment(ref failedCount);
                                     logger.LogError(ex, "Error processing file: {Path}", file.Path);
                                 }
@@ -574,7 +575,7 @@ internal sealed class ScanJobRunner(
                                         // previously-good items one at a time. Rare: the hot path (new files,
                                         // ffprobe errors are swallowed internally) does not throw here.
                                         directoryScanContext.MarkRequiresConfirmation(file.Path);
-                                        RememberCorruptContent(file, ex);
+                                        RememberCorruptContent(file, item.IsKnownFile, ex);
                                         Interlocked.Increment(ref failedCount);
                                         logger.LogError(ex, "Error processing file: {Path}", file.Path);
                                         workerDb.ChangeTracker.Clear();
@@ -690,7 +691,10 @@ internal sealed class ScanJobRunner(
             var healthRecorded = await FileHealthIssueRecorder.RunAsync(scopeFactory, async recorder =>
             {
                 await recorder.RecordUnreadablePathsAsync(unreadableFiles.ToArray(), ct);
-                await recorder.RecordValidatedPathsAsync(validatedKnownPaths.ToArray(), ct, validatedNewPaths.ToArray());
+                await recorder.RecordValidatedPathsAsync(
+                    validatedKnownPaths.Where(path => !corruptContentPaths.ContainsKey(path)).ToArray(),
+                    ct,
+                    validatedNewPaths.Where(path => !corruptContentPaths.ContainsKey(path)).ToArray());
                 await recorder.RecordRelinkedEntitiesAsync(relinkedEntities.ToArray(), ct);
             });
             logger.LogInformation("Scan phase file health recording completed in {ElapsedMs} ms.", healthStopwatch.ElapsedMilliseconds);
@@ -712,12 +716,32 @@ internal sealed class ScanJobRunner(
             eventBus.Publish(new CoveEvent(EventType.ScanCompleted));
 
             // Importing found the content itself broken, such as a zip whose entries cannot be read. That is a property of
-            // the bytes, so the file is not worth another attempt until it changes.
-            void RememberCorruptContent(DiscoveredFile file, Exception ex)
+            // the bytes, so the file is not worth another attempt until it changes. It passed validation first, so it is
+            // reported to File Health here and taken back out of the validated paths, which would close that issue again.
+            // File Health reports a file the scan refused only while the library does not know its path, so the rejection
+            // of a known file is not remembered: it would be left alone without anything showing why.
+            void RememberCorruptContent(DiscoveredFile file, bool isKnownFile, Exception ex)
             {
-                if (ex is InvalidDataException)
+                if (ex is not InvalidDataException)
+                {
+                    rejectedFiles.Forget(file.StoredPath);
+                    return;
+                }
+
+                corruptContentPaths.TryAdd(file.StoredPath, 0);
+                unreadableFiles.Add((file.StoredPath, MediaKindOf(file), ScanFileValidationResult.Invalid(ex.Message)));
+                if (isKnownFile)
+                    rejectedFiles.Forget(file.StoredPath);
+                else
                     rejectedFiles.Reject(file, ex.Message);
             }
+
+            ScanMediaKind MediaKindOf(DiscoveredFile file)
+                => galleryExts.Contains(file.Extension) ? ScanMediaKind.Gallery
+                    : imageExts.Contains(file.Extension) ? ScanMediaKind.Image
+                    : audioExts.Contains(file.Extension) ? ScanMediaKind.Audio
+                    : textExts.Contains(file.Extension) ? ScanMediaKind.Text
+                    : ScanMediaKind.Video;
 
             void RecordPersistedFile(bool isKnownFile)
             {

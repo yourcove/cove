@@ -86,9 +86,15 @@ internal sealed class ScanRejectedFileIndex
     /// replacement written within the same second has to count as a change. Cut to the microseconds the database keeps,
     /// so the value read back compares equal.
     /// </summary>
-    private static DateTime StoredModTime(DiscoveredFile file)
+    private static DateTime StoredModTime(DiscoveredFile file) => StoredModTime(file.ObservedModTime);
+
+    /// <summary>Whether a file on disk with this size and modified time is still the one the rejection is about.</summary>
+    public static bool IsSameFile(ScanRejectedFile rejection, long size, DateTime observedModTime)
+        => rejection.Size == size && rejection.ModTime == StoredModTime(observedModTime);
+
+    private static DateTime StoredModTime(DateTime observedModTime)
     {
-        var observed = file.ObservedModTime.Kind == DateTimeKind.Utc ? file.ObservedModTime : file.ObservedModTime.ToUniversalTime();
+        var observed = observedModTime.Kind == DateTimeKind.Utc ? observedModTime : observedModTime.ToUniversalTime();
         return new DateTime(observed.Ticks - (observed.Ticks % TimeSpan.TicksPerMicrosecond), DateTimeKind.Utc);
     }
 

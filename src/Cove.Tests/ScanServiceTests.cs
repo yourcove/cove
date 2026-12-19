@@ -864,6 +864,19 @@ public class ScanServiceTests
         => Assert.Equal(expected, FfprobeMediaProbeService.ReportsInvalidData(json));
 
     [Fact]
+    public void UnimportedFileHealthIssueSaysWhenTheFileIsTriedAgain()
+    {
+        var remembered = ScanFileValidationResult.Invalid("the ISO media container is shorter than a declared box");
+        var retried = ScanFileValidationResult.Invalid("Header missing") with { ContentConfirmed = false };
+
+        var rememberedDetail = Cove.Api.Services.Health.Checks.UnreadableMediaHealthCheck.DescribeUnimported("/library/a.mp4", ScanMediaKind.Video, remembered).Detail;
+        var retriedDetail = Cove.Api.Services.Health.Checks.UnreadableMediaHealthCheck.DescribeUnimported("/library/b.mp3", ScanMediaKind.Audio, retried).Detail;
+
+        Assert.Contains("when its size or modified time changes", rememberedDetail);
+        Assert.Contains("on every scan", retriedDetail);
+    }
+
+    [Fact]
     [RequiresPostgres]
     public async Task FileHealthRecorderReportsWhetherRecordingSucceeded()
     {
@@ -1056,6 +1069,13 @@ public class ScanServiceTests
             environment.Service.StartScan();
             Assert.Contains("0 file failures", environment.JobService.LatestSubTask);
             Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+
+            // The archive passed validation and failed while it was read, so nothing but this reports it once it is left alone.
+            await using var scope = environment.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+            var issue = Assert.Single(await db.FileHealthIssues.ToListAsync(TestContext.Current.CancellationToken));
+            Assert.EndsWith("broken.zip", issue.Path);
+            Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
         }
         finally
         {
