@@ -93,3 +93,24 @@ it.each([
   fireEvent.click(screen.getByText("Performer 2:"));
   expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ kind: "expression", path: [1] }));
 });
+
+it("only shows legacy distinct matching while two performer conditions qualify", () => {
+  const rule = { filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: true } } } } };
+  const client = new QueryClient();
+  const chips = (count: number) => (
+    <QueryClientProvider client={client}>
+      <ActiveObjectFilterChips
+        criteriaDefinitions={VIDEO_CRITERIA}
+        objectFilter={{
+          _filterExpression: { operator: "AND", distinctRelatedMatches: true, children: [rule, rule].slice(0, count) },
+        }}
+        onEdit={vi.fn()}
+        onRemove={vi.fn()}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(chips(2));
+  expect(screen.getByText("Different performers")).toBeVisible();
+  rerender(chips(1));
+  expect(screen.queryByText("Different performers")).not.toBeInTheDocument();
+});

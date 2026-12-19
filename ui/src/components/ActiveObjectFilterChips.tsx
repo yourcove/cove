@@ -25,7 +25,7 @@ import {
   getFilterExpressionPresentationOperator,
   sortFilterExpressionChildrenForDisplay,
 } from "../utils/filterExpressionPresentation";
-import { repairRelatedScopes } from "../utils/filterExpressionTree";
+import { isFilterEligibleForRelatedScope, repairRelatedScopes } from "../utils/filterExpressionTree";
 import {
   describeRelativeDate,
   parseRelativeDateExpression,
@@ -913,7 +913,7 @@ function getLogicalFilterEntries(
       const expression = value as ChipFilterExpression;
       const expressionChildren = expression.children ?? [];
       const flatAnd =
-        !expression.distinctRelatedMatches &&
+        !hasLegacyAssignment(expression) &&
         !expression.relatedScope &&
         expression.operator === "AND" &&
         expressionChildren.every((child) => child.filter && !child.group);
@@ -978,6 +978,15 @@ type ChipFilterExpression = {
   relatedScope?: { filterKey?: string; matchMode?: "reuse" | "distinct" };
   children?: Array<{ filter?: Record<string, unknown>; group?: ChipFilterExpression }>;
 };
+
+function hasLegacyAssignment(expression: ChipFilterExpression) {
+  return (
+    expression.distinctRelatedMatches &&
+    expression.operator === "AND" &&
+    (expression.children?.filter((child) => isFilterEligibleForRelatedScope(child.filter, "performerFilterCriterion"))
+      .length ?? 0) >= 2
+  );
+}
 
 function isIncompleteExpressionDraft(filter: Record<string, unknown>): boolean {
   const keys = Object.keys(filter);
@@ -1215,7 +1224,7 @@ function FilterExpressionChipDisplay({
             {expression.relatedScope?.matchMode === "distinct" ? "Must be different" : "May be the same"}
           </span>
         ) : null}
-        {expression.distinctRelatedMatches && !relatedScopeCriterion && (
+        {hasLegacyAssignment(expression) && !relatedScopeCriterion && (
           <span className="ml-1 text-xs text-secondary">Different performers</span>
         )}
         <div className="flex min-w-0 flex-wrap items-start gap-1 max-sm:flex-col">
