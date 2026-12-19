@@ -250,7 +250,9 @@ function ExpressionGroupEditor({
   const [groupingMode, setGroupingMode] = useState(false);
   const [openMenu, setOpenMenu] = useState<"group" | number | null>(null);
   const [moveMenuIndex, setMoveMenuIndex] = useState<number | null>(null);
-  const [operatorPickerOpen, setOperatorPickerOpen] = useState(false);
+  const [pickerAt, setPickerAt] = useState<"header" | number | null>(null);
+  const operatorPickerOpen = pickerAt !== null;
+  const pickerTrigger = useRef<HTMLButtonElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const childFocusRefs = useRef(new Map<number, HTMLElement>());
@@ -287,7 +289,7 @@ function ExpressionGroupEditor({
     setGroupingMode(false);
     setOpenMenu(null);
     setMoveMenuIndex(null);
-    setOperatorPickerOpen(false);
+    setPickerAt(null);
     setCollapsed(false);
   }
   useEffect(() => {
@@ -305,7 +307,7 @@ function ExpressionGroupEditor({
         ),
       0,
     );
-  }, [groupPathKey, operatorPickerOpen]);
+  }, [groupPathKey, operatorPickerOpen, pickerAt]);
   const focusChildAfterChange = (index: number) => {
     window.setTimeout(
       () =>
@@ -418,12 +420,24 @@ function ExpressionGroupEditor({
     }
     setCollapsed(false);
     setSelected(new Set());
+    setPickerAt(null);
+    setOpenMenu(null);
     setGroupingMode(true);
     window.setTimeout(() => childFocusRefs.current.get(displayedChildren[0]?.index ?? 0)?.focus(), 0);
   };
+  const restoreOperatorFocus = () => {
+    const trigger = pickerTrigger.current;
+    window.setTimeout(() => (trigger?.isConnected ? trigger : operatorButtonRef.current)?.focus(), 0);
+  };
+  const toggleOperatorPicker = (location: "header" | number, trigger: HTMLButtonElement) => {
+    pickerTrigger.current = trigger;
+    setOpenMenu(null);
+    setMoveMenuIndex(null);
+    setPickerAt((current) => (current === location ? null : location));
+  };
   const setOperator = (nextMode: "AND" | "OR" | "JUST_ONE" | "NONE") => {
     setOpenMenu(null);
-    setOperatorPickerOpen(false);
+    setPickerAt(null);
     const { relatedScope, _suspendedRelatedScope, ...unscopedGroup } = group as EditableFilterExpression;
     const previousScope = relatedScope ?? _suspendedRelatedScope;
     const nextGroup: EditableFilterExpression = {
@@ -445,7 +459,7 @@ function ExpressionGroupEditor({
       }
     }
     onChange(nextGroup);
-    window.setTimeout(() => operatorButtonRef.current?.focus(), 0);
+    restoreOperatorFocus();
   };
   const toggleSelection = (index: number) =>
     setSelected((current) => {
@@ -464,6 +478,51 @@ function ExpressionGroupEditor({
     setOpenMenu(null);
     window.setTimeout(() => trigger?.focus(), 0);
   };
+  const operatorPicker = operatorPickerOpen ? (
+    <div
+      data-expression-operator-picker={groupPathKey}
+      className="inline-flex flex-wrap max-w-full rounded-lg bg-card p-1"
+      role="group"
+      aria-label="How conditions are combined"
+    >
+      <button
+        type="button"
+        aria-label="All"
+        aria-pressed={mode === "AND"}
+        onClick={() => setOperator("AND")}
+        className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "AND" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.AND.selectedClassName : "text-secondary hover:text-foreground"}`}
+      >
+        All
+      </button>
+      <button
+        type="button"
+        aria-label="Any"
+        aria-pressed={mode === "OR"}
+        onClick={() => setOperator("OR")}
+        className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "OR" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.OR.selectedClassName : "text-secondary hover:text-foreground"}`}
+      >
+        Any
+      </button>
+      <button
+        type="button"
+        aria-label="Just One"
+        aria-pressed={mode === "JUST_ONE"}
+        onClick={() => setOperator("JUST_ONE")}
+        className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "JUST_ONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.JUST_ONE.selectedClassName : "text-secondary hover:text-foreground"}`}
+      >
+        Just One
+      </button>
+      <button
+        type="button"
+        aria-label="None"
+        aria-pressed={mode === "NONE"}
+        onClick={() => setOperator("NONE")}
+        className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "NONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.NONE.selectedClassName : "text-secondary hover:text-foreground"}`}
+      >
+        None
+      </button>
+    </div>
+  ) : null;
   const isActiveMoveDestination = Boolean(
     activeKeyboardDestination && expressionPathsEqual(activeKeyboardDestination.path, groupPath),
   );
@@ -474,7 +533,7 @@ function ExpressionGroupEditor({
 
   return (
     <section
-      className={`relative space-y-2 rounded-lg bg-card/20 py-2 pl-4 pr-2 ${isActiveMoveDestination ? "ring-2 ring-accent ring-offset-2 ring-offset-background" : isAvailableDropDestination ? "ring-1 ring-accent/50" : ""}`}
+      className={`relative space-y-2 rounded-lg ${root ? "bg-card/20" : "border border-border bg-card/40"} py-2 pl-4 pr-2 ${isActiveMoveDestination ? "ring-2 ring-accent ring-offset-2 ring-offset-background" : isAvailableDropDestination ? "ring-1 ring-accent/50" : ""}`}
       aria-label={
         relatedScopeCriterion
           ? `${relatedScopeCriterion.label} ${presentation.label} group`
@@ -509,8 +568,8 @@ function ExpressionGroupEditor({
         event.preventDefault();
         event.stopPropagation();
         if (operatorPickerOpen) {
-          setOperatorPickerOpen(false);
-          window.setTimeout(() => operatorButtonRef.current?.focus(), 0);
+          setPickerAt(null);
+          restoreOperatorFocus();
         } else closeMenuAndRestoreFocus();
       }}
     >
@@ -534,73 +593,25 @@ function ExpressionGroupEditor({
               ref={operatorButtonRef}
               type="button"
               data-expression-group-control={groupPathKey}
-              aria-label={`${operatorPickerOpen ? "Close" : "Change"} ${operatorText} operator`}
-              aria-expanded={operatorPickerOpen}
+              aria-label={`${pickerAt === "header" ? "Close" : "Change"} ${operatorText} operator`}
+              aria-expanded={pickerAt === "header"}
               title={`Change ${presentation.label} group operator`}
-              onClick={() => {
-                setOpenMenu(null);
-                setMoveMenuIndex(null);
-                setOperatorPickerOpen((current) => !current);
-              }}
+              onClick={(event) => toggleOperatorPicker("header", event.currentTarget)}
               className={`rounded-md px-2 py-1 text-sm font-semibold ${presentation.labelClassName}`}
             >
               {operatorText}
             </button>
-            {operatorPickerOpen ? (
-              <div
-                data-expression-operator-picker={groupPathKey}
-                className="inline-flex max-w-full rounded-lg bg-card p-1"
-                role="group"
-                aria-label="How conditions are combined"
-              >
-                <button
-                  type="button"
-                  aria-label="All"
-                  aria-pressed={mode === "AND"}
-                  onClick={() => setOperator("AND")}
-                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "AND" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.AND.selectedClassName : "text-secondary hover:text-foreground"}`}
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  aria-label="Any"
-                  aria-pressed={mode === "OR"}
-                  onClick={() => setOperator("OR")}
-                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "OR" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.OR.selectedClassName : "text-secondary hover:text-foreground"}`}
-                >
-                  Any
-                </button>
-                <button
-                  type="button"
-                  aria-label="Just One"
-                  aria-pressed={mode === "JUST_ONE"}
-                  onClick={() => setOperator("JUST_ONE")}
-                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "JUST_ONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.JUST_ONE.selectedClassName : "text-secondary hover:text-foreground"}`}
-                >
-                  Just One
-                </button>
-                <button
-                  type="button"
-                  aria-label="None"
-                  aria-pressed={mode === "NONE"}
-                  onClick={() => setOperator("NONE")}
-                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "NONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.NONE.selectedClassName : "text-secondary hover:text-foreground"}`}
-                >
-                  None
-                </button>
-              </div>
-            ) : null}
+            {pickerAt === "header" && operatorPicker}
           </>
         )}
-        <div data-expression-group-actions className="relative ml-auto flex items-center gap-1">
+        <div data-expression-group-actions className="relative ml-auto flex flex-wrap items-center justify-end gap-1">
           {!root ? (
             <button
               type="button"
               aria-label={`${collapsed ? "Expand" : "Collapse"} ${presentation.label} group`}
               aria-expanded={!collapsed}
               onClick={() => {
-                setOperatorPickerOpen(false);
+                setPickerAt(null);
                 setOpenMenu(null);
                 setMoveMenuIndex(null);
                 setCollapsed((current) => !current);
@@ -630,19 +641,29 @@ function ExpressionGroupEditor({
               }
               disabled={conditionCount >= MAX_FILTER_EXPRESSION_CONDITIONS || distinctScopeAtLimit}
               onClick={() => {
-                setOperatorPickerOpen(false);
+                setPickerAt(null);
                 setOpenMenu(null);
                 setMoveMenuIndex(null);
                 setCollapsed(false);
                 onAddCondition(relatedScopeCriterion?.id, groupPath);
               }}
               data-expression-return-focus={`add-${groupPath.join(".")}`}
-              className={`inline-flex h-9 items-center justify-center rounded-lg disabled:opacity-40 ${performerCards ? "gap-1 px-2 text-sm font-medium text-accent hover:bg-accent/10" : "w-9 text-secondary hover:bg-card hover:text-foreground"}`}
+              className={`inline-flex h-9 items-center justify-center rounded-lg disabled:opacity-40 ${!relatedScopeCriterion || performerCards ? "gap-1 px-1 sm:px-2 text-sm font-medium text-accent hover:bg-accent/10" : "w-9 text-secondary hover:bg-card hover:text-foreground"}`}
             >
               <Plus className="h-4 w-4" />
-              {performerCards && "Add performer"}
+              {performerCards ? "Add performer" : !relatedScopeCriterion && "Add condition"}
             </button>
           ) : null}
+          {!groupingMode && mode !== "NOT" && canCreateNestedGroup && group.children.length > 0 && (
+            <button
+              type="button"
+              onClick={startGrouping}
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg px-1 sm:px-2 text-sm font-medium text-accent hover:bg-accent/10"
+            >
+              <Plus aria-hidden className="size-4" />
+              Add group
+            </button>
+          )}
           {hasGroupActions ? (
             <>
               <button
@@ -652,7 +673,7 @@ function ExpressionGroupEditor({
                 aria-label={`More actions for ${root ? "root " : ""}group`}
                 aria-expanded={openMenu === "group"}
                 onClick={() => {
-                  setOperatorPickerOpen(false);
+                  setPickerAt(null);
                   setMoveMenuIndex(null);
                   setOpenMenu((current) => (current === "group" ? null : "group"));
                 }}
@@ -818,6 +839,22 @@ function ExpressionGroupEditor({
             );
             return (
               <div key={index} className="space-y-2">
+                {displayIndex > 0 && !groupingMode && (mode === "AND" || mode === "OR") && (
+                  <div className="flex flex-wrap items-center gap-2 pl-2">
+                    <button
+                      type="button"
+                      aria-label={`${mode} · Change ${operatorText} group`}
+                      title={`Change how all ${displayedChildren.length} conditions in this group combine`}
+                      aria-expanded={pickerAt === index}
+                      onClick={(event) => toggleOperatorPicker(index, event.currentTarget)}
+                      className={`inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold ${presentation.labelClassName}`}
+                    >
+                      {mode}
+                      <ChevronDown aria-hidden className="size-3.5" />
+                    </button>
+                    {pickerAt === index ? operatorPicker : <span aria-hidden className="h-px flex-1 bg-border" />}
+                  </div>
+                )}
                 {isReorderingHere && child.filter ? (
                   <div
                     data-expression-reorder-target={`before-${index}`}
@@ -947,7 +984,7 @@ function ExpressionGroupEditor({
                         aria-label={`More actions for condition ${displayPosition}`}
                         aria-expanded={openMenu === index}
                         onClick={() => {
-                          setOperatorPickerOpen(false);
+                          setPickerAt(null);
                           setMoveMenuIndex(null);
                           setOpenMenu((current) => (current === index ? null : index));
                         }}

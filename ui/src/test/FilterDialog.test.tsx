@@ -4546,7 +4546,7 @@ describe("FilterDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Combine Filters" }));
 
-    startRootSubgroupCreation();
+    fireEvent.click(screen.getByRole("button", { name: "Add group" }));
     fireEvent.click(screen.getByRole("button", { name: "Select condition 1 for grouping" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel grouping" }));
     expect(screen.getByRole("button", { name: /Edit condition 1: Title/ })).toBeInTheDocument();
@@ -4558,6 +4558,13 @@ describe("FilterDialog", () => {
 
     expect(screen.getByRole("region", { name: "Any group" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("region", { name: "Any group" })).toHaveFocus());
+    const connector = screen.getByRole("button", { name: "OR · Change Any of 2 group" });
+    fireEvent.click(connector);
+    fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
+    expect(screen.getAllByRole("button", { name: "AND · Change All of 2 group" })).toHaveLength(2);
+    await waitFor(() => expect(connector).toHaveFocus());
+    fireEvent.click(connector);
+    fireEvent.click(screen.getByRole("button", { name: "Any", pressed: false }));
 
     fireEvent.click(
       within(screen.getByRole("region", { name: "Any group" })).getByRole("button", { name: "More actions for group" }),
@@ -5579,10 +5586,11 @@ describe("FilterDialog", () => {
     expect(screen.getByRole("button", { name: /Edit condition 3: Remote ID:/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Explain this search" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Change All of 4 operator" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "AND · Change All of 4 group" })[1]);
     const rootMatchAny = screen.getAllByRole("button", { name: "Any", pressed: false })[0];
     fireEvent.click(rootMatchAny);
     expect(screen.getByRole("button", { name: "Change Any of 4 operator" })).toHaveTextContent("Any of 4");
+    expect(screen.getAllByRole("button", { name: "OR · Change Any of 4 group" })).toHaveLength(3);
   });
 
   it("represents repeated related-video conditions in the outer performer expression", () => {
@@ -5695,17 +5703,17 @@ describe("FilterDialog", () => {
       .find((region) => !region.hasAttribute("data-expression-node-path"))!;
     const rootChildren = root.querySelector<HTMLElement>(":scope > [data-testid='expression-group-children']")!;
     expect(rootChildren.children[0]).toHaveTextContent("Performer Count");
-    expect(rootChildren.children[1].firstElementChild).toHaveAttribute("aria-label", "Any group");
-    expect(rootChildren.children[2].firstElementChild).toHaveAttribute("aria-label", "None group");
+    expect(rootChildren.children[1].querySelector(":scope > section")).toHaveAttribute("aria-label", "Any group");
+    expect(rootChildren.children[2].querySelector(":scope > section")).toHaveAttribute("aria-label", "None group");
 
     const anyGroup = within(root).getByRole("region", { name: "Any group" });
     const anyChildren = anyGroup.querySelector<HTMLElement>(":scope > [data-testid='expression-group-children']")!;
-    expect(anyChildren.children[0].firstElementChild).toHaveAttribute("aria-label", "All group");
+    expect(anyChildren.children[0].querySelector(":scope > section")).toHaveAttribute("aria-label", "All group");
     expect(anyChildren.children[1]).toHaveTextContent("first");
     expect(anyChildren.children[2]).toHaveTextContent("second");
-    expect(anyChildren.children[3].firstElementChild).toHaveAttribute("aria-label", "None group");
+    expect(anyChildren.children[3].querySelector(":scope > section")).toHaveAttribute("aria-label", "None group");
 
-    expect(root.querySelector("[data-expression-return-focus='add-']")).toHaveTextContent("");
+    expect(root.querySelector("[data-expression-return-focus='add-']")).toHaveTextContent("Add condition");
     expect(
       within(screen.getAllByRole("region", { name: "None group" })[0]).getByRole("button", { name: "Add condition" }),
     ).toBeInTheDocument();
