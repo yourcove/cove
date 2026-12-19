@@ -778,7 +778,7 @@ public class VideoFilterBehaviorTests
         Assert.False(FilterExpressionQuery.TryValidate(nullChildScope, out var nullChildScopeError));
         Assert.Equal("Related filter-expression scopes must contain at least two direct filter conditions.", nullChildScopeError);
 
-        var unsupportedDistinctScope = new FilterExpression<PerformerFilter>
+        var distinctVideoScope = new FilterExpression<PerformerFilter>
         {
             RelatedScope = new() { FilterKey = "videoFilterCriterion", MatchMode = RelatedScopeMatchMode.Distinct },
             Children =
@@ -787,8 +787,7 @@ public class VideoFilterBehaviorTests
                 new() { Filter = new PerformerFilter { VideoFilterCriterion = new() { ObjectFilter = new VideoFilter() } } },
             ],
         };
-        Assert.False(FilterExpressionQuery.TryValidate(unsupportedDistinctScope, out var unsupportedDistinctScopeError));
-        Assert.Equal("Distinct assignment is not supported for related scope 'videoFilterCriterion'.", unsupportedDistinctScopeError);
+        Assert.True(FilterExpressionQuery.TryValidate(distinctVideoScope, out var videoScopeError), videoScopeError);
 
         var dualFormat = new FilterExpression<VideoFilter>
         {

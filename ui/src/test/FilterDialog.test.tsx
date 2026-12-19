@@ -3309,7 +3309,32 @@ describe("FilterDialog", () => {
     });
   });
 
-  it("can require performer audio conditions to match different audios", () => {
+  it("offers independent video and audio assignments on first open", () => {
+    const media = { objectFilter: { favoriteCriterion: { value: true } } };
+    const video = { filter: { videoFilterCriterion: media } },
+      audio = { filter: { audioFilterCriterion: media } };
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={PERFORMER_CRITERIA}
+        activeFilter={{ _filterExpression: { operator: "AND", children: [video, audio, video, audio] } }}
+        onApply={vi.fn()}
+        supportsFilterExpressions
+        initialView="advanced"
+      />,
+    );
+    const toggle = (entity: string) =>
+      within(screen.getByRole("region", { name: "Related " + entity + " All group" })).getByRole("button", {
+        name: "Must be different",
+      });
+    fireEvent.click(toggle("Videos"));
+    expect(toggle("Videos")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle("Audios")).toHaveAttribute("aria-pressed", "false");
+  });
+  it.each(["Video", "Audio"])("can require different related %s matches", (entity) => {
+    const key = entity.toLowerCase() + "FilterCriterion";
+    const onApply = vi.fn();
     renderWithQueryClient(
       <FilterDialog
         open
@@ -3321,14 +3346,14 @@ describe("FilterDialog", () => {
             children: [
               {
                 filter: {
-                  audioFilterCriterion: {
+                  [key]: {
                     objectFilter: { titleCriterion: { modifier: "INCLUDES", value: "Episode" } },
                   },
                 },
               },
               {
                 filter: {
-                  audioFilterCriterion: {
+                  [key]: {
                     objectFilter: { titleCriterion: { modifier: "INCLUDES", value: "Episode" } },
                   },
                 },
@@ -3336,14 +3361,20 @@ describe("FilterDialog", () => {
             ],
           },
         }}
-        onApply={vi.fn()}
+        onApply={onApply}
         supportsFilterExpressions
         initialView="advanced"
       />,
     );
-    expect(screen.getByRole("region", { name: "Related Audios All group" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "May reuse an audio" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Use a different audio for each" })).toBeEnabled();
+    expect(screen.getByRole("region", { name: `Related ${entity}s All group` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "May be the same" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Add " + entity.toLowerCase() })).toBeEnabled();
+    expect(
+      within(screen.getByRole("group", { name: entity + " 2" })).getByRole("button", { name: "Add filter" }),
+    ).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Must be different" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply.mock.calls[0][0]._filterExpression.relatedScope).toEqual({ filterKey: key, matchMode: "distinct" });
   });
 
   it("repairs a related scope when a chip removes one of its two conditions", () => {

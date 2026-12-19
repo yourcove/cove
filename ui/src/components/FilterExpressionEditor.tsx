@@ -7,7 +7,18 @@ import {
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Plus, User, Users } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  MoreHorizontal,
+  Plus,
+  User,
+  Users,
+  Film,
+  Headphones,
+  Layers,
+} from "lucide-react";
 import type { FilterExpression } from "../api/types";
 import {
   ActiveObjectFilterChips,
@@ -272,12 +283,15 @@ function ExpressionGroupEditor({
         (criterion) => criterion.type === "related" && criterion.filterKey === group.relatedScope?.filterKey,
       )
     : undefined;
-  const performerCards = mode === "AND" && relatedScopeCriterion?.entityType === "performers";
+  const relatedCards = mode === "AND" && !!relatedScopeCriterion;
   const relatedItemName =
     relatedScopeCriterion?.entityType === "galleries"
       ? "gallery"
       : (relatedScopeCriterion?.entityType?.replace(/s$/, "") ?? "item");
-  const relatedItemArticle = /^[aeiou]/i.test(relatedItemName) ? "an" : "a";
+  const cardTitle = relatedItemName.charAt(0).toUpperCase() + relatedItemName.slice(1);
+  const addLabel = relatedCards ? "Add " + relatedItemName : "Add condition";
+  const SingleIcon = relatedItemName === "performer" ? User : relatedItemName === "audio" ? Headphones : Film;
+  const MultipleIcon = relatedItemName === "performer" ? Users : Layers;
   const distinctScopeAtLimit =
     group.relatedScope?.matchMode === "distinct" && group.children.length >= MAX_DISTINCT_RELATED_CONDITIONS;
   const operatorText =
@@ -625,19 +639,10 @@ function ExpressionGroupEditor({
             <button
               ref={addConditionRef}
               type="button"
-              aria-label={
-                performerCards
-                  ? "Add performer"
-                  : relatedScopeCriterion
-                    ? `Add ${relatedItemName} condition`
-                    : "Add condition"
-              }
               title={
                 distinctScopeAtLimit
                   ? `Distinct assignment supports up to ${MAX_DISTINCT_RELATED_CONDITIONS} conditions`
-                  : performerCards
-                    ? "Add performer"
-                    : "Add condition"
+                  : addLabel
               }
               disabled={conditionCount >= MAX_FILTER_EXPRESSION_CONDITIONS || distinctScopeAtLimit}
               onClick={() => {
@@ -648,10 +653,10 @@ function ExpressionGroupEditor({
                 onAddCondition(relatedScopeCriterion?.id, groupPath);
               }}
               data-expression-return-focus={`add-${groupPath.join(".")}`}
-              className={`inline-flex h-9 items-center justify-center rounded-lg disabled:opacity-40 ${!relatedScopeCriterion || performerCards ? "gap-1 px-1 sm:px-2 text-sm font-medium text-accent hover:bg-accent/10" : "w-9 text-secondary hover:bg-card hover:text-foreground"}`}
+              className="inline-flex h-9 items-center justify-center rounded-lg disabled:opacity-40 gap-1 px-1 sm:px-2 text-sm font-medium text-accent hover:bg-accent/10"
             >
               <Plus className="h-4 w-4" />
-              {performerCards ? "Add performer" : !relatedScopeCriterion && "Add condition"}
+              {addLabel}
             </button>
           ) : null}
           {!groupingMode && mode !== "NOT" && canCreateNestedGroup && group.children.length > 0 && (
@@ -738,12 +743,7 @@ function ExpressionGroupEditor({
           role="group"
           aria-label={`How ${relatedScopeCriterion.label.toLowerCase()} conditions choose matches`}
         >
-          {!performerCards && <span className="text-xs font-medium text-muted">Match assignment</span>}
-          <div
-            className={
-              performerCards ? "inline-flex max-w-full rounded-lg border border-border bg-input p-1" : "contents"
-            }
-          >
+          <div className="inline-flex max-w-full rounded-lg border border-border bg-input p-1">
             <button
               type="button"
               aria-pressed={group.relatedScope?.matchMode !== "distinct"}
@@ -752,14 +752,8 @@ function ExpressionGroupEditor({
               }
               className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${group.relatedScope?.matchMode !== "distinct" ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground"}`}
             >
-              {performerCards ? (
-                <>
-                  <User aria-hidden className="size-4 shrink-0" />
-                  May be the same
-                </>
-              ) : (
-                `May reuse ${relatedItemArticle} ${relatedItemName}`
-              )}
+              <SingleIcon aria-hidden className="size-4 shrink-0" />
+              May be the same
             </button>
             <button
               type="button"
@@ -773,14 +767,8 @@ function ExpressionGroupEditor({
               }
               className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${group.relatedScope?.matchMode === "distinct" ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground"} disabled:opacity-40`}
             >
-              {performerCards ? (
-                <>
-                  <Users aria-hidden className="size-4 shrink-0" />
-                  Must be different
-                </>
-              ) : (
-                `Use a different ${relatedItemName} for each`
-              )}
+              <MultipleIcon aria-hidden className="size-4 shrink-0" />
+              Must be different
             </button>
           </div>
           {group.children.length > MAX_DISTINCT_RELATED_CONDITIONS ? (
@@ -831,7 +819,7 @@ function ExpressionGroupEditor({
                 onEdit={(target) => onEditCondition(childPath, target)}
                 onRemove={updateConditionFromChip}
                 embeddedInToolbar
-                compactRelatedMode={performerCards}
+                compactRelatedMode={relatedCards}
                 primaryEditAriaLabel={`Edit condition ${displayPosition}: ${describeCondition(child.filter ?? {})}`}
                 removable={group.operator !== "NOT" || group.children.length !== 1}
                 className="!m-0 min-w-0 flex-1 !border-0 !bg-transparent !p-0"
@@ -937,8 +925,8 @@ function ExpressionGroupEditor({
                           ?.focus();
                     }}
                     role="group"
-                    aria-label={performerCards ? `Performer ${displayPosition}` : `Condition ${displayPosition}`}
-                    className={`group/condition relative flex min-h-12 min-w-0 items-center gap-1 overflow-visible ${performerCards ? "rounded-xl border border-border bg-card/60 p-2" : ""}`}
+                    aria-label={relatedCards ? `${cardTitle} ${displayPosition}` : `Condition ${displayPosition}`}
+                    className={`group/condition relative flex min-h-12 min-w-0 items-center gap-1 overflow-visible ${relatedCards ? "rounded-xl border border-border bg-card/60 p-2" : ""}`}
                   >
                     <button
                       type="button"
@@ -958,9 +946,11 @@ function ExpressionGroupEditor({
                     >
                       <GripVertical className="h-4 w-4" />
                     </button>
-                    {performerCards ? (
+                    {relatedCards ? (
                       <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
-                        <span className="text-sm font-semibold">Performer {displayPosition}</span>
+                        <span className="text-sm font-semibold">
+                          {cardTitle} {displayPosition}
+                        </span>
                         {chips}
                         <button
                           type="button"

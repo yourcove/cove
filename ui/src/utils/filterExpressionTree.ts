@@ -58,17 +58,17 @@ export function toEditableFilterExpression(
     : { ...expression, children };
   if (!expression.relatedScope && expression.operator === "AND") {
     const candidates = criteria.filter(
-      (candidate) =>
-        candidate.type === "related" &&
-        candidate.supportsDistinctSiblingMatches &&
-        children.filter((child) => isEligibleRelatedScopeChild(child, candidate.filterKey)).length >= 2,
+      (candidate) => candidate.type === "related" && candidate.supportsDistinctSiblingMatches,
     );
-    const criterion = legacyDistinct
-      ? candidates.find((candidate) => candidate.filterKey === "performerFilterCriterion")
-      : candidates[0];
-    if (criterion) {
-      const scopedChildren = children.filter((child) => isEligibleRelatedScopeChild(child, criterion.filterKey));
-      const otherChildren = children.filter((child) => !isEligibleRelatedScopeChild(child, criterion.filterKey));
+    for (const criterion of candidates) {
+      if (legacyDistinct && criterion.filterKey !== "performerFilterCriterion") continue;
+      const scopedChildren = editable.children.filter((child) =>
+        isEligibleRelatedScopeChild(child, criterion.filterKey),
+      );
+      if (scopedChildren.length < 2) continue;
+      const otherChildren = editable.children.filter(
+        (child) => !isEligibleRelatedScopeChild(child, criterion.filterKey),
+      );
       if (otherChildren.length > 0 && depth >= MAX_FILTER_EXPRESSION_DEPTH) return editable;
       const scope = {
         operator: "AND" as const,
