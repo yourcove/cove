@@ -10,6 +10,7 @@ interface Props {
   confirmLabel?: string;
   onConfirm: (options?: DeleteEntityOptions) => void | Promise<void>;
   onCancel: () => void;
+  additionalDestructiveAction?: { label: string; onClick: () => void };
   destructive?: boolean;
   isPending?: boolean;
   errorMessage?: string | null;
@@ -25,6 +26,7 @@ export function ConfirmDialog({
   confirmLabel = "Delete",
   onConfirm,
   onCancel,
+  additionalDestructiveAction,
   destructive = true,
   isPending = false,
   errorMessage = null,
@@ -158,7 +160,7 @@ export function ConfirmDialog({
             {errorMessage}
           </div>
         ) : null}
-        <div className="flex justify-end gap-3">
+        <div className="flex flex-wrap justify-end gap-3">
           <button
             ref={cancelButtonRef}
             onClick={cancel}
@@ -188,6 +190,15 @@ export function ConfirmDialog({
               {confirmLabel}
             </span>
           </button>
+          {additionalDestructiveAction && (
+            <button
+              onClick={additionalDestructiveAction.onClick}
+              disabled={isPending}
+              className="px-4 py-2 text-sm rounded-md bg-red-600 hover:bg-red-500 text-white transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {additionalDestructiveAction.label}
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -2008,6 +2008,7 @@ export function FileInfoTab({
   onAlignmentDialogOpenChange?: (open: boolean) => void;
   onChanged?: () => void;
 }) {
+  const [deletingFileId, setDeletingFileId] = useState<number | null>(null);
   const [movingFile, setMovingFile] = useState<Video["files"][number] | null>(null);
   const [splittingFileId, setSplittingFileId] = useState<number | null>(null);
   const [aligningFileId, setAligningFileId] = useState<number | null>(null);
@@ -2027,6 +2028,9 @@ export function FileInfoTab({
   // A compared file can leave this list (another video loads, or the file is moved or deleted); drop the
   // comparison then, so it neither keeps the player suspended nor reopens if the file comes back.
   if (comparing && !compareCopies) setComparing(null);
+  const deletingFile =
+    canDeleteFiles && deletingFileId !== primaryFileId ? files.find((file) => file.id === deletingFileId) : undefined;
+  if (deletingFileId != null && !deletingFile) setDeletingFileId(null);
   const comparisonOpen = compareCopies != null;
   useEffect(() => {
     onAlignmentDialogOpenChange?.(
@@ -2037,12 +2041,39 @@ export function FileInfoTab({
   const revealMutation = useMutation({ mutationFn: (fileId: number) => fileOps.reveal(fileId) });
   const deleteMutation = useMutation({
     mutationFn: ({ fileId, fromDisk }: { fileId: number; fromDisk: boolean }) => fileOps.delete(fileId, fromDisk),
-    onSuccess: onChanged,
+    onSuccess: () => {
+      setDeletingFileId(null);
+      onChanged?.();
+    },
   });
   const canReveal =
     typeof window !== "undefined" && ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
   return (
     <div className="space-y-4 text-sm">
+      {deletingFile && (
+        <ConfirmDialog
+          open
+          title="Delete video file"
+          message={
+            canDeleteFromDisk
+              ? `Remove the library record for ${deletingFile.basename} and keep the file on disk, or permanently delete both.`
+              : `Remove the library record for ${deletingFile.basename}. The file stays on disk.`
+          }
+          confirmLabel="Remove record"
+          onConfirm={() => deleteMutation.mutate({ fileId: deletingFile.id, fromDisk: false })}
+          additionalDestructiveAction={
+            canDeleteFromDisk
+              ? {
+                  label: "Delete from disk",
+                  onClick: () => deleteMutation.mutate({ fileId: deletingFile.id, fromDisk: true }),
+                }
+              : undefined
+          }
+          onCancel={() => setDeletingFileId(null)}
+          isPending={deleteMutation.isPending}
+          errorMessage={deleteMutation.error?.message}
+        />
+      )}
       {movingFile && videoId != null && (
         <MoveVideoFileDialog
           file={movingFile}
@@ -2170,10 +2201,10 @@ export function FileInfoTab({
               {file.id !== primaryFileId && canDeleteFiles && (
                 <button
                   className="rounded border border-red-500/60 px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                  disabled={deleteMutation.isPending}
                   onClick={() => {
-                    if (!window.confirm("Delete this video file record?")) return;
-                    const fromDisk = canDeleteFromDisk && window.confirm("Also delete the file from disk?");
-                    deleteMutation.mutate({ fileId: file.id, fromDisk });
+                    deleteMutation.reset();
+                    setDeletingFileId(file.id);
                   }}
                 >
                   Delete video file
