@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { searchRecipes } from "../utils/searchRecipes";
 import { savedFilters } from "../api/client";
 import type { FindFilter, SavedFilter, SavedFilterUIOptions } from "../api/types";
 import {
@@ -116,6 +117,7 @@ interface SavedFilterMenuProps {
    * the images list inside a gallery shares the "images" named-filter library but wants its own default.
    */
   defaultFilterKey?: string;
+  onPreviewRecipe?: (draft: Record<string, unknown>) => void;
   currentFilter: FindFilter;
   currentObjectFilter?: Record<string, unknown>;
   currentUIOptions?: SavedFilterUIOptions;
@@ -215,6 +217,7 @@ export function SavedFilterMenu({
   currentFilter,
   currentObjectFilter,
   currentUIOptions,
+  onPreviewRecipe,
   onApplyFilter,
   onApplyObjectFilter,
   onApplyUIOptions,
@@ -426,6 +429,7 @@ export function SavedFilterMenu({
     },
   });
 
+  const recipes = open && onPreviewRecipe ? searchRecipes(mode) : [];
   const searching = query.trim().length > 0;
   const sections = groupSavedFilters(filters ?? [], query);
   const isCollapsed = (group: string) => !searching && collapsedGroups.includes(group.toLocaleLowerCase());
@@ -730,6 +734,27 @@ export function SavedFilterMenu({
             </span>
           </label>
 
+          {onPreviewRecipe && recipes.length > 0 && !searching && (
+            <details className="group/recipes border-b border-border">
+              <summary className="flex min-h-9 cursor-pointer items-center gap-1 px-2 text-xs font-medium text-accent hover:bg-card">
+                <ChevronRight aria-hidden className="size-4 group-open/recipes:rotate-90" />
+                Search recipes
+              </summary>
+              {recipes.map((recipe) => (
+                <button
+                  type="button"
+                  key={recipe.name}
+                  className="block min-h-9 w-full px-3 py-1 text-left text-xs text-foreground hover:bg-card"
+                  onClick={() => {
+                    closeMenu();
+                    onPreviewRecipe({ _filterExpression: recipe.expression });
+                  }}
+                >
+                  {recipe.name}
+                </button>
+              ))}
+            </details>
+          )}
           {/* Existing filters */}
           <div ref={listRef} id={listId} className="max-h-72 overflow-y-auto">
             {(!filters || filters.length === 0) && <p className="px-3 py-2 text-xs text-muted">No saved filters</p>}

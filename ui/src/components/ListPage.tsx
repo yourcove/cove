@@ -270,6 +270,7 @@ export function ListPage({
   previewCount,
   extraFilterChips,
 }: ListPageProps) {
+  const [recipeDraft, setRecipeDraft] = useState<Record<string, unknown>>();
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [filterDialogPreselect, setFilterDialogPreselect] = useState<FilterDialogPreselection | undefined>();
   const [filterDialogInitialView, setFilterDialogInitialView] = useState<"simple" | "advanced">("simple");
@@ -863,6 +864,15 @@ export function ListPage({
                   currentObjectFilter={objectFilter}
                   currentUIOptions={{ ...savedFilterUIOptions, displayMode, zoomLevel }}
                   onApplyFilter={(nextFilter) => onFilterChange(withSeededRandomSort(filter, nextFilter))}
+                  onPreviewRecipe={
+                    supportsFilterExpressions && onObjectFilterChange && mergedCriteriaDefinitions
+                      ? (draft) => {
+                          setRecipeDraft(draft);
+                          setFilterDialogInitialView("advanced");
+                          setFilterDialogOpen(true);
+                        }
+                      : undefined
+                  }
                   onApplyObjectFilter={onObjectFilterChange}
                   onApplyUIOptions={applySavedFilterUIOptions}
                   criteria={mergedCriteriaDefinitions}
@@ -1301,6 +1311,7 @@ export function ListPage({
         <FilterDialog
           open={filterDialogOpen}
           onClose={() => {
+            setRecipeDraft(undefined);
             setFilterDialogOpen(false);
             setFilterDialogPreselect(undefined);
             setFilterDialogInitialView("simple");
@@ -1308,7 +1319,7 @@ export function ListPage({
             setFilterDialogOpenAtRoot(false);
           }}
           criteria={mergedCriteriaDefinitions}
-          activeFilter={editorObjectFilter}
+          activeFilter={recipeDraft ?? editorObjectFilter}
           customSections={mergedCustomFilterSections}
           supportsFilterExpressions={supportsFilterExpressions}
           previewCount={
