@@ -71,6 +71,7 @@ const { state, mocks } = vi.hoisted(() => ({
     viewSavedFilters: [] as unknown[],
     create: vi.fn(),
     update: vi.fn(),
+    duplicate: vi.fn(),
     delete: vi.fn(),
     videosFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     videoGet: vi.fn(async (id: number): Promise<any> => ({
@@ -140,7 +141,7 @@ vi.mock("../api/client", () => ({
     view: mocks.view,
     create: mocks.create,
     update: mocks.update,
-    duplicate: vi.fn(),
+    duplicate: mocks.duplicate,
     setDefault: vi.fn(),
     delete: mocks.delete,
   },
@@ -1327,6 +1328,39 @@ describe("HomePage dashboards", () => {
     expect(screen.getByRole("button", { name: /Add Widget/ })).toBeDisabled();
 
     await act(async () => resolveUpdate(state.active!));
+  });
+
+  it("selects the suggested duplicate name and only duplicates on submit", async () => {
+    const user = userEvent.setup();
+    state.active = dashboard(1, "Home", true, []);
+    mocks.duplicate.mockResolvedValueOnce({ id: 2 });
+    renderHome();
+
+    await user.click(await screen.findByRole("button", { name: /Customize/ }));
+    const duplicate = screen.getByRole("button", { name: "Duplicate" });
+    await user.click(duplicate);
+
+    const dialog = screen.getByRole("dialog", { name: "Duplicate dashboard" });
+    const name = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Name for the duplicate" });
+    await waitFor(() => {
+      expect(name).toHaveFocus();
+      expect(name.selectionStart).toBe(0);
+      expect(name.selectionEnd).toBe("Home Copy".length);
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(duplicate).toHaveFocus();
+
+    await user.click(duplicate);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.duplicate).not.toHaveBeenCalled();
+
+    await user.click(duplicate);
+    const reopenedName = screen.getByRole("textbox", { name: "Name for the duplicate" });
+    await waitFor(() => expect(reopenedName).toHaveFocus());
+    await user.keyboard("  New dashboard  {Enter}");
+    expect(mocks.duplicate).toHaveBeenCalledExactlyOnceWith(1, "New dashboard");
   });
 
   it("places the add widget action below the dashboard editing toolbar", async () => {

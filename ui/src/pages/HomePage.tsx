@@ -1260,6 +1260,7 @@ function DashboardEditor({
     widgets: dashboard.widgets.map((widget) => ({ ...widget })),
   }));
   const [showCatalog, setShowCatalog] = useState(false);
+  const [showDuplicateDialog, setShowDuplicateDialog] = useState(false);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [operation, setOperation] = useState<"duplicate" | "delete" | "default" | null>(null);
@@ -1460,10 +1461,8 @@ function DashboardEditor({
     }));
   };
 
-  const duplicateDashboard = async () => {
-    if (!confirmDiscard()) return;
-    const name = window.prompt("Name for the duplicate", `${dashboard.name} Copy`)?.trim();
-    if (!name) return;
+  const duplicateDashboard = async (name: string) => {
+    setShowDuplicateDialog(false);
     setOperation("duplicate");
     setError(null);
     try {
@@ -1550,7 +1549,9 @@ function DashboardEditor({
           ) : null}
           <button
             disabled={busy}
-            onClick={duplicateDashboard}
+            onClick={() => {
+              if (confirmDiscard()) setShowDuplicateDialog(true);
+            }}
             className="rounded border border-border px-3 py-2 text-sm text-foreground hover:border-accent disabled:opacity-50"
           >
             <Copy className="mr-1 inline h-4 w-4" />
@@ -1681,6 +1682,13 @@ function DashboardEditor({
         )}
       />
 
+      {showDuplicateDialog ? (
+        <DuplicateDashboardDialog
+          suggestedName={`${dashboard.name} Copy`}
+          onClose={() => setShowDuplicateDialog(false)}
+          onDuplicate={duplicateDashboard}
+        />
+      ) : null}
       {showCatalog ? (
         <WidgetCatalog
           currentWidgets={draft.widgets}
@@ -1938,6 +1946,70 @@ function useDashboardDialog<T extends HTMLElement>(onClose: () => void) {
   };
 
   return { dialogRef, onKeyDown };
+}
+
+function DuplicateDashboardDialog({
+  suggestedName,
+  onClose,
+  onDuplicate,
+}: {
+  suggestedName: string;
+  onClose: () => void;
+  onDuplicate: (name: string) => void;
+}) {
+  const titleId = useId();
+  const { dialogRef, onKeyDown } = useDashboardDialog<HTMLFormElement>(onClose);
+  const [name, setName] = useState(suggestedName);
+  const trimmedName = name.trim();
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4" onClick={onClose}>
+      <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (trimmedName) onDuplicate(trimmedName);
+        }}
+        className="w-full max-w-lg rounded-lg border border-border bg-surface p-5 shadow-xl"
+      >
+        <h2 id={titleId} className="mb-4 text-lg font-semibold text-foreground">
+          Duplicate dashboard
+        </h2>
+        <label className="block text-sm text-secondary">
+          Name for the duplicate
+          <input
+            data-dialog-initial-focus
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            className="mt-1 block w-full rounded border border-border bg-input px-3 py-2 text-foreground"
+          />
+        </label>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded border border-border px-3 py-2 text-sm text-foreground"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!trimmedName}
+            className="rounded bg-accent px-3 py-2 text-sm text-white disabled:opacity-50"
+          >
+            Duplicate
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function WidgetCatalog({
