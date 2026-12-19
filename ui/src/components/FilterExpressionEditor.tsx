@@ -7,7 +7,7 @@ import {
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Plus, User, Users } from "lucide-react";
 import type { FilterExpression } from "../api/types";
 import {
   ActiveObjectFilterChips,
@@ -270,6 +270,7 @@ function ExpressionGroupEditor({
         (criterion) => criterion.type === "related" && criterion.filterKey === group.relatedScope?.filterKey,
       )
     : undefined;
+  const performerCards = mode === "AND" && relatedScopeCriterion?.entityType === "performers";
   const relatedItemName =
     relatedScopeCriterion?.entityType === "galleries"
       ? "gallery"
@@ -557,7 +558,7 @@ function ExpressionGroupEditor({
                   aria-label="All"
                   aria-pressed={mode === "AND"}
                   onClick={() => setOperator("AND")}
-                  className={`min-h-8 rounded-md px-2.5 text-sm ${mode === "AND" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.AND.selectedClassName : "text-secondary hover:text-foreground"}`}
+                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "AND" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.AND.selectedClassName : "text-secondary hover:text-foreground"}`}
                 >
                   All
                 </button>
@@ -566,7 +567,7 @@ function ExpressionGroupEditor({
                   aria-label="Any"
                   aria-pressed={mode === "OR"}
                   onClick={() => setOperator("OR")}
-                  className={`min-h-8 rounded-md px-2.5 text-sm ${mode === "OR" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.OR.selectedClassName : "text-secondary hover:text-foreground"}`}
+                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "OR" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.OR.selectedClassName : "text-secondary hover:text-foreground"}`}
                 >
                   Any
                 </button>
@@ -575,7 +576,7 @@ function ExpressionGroupEditor({
                   aria-label="Just One"
                   aria-pressed={mode === "JUST_ONE"}
                   onClick={() => setOperator("JUST_ONE")}
-                  className={`min-h-8 rounded-md px-2.5 text-sm ${mode === "JUST_ONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.JUST_ONE.selectedClassName : "text-secondary hover:text-foreground"}`}
+                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "JUST_ONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.JUST_ONE.selectedClassName : "text-secondary hover:text-foreground"}`}
                 >
                   Just One
                 </button>
@@ -584,7 +585,7 @@ function ExpressionGroupEditor({
                   aria-label="None"
                   aria-pressed={mode === "NONE"}
                   onClick={() => setOperator("NONE")}
-                  className={`min-h-8 rounded-md px-2.5 text-sm ${mode === "NONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.NONE.selectedClassName : "text-secondary hover:text-foreground"}`}
+                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${mode === "NONE" ? FILTER_EXPRESSION_OPERATOR_PRESENTATION.NONE.selectedClassName : "text-secondary hover:text-foreground"}`}
                 >
                   None
                 </button>
@@ -613,11 +614,19 @@ function ExpressionGroupEditor({
             <button
               ref={addConditionRef}
               type="button"
-              aria-label={relatedScopeCriterion ? `Add ${relatedItemName} condition` : "Add condition"}
+              aria-label={
+                performerCards
+                  ? "Add performer"
+                  : relatedScopeCriterion
+                    ? `Add ${relatedItemName} condition`
+                    : "Add condition"
+              }
               title={
                 distinctScopeAtLimit
                   ? `Distinct assignment supports up to ${MAX_DISTINCT_RELATED_CONDITIONS} conditions`
-                  : "Add condition"
+                  : performerCards
+                    ? "Add performer"
+                    : "Add condition"
               }
               disabled={conditionCount >= MAX_FILTER_EXPRESSION_CONDITIONS || distinctScopeAtLimit}
               onClick={() => {
@@ -628,9 +637,10 @@ function ExpressionGroupEditor({
                 onAddCondition(relatedScopeCriterion?.id, groupPath);
               }}
               data-expression-return-focus={`add-${groupPath.join(".")}`}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-secondary hover:bg-card hover:text-foreground disabled:opacity-40"
+              className={`inline-flex h-9 items-center justify-center rounded-lg disabled:opacity-40 ${performerCards ? "gap-1 px-2 text-sm font-medium text-accent hover:bg-accent/10" : "w-9 text-secondary hover:bg-card hover:text-foreground"}`}
             >
               <Plus className="h-4 w-4" />
+              {performerCards && "Add performer"}
             </button>
           ) : null}
           {hasGroupActions ? (
@@ -707,31 +717,51 @@ function ExpressionGroupEditor({
           role="group"
           aria-label={`How ${relatedScopeCriterion.label.toLowerCase()} conditions choose matches`}
         >
-          <span className="text-xs font-medium text-muted">Match assignment</span>
-          <button
-            type="button"
-            aria-pressed={group.relatedScope?.matchMode !== "distinct"}
-            onClick={() =>
-              onChange({ ...group, relatedScope: { filterKey: relatedScopeCriterion.filterKey, matchMode: "reuse" } })
+          {!performerCards && <span className="text-xs font-medium text-muted">Match assignment</span>}
+          <div
+            className={
+              performerCards ? "inline-flex max-w-full rounded-lg border border-border bg-input p-1" : "contents"
             }
-            className={`min-h-8 rounded-md px-2.5 text-sm ${group.relatedScope?.matchMode !== "distinct" ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground"}`}
           >
-            May reuse {relatedItemArticle} {relatedItemName}
-          </button>
-          <button
-            type="button"
-            aria-pressed={group.relatedScope?.matchMode === "distinct"}
-            disabled={group.children.length > MAX_DISTINCT_RELATED_CONDITIONS}
-            onClick={() =>
-              onChange({
-                ...group,
-                relatedScope: { filterKey: relatedScopeCriterion.filterKey, matchMode: "distinct" },
-              })
-            }
-            className={`min-h-8 rounded-md px-2.5 text-sm ${group.relatedScope?.matchMode === "distinct" ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground"} disabled:opacity-40`}
-          >
-            Use a different {relatedItemName} for each
-          </button>
+            <button
+              type="button"
+              aria-pressed={group.relatedScope?.matchMode !== "distinct"}
+              onClick={() =>
+                onChange({ ...group, relatedScope: { filterKey: relatedScopeCriterion.filterKey, matchMode: "reuse" } })
+              }
+              className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${group.relatedScope?.matchMode !== "distinct" ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground"}`}
+            >
+              {performerCards ? (
+                <>
+                  <User aria-hidden className="size-4 shrink-0" />
+                  May be the same
+                </>
+              ) : (
+                `May reuse ${relatedItemArticle} ${relatedItemName}`
+              )}
+            </button>
+            <button
+              type="button"
+              aria-pressed={group.relatedScope?.matchMode === "distinct"}
+              disabled={group.children.length > MAX_DISTINCT_RELATED_CONDITIONS}
+              onClick={() =>
+                onChange({
+                  ...group,
+                  relatedScope: { filterKey: relatedScopeCriterion.filterKey, matchMode: "distinct" },
+                })
+              }
+              className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm ${group.relatedScope?.matchMode === "distinct" ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground"} disabled:opacity-40`}
+            >
+              {performerCards ? (
+                <>
+                  <Users aria-hidden className="size-4 shrink-0" />
+                  Must be different
+                </>
+              ) : (
+                `Use a different ${relatedItemName} for each`
+              )}
+            </button>
+          </div>
           {group.children.length > MAX_DISTINCT_RELATED_CONDITIONS ? (
             <span className="text-xs text-muted">
               Distinct assignment supports up to {MAX_DISTINCT_RELATED_CONDITIONS} conditions.
@@ -764,6 +794,28 @@ function ExpressionGroupEditor({
             };
             const isReorderingHere = Boolean(draggedPath && expressionPathsEqual(draggedPath.slice(0, -1), groupPath));
             const sourceIndex = isReorderingHere ? draggedPath?.at(-1) : undefined;
+            const chips = isDraftOnly ? (
+              <button
+                type="button"
+                onClick={() => onEditCondition(childPath)}
+                className="flex min-h-7 min-w-0 items-center overflow-hidden rounded-md border border-border bg-surface/70 px-2 text-left text-xs text-muted"
+                aria-label={`Edit condition ${displayPosition}: ${describeCondition(child.filter ?? {})}`}
+              >
+                {describeCondition(child.filter ?? {})}
+              </button>
+            ) : (
+              <ActiveObjectFilterChips
+                criteriaDefinitions={criteria}
+                objectFilter={displayFilter}
+                onEdit={(target) => onEditCondition(childPath, target)}
+                onRemove={updateConditionFromChip}
+                embeddedInToolbar
+                compactRelatedMode={performerCards}
+                primaryEditAriaLabel={`Edit condition ${displayPosition}: ${describeCondition(child.filter ?? {})}`}
+                removable={group.operator !== "NOT" || group.children.length !== 1}
+                className="!m-0 min-w-0 flex-1 !border-0 !bg-transparent !p-0"
+              />
+            );
             return (
               <div key={index} className="space-y-2">
                 {isReorderingHere && child.filter ? (
@@ -848,8 +900,8 @@ function ExpressionGroupEditor({
                           ?.focus();
                     }}
                     role="group"
-                    aria-label={`Condition ${displayPosition}`}
-                    className="group/condition relative flex min-h-12 min-w-0 items-center gap-1 overflow-visible"
+                    aria-label={performerCards ? `Performer ${displayPosition}` : `Condition ${displayPosition}`}
+                    className={`group/condition relative flex min-h-12 min-w-0 items-center gap-1 overflow-visible ${performerCards ? "rounded-xl border border-border bg-card/60 p-2" : ""}`}
                   >
                     <button
                       type="button"
@@ -869,26 +921,21 @@ function ExpressionGroupEditor({
                     >
                       <GripVertical className="h-4 w-4" />
                     </button>
-                    {isDraftOnly ? (
-                      <button
-                        type="button"
-                        onClick={() => onEditCondition(childPath)}
-                        className="flex min-h-7 min-w-0 items-center overflow-hidden rounded-md border border-border bg-surface/70 px-2 text-left text-xs text-muted"
-                        aria-label={`Edit condition ${displayPosition}: ${describeCondition(child.filter ?? {})}`}
-                      >
-                        {describeCondition(child.filter ?? {})}
-                      </button>
+                    {performerCards ? (
+                      <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+                        <span className="text-sm font-semibold">Performer {displayPosition}</span>
+                        {chips}
+                        <button
+                          type="button"
+                          className="inline-flex min-h-8 items-center gap-1 rounded-md px-1 text-sm font-medium text-accent hover:bg-accent/10"
+                          onClick={() => onEditCondition(childPath)}
+                        >
+                          <Plus aria-hidden className="size-4" />
+                          Add filter
+                        </button>
+                      </div>
                     ) : (
-                      <ActiveObjectFilterChips
-                        criteriaDefinitions={criteria}
-                        objectFilter={displayFilter}
-                        onEdit={(target) => onEditCondition(childPath, target)}
-                        onRemove={updateConditionFromChip}
-                        embeddedInToolbar
-                        primaryEditAriaLabel={`Edit condition ${displayPosition}: ${describeCondition(child.filter ?? {})}`}
-                        removable={group.operator !== "NOT" || group.children.length !== 1}
-                        className="!m-0 min-w-0 flex-1 !border-0 !bg-transparent !p-0"
-                      />
+                      chips
                     )}
                     <div className="relative flex items-center pr-1">
                       <button

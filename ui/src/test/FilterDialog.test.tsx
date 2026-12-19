@@ -3156,7 +3156,7 @@ describe("FilterDialog", () => {
     );
 
     expect(screen.getByRole("region", { name: "Related Performers All group" })).toBeInTheDocument();
-    const distinct = screen.getByRole("button", { name: "Use a different performer for each" });
+    const distinct = screen.getByRole("button", { name: "Must be different" });
     expect(distinct).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(distinct);
     fireEvent.click(
@@ -3165,7 +3165,7 @@ describe("FilterDialog", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Just One", pressed: false }));
-    expect(screen.queryByRole("button", { name: "Use a different performer for each" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Must be different" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     const appliedGroup = onApply.mock.lastCall?.[0]._filterExpression.children[0].group;
     expect(appliedGroup.operator).toBe("JUST_ONE");
@@ -3173,10 +3173,7 @@ describe("FilterDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Change Just One of 2 operator" }));
     fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
-    expect(screen.getByRole("button", { name: "Use a different performer for each" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "Must be different" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     expect(onApply).toHaveBeenCalledWith({
@@ -3219,6 +3216,40 @@ describe("FilterDialog", () => {
     });
   });
 
+  it("offers a filter within each performer card and a new performer outside them", () => {
+    const onApply = vi.fn();
+    const performer = {
+      filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: true } } } },
+    };
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={VIDEO_CRITERIA}
+        activeFilter={{ _filterExpression: { operator: "AND", children: [performer, performer] } }}
+        onApply={onApply}
+        supportsFilterExpressions
+        initialView="advanced"
+      />,
+    );
+    const first = screen.getByRole("group", { name: "Performer 1" });
+    expect(within(first).getByText("Match all")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Performer 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add performer" })).toBeEnabled();
+    expect(within(first).queryByRole("button", { name: "Add performer" })).not.toBeInTheDocument();
+    fireEvent.click(within(first).getByRole("button", { name: "Edit performer filter: Favorite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save condition" }));
+    const second = screen.getByRole("group", { name: "Performer 2" });
+    fireEvent.click(within(second).getByRole("button", { name: "Add filter" }));
+    expect(screen.queryByRole("tabpanel", { name: "Favorite" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Search performer filter criteria")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit performer filter: Favorite" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save condition" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply.mock.calls[0][0]._filterExpression.children).toEqual([performer, performer]);
+  });
+
   it("can require audio performer conditions to match different performers", () => {
     const onApply = vi.fn();
     renderWithQueryClient(
@@ -3254,8 +3285,8 @@ describe("FilterDialog", () => {
     );
 
     expect(screen.getByRole("region", { name: "Related Performers All group" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "May reuse a performer" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Use a different performer for each" }));
+    expect(screen.getByRole("button", { name: "May be the same" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Must be different" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     expect(onApply).toHaveBeenCalledWith({
@@ -3366,7 +3397,7 @@ describe("FilterDialog", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Combine Filters" }));
-    expect(screen.queryByRole("button", { name: /different performer/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Must be different" })).not.toBeInTheDocument();
 
     rerender(
       <QueryClientProvider client={new QueryClient()}>
@@ -3389,7 +3420,7 @@ describe("FilterDialog", () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.queryByRole("button", { name: /different performer/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Must be different" })).not.toBeInTheDocument();
   });
 
   it("does not let a distinct related scope grow past its assignment limit", () => {
@@ -3421,11 +3452,8 @@ describe("FilterDialog", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Add performer condition" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Use a different performer for each" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "Add performer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Must be different" })).toHaveAttribute("aria-pressed", "true");
     const scope = screen.getByRole("region", { name: "Related Performers All group" });
     const titleCondition = screen
       .getByRole("button", { name: /Edit condition 2: Title/ })

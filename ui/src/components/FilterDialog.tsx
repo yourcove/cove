@@ -767,6 +767,8 @@ export function FilterDialog({
     inlineAddedConditionRef.current = null;
     setDialogView("expression");
     setConditionDraft(null);
+    setRelatedWorkspaceSelection(null);
+    setExpandedCriterion(null);
     setInlineStackReturnsToExpression(false);
     window.setTimeout(
       () =>

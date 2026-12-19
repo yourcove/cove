@@ -601,6 +601,7 @@ interface ActiveObjectFilterChipsProps {
   hideRootAndOperator?: boolean;
   expressionPathOffset?: number;
   primaryEditAriaLabel?: string;
+  compactRelatedMode?: boolean;
   removable?: boolean;
 }
 
@@ -1411,6 +1412,7 @@ function RelatedFilterChipGroup({
   removeGroup,
   onGroupRemoved,
   primaryEditAriaLabel,
+  compactRelatedMode,
   removable,
 }: {
   parentKey: string;
@@ -1429,6 +1431,7 @@ function RelatedFilterChipGroup({
   removeGroup: () => void;
   onGroupRemoved: () => void;
   primaryEditAriaLabel?: string;
+  compactRelatedMode?: boolean;
   removable: boolean;
 }) {
   const related =
@@ -1560,7 +1563,7 @@ function RelatedFilterChipGroup({
           className="flex min-w-0 items-center gap-1.5 px-2 text-left font-medium hover:bg-accent/10"
           aria-label={primaryEditAriaLabel ?? `Edit filter: ${def.label}`}
         >
-          <span>{modeLabel}</span>
+          <span>{compactRelatedMode && relationshipMode === "atLeastOne" ? `Match ${conditionWord}` : modeLabel}</span>
           {related._savedFilterName?.trim() ? (
             <span className="truncate font-normal text-muted">· Saved: {related._savedFilterName.trim()}</span>
           ) : null}
@@ -1816,6 +1819,7 @@ function ActiveObjectFilterChipsContent({
   expressionPathOffset = 0,
   metadataServers,
   primaryEditAriaLabel,
+  compactRelatedMode,
   removable = true,
 }: ActiveObjectFilterChipsProps & {
   entityNameMaps: Record<string, Map<number, string>>;
@@ -2035,6 +2039,7 @@ function ActiveObjectFilterChipsContent({
                 }
               }}
               primaryEditAriaLabel={primaryEditAriaLabel}
+              compactRelatedMode={compactRelatedMode}
               removable={removable}
             />
           );
