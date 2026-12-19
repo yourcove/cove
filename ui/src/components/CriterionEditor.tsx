@@ -203,6 +203,7 @@ export function CriterionEditor({
           entityType={entityType!}
           modifiers={modifiers}
           hierarchyToggleLabel={criterion.hierarchyToggleLabel}
+          groupFilterHost={criterion.groupFilterHost}
         />
       );
     default:

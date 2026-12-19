@@ -44,6 +44,7 @@ public static class TextDocumentFilterQuery
             performerSelectors: [text => text.TextPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
         query = FullTextSearchHelpers.ApplyFilePathMatch(query, textBase, findFilter?.Q, text => text.Files);
         query = ApplyFilter(db, query, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
+        query = await GroupMembershipQuery.ApplyAsync(db, query, filter?.GroupsCriterion, GroupMembershipQuery.Texts, ct);
         query = includeRelatedFilters
             ? await RelatedFilterQuery.ApplyToTextsAsync(db, query, filter?.PerformerFilterCriterion, ct)
             : query;
@@ -89,9 +90,6 @@ public static class TextDocumentFilterQuery
         query = FilterHelpers.ApplyMultiId(query, filter.PerformersCriterion, text => text.TextPerformers.Select(link => link.PerformerId));
         query = PerformerOccurrenceTagQuery.Apply(db, query, AffinityHostType.Text, filter.PerformerTagsCriterion, GetIncludedPerformerIds(filter), performerTagGroups);
         query = FilterHelpers.ApplyStudioCriterion(query, filter.StudiosCriterion, text => text.StudioId, hierarchicalStudioGroups, requiredStudioGroups);
-        query = FilterHelpers.ApplyMultiId(query, filter.GroupsCriterion, text => db.GroupItems
-            .Where(item => item.HostType == "text" && item.HostId == text.Id && item.Kind == GroupItemKind.Text)
-            .Select(item => item.GroupId));
         query = FilterHelpers.ApplyTimestamp(query, filter.CreatedAtCriterion, text => text.CreatedAt);
         query = FilterHelpers.ApplyTimestamp(query, filter.UpdatedAtCriterion, text => text.UpdatedAt);
         query = query.ApplyCustomFieldCriteria(db, CustomFieldEntityTypes.Text, filter.CustomFieldCriterion, filter.CustomFieldCriteria);

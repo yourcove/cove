@@ -1,5 +1,6 @@
 import type { CriterionModifier } from "../api/types";
 import type { ReactNode } from "react";
+import type { GroupFilterHost } from "../utils/groupFilterSupport";
 
 export type CriterionType =
   | "string"
@@ -63,6 +64,8 @@ export interface CriterionDefinition<TFilterKey extends string = string> {
   formatOptionValue?: (value: string) => string;
   multiSelectOptions?: boolean;
   hierarchyToggleLabel?: string;
+  /** For a Groups criterion: which items the list matches, so the picker offers only the dynamic groups it can filter by. */
+  groupFilterHost?: GroupFilterHost;
   auxiliaryToggleKey?: TFilterKey;
   auxiliaryToggleLabel?: string;
   secondaryFilterKey?: TFilterKey;

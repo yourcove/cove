@@ -128,7 +128,14 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
     filterKey: "studiosCriterion",
     hierarchyToggleLabel: "Include sub-studios",
   },
-  { id: "groups", label: "Groups", type: "multiId", entityType: "groups", filterKey: "groupsCriterion" },
+  {
+    id: "groups",
+    label: "Groups",
+    type: "multiId",
+    entityType: "groups",
+    filterKey: "groupsCriterion",
+    groupFilterHost: "video",
+  },
   { id: "galleries", label: "Galleries", type: "multiId", entityType: "galleries", filterKey: "galleriesCriterion" },
   { id: "url", label: "URL", type: "string", filterKey: "urlCriterion" },
   {
@@ -449,7 +456,14 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
-  { id: "groups", label: "Groups", type: "multiId", entityType: "groups", filterKey: "groupsCriterion" },
+  {
+    id: "groups",
+    label: "Groups",
+    type: "multiId",
+    entityType: "groups",
+    filterKey: "groupsCriterion",
+    groupFilterHost: "video",
+  },
   {
     id: "tagCount",
     label: "Tag Count",
@@ -983,7 +997,14 @@ export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
     filterKey: "studiosCriterion",
     hierarchyToggleLabel: "Include sub-studios",
   },
-  { id: "groups", label: "Groups", type: "multiId", entityType: "groups", filterKey: "groupsCriterion" },
+  {
+    id: "groups",
+    label: "Groups",
+    type: "multiId",
+    entityType: "groups",
+    filterKey: "groupsCriterion",
+    groupFilterHost: "audio",
+  },
   { id: "createdAt", label: "Created At", type: "timestamp", filterKey: "createdAtCriterion" },
   { id: "updatedAt", label: "Updated At", type: "timestamp", filterKey: "updatedAtCriterion" },
 ];
@@ -1099,7 +1120,14 @@ export const TEXT_CRITERIA: CriteriaDefinitionList<TextFilterCriteria> = [
     filterKey: "studiosCriterion",
     hierarchyToggleLabel: "Include sub-studios",
   },
-  { id: "groups", label: "Groups", type: "multiId", entityType: "groups", filterKey: "groupsCriterion" },
+  {
+    id: "groups",
+    label: "Groups",
+    type: "multiId",
+    entityType: "groups",
+    filterKey: "groupsCriterion",
+    groupFilterHost: "text",
+  },
   { id: "createdAt", label: "Created At", type: "timestamp", filterKey: "createdAtCriterion" },
   { id: "updatedAt", label: "Updated At", type: "timestamp", filterKey: "updatedAtCriterion" },
 ];

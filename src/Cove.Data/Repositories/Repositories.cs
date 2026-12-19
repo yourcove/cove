@@ -707,20 +707,8 @@ public class PerformerRepository : IPerformerRepository
             query = ApplyVideoAffinityIntSumCriterion(query, filter.PlayCountCriterion, nameof(UserEntityAffinity.ViewCount));
             query = ApplyVideoAffinityIntSumCriterion(query, filter.LikeCounterCriterion, nameof(UserEntityAffinity.LikeCount));
 
-            // Groups criterion
-            if (filter.GroupsCriterion != null)
-            {
-                var gIds = filter.GroupsCriterion.Value;
-                query = filter.GroupsCriterion.Modifier switch
-                {
-                    CriterionModifier.IsNull => query.Where(p => !p.VideoPerformers.Any(sp => sp.Video!.GroupItems.Any())),
-                    CriterionModifier.NotNull => query.Where(p => p.VideoPerformers.Any(sp => sp.Video!.GroupItems.Any())),
-                    CriterionModifier.Includes => query.Where(p => p.VideoPerformers.Any(sp => sp.Video!.GroupItems.Any(item => gIds.Contains(item.GroupId)))),
-                    CriterionModifier.Excludes => query.Where(p => !p.VideoPerformers.Any(sp => sp.Video!.GroupItems.Any(item => gIds.Contains(item.GroupId)))),
-                    _ when gIds.Count == 0 => query,
-                    _ => query.Where(p => p.VideoPerformers.Any(sp => sp.Video!.GroupItems.Any(item => gIds.Contains(item.GroupId)))),
-                };
-            }
+            // Groups criterion: a performer is in a group when one of their videos is.
+            query = await GroupMembershipQuery.ApplyAsync(_db, query, filter.GroupsCriterion, GroupMembershipQuery.Performers, ct);
 
             query = FilterHelpers.ApplyRemoteId(query, filter.RemoteIdCriterion, filter.RemoteIdValueCriterion, performer => performer.RemoteIds, remoteId => remoteId.Endpoint, remoteId => remoteId.RemoteId);
 

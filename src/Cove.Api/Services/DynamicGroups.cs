@@ -11,6 +11,7 @@ using Cove.Data;
 using Cove.Data.Repositories;
 using Cove.Data.Services;
 using Microsoft.EntityFrameworkCore;
+using FilterEntityConfig = Cove.Data.Repositories.FilterGroupEntityConfig;
 
 namespace Cove.Api.Services;
 
@@ -46,10 +47,10 @@ public sealed record DynamicGroupResolvedItem(
 
 public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGroupSource> sources, ICurrentPrincipalAccessor principalAccessor)
 {
-    public const string FilterSourceKey = "filter";
-    public const string SaveForLaterSourceKey = "save-for-later";
-    public const string WatchHistorySourceKey = "watch-history";
-    public const string ContinueWatchingSourceKey = "continue-watching";
+    public const string FilterSourceKey = DynamicGroupSourceQueries.FilterSourceKey;
+    public const string SaveForLaterSourceKey = DynamicGroupSourceQueries.SaveForLaterSourceKey;
+    public const string WatchHistorySourceKey = DynamicGroupSourceQueries.WatchHistorySourceKey;
+    public const string ContinueWatchingSourceKey = DynamicGroupSourceQueries.ContinueWatchingSourceKey;
 
     private static readonly (string Name, string SourceKey)[] BuiltInGroups =
     [
@@ -522,19 +523,14 @@ public abstract class UserScopedDynamicGroupSource(CoveContext db) : IDynamicGro
 
 public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository videoRepository, IImageRepository imageRepository) : IDynamicGroupSource, IDynamicGroupCountingSource
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new CriterionModifierJsonConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
-
     public string Key => DynamicGroupResolver.FilterSourceKey;
     public string DisplayName => "Filtered Entities";
 
     public async Task<DynamicGroupResolveResult> ResolveAsync(Group group, DynamicGroupResolveContext context, CancellationToken ct)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = ParseQuery(group.QueryJson);
-        var entityConfigs = GetEntityConfigs(query, group);
+        using var expansion = FilterGroupExpansion.Enter(group.Id, group.Name);
+        var entityConfigs = FilterGroupDefinition.GetEntityConfigs(group.QueryJson, group.AllowedHostTypes);
         if (entityConfigs.Count == 0)
             return new DynamicGroupResolveResult([], 0);
 
@@ -580,8 +576,8 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
     public async Task<IReadOnlyDictionary<GroupItemKind, int>> CountByKindAsync(Group group, DynamicGroupResolveContext context, CancellationToken ct)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = ParseQuery(group.QueryJson);
-        var entityConfigs = GetEntityConfigs(query, group);
+        using var expansion = FilterGroupExpansion.Enter(group.Id, group.Name);
+        var entityConfigs = FilterGroupDefinition.GetEntityConfigs(group.QueryJson, group.AllowedHostTypes);
         var result = new Dictionary<GroupItemKind, int>();
         foreach (var entityConfig in entityConfigs)
         {
@@ -615,8 +611,8 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         var findFilter = BuildFindFilter(entityConfig.FindFilter, 0, 1);
         return entityConfig.EntityType switch
         {
-            "video" => (await videoRepository.FindAsync(DeserializeFilter<VideoFilter>(entityConfig.ObjectFilter) ?? new VideoFilter(), findFilter, ct, DeserializeExpression<VideoFilter>(entityConfig.ObjectFilter))).TotalCount,
-            "image" => (await imageRepository.FindAsync(DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct)).TotalCount,
+            "video" => (await videoRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<VideoFilter>(entityConfig.ObjectFilter) ?? new VideoFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<VideoFilter>(entityConfig.ObjectFilter))).TotalCount,
+            "image" => (await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct)).TotalCount,
             "audio" => await CountAudiosAsync(entityConfig, findFilter, ct),
             "text" => await CountTextsAsync(entityConfig, findFilter, ct),
             "segment" => await CountSegmentsAsync(entityConfig, findFilter, ct),
@@ -653,7 +649,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
     private async Task<DynamicGroupResolveResult> ResolveVideosAsync(FilterEntityConfig entityConfig, FindFilter findFilter, int localOffset, int localLimit, CancellationToken ct)
     {
-        var (videos, totalCount) = await videoRepository.FindAsync(DeserializeFilter<VideoFilter>(entityConfig.ObjectFilter) ?? new VideoFilter(), findFilter, ct, DeserializeExpression<VideoFilter>(entityConfig.ObjectFilter));
+        var (videos, totalCount) = await videoRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<VideoFilter>(entityConfig.ObjectFilter) ?? new VideoFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<VideoFilter>(entityConfig.ObjectFilter));
         if (localLimit <= 0 || localOffset >= totalCount)
             return new DynamicGroupResolveResult([], totalCount);
 
@@ -669,7 +665,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
     private async Task<DynamicGroupResolveResult> ResolveImagesAsync(FilterEntityConfig entityConfig, FindFilter findFilter, int localOffset, int localLimit, CancellationToken ct)
     {
-        var (images, totalCount) = await imageRepository.FindAsync(DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct);
+        var (images, totalCount) = await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct);
         if (localLimit <= 0 || localOffset >= totalCount)
             return new DynamicGroupResolveResult([], totalCount);
 
@@ -831,58 +827,9 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         };
     }
 
-    private static IReadOnlyList<FilterEntityConfig> GetEntityConfigs(FilterDynamicGroupQuery query, Group group)
-    {
-        var rawEntityTypes = query.EntityTypes?.Count > 0
-            ? query.EntityTypes
-            : [query.EntityType ?? "video"];
-        var allowedHostTypes = group.AllowedHostTypes.Count > 0
-            ? group.AllowedHostTypes
-            : ["video", "image", "audio", "text", "segment"];
-
-        return rawEntityTypes
-            .Select(NormalizeEntityType)
-            .Where(entityType => IsSupportedEntityType(entityType))
-            .Where(entityType => allowedHostTypes.Contains(entityType, StringComparer.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(entityType => new FilterEntityConfig(entityType, GetFindFilter(query, entityType), GetObjectFilter(query, entityType)))
-            .ToList();
-    }
-
-    private static FindFilter? GetFindFilter(FilterDynamicGroupQuery query, string entityType)
-    {
-        if (query.FindFilters != null)
-        {
-            if (query.FindFilters.TryGetValue(entityType, out var findFilter))
-                return findFilter;
-            if (query.FindFilters.TryGetValue($"{entityType}s", out findFilter))
-                return findFilter;
-        }
-
-        return query.FindFilter;
-    }
-
-    private static JsonElement? GetObjectFilter(FilterDynamicGroupQuery query, string entityType)
-    {
-        if (query.ObjectFilters != null)
-        {
-            if (query.ObjectFilters.TryGetValue(entityType, out var objectFilter))
-                return objectFilter;
-            if (query.ObjectFilters.TryGetValue($"{entityType}s", out objectFilter))
-                return objectFilter;
-        }
-
-        return string.Equals(NormalizeEntityType(query.EntityType), entityType, StringComparison.OrdinalIgnoreCase)
-            ? query.ObjectFilter
-            : null;
-    }
-
-    private static bool IsSupportedEntityType(string entityType)
-        => entityType is "video" or "image" or "audio" or "text" or "segment";
-
     private async Task<(AudioFilter? Filter, ExpandedHierarchyCriterion? Tags, ExpandedHierarchyCriterion? Studios, ExpandedHierarchyCriterion? PerformerTags)> PrepareAudioFilterAsync(JsonElement? objectFilter, CancellationToken ct)
     {
-        var filter = DeserializeFilter<AudioFilter>(objectFilter);
+        var filter = FilterGroupDefinition.DeserializeFilter<AudioFilter>(objectFilter);
         var tags = await ExpandTagsAsync(filter?.TagsCriterion, ct);
         var studios = await ExpandStudiosAsync(filter?.StudiosCriterion, ct);
         var performerTags = await ExpandTagsAsync(filter?.PerformerTagsCriterion, ct);
@@ -897,7 +844,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
     private async Task<(TextDocumentFilter? Filter, ExpandedHierarchyCriterion? Tags, ExpandedHierarchyCriterion? Studios, ExpandedHierarchyCriterion? PerformerTags)> PrepareTextFilterAsync(JsonElement? objectFilter, CancellationToken ct)
     {
-        var filter = DeserializeFilter<TextDocumentFilter>(objectFilter);
+        var filter = FilterGroupDefinition.DeserializeFilter<TextDocumentFilter>(objectFilter);
         var tags = await ExpandTagsAsync(filter?.TagsCriterion, ct);
         var studios = await ExpandStudiosAsync(filter?.StudiosCriterion, ct);
         var performerTags = await ExpandTagsAsync(filter?.PerformerTagsCriterion, ct);
@@ -912,7 +859,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
     private async Task<(SegmentFilter? Filter, ExpandedHierarchyCriterion? Tags)> PrepareSegmentFilterAsync(JsonElement? objectFilter, CancellationToken ct)
     {
-        var filter = DeserializeFilter<SegmentFilter>(objectFilter);
+        var filter = FilterGroupDefinition.DeserializeFilter<SegmentFilter>(objectFilter);
         var tags = await ExpandTagsAsync(filter?.TagsCriterion, ct);
         if (filter != null && tags != null) filter.TagsCriterion = tags.Criterion;
         return (filter, tags);
@@ -927,84 +874,6 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         => HierarchicalCriterionExpander.RequiresExpansion(criterion)
             ? await HierarchicalCriterionExpander.ExpandStudiosAsync(db, criterion!, ct)
             : null;
-
-    private static TFilter? DeserializeFilter<TFilter>(JsonElement? objectFilter)
-    {
-        if (!objectFilter.HasValue || objectFilter.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-            return default;
-
-        try
-        {
-            return objectFilter.Value.Deserialize<TFilter>(JsonOptions);
-        }
-        catch (JsonException)
-        {
-            return default;
-        }
-    }
-
-    private static FilterExpression<TFilter>? DeserializeExpression<TFilter>(JsonElement? objectFilter) where TFilter : class
-    {
-        if (!objectFilter.HasValue || objectFilter.Value.ValueKind != JsonValueKind.Object
-            || !objectFilter.Value.TryGetProperty("_filterExpression", out var expression))
-            return null;
-        try
-        {
-            var result = expression.Deserialize<FilterExpression<TFilter>>(JsonOptions);
-            if (!FilterExpressionQuery.TryValidate(result, out var error))
-                throw new InvalidOperationException($"Invalid saved filter expression: {error}");
-            return result;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private sealed class CriterionModifierJsonConverter : JsonConverter<CriterionModifier>
-    {
-        public override CriterionModifier Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        {
-            if (reader.TokenType == JsonTokenType.String && TryParse(reader.GetString(), out var modifier))
-                return modifier;
-
-            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var numeric) && Enum.IsDefined(typeof(CriterionModifier), numeric))
-                return (CriterionModifier)numeric;
-
-            throw new JsonException($"Invalid criterion modifier token '{reader.TokenType}'.");
-        }
-
-        public override void Write(Utf8JsonWriter writer, CriterionModifier value, JsonSerializerOptions options)
-            => writer.WriteStringValue(JsonNamingPolicy.CamelCase.ConvertName(value.ToString()));
-
-        private static bool TryParse(string? value, out CriterionModifier modifier)
-        {
-            modifier = default;
-            if (string.IsNullOrWhiteSpace(value))
-                return false;
-
-            var normalized = Normalize(value);
-            foreach (var name in Enum.GetNames<CriterionModifier>())
-            {
-                if (!string.Equals(Normalize(name), normalized, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                modifier = Enum.Parse<CriterionModifier>(name);
-                return true;
-            }
-
-            return false;
-        }
-
-        private static string Normalize(string value)
-            => new(value.Where(char.IsLetterOrDigit).ToArray());
-    }
-
-    private static string NormalizeEntityType(string? entityType)
-    {
-        var normalized = string.IsNullOrWhiteSpace(entityType) ? "video" : entityType.Trim().ToLowerInvariant();
-        return normalized.EndsWith('s') ? normalized[..^1] : normalized;
-    }
 
     private static IQueryable<Audio> ApplyAudioSearch(IQueryable<Audio> query, string? search)
     {
@@ -1569,35 +1438,10 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         };
     }
 
-    private static FilterDynamicGroupQuery ParseQuery(string? queryJson)
-    {
-        if (string.IsNullOrWhiteSpace(queryJson))
-            return new FilterDynamicGroupQuery();
-
-        try
-        {
-            return JsonSerializer.Deserialize<FilterDynamicGroupQuery>(queryJson, JsonOptions) ?? new FilterDynamicGroupQuery();
-        }
-        catch (JsonException)
-        {
-            return new FilterDynamicGroupQuery();
-        }
-    }
-
     private static string VideoTitle(Video video)
         => !string.IsNullOrWhiteSpace(video.Title)
             ? video.Title
             : video.Files.OrderBy(file => file.Id).FirstOrDefault()?.Basename ?? $"Video {video.Id}";
-
-    private sealed class FilterDynamicGroupQuery
-    {
-        public string? EntityType { get; set; }
-        public List<string>? EntityTypes { get; set; }
-        public FindFilter? FindFilter { get; set; }
-        public Dictionary<string, FindFilter>? FindFilters { get; set; }
-        public JsonElement? ObjectFilter { get; set; }
-        public Dictionary<string, JsonElement>? ObjectFilters { get; set; }
-    }
 
     private sealed class SegmentFilter
     {
@@ -1622,8 +1466,6 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         public TimestampCriterion? CreatedAtCriterion { get; set; }
         public TimestampCriterion? UpdatedAtCriterion { get; set; }
     }
-
-    private sealed record FilterEntityConfig(string EntityType, FindFilter? FindFilter, JsonElement? ObjectFilter);
 }
 
 public sealed class SaveForLaterDynamicGroupSource(CoveContext db) : UserScopedDynamicGroupSource(db)
@@ -1633,8 +1475,7 @@ public sealed class SaveForLaterDynamicGroupSource(CoveContext db) : UserScopedD
 
     public override async Task<DynamicGroupResolveResult> ResolveAsync(Group group, DynamicGroupResolveContext context, CancellationToken ct)
     {
-        var query = Db.UserBookmarks.AsNoTracking()
-            .Where(bookmark => bookmark.UserId == context.UserId)
+        var query = DynamicGroupSourceQueries.SaveForLater(Db, context.UserId).AsNoTracking()
             .OrderByDescending(bookmark => bookmark.CreatedAt);
         var rows = await query
             .Select(bookmark => new { bookmark.HostType, bookmark.HostId, bookmark.CreatedAt })
@@ -1650,8 +1491,7 @@ public sealed class WatchHistoryDynamicGroupSource(CoveContext db) : UserScopedD
 
     public override async Task<DynamicGroupResolveResult> ResolveAsync(Group group, DynamicGroupResolveContext context, CancellationToken ct)
     {
-        var query = Db.UserEntityAffinities.AsNoTracking()
-            .Where(affinity => affinity.UserId == context.UserId && affinity.LastConsumedAt != null)
+        var query = DynamicGroupSourceQueries.WatchHistory(Db, context.UserId).AsNoTracking()
             .OrderByDescending(affinity => affinity.LastConsumedAt);
         var rows = await query
             .Select(affinity => new { affinity.HostType, affinity.HostId, affinity.LastConsumedAt })
@@ -1667,20 +1507,7 @@ public sealed class ContinueWatchingDynamicGroupSource(CoveContext db) : UserSco
 
     public override async Task<DynamicGroupResolveResult> ResolveAsync(Group group, DynamicGroupResolveContext context, CancellationToken ct)
     {
-        var query = Db.UserEntityAffinities.AsNoTracking()
-            .Where(affinity => affinity.UserId == context.UserId
-                && (affinity.HostType == AffinityHostType.Video || affinity.HostType == AffinityHostType.Audio || affinity.HostType == AffinityHostType.Segment)
-                && affinity.LastConsumedAt != null
-                && affinity.LastPositionSec > 0
-                && affinity.CompleteCount == 0)
-            .Where(affinity =>
-                affinity.HostType == AffinityHostType.Video
-                    && Db.Videos.Any(video => video.Id == affinity.HostId
-                        && (video.MaxDuration <= 0 || affinity.LastPositionSec < video.MaxDuration * 0.95))
-                || affinity.HostType == AffinityHostType.Audio
-                    && Db.Audios.Any(audio => audio.Id == affinity.HostId)
-                || affinity.HostType == AffinityHostType.Segment
-                    && Db.VisibleSegments().Any(segment => segment.Id == affinity.HostId));
+        var query = DynamicGroupSourceQueries.ContinueWatching(Db, context.UserId).AsNoTracking();
         var totalCount = await query.CountAsync(ct);
         if (context.Limit <= 0)
             return new DynamicGroupResolveResult([], totalCount);
