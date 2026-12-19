@@ -1,3 +1,4 @@
+import { useConfirmation } from "../../components/useConfirmation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
@@ -453,6 +454,7 @@ export function UsersTab() {
   const canWriteUsers = auth.hasPermission("users.write");
   const canInviteUsers = auth.hasPermission("users.invite");
   const canDeleteUsers = auth.hasPermission("users.delete");
+  const askConfirmation = useConfirmation(canDeleteUsers);
 
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
@@ -535,8 +537,15 @@ export function UsersTab() {
                     {canDeleteUsers && !userRow.isSystem ? (
                       <Btn
                         variant="danger"
-                        onClick={() => {
-                          if (confirm(`Delete user "${userRow.username}"?`)) removeM.mutate(userRow.id);
+                        onClick={async () => {
+                          if (
+                            await askConfirmation({
+                              title: "Delete user",
+                              confirmLabel: "Delete",
+                              message: `Delete user "${userRow.username}"?`,
+                            })
+                          )
+                            removeM.mutate(userRow.id);
                         }}
                       >
                         Delete
@@ -602,8 +611,15 @@ export function UsersTab() {
                           {canDeleteUsers && !u.isSystem ? (
                             <Btn
                               variant="danger"
-                              onClick={() => {
-                                if (confirm(`Delete user "${u.username}"?`)) removeM.mutate(u.id);
+                              onClick={async () => {
+                                if (
+                                  await askConfirmation({
+                                    title: "Delete user",
+                                    confirmLabel: "Delete",
+                                    message: `Delete user "${u.username}"?`,
+                                  })
+                                )
+                                  removeM.mutate(u.id);
                               }}
                             >
                               Delete
@@ -908,6 +924,7 @@ function InviteLinkPanel({ invite, onClose }: { invite: InviteTokenRow; onClose:
 // =========================================================================
 export function RolesTab() {
   const auth = useAuth();
+  const askConfirmation = useConfirmation(auth.hasPermission("roles.delete"));
   const qc = useQueryClient();
   const rolesQ = useQuery({ queryKey: ["admin", "roles"], queryFn: rolesApi.list });
   const permsQ = useQuery({ queryKey: ["admin", "permissions"], queryFn: rolesApi.permissions });
@@ -963,8 +980,15 @@ export function RolesTab() {
                       {auth.hasPermission("roles.delete") && !r.isBuiltin ? (
                         <Btn
                           variant="danger"
-                          onClick={() => {
-                            if (confirm(`Delete role "${r.name}"?`)) removeM.mutate(r.id);
+                          onClick={async () => {
+                            if (
+                              await askConfirmation({
+                                title: "Delete role",
+                                confirmLabel: "Delete",
+                                message: `Delete role "${r.name}"?`,
+                              })
+                            )
+                              removeM.mutate(r.id);
                           }}
                         >
                           Delete
@@ -1391,6 +1415,7 @@ function ContentRuleTable({
   canWrite: boolean;
   onDelete: (id: number) => void;
 }) {
+  const askConfirmation = useConfirmation(canWrite);
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
@@ -1420,8 +1445,15 @@ function ContentRuleTable({
                 {canWrite ? (
                   <Btn
                     variant="danger"
-                    onClick={() => {
-                      if (confirm("Delete this content rule?")) onDelete(rule.id);
+                    onClick={async () => {
+                      if (
+                        await askConfirmation({
+                          title: "Delete content rule",
+                          confirmLabel: "Delete",
+                          message: "Delete this content rule?",
+                        })
+                      )
+                        onDelete(rule.id);
                     }}
                   >
                     Delete
@@ -1452,6 +1484,7 @@ function EntityOverrideTable({
   canWrite: boolean;
   onDelete: (id: number) => void;
 }) {
+  const askConfirmation = useConfirmation(canWrite);
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
@@ -1483,8 +1516,15 @@ function EntityOverrideTable({
                 {canWrite ? (
                   <Btn
                     variant="danger"
-                    onClick={() => {
-                      if (confirm("Delete this entity override?")) onDelete(overrideItem.id);
+                    onClick={async () => {
+                      if (
+                        await askConfirmation({
+                          title: "Delete entity override",
+                          confirmLabel: "Delete",
+                          message: "Delete this entity override?",
+                        })
+                      )
+                        onDelete(overrideItem.id);
                     }}
                   >
                     Delete
@@ -1771,6 +1811,7 @@ function CreateContentRuleDialog({ roles, onClose }: { roles: RoleRow[]; onClose
 }
 
 function ApiTokensTable({ tokens, onRevoke }: { tokens: ApiTokenRow[]; onRevoke: (id: string) => void }) {
+  const askConfirmation = useConfirmation();
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
@@ -1801,8 +1842,15 @@ function ApiTokensTable({ tokens, onRevoke }: { tokens: ApiTokenRow[]; onRevoke:
               <td className="px-2 py-2 text-right">
                 <Btn
                   variant="danger"
-                  onClick={() => {
-                    if (confirm(`Revoke token "${token.name}"?`)) onRevoke(token.id);
+                  onClick={async () => {
+                    if (
+                      await askConfirmation({
+                        title: "Revoke API token",
+                        confirmLabel: "Revoke",
+                        message: `Revoke token "${token.name}"?`,
+                      })
+                    )
+                      onRevoke(token.id);
                   }}
                 >
                   Revoke
@@ -1901,6 +1949,7 @@ function IssuedTokenDialog({ token, onClose }: { token: ApiTokenIssuedRow; onClo
 }
 
 function ShareLinksTable({ links, onRevoke }: { links: ShareLinkRow[]; onRevoke: (id: string) => void }) {
+  const askConfirmation = useConfirmation();
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
@@ -1936,8 +1985,15 @@ function ShareLinksTable({ links, onRevoke }: { links: ShareLinkRow[]; onRevoke:
                 {!link.revoked ? (
                   <Btn
                     variant="danger"
-                    onClick={() => {
-                      if (confirm("Revoke this share link?")) onRevoke(link.id);
+                    onClick={async () => {
+                      if (
+                        await askConfirmation({
+                          title: "Revoke share link",
+                          confirmLabel: "Revoke",
+                          message: "Revoke this share link?",
+                        })
+                      )
+                        onRevoke(link.id);
                     }}
                   >
                     Revoke

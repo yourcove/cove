@@ -1,3 +1,4 @@
+import { useConfirmation } from "../components/useConfirmation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as signalR from "@microsoft/signalr";
@@ -1404,6 +1405,7 @@ export function SettingsPage() {
   ];
   const canWriteSystemSettings = hasPermission("system.settings.write");
   const canShutdownSystem = hasPermission("system.shutdown");
+  const askConfirmation = useConfirmation(canShutdownSystem);
   const canReadSegments = hasPermission("segments.read");
   const canWriteSegments = hasPermission("segments.write");
   const canDeleteSegments = hasPermission("segments.delete");
@@ -1733,7 +1735,7 @@ export function SettingsPage() {
     params.delete(SETTINGS_TAB_QUERY_KEY);
     const pathname = settingsTabCanonicalPaths[activeTab as BuiltInSettingsTab] ?? `/settings/${activeTab}`;
 
-    navigateToUrl(buildCurrentUrl(pathname, params), { replace: true });
+    navigateToUrl(buildCurrentUrl(pathname, params), { replace: true, bypassBlockers: true });
   }, [activeTab, extensionsLoaded]);
 
   const saveMutation = useMutation({
@@ -2272,9 +2274,9 @@ export function SettingsPage() {
         : (activeExtensionSettingsTab?.description ??
           tabDescriptions[resolvedActiveTab as BuiltInSettingsTab] ??
           "Settings and runtime controls.");
-  const selectSettingsTab = (key: SettingsTab) => {
+  const selectSettingsTab = async (key: SettingsTab) => {
     // A tab switch is a state change, not a navigation, so it asks the open panel's guard itself.
-    if (key !== activeTab && !confirmLeavingCurrentView()) return;
+    if (key !== activeTab && !(await confirmLeavingCurrentView())) return;
     setActiveTab(key);
     setSettingsNavOpen(false);
   };
@@ -4891,8 +4893,14 @@ export function SettingsPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm("Shut down the Cove server?")) {
+                    onClick={async () => {
+                      if (
+                        await askConfirmation({
+                          title: "Shut down server",
+                          confirmLabel: "Shut down",
+                          message: "Shut down the Cove server?",
+                        })
+                      ) {
                         shutdownMutation.mutate();
                       }
                     }}
@@ -5165,6 +5173,7 @@ function readExternalLinkResult(): { code: string | null; status: string; presen
 }
 
 export function ExternalIdentityAccountControls() {
+  const askConfirmation = useConfirmation();
   const { authEnabled, user, logout } = useAuth();
   const queryClient = useQueryClient();
   // The provider hands its result back once in the URL fragment; read it when the panel mounts.
@@ -5254,7 +5263,14 @@ export function ExternalIdentityAccountControls() {
   };
 
   const removeLink = async (link: ExternalIdentityLinkRow) => {
-    if (!window.confirm(`Unlink ${link.providerLabel}${link.accountLabel ? ` (${link.accountLabel})` : ""}?`)) return;
+    if (
+      !(await askConfirmation({
+        title: "Unlink external identity",
+        confirmLabel: "Unlink",
+        message: `Unlink ${link.providerLabel}${link.accountLabel ? ` (${link.accountLabel})` : ""}?`,
+      }))
+    )
+      return;
     try {
       await authApi.removeExternalLink(link.id);
       setStatus("External identity unlinked.");

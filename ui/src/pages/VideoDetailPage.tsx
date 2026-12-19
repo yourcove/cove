@@ -551,7 +551,11 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       }
       // The next video takes the deleted one's history entry, so browser Back does not return to it.
       const nextRoute: Route = { page: "video", id: nextVideoId, videoTab: activeTab };
-      if (navigateToUrl(buildRouteUrl(nextRoute), { state: nextRoute, replace: true })) window.scrollTo(0, 0);
+      navigateToUrl(buildRouteUrl(nextRoute), {
+        state: nextRoute,
+        replace: true,
+        onNavigated: () => window.scrollTo(0, 0),
+      });
     },
   });
 

@@ -113,7 +113,9 @@ import { canReadEntity } from "../auth/visibility";
 import { resolveGroupFeedHost } from "../components/GroupItemFeed";
 import { canAccessExtensionContribution } from "../extensions/extension-permissions";
 import { ExtensionErrorBoundary } from "../components/ExtensionErrorBoundary";
-import { emitLocationChange, historyStateForNewEntry, registerNavigationBlocker, type Route } from "../router/location";
+import type { Route } from "../router/location";
+import { useConfirmation } from "../components/useConfirmation";
+import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { buildSpanSearchRequest } from "./segments/useDerivedSpansQuery";
 import { buildRawSegmentListOptions } from "./segments/useRawSegmentsQuery";
 import { createDefaultRawSegmentFilter, readRawSegmentListFilter } from "./segments/rawSegmentFilter";
@@ -1270,8 +1272,6 @@ function DashboardEditor({
   const widgetElements = useRef(new Map<string, HTMLElement>());
   const editorToolbar = useRef<HTMLElement | null>(null);
   const dashboardNameInput = useRef<HTMLInputElement | null>(null);
-  const editorUrl = useRef(`${window.location.pathname}${window.location.search}`);
-  const editorHistoryState = useRef(window.history.state);
   const dirty =
     JSON.stringify({ name: draft.name, widgets: draft.widgets }) !==
     JSON.stringify({ name: dashboard.name, widgets: dashboard.widgets });
@@ -1301,28 +1301,8 @@ function DashboardEditor({
     dashboardNameInput.current?.select();
   }, [selectNameOnMount]);
 
-  useEffect(() => {
-    const confirmNavigation = () =>
-      allowNavigation.current || !dirty || window.confirm("Discard your unsaved dashboard changes?");
-    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const handlePopState = () => {
-      if (confirmNavigation()) return;
-      window.history.pushState(historyStateForNewEntry(editorHistoryState.current), "", editorUrl.current);
-      emitLocationChange();
-    };
-    const unregisterBlocker = registerNavigationBlocker(confirmNavigation);
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    window.addEventListener("popstate", handlePopState);
-    return () => {
-      unregisterBlocker();
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      window.removeEventListener("popstate", handlePopState);
-    };
-  }, [dirty]);
+  const askConfirmation = useConfirmation();
+  const confirmDiscard = useUnsavedChangesGuard(dirty, "Discard your unsaved dashboard changes?", allowNavigation);
 
   // Close the catalog and widget settings once an operation starts.
   const [prevBusy, setPrevBusy] = useState(busy);
@@ -1383,7 +1363,6 @@ function DashboardEditor({
     return stopObserving;
   }, [draft.widgets]);
 
-  const confirmDiscard = () => !dirty || window.confirm("Discard your unsaved dashboard changes?");
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -1400,7 +1379,11 @@ function DashboardEditor({
       const message = caught instanceof Error ? caught.message : "Dashboard save failed.";
       if (
         message.includes("DASHBOARD_VERSION_CONFLICT") &&
-        window.confirm("This dashboard changed elsewhere. Overwrite it with this draft?")
+        (await askConfirmation({
+          title: "Overwrite dashboard?",
+          message: "This dashboard changed elsewhere. Overwrite it with this draft?",
+          confirmLabel: "Overwrite",
+        }))
       ) {
         try {
           const current = await dashboards.get(draft.id);
@@ -1480,7 +1463,14 @@ function DashboardEditor({
       setError("The last dashboard cannot be deleted.");
       return;
     }
-    if (!window.confirm(`Delete dashboard “${dashboard.name}”?`)) return;
+    if (
+      !(await askConfirmation({
+        title: "Delete dashboard",
+        message: `Delete dashboard “${dashboard.name}”?`,
+        confirmLabel: "Delete",
+      }))
+    )
+      return;
     setOperation("delete");
     setError(null);
     try {
@@ -1495,7 +1485,7 @@ function DashboardEditor({
     }
   };
   const setDefault = async () => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setOperation("default");
     setError(null);
     try {
@@ -1549,8 +1539,8 @@ function DashboardEditor({
           ) : null}
           <button
             disabled={busy}
-            onClick={() => {
-              if (confirmDiscard()) setShowDuplicateDialog(true);
+            onClick={async () => {
+              if (await confirmDiscard()) setShowDuplicateDialog(true);
             }}
             className="rounded border border-border px-3 py-2 text-sm text-foreground hover:border-accent disabled:opacity-50"
           >
@@ -1567,8 +1557,8 @@ function DashboardEditor({
           </button>
           <button
             disabled={busy}
-            onClick={() => {
-              if (confirmDiscard()) onCancel();
+            onClick={async () => {
+              if (await confirmDiscard()) onCancel();
             }}
             className="rounded px-3 py-2 text-sm text-muted hover:text-foreground disabled:opacity-50"
           >

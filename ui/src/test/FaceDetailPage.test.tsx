@@ -818,7 +818,6 @@ describe("FaceDetailPage", () => {
 
   it("corrects a wrong appearance from the Appears In tab", async () => {
     mockAuth.canWrite = true;
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     mockFaces.get.mockResolvedValue(linkedFace);
     mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: true, canSuggest: false });
     mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);

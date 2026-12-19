@@ -1,3 +1,4 @@
+import { useConfirmation } from "../components/useConfirmation";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   audios,
@@ -3120,6 +3121,7 @@ function GroupSubGroupsPanel({
   onNavigate: (r: any) => void;
   canWriteGroup: boolean;
 }) {
+  const askConfirmation = useConfirmation(canWriteGroup, groupId);
   const queryClient = useQueryClient();
   const {
     data: subGroups,
@@ -3276,8 +3278,15 @@ function GroupSubGroupsPanel({
               <span className="text-xs text-muted">{g.videoCount} videos</span>
               {canWriteGroup ? (
                 <button
-                  onClick={() => {
-                    if (confirm(`Remove "${g.name}" from sub-groups?`)) removeMut.mutate(g.id);
+                  onClick={async () => {
+                    if (
+                      await askConfirmation({
+                        title: "Remove sub-group",
+                        confirmLabel: "Remove",
+                        message: `Remove "${g.name}" from sub-groups?`,
+                      })
+                    )
+                      removeMut.mutate(g.id);
                   }}
                   className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-900/20 text-muted hover:text-red-400"
                 >

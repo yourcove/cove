@@ -1,3 +1,4 @@
+import { ConfirmationProvider } from "./components/ConfirmationProvider";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Database, Loader2 } from "lucide-react";
@@ -268,13 +269,14 @@ export default function App() {
     } else {
       // Store the full route (including non-URL-serializable fields) in history.state
       // so the location change handler can recover it without URL round-tripping.
-      if (!navigateToUrl(nextUrl, { state: nextRoute })) return;
-      setRoute(nextRoute);
-      // Forward navigation to a different page should start at the top. Without this the
-      // window keeps the previous page's scroll offset (e.g. a deep scroll position in the
-      // faces list), so a shorter detail page opens scrolled to its bottom. Back/forward
-      // navigation goes through popstate instead and keeps the browser's restored position.
-      window.scrollTo(0, 0);
+      navigateToUrl(nextUrl, {
+        state: nextRoute,
+        onNavigated: () => {
+          setRoute(nextRoute);
+          // Browser history traversal restores its own scroll position.
+          window.scrollTo(0, 0);
+        },
+      });
     }
   }, []);
 
@@ -296,7 +298,9 @@ export default function App() {
                     <AppFloatingUI />
                     <AppKeyboardShortcuts navigate={navigate} />
                     <ExtensionKeyboardActions route={route} />
-                    <AppShell route={route} navigate={navigate} />
+                    <ConfirmationProvider>
+                      <AppShell route={route} navigate={navigate} />
+                    </ConfirmationProvider>
                   </VideoQueueProvider>
                 </KeyboardShortcutProvider>
               </ThemeGate>
@@ -692,7 +696,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
               }
             }}
             onAppNavigate={(href) => {
-              if (navigateToUrl(href)) setTutorialOpen(false);
+              navigateToUrl(href, { onNavigated: () => setTutorialOpen(false) });
             }}
           />
         </Suspense>

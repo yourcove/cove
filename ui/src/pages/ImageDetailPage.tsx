@@ -1,3 +1,4 @@
+import { useConfirmation } from "../components/useConfirmation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { entityImages, faces, images, playback, fileOps, galleries } from "../api/client";
 import {
@@ -122,6 +123,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
   const canWriteFaces = canWriteEntity("face", hasPermission);
   // Needs a provider extension registering an IFaceOccurrenceEditor; hidden when none is installed.
   const { canEditOccurrences } = useFaceCapabilities(canWriteFaces);
+  const askConfirmation = useConfirmation(canWriteFaces && canEditOccurrences, id);
   const canReadFiles = hasPermission("files.read");
   const canReadStudios = canReadEntity("studio", hasPermission);
   const canReadPerformers = canReadEntity("performer", hasPermission);
@@ -710,11 +712,13 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                         title="This face is not actually present in this image"
                         aria-label="Mark face not present in this image"
                         disabled={isMarking}
-                        onClick={() => {
+                        onClick={async () => {
                           if (
-                            window.confirm(
-                              `Mark "${title}" as NOT present in this image?\n\nIts occurrence here (and other media that matches it) will be split off into the correct face.`,
-                            )
+                            await askConfirmation({
+                              title: "Correct face match",
+                              confirmLabel: "Mark not present",
+                              message: `Mark "${title}" as NOT present in this image?\n\nIts occurrence here (and other media that matches it) will be split off into the correct face.`,
+                            })
                           ) {
                             markFaceNotPresentMut.mutate(face.id);
                           }
