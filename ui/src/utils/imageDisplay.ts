@@ -21,3 +21,11 @@ export function getImageDisplayTitle(image: ImageWithDisplayFallback): string {
 
   return `Image ${image.id}`;
 }
+
+/** The name of the folder holding the image's primary file. */
+export function getImageParentFolder(image: Pick<Image, "files">): string | undefined {
+  const path = image.files?.[0]?.path.trim();
+  if (!path) return undefined;
+  const segments = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  return segments.length > 1 ? segments.at(-2) : undefined;
+}

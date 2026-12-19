@@ -1,3 +1,4 @@
+import { useConfirmation } from "../../components/useConfirmation";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronDown, Loader2, Scissors, UserX } from "lucide-react";
 import type { Face } from "../../api/types";
@@ -64,6 +65,18 @@ export function VideoFacesList({
   onNavigate: (route: any) => void;
 }) {
   const decision = useFaceSuggestionDecision(videoId, onNavigate);
+  const askConfirmation = useConfirmation(!!onMarkFaceNotPresent, videoId);
+  const markNotPresent = async (faceId: number, title: string) => {
+    if (
+      await askConfirmation({
+        title: "Correct face match",
+        confirmLabel: "Mark not present",
+        message: `Mark "${title}" as NOT present in this video?\n\nIts occurrences here (and other videos that match them) will be split off into the correct face.`,
+      })
+    ) {
+      onMarkFaceNotPresent?.(faceId);
+    }
+  };
   const faceLink: FaceLink = (faceId) =>
     createNestedRouteLinkProps<HTMLAnchorElement>({ page: "face", id: faceId }, () =>
       onNavigate({ page: "face", id: faceId }),
@@ -116,7 +129,7 @@ export function VideoFacesList({
           decision={decision}
           faceLink={faceLink}
           markingFaceId={markingFaceId}
-          onMarkFaceNotPresent={onMarkFaceNotPresent}
+          onMarkFaceNotPresent={onMarkFaceNotPresent ? markNotPresent : undefined}
           onSplitFace={onSplitFace}
           onNavigate={onNavigate}
         />
@@ -142,7 +155,7 @@ function PersonEntry({
   decision: ReturnType<typeof useFaceSuggestionDecision>;
   faceLink: FaceLink;
   markingFaceId?: number;
-  onMarkFaceNotPresent?: (faceId: number) => void;
+  onMarkFaceNotPresent?: (faceId: number, title: string) => void;
   onSplitFace?: (face: Face) => void;
   onNavigate: (route: any) => void;
 }) {
@@ -276,7 +289,15 @@ function PersonEntry({
                     title={label}
                     className="flex"
                     marking={markingFaceId === entry.face.id}
-                    onMarkFaceNotPresent={onMarkFaceNotPresent}
+                    onMarkFaceNotPresent={
+                      onMarkFaceNotPresent
+                        ? (faceId, title) => {
+                            setOpen(false);
+                            buttonRef.current?.focus();
+                            onMarkFaceNotPresent(faceId, title);
+                          }
+                        : undefined
+                    }
                     // The split dialog opens over the page, so the list closes first rather than covering it.
                     onSplitFace={
                       onSplitFace
@@ -315,7 +336,7 @@ function FaceActions({
   title: string;
   className: string;
   marking: boolean;
-  onMarkFaceNotPresent?: (faceId: number) => void;
+  onMarkFaceNotPresent?: (faceId: number, title: string) => void;
   onSplitFace?: (face: Face) => void;
 }) {
   const trackCount = entry.trackCount ?? 0;
@@ -342,15 +363,7 @@ function FaceActions({
           title="This face is not actually present in this video"
           aria-label="Mark face not present in this video"
           disabled={marking}
-          onClick={() => {
-            if (
-              window.confirm(
-                `Mark "${title}" as NOT present in this video?\n\nIts occurrences here (and other videos that match them) will be split off into the correct face.`,
-              )
-            ) {
-              onMarkFaceNotPresent(entry.face.id);
-            }
-          }}
+          onClick={() => onMarkFaceNotPresent(entry.face.id, title)}
           className="rounded-md p-1 text-muted transition-colors hover:text-red-300 disabled:cursor-not-allowed pointer-coarse:p-1.5"
         >
           {marking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserX className="h-3.5 w-3.5" />}

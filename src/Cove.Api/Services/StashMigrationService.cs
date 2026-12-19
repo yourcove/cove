@@ -29,7 +29,6 @@ public record StashPathMapping(string Source, string Target);
 public record StashImportOptions(string? CoveGeneratedPath, bool MigrateGeneratedContent = true, IReadOnlyList<StashPathMapping>? PathMappings = null);
 
 public sealed class StashMigrationInProgressException(string message) : InvalidOperationException(message);
-public sealed class StashMigrationOwnerRequiredException(string message) : InvalidOperationException(message);
 
 public partial class StashMigrationService
 {
@@ -158,21 +157,10 @@ public partial class StashMigrationService
         _physicalFileAccessCoordinator = physicalFileAccessCoordinator ?? PhysicalFileAccessCoordinator.Shared;
     }
 
+    // Imported ratings, favorites and engagement belong to the owner account, which exists whether or
+    // not a password has been set for it yet.
     private async Task<int> GetRequiredImportEngagementUserIdAsync(CancellationToken ct)
-    {
-        var userId = await _db.Users.AsNoTracking()
-            .Where(user => user.IsSystem && user.IsActive)
-            .Where(UserService.IsNotLockedOut(DateTime.UtcNow))
-            .OrderBy(user => user.Id)
-            .Select(user => (int?)user.Id)
-            .FirstOrDefaultAsync(ct);
-
-        if (userId is null)
-            throw new StashMigrationOwnerRequiredException(
-                "Create the Owner account before importing from Stash so ratings, favorites, and engagement data have an owner.");
-
-        return userId.Value;
-    }
+        => (await OwnerAccounts.EnsureAsync(_db, null, _logger, ct)).Id;
 
     private async Task AddImportedOverallRatingsAsync(
         IEnumerable<ImportedRatingSeed> seeds,

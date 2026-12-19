@@ -40,6 +40,13 @@ const { mockGroups, mockVideos, mockImages, mockSegmentLibrary, mockGoBack, mock
   mockSelection: { real: false },
 }));
 
+vi.mock("../components/GroupItemFeed", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../components/GroupItemFeed")>()),
+  GroupFeedList: ({ items }: { items: import("../api/types").GroupItem[] }) => (
+    <div data-testid="feed">{items.map((item) => item.childGroupName ?? item.videoId).join(",")}</div>
+  ),
+}));
+
 vi.mock("../hooks/useDocumentTitle", () => ({
   useDocumentTitle: () => {},
 }));
@@ -143,6 +150,8 @@ vi.mock("../components/QuickViewDialog", () => ({
 
 vi.mock("../components/DetailListToolbar", () => ({
   DetailListToolbar: ({
+    availableDisplayModes,
+    onDisplayModeChange,
     sortOptions,
     multiSortKeys,
     filterMode,
@@ -153,6 +162,8 @@ vi.mock("../components/DetailListToolbar", () => ({
     onSelectAll,
     selectionActions,
   }: {
+    availableDisplayModes?: string[];
+    onDisplayModeChange?: (mode: string) => void;
     sortOptions: Array<{ value: string; label: string }>;
     multiSortKeys?: readonly string[];
     filterMode?: string;
@@ -164,6 +175,7 @@ vi.mock("../components/DetailListToolbar", () => ({
     selectionActions?: React.ReactNode;
   }) => (
     <>
+      {availableDisplayModes?.includes("feed") && <button onClick={() => onDisplayModeChange?.("feed")}>Feed</button>}
       <MockDetailListToolbar
         sortOptions={sortOptions}
         multiSortKeys={multiSortKeys}
@@ -382,6 +394,19 @@ describe("GroupDetailPage", () => {
 
     expect(await screen.findByText("Group not found")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("switches the mixed Items list to a scrolling feed", async () => {
+    mockGroups.get.mockResolvedValue(buildGroup());
+    mockGroups.items.list.mockResolvedValue([{ id: 21, groupId: 4, orderIndex: 1, kind: "video", videoId: 10 }]);
+    mockGroups.items.playbackManifest.mockResolvedValue({ items: [] });
+    mockGroups.subGroups.mockResolvedValue([buildGroup({ id: 5, name: "Part two", orderIndexInParent: 0 })]);
+    mockGroups.containingGroups.mockResolvedValue([]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Feed" }));
+    expect(await screen.findByTestId("feed")).toHaveTextContent("Part two,10");
+    expect(await screen.findByRole("button", { name: "Start auto-scroll" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pick up item to reorder" })).not.toBeInTheDocument();
   });
 
   it("renders the shared hero layout with metadata above the tabs", async () => {

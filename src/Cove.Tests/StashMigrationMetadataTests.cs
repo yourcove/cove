@@ -291,7 +291,7 @@ public class StashMigrationMetadataTests
 
     [Fact]
     [RequiresPostgres]
-    public async Task ImportAsync_RejectsImportWhenNoEngagementOwnerExists()
+    public async Task ImportAsync_CreatesTheOwnerAccountWhenNoneExistsSoImportedEngagementHasAnOwner()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
         await using var context = await CreateContextAsync(database, includeOwner: false);
@@ -299,31 +299,18 @@ public class StashMigrationMetadataTests
 
         try
         {
-            var service = CreateService(context);
+            // The empty source database stops the import at its first table. The owner is settled
+            // before that, which is what matters here.
+            await Assert.ThrowsAsync<SqliteException>(() => CreateService(context).ImportAsync(dbPath, new StashImportOptions(CoveGeneratedPath: null, MigrateGeneratedContent: false), TestContext.Current.CancellationToken));
 
-            var exception = await Assert.ThrowsAsync<StashMigrationOwnerRequiredException>(
-                () => service.ImportAsync(dbPath, new StashImportOptions(CoveGeneratedPath: null, MigrateGeneratedContent: false), TestContext.Current.CancellationToken));
-
-            Assert.Contains("Owner", exception.Message, StringComparison.Ordinal);
+            var owner = await context.Users.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+            Assert.True(owner.IsSystem);
+            Assert.Equal(string.Empty, owner.PasswordHash);
         }
         finally
         {
             TryDeleteFile(dbPath);
         }
-    }
-
-    [Fact]
-    [RequiresPostgres]
-    public async Task StartImportAsync_RejectsImportWhenNoEngagementOwnerExists()
-    {
-        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
-        await using var context = await CreateContextAsync(database, includeOwner: false);
-        var service = CreateService(context);
-
-        var exception = await Assert.ThrowsAsync<StashMigrationOwnerRequiredException>(
-            () => service.StartImportAsync("/path/that-must-not-be-queued.sqlite", new StashImportOptions(CoveGeneratedPath: null, MigrateGeneratedContent: false), TestContext.Current.CancellationToken));
-
-        Assert.Contains("Owner", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

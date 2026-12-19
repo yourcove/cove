@@ -1,3 +1,4 @@
+import { useConfirmation } from "../../components/useConfirmation";
 import { GripVertical, Pencil, Plus, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
 import { SortableList } from "../../components/SortableList";
 import { buildRouteUrl, navigateToUrl } from "../../router/location";
@@ -20,6 +21,7 @@ export function DisplayProfilesSettingsPanel({ canWrite, canDelete, canWriteShar
   const state = useDisplayProfilesSettings();
   const selectedProfile = state.selectedProfile;
   const canEditSelected = canWrite && selectedProfile != null && (selectedProfile.userId != null || canWriteShared);
+  const askConfirmation = useConfirmation(canEditSelected && !selectedProfile?.isSystem, selectedProfile?.id);
 
   return (
     <div className="space-y-6">
@@ -74,14 +76,7 @@ export function DisplayProfilesSettingsPanel({ canWrite, canDelete, canWriteShar
         form={state.bulkWizardForm}
         setForm={state.setBulkWizardForm}
         onClose={state.closeBulkWizard}
-        onSave={() => {
-          if (state.bulkWizardForm.tagIds.length === 0) {
-            window.alert("Choose at least one tag for the bulk rule generator.");
-            return;
-          }
-
-          state.createBulkRules();
-        }}
+        onSave={state.createBulkRules}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
@@ -192,11 +187,13 @@ export function DisplayProfilesSettingsPanel({ canWrite, canDelete, canWriteShar
                     {!selectedProfile.isSystem ? (
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
                           if (
-                            window.confirm(
-                              `Delete profile "${selectedProfile.name}"? Its rules are deleted, and so are the segments Cove has prepared for it.`,
-                            )
+                            await askConfirmation({
+                              title: "Delete display profile",
+                              confirmLabel: "Delete",
+                              message: `Delete profile "${selectedProfile.name}"? Its rules are deleted, and so are the segments Cove has prepared for it.`,
+                            })
                           ) {
                             state.deleteProfile(selectedProfile.id);
                           }

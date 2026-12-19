@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionManifest } from "../api/types";
-import { ExtensionLoaderProvider, useExtensions } from "../extensions/ExtensionLoader";
+import { ExtensionLoaderProvider, useExtensionRuntimeSettled, useExtensions } from "../extensions/ExtensionLoader";
 import { RouteRegistryProvider } from "../router/RouteRegistry";
 
 // The shell renders while extension modules import. These pin, against the real loader, which pages
@@ -62,6 +62,7 @@ function ReadinessProbe() {
       <div data-testid="loaded">{String(runtime.loaded)}</div>
       <div data-testid="manifest">{String(runtime.manifest !== null)}</div>
       <div data-testid="settling">{String(runtime.extensionsSettling)}</div>
+      <div data-testid="engine-ready">{String(useExtensionRuntimeSettled())}</div>
       <div data-testid="ext-page">{String(runtime.isPageAwaitingExtensions("ext-page", false))}</div>
       <div data-testid="videos">{String(runtime.isPageAwaitingExtensions("videos", true))}</div>
       <div data-testid="tags">{String(runtime.isPageAwaitingExtensions("tags", true))}</div>
@@ -185,11 +186,13 @@ describe("ExtensionLoaderProvider page readiness", () => {
     await act(async () => {});
     expect(probe("ext-page")).toBe("true");
     expect(probe("settling")).toBe("true");
+    expect(probe("engine-ready")).toBe("false");
 
     await act(async () => vi.advanceTimersByTime(4000));
 
     expect(probe("ext-page")).toBe("false");
     expect(probe("settling")).toBe("false");
+    expect(probe("engine-ready")).toBe("true");
     expect(probe("loaded")).toBe("false");
   });
 

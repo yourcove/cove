@@ -82,6 +82,10 @@ beforeAll(() => {
   });
 });
 
+// A switch to the transcode is seamless: the quality indicator naming the transcode is the only
+// visible change, never a notice about why.
+const expectNoSwitchNotice = () => expect(screen.queryByText(/transcod|compatib/i)).not.toBeInTheDocument();
+
 describe("VideoPlayer source lifecycle", () => {
   beforeEach(() => {
     mockUiConfig.alwaysResumeOnPlayback = undefined;
@@ -1933,10 +1937,11 @@ describe("VideoPlayer source lifecycle", () => {
           "/api/stream/video/41/transcode?resolution=1080p",
         ),
       );
-      expect(screen.getByText("Using transcoded stream for video format compatibility")).toBeInTheDocument();
+      expectNoSwitchNotice();
+      expect(screen.getByTitle("Video quality")).toHaveTextContent("1080p");
     });
 
-    it("keeps an HEVC MP4 source on Direct when the browser has no native HLS", async () => {
+    it("keeps an HEVC MP4 source on Direct when the browser gives no answer about HEVC", async () => {
       mockResolutions(["360p", "720p"]);
       const { container } = render(
         <VideoPlayer
@@ -1954,7 +1959,7 @@ describe("VideoPlayer source lifecycle", () => {
         expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/resolutions"))).toBe(true),
       );
       expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/44");
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     it("keeps a compatible MP4 source on Direct", async () => {
@@ -1965,7 +1970,7 @@ describe("VideoPlayer source lifecycle", () => {
         expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/resolutions"))).toBe(true),
       );
       expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/42");
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     const rejectSource = (container: HTMLElement, networkState: number) => {
@@ -2016,7 +2021,7 @@ describe("VideoPlayer source lifecycle", () => {
       }
 
       expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/64");
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     it.each([
@@ -2042,7 +2047,7 @@ describe("VideoPlayer source lifecycle", () => {
       );
       await waitFor(() => expect(loadMock).toHaveBeenCalled(), RECOVERY_WAIT);
       expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/63");
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     it("stays on Direct when reachable rejections are separated by an unreachable one", async () => {
@@ -2064,7 +2069,7 @@ describe("VideoPlayer source lifecycle", () => {
       }
 
       expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/65");
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     it("ignores a probe that settles after the source changed", async () => {
@@ -2118,7 +2123,7 @@ describe("VideoPlayer source lifecycle", () => {
       expect(container.querySelector("source")).not.toHaveAttribute("src");
     });
 
-    it("selects a transcode and shows an audio-specific notice for incompatible MP4 audio", async () => {
+    it("selects a transcode without a notice for incompatible MP4 audio", async () => {
       mockResolutions(["360p", "720p"]);
       const { container } = render(player(43, "mp4", " AC3 "));
 
@@ -2128,7 +2133,8 @@ describe("VideoPlayer source lifecycle", () => {
           "/api/stream/video/43/transcode?resolution=720p",
         ),
       );
-      expect(screen.getByText("Using transcoded stream for audio codec compatibility")).toBeInTheDocument();
+      expectNoSwitchNotice();
+      expect(screen.getByTitle("Video quality")).toHaveTextContent("720p");
     });
 
     it("lets the user override automatic video-format fallback with Direct", async () => {
@@ -2141,7 +2147,7 @@ describe("VideoPlayer source lifecycle", () => {
       fireEvent.click(screen.getByRole("button", { name: "Direct" }));
 
       await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/44"));
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
       await act(async () => Promise.resolve());
       expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/44");
 
@@ -2218,7 +2224,7 @@ describe("VideoPlayer source lifecycle", () => {
         await waitFor(() =>
           expect(rendered.container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/52"),
         );
-        expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+        expectNoSwitchNotice();
       } finally {
         rendered.unmount();
         Object.defineProperty(window, "matchMedia", {
@@ -2270,7 +2276,7 @@ describe("VideoPlayer source lifecycle", () => {
       const { container } = render(player(51, "wmv"));
 
       await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/51"));
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     it("transcodes incompatible audio when the compatibility lookup fails", async () => {
@@ -2284,7 +2290,8 @@ describe("VideoPlayer source lifecycle", () => {
       await waitFor(() =>
         expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/52/transcode"),
       );
-      expect(screen.getByText("Using transcoded stream for audio codec compatibility")).toBeInTheDocument();
+      expectNoSwitchNotice();
+      expect(screen.getByTitle("Video quality")).toHaveTextContent("Source");
     });
 
     it("re-arms the compatibility fallback when a different file of the same video is selected", async () => {
@@ -2311,7 +2318,7 @@ describe("VideoPlayer source lifecycle", () => {
       await waitFor(() =>
         expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/53?fileId=2"),
       );
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
     });
 
     it("uses source-resolution transcoding when no ladder resolutions are available", async () => {
@@ -2324,16 +2331,203 @@ describe("VideoPlayer source lifecycle", () => {
       expect(screen.getByTitle("Video quality")).toHaveTextContent("Source");
     });
 
-    it("resets automatic selection and notice when the video changes", async () => {
+    it("resets automatic selection when the video changes", async () => {
       mockResolutions(["360p", "720p"]);
       const { container, rerender } = render(player(46, "avi"));
-      await screen.findByText("Using transcoded stream for video format compatibility");
+      await waitFor(() => expect(screen.getByTitle("Video quality")).toHaveTextContent("720p"));
 
       rerender(player(47, "mp4"));
 
       await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/47"));
-      expect(screen.queryByText(/Using transcoded stream for/)).not.toBeInTheDocument();
+      expectNoSwitchNotice();
       expect(screen.getByTitle("Video quality")).toHaveTextContent("Direct");
+    });
+  });
+
+  describe("browser decoding capability", () => {
+    const decodingInfo = vi.fn<(config: MediaDecodingConfiguration) => Promise<{ supported: boolean }>>();
+
+    beforeEach(() => {
+      decodingInfo.mockReset();
+      vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { mediaCapabilities: { decodingInfo } }));
+      fetchMock.mockImplementation((input) =>
+        String(input).includes("/resolutions")
+          ? Promise.resolve(
+              new Response(JSON.stringify(["360p", "720p"]), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              }),
+            )
+          : Promise.resolve(new Response(null, { status: 200 })),
+      );
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      // unstubAllGlobals also removes the suite-wide stubs; restore them.
+      vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+      vi.stubGlobal("localStorage", localStorageMock);
+      vi.stubGlobal("MediaError", {
+        MEDIA_ERR_ABORTED: 1,
+        MEDIA_ERR_NETWORK: 2,
+        MEDIA_ERR_DECODE: 3,
+        MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+      });
+      vi.stubGlobal("fetch", fetchMock);
+    });
+
+    const player = (videoId: number, format: string, videoCodec: string) => (
+      <VideoPlayer
+        streamUrl={`/api/stream/video/${videoId}`}
+        format={format}
+        videoCodec={videoCodec}
+        audioCodec="aac"
+        duration={120}
+        videoId={videoId}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+
+    it("starts a codec the browser cannot decode on the transcode, without a notice", async () => {
+      decodingInfo.mockResolvedValue({ supported: false });
+      const { container } = render(player(70, "mov", "prores"));
+
+      // Nothing is attached while the browser is asked, so Direct never starts and stops.
+      expect(container.querySelector("source")).not.toHaveAttribute("src");
+      await waitFor(() =>
+        expect(container.querySelector("source")).toHaveAttribute(
+          "src",
+          "/api/stream/video/70/transcode?resolution=720p",
+        ),
+      );
+      expect(decodingInfo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "file",
+          video: expect.objectContaining({ contentType: 'video/quicktime; codecs="apcn"' }),
+        }),
+      );
+      expectNoSwitchNotice();
+      expect(screen.getByTitle("Video quality")).toHaveTextContent("720p");
+    });
+
+    it("keeps a codec the browser can decode on Direct", async () => {
+      decodingInfo.mockResolvedValue({ supported: true });
+      const { container } = render(player(71, "mov", "hevc"));
+
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/71"));
+      expect(decodingInfo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          video: expect.objectContaining({ contentType: 'video/mp4; codecs="hvc1.1.6.L93.B0"' }),
+        }),
+      );
+    });
+
+    it("keeps Direct when the browser rejects the capability query", async () => {
+      decodingInfo.mockRejectedValue(new TypeError("unsupported configuration"));
+      const { container } = render(player(72, "mp4", "h264"));
+
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/72"));
+    });
+
+    it("lets the viewer pick Direct after a capability transcode", async () => {
+      decodingInfo.mockResolvedValue({ supported: false });
+      const { container } = render(player(73, "mp4", "hevc"));
+      await waitFor(() => expect(container.querySelector("source")?.getAttribute("src")).toContain("/transcode"));
+
+      fireEvent.click(screen.getByTitle("Video quality"));
+      fireEvent.click(screen.getByRole("button", { name: "Direct" }));
+
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/73"));
+    });
+  });
+
+  describe("frozen-video watchdog", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Plays the Direct source as a browser that dropped an undecodable video track would: the clock
+    // advances, readyState is high, and there is no picture.
+    const playWithoutPicture = (video: HTMLVideoElement, { paused = false } = {}) => {
+      let time = 0;
+      Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+      Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+      Object.defineProperty(video, "videoWidth", { configurable: true, get: () => 0 });
+      Object.defineProperty(video, "currentTime", {
+        configurable: true,
+        get: () => time,
+        set: (value: number) => {
+          time = value;
+        },
+      });
+      video.getBoundingClientRect = () => new DOMRect(0, 0, 640, 360);
+      return {
+        advance(seconds: number) {
+          if (!paused) time += seconds;
+        },
+      };
+    };
+
+    const player = (videoId: number, videoCodec = "mpeg4") => (
+      <VideoPlayer
+        streamUrl={`/api/stream/video/${videoId}`}
+        format="mov"
+        videoCodec={videoCodec}
+        audioCodec="aac"
+        duration={120}
+        videoId={videoId}
+        detections={[]}
+        trackingEnabled={false}
+      />
+    );
+
+    const tick = (clock: { advance(seconds: number): void }, samples: number) => {
+      for (let i = 0; i < samples; i++) {
+        clock.advance(0.5);
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+      }
+    };
+
+    it("switches to the transcode once when time advances with no decoded picture", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      // mpeg4 is probed; jsdom gives no answer, so playback stays on Direct behind the watchdog.
+      const { container } = render(player(80));
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/80"));
+      const video = container.querySelector("video") as HTMLVideoElement;
+      const clock = playWithoutPicture(video);
+
+      tick(clock, 8);
+
+      await waitFor(() =>
+        expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/80/transcode?start=2.5"),
+      );
+      expectNoSwitchNotice();
+      expect(screen.getByTitle("Video quality")).toHaveTextContent("Source");
+    });
+
+    it("does not switch a paused video", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const { container } = render(player(81));
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/81"));
+      const clock = playWithoutPicture(container.querySelector("video") as HTMLVideoElement, { paused: true });
+
+      tick(clock, 12);
+
+      expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/81");
+    });
+
+    it("does not watch a file without a known video stream", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const { container } = render(player(82, ""));
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/82"));
+      const clock = playWithoutPicture(container.querySelector("video") as HTMLVideoElement);
+
+      tick(clock, 12);
+
+      expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/82");
     });
   });
 
@@ -2379,7 +2573,7 @@ describe("VideoPlayer source lifecycle", () => {
       />
     );
 
-    it("defaults an HEVC source to the HLS transcode with a codec notice", async () => {
+    it("defaults an HEVC source to the HLS transcode without a notice", async () => {
       const { container } = render(
         <VideoPlayer
           streamUrl="/api/stream/video/65"
@@ -2395,7 +2589,8 @@ describe("VideoPlayer source lifecycle", () => {
       await waitFor(() =>
         expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/65/hls/720p.m3u8"),
       );
-      expect(screen.getByText("Using transcoded stream for video codec compatibility")).toBeInTheDocument();
+      expectNoSwitchNotice();
+      expect(screen.getByTitle("Video quality")).toHaveTextContent("720p");
     });
 
     it("delivers a compatibility transcode as an HLS playlist", async () => {
@@ -2746,5 +2941,155 @@ describe("VideoPlayer idle controls", () => {
     elementFromPoint.mockClear();
     act(() => vi.advanceTimersByTime(30000));
     expect(elementFromPoint).not.toHaveBeenCalled();
+  });
+});
+
+describe("VideoPlayer touch and long-skip seeking", () => {
+  beforeEach(() => {
+    resetServerAvailabilityForTests();
+    fetchMock.mockReset();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(10_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderPlayer() {
+    const { container } = render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/1"
+        format="mp4"
+        duration={600}
+        videoId={1}
+        detections={[]}
+        trackingEnabled={false}
+      />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    // jsdom lays nothing out: give the video a 300 px wide box so its thirds are 100 px each.
+    video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 200 }) as DOMRect;
+    // jsdom's media element never changes state; let play/pause flip `paused` as a browser would.
+    let paused = true;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    const play = vi.fn(() => {
+      paused = false;
+      return Promise.resolve();
+    });
+    const pause = vi.fn(() => {
+      paused = true;
+    });
+    video.play = play;
+    video.pause = pause;
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 100;
+    fireEvent.timeUpdate(video);
+    return { container, video, play, pause, isPaused: () => paused };
+  }
+
+  function tap(video: HTMLVideoElement, clientX: number, pointerType = "touch") {
+    fireEvent.pointerDown(video, { pointerType, clientX });
+    fireEvent.click(video, { clientX });
+  }
+
+  it("toggles playback on a single touch tap straight away, in every third", () => {
+    const { video, isPaused } = renderPlayer();
+
+    tap(video, 280);
+    expect(isPaused()).toBe(false);
+    act(() => vi.advanceTimersByTime(1000));
+    tap(video, 20);
+    expect(isPaused()).toBe(true);
+    act(() => vi.advanceTimersByTime(1000));
+    tap(video, 150);
+    expect(isPaused()).toBe(false);
+    expect(video.currentTime).toBe(100);
+  });
+
+  it("seeks forward on a double tap on the right third and keeps the playback state", () => {
+    const { container, video, isPaused } = renderPlayer();
+
+    tap(video, 280);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 270);
+
+    expect(video.currentTime).toBe(110);
+    expect(isPaused()).toBe(true);
+    expect(container.querySelector('[data-testid="double-tap-seek-indicator"]')).toHaveTextContent("+10s");
+  });
+
+  it("seeks backward on the left third and accumulates repeated taps in the indicator", () => {
+    const { container, video } = renderPlayer();
+
+    tap(video, 20);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 30);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 25);
+
+    expect(video.currentTime).toBe(80);
+    const indicator = () => container.querySelector('[data-testid="double-tap-seek-indicator"]');
+    expect(indicator()).toHaveTextContent("−20s");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(indicator()).toBeNull();
+  });
+
+  it("does not seek on a double tap in the middle third", () => {
+    const { container, video } = renderPlayer();
+
+    tap(video, 150);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 150);
+
+    expect(video.currentTime).toBe(100);
+    expect(container.querySelector('[data-testid="double-tap-seek-indicator"]')).toBeNull();
+  });
+
+  it("does not enter fullscreen from a double tap that seeked, but still does from the middle", () => {
+    const requestFullscreen = vi.fn(() => Promise.resolve());
+    const { container, video } = renderPlayer();
+    (container.firstElementChild as HTMLElement).requestFullscreen = requestFullscreen;
+
+    tap(video, 280);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 280);
+    fireEvent.doubleClick(video);
+    expect(requestFullscreen).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(1000));
+    tap(video, 150);
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 150);
+    fireEvent.doubleClick(video);
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+  });
+
+  it("leaves mouse double clicks alone", () => {
+    const { video, play, pause } = renderPlayer();
+
+    tap(video, 280, "mouse");
+    act(() => vi.advanceTimersByTime(150));
+    tap(video, 280, "mouse");
+
+    expect(video.currentTime).toBe(100);
+    expect(play).toHaveBeenCalledOnce();
+    expect(pause).toHaveBeenCalledOnce();
+  });
+
+  it("skips a minute forward and back with Shift+Up and Shift+Down", () => {
+    const { video } = renderPlayer();
+
+    fireEvent.keyDown(window, { key: "ArrowUp", shiftKey: true });
+    expect(video.currentTime).toBe(160);
+    fireEvent.timeUpdate(video);
+
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    expect(video.currentTime).toBe(100);
+    fireEvent.timeUpdate(video);
+
+    // Without Shift the arrows still change the volume and do not seek.
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(video.currentTime).toBe(100);
   });
 });

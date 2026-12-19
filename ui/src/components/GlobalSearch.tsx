@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookOpenText,
@@ -63,6 +63,8 @@ export function GlobalSearch({ navigate }: Props) {
   const normalizedTerm = term.trim();
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const mobileButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
   const lastTrackedSearchKey = useRef("");
   const searchId = useId();
   const { hasPermission } = useAuth();
@@ -261,7 +263,11 @@ export function GlobalSearch({ navigate }: Props) {
       setTerm("");
       setCommittedTerm("");
       setActiveResultIndex(-1);
-      event.currentTarget.blur();
+      if (event.currentTarget === mobileInputRef.current) {
+        mobileButtonRef.current?.focus();
+      } else {
+        event.currentTarget.blur();
+      }
       return;
     }
 
@@ -398,6 +404,7 @@ export function GlobalSearch({ navigate }: Props) {
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                       <input
+                        ref={mobileInputRef}
                         value={term}
                         onChange={(event) => {
                           setTerm(event.target.value);
@@ -440,9 +447,19 @@ export function GlobalSearch({ navigate }: Props) {
     <div ref={containerRef} className="relative">
       {/* Mobile: icon button that opens the search */}
       <button
+        ref={mobileButtonRef}
+        type="button"
         onClick={() => {
-          setOpen(!open);
-          if (open) setActiveResultIndex(-1);
+          if (open) {
+            setOpen(false);
+            setActiveResultIndex(-1);
+            mobileButtonRef.current?.focus();
+            return;
+          }
+
+          // Mount the input and focus it within the tap so mobile browsers can open the keyboard.
+          flushSync(() => setOpen(true));
+          mobileInputRef.current?.focus();
         }}
         className="md:hidden p-1.5 rounded border border-border bg-input text-secondary hover:text-foreground hover:border-accent"
         title="Search"

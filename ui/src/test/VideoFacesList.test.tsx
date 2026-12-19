@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Face } from "../api/types";
+import { ConfirmationProvider } from "../components/ConfirmationProvider";
 import { VideoFacesList, type VideoFace } from "../pages/videoDetail/VideoFacesList";
 
 const { mockFaces } = vi.hoisted(() => ({
@@ -37,7 +38,9 @@ function renderList(overrides: Partial<Parameters<typeof VideoFacesList>[0]> = {
   const onNavigate = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <VideoFacesList videoId={9} videoFaces={videoFaces} canDecideFaces onNavigate={onNavigate} {...overrides} />
+      <ConfirmationProvider>
+        <VideoFacesList videoId={9} videoFaces={videoFaces} canDecideFaces onNavigate={onNavigate} {...overrides} />
+      </ConfirmationProvider>
     </QueryClientProvider>,
   );
   return { onNavigate };
@@ -152,6 +155,27 @@ describe("VideoFacesList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Separate people in this face" }));
     expect(onSplitFace).toHaveBeenCalledWith(videoFaces[0].face);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps a face action's confirmation open after its popover closes", async () => {
+    const onMarkFaceNotPresent = vi.fn();
+    renderList({ onMarkFaceNotPresent });
+
+    const card = screen.getByRole("button", { name: /Linked Person/ });
+    fireEvent.click(card);
+    const popover = screen.getByRole("dialog", { name: "Faces of Linked Person" });
+    fireEvent.click(within(popover).getAllByRole("button", { name: "Mark face not present in this video" })[1]);
+
+    const dialog = await screen.findByRole("dialog", { name: "Correct face match" });
+    expect(popover).not.toBeInTheDocument();
+    expect(dialog).toHaveTextContent("face-002");
+    expect(onMarkFaceNotPresent).not.toHaveBeenCalled();
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark not present" }));
+
+    await waitFor(() => expect(onMarkFaceNotPresent).toHaveBeenCalledExactlyOnceWith(2));
+    expect(card).toHaveFocus();
   });
 
   it("closes a person's popover on a click outside it", () => {

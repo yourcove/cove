@@ -32,12 +32,18 @@ public sealed record ScanFileValidationResult(
     public int? Width { get; init; }
     public int? Height { get; init; }
 
+    /// <summary>
+    /// Whether an invalid verdict is about the file's content and so holds until the file changes. False when the
+    /// rejection may have an outside cause, such as a file the probe could not read.
+    /// </summary>
+    public bool ContentConfirmed { get; init; }
+
     public static ScanFileValidationResult Ready(string? probeJson = null, IReadOnlyList<ZipEntryInfo>? galleryEntries = null)
         => new(ScanFileValidationStatus.Ready, null, probeJson, galleryEntries);
     public static ScanFileValidationResult Deferred(string reason)
         => new(ScanFileValidationStatus.Deferred, reason, null, null);
     public static ScanFileValidationResult Invalid(string reason)
-        => new(ScanFileValidationStatus.Invalid, reason, null, null);
+        => new(ScanFileValidationStatus.Invalid, reason, null, null) { ContentConfirmed = true };
     public static ScanFileValidationResult Failed(string reason)
         => new(ScanFileValidationStatus.Failed, reason, null, null);
 }
@@ -72,6 +78,9 @@ public sealed class ScanFileValidator(
     private const int MaxSvgBoundaryBytes = 64 * 1024;
     public static readonly TimeSpan FileQuietPeriod = TimeSpan.FromSeconds(2);
 
+    /// <summary>The deferral reason for empty binary media, which stays true until the file's size changes.</summary>
+    internal const string EmptyFileReason = "the file is empty";
+
     public async Task<ScanFileValidationResult> ValidateAsync(
         string path,
         long discoveredSize,
@@ -86,7 +95,7 @@ public sealed class ScanFileValidator(
         // Empty plain-text files are valid documents. Empty binary media is overwhelmingly a copy or
         // download that has only just created its destination, so defer it instead of creating a broken row.
         if (discoveredSize == 0 && kind != ScanMediaKind.Text)
-            return ScanFileValidationResult.Deferred("the file is empty");
+            return ScanFileValidationResult.Deferred(EmptyFileReason);
 
         ScanFileValidationResult validation;
         try
@@ -219,7 +228,7 @@ public sealed class ScanFileValidator(
         switch (probe.Status)
         {
             case MediaProbeStatus.Invalid:
-                return ScanFileValidationResult.Invalid(probe.Reason ?? "FFprobe rejected the file");
+                return ScanFileValidationResult.Invalid(probe.Reason ?? "FFprobe rejected the file") with { ContentConfirmed = probe.ContentFailure };
             case MediaProbeStatus.Unavailable:
             case MediaProbeStatus.TimedOut:
             case MediaProbeStatus.Failed:

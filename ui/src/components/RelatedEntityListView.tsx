@@ -38,7 +38,7 @@ import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import type { Route } from "../router/location";
 import { getAudioDisplayTitle, getTextDisplayTitle } from "../utils/audioTextDisplay";
-import { getImageDisplayTitle } from "../utils/imageDisplay";
+import { getImageDisplayTitle, getImageParentFolder } from "../utils/imageDisplay";
 import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { useWallColumns } from "../hooks/useWallColumns";
@@ -837,7 +837,12 @@ function getRelatedSubtitle(entityType: RelatedEntityType, item: RelatedEntityIt
       const image = item as Image;
       const file = image.files?.[0];
       return (
-        [image.studioName, image.photographer, file ? getResolutionLabel(file.width, file.height) : null]
+        [
+          image.studioName,
+          image.photographer,
+          file ? getResolutionLabel(file.width, file.height) : null,
+          getImageParentFolder(image),
+        ]
           .filter(Boolean)
           .join(" · ") || "Image"
       );

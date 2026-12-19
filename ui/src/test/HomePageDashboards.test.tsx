@@ -1,7 +1,8 @@
+import { ConfirmationProvider } from "../components/ConfirmationProvider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppRoutes } from "../App";
 import { getCarouselPageDestinations, getWidgetRevealScrollDelta, HomePage } from "../pages/HomePage";
@@ -71,6 +72,7 @@ const { state, mocks } = vi.hoisted(() => ({
     viewSavedFilters: [] as unknown[],
     create: vi.fn(),
     update: vi.fn(),
+    duplicate: vi.fn(),
     delete: vi.fn(),
     videosFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     videoGet: vi.fn(async (id: number): Promise<any> => ({
@@ -81,6 +83,8 @@ const { state, mocks } = vi.hoisted(() => ({
       performers: [],
     })),
     imageGet: vi.fn(async (id: number): Promise<any> => ({ id, title: `Image #${id}` })),
+    imagesFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
+    imagesFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     textGet: vi.fn(async (id: number): Promise<any> => ({ id, title: `Text #${id}` })),
     videosFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     performersFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
@@ -121,7 +125,10 @@ vi.mock("../api/client", () => ({
   images: {
     get: mocks.imageGet,
     getMany: (ids: number[]) => Promise.all(ids.map((id) => mocks.imageGet(id))),
+    find: mocks.imagesFind,
+    findFiltered: mocks.imagesFindFiltered,
     thumbnailUrl: (id: number) => `/api/images/${id}/thumbnail`,
+    imageUrl: (id: number) => `/api/images/${id}/image`,
   },
   texts: { get: mocks.textGet },
   entityImages: { segmentCoverUrl: (id: number) => `/api/segments/${id}/cover` },
@@ -140,7 +147,7 @@ vi.mock("../api/client", () => ({
     view: mocks.view,
     create: mocks.create,
     update: mocks.update,
-    duplicate: vi.fn(),
+    duplicate: mocks.duplicate,
     setDefault: vi.fn(),
     delete: mocks.delete,
   },
@@ -179,8 +186,16 @@ vi.mock("../components/EntityCards", () => {
       link(audio.title || `Audio #${audio.id}`, { page: "audio", id: audio.id }, onClick),
     TextTile: ({ text, onClick }: any) =>
       link(text.title || `Text #${text.id}`, { page: "text", id: text.id }, onClick),
-    ImageTile: ({ image, onClick }: any) =>
-      link(image.title || `Image #${image.id}`, { page: "image", id: image.id }, onClick),
+    ImageTile: ({ image, onClick, onPreview }: any) => (
+      <div>
+        {link(image.title || `Image #${image.id}`, { page: "image", id: image.id }, onClick)}
+        {onPreview ? (
+          <button type="button" onClick={() => onPreview()}>
+            Preview {image.title}
+          </button>
+        ) : null}
+      </div>
+    ),
     FaceTile: ({ face, onClick }: any) => link(`Face #${face.id}`, { page: "face", id: face.id }, onClick),
     SegmentTile: ({ segment, route, label, eyebrow, onClick }: any) => (
       <div data-image-version={segment.updatedAt}>
@@ -194,6 +209,19 @@ vi.mock("../components/EntityCards", () => {
     ),
   };
 });
+
+// The lightbox stand-in lists what it was opened with.
+vi.mock("../components/Lightbox", () => ({
+  Lightbox: ({ images, initialIndex, onClose }: any) => (
+    <div role="dialog" aria-label="Lightbox">
+      <p>Showing {images[initialIndex]?.title}</p>
+      <p>{images.length} queued</p>
+      <button type="button" onClick={onClose}>
+        Close lightbox
+      </button>
+    </div>
+  ),
+}));
 
 vi.mock("../components/Rating", () => ({
   RatingBanner: () => null,
@@ -216,7 +244,7 @@ vi.mock("../extensions/ExtensionLoader", () => ({
 }));
 
 vi.mock("../auth/AuthContext", () => ({
-  useAuth: () => ({ user: { id: state.userId, kind: "user" }, hasPermission: () => true }),
+  useAuth: () => ({ permissions: [], user: { id: state.userId, kind: "user" }, hasPermission: () => true }),
 }));
 
 function summary(id: number, name: string, isDefault = false) {
@@ -241,7 +269,9 @@ function renderHome(
     onNavigate,
     ...render(
       <QueryClientProvider client={client}>
-        <HomePage onNavigate={onNavigate} dashboardId={dashboardId} />
+        <ConfirmationProvider>
+          <HomePage onNavigate={onNavigate} dashboardId={dashboardId} />
+        </ConfirmationProvider>
       </QueryClientProvider>,
     ),
   };
@@ -345,6 +375,8 @@ describe("HomePage dashboards", () => {
     }));
     mocks.savedFiltersList.mockImplementation(async () => state.savedFilters);
     mocks.videosFind.mockImplementation(async () => ({ items: [], totalCount: 0 }));
+    mocks.imagesFind.mockImplementation(async () => ({ items: [], totalCount: 0 }));
+    mocks.imagesFindFiltered.mockImplementation(async () => ({ items: [], totalCount: 0 }));
     mocks.videosFindFiltered.mockImplementation(async () => ({ items: [], totalCount: 0 }));
     mocks.performersFind.mockImplementation(async () => ({ items: [], totalCount: 0 }));
     mocks.segmentSpansSearch.mockImplementation(async () => ({ items: [], totalCount: 0, page: 1, perPage: 25 }));
@@ -1177,7 +1209,7 @@ describe("HomePage dashboards", () => {
     expect(screen.getByRole("button", { name: /Remove/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("heading", { name: "Warnings" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Warnings" })).not.toBeInTheDocument());
     expect(screen.queryByText("No matching entities.")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Customize/ }));
@@ -1329,6 +1361,39 @@ describe("HomePage dashboards", () => {
     await act(async () => resolveUpdate(state.active!));
   });
 
+  it("selects the suggested duplicate name and only duplicates on submit", async () => {
+    const user = userEvent.setup();
+    state.active = dashboard(1, "Home", true, []);
+    mocks.duplicate.mockResolvedValueOnce({ id: 2 });
+    renderHome();
+
+    await user.click(await screen.findByRole("button", { name: /Customize/ }));
+    const duplicate = screen.getByRole("button", { name: "Duplicate" });
+    await user.click(duplicate);
+
+    const dialog = screen.getByRole("dialog", { name: "Duplicate dashboard" });
+    const name = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Name for the duplicate" });
+    await waitFor(() => {
+      expect(name).toHaveFocus();
+      expect(name.selectionStart).toBe(0);
+      expect(name.selectionEnd).toBe("Home Copy".length);
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(duplicate).toHaveFocus();
+
+    await user.click(duplicate);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.duplicate).not.toHaveBeenCalled();
+
+    await user.click(duplicate);
+    const reopenedName = screen.getByRole("textbox", { name: "Name for the duplicate" });
+    await waitFor(() => expect(reopenedName).toHaveFocus());
+    await user.keyboard("  New dashboard  {Enter}");
+    expect(mocks.duplicate).toHaveBeenCalledExactlyOnceWith(1, "New dashboard");
+  });
+
   it("places the add widget action below the dashboard editing toolbar", async () => {
     renderHome();
 
@@ -1420,6 +1485,35 @@ describe("HomePage dashboards", () => {
     await user.keyboard("{ArrowDown}{Enter}");
     expect(screen.queryByRole("dialog", { name: "Add Widget" })).not.toBeInTheDocument();
     expect(screen.getByText("Recently Released Videos", { selector: "span" })).toBeInTheDocument();
+  });
+
+  it("saves a group feed without changing the selected group", async () => {
+    mocks.update.mockImplementationOnce(async (_id, request) => {
+      state.active = { ...state.active!, ...request };
+      return state.active;
+    });
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "group",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Queue",
+        configuration: { source: "group", groupId: 9 },
+      },
+    ]);
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
+    const layout = screen.getByLabelText("Group layout");
+    expect(layout).toHaveValue("row");
+    fireEvent.change(layout, { target: { value: "feed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    expect(mocks.update.mock.calls.at(-1)?.[1]).toMatchObject({
+      widgets: [{ configuration: { source: "group", groupId: 9, layout: "feed" } }],
+    });
+    expect(await screen.findByText("Group feed")).toBeInTheDocument();
   });
 
   it("manages focus and Escape for the widget configuration dialog", async () => {
@@ -1675,6 +1769,79 @@ describe("HomePage dashboards", () => {
     expect(screen.getByRole("button", { name: /Saved raw segments/ })).toBeInTheDocument();
   });
 
+  it("offers saved Images filters in the built-in collection catalog", async () => {
+    state.savedFilters = [
+      { id: 6, name: "Images without a studio", mode: "images", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+      { id: 7, name: "Saved IMAGES", mode: "IMAGES", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+      { id: 8, name: "Unknown mode", mode: "scenes", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+    ];
+    renderHome();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add Widget/ }));
+
+    expect(await screen.findByRole("button", { name: /Images without a studio/ })).toHaveTextContent(
+      "Saved filter · images",
+    );
+    expect(screen.getByRole("button", { name: /Saved IMAGES/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Unknown mode/ })).not.toBeInTheDocument();
+  });
+
+  it("renders a saved Images filter as image tiles that open the image or the lightbox", async () => {
+    const objectFilter = { studiosCriterion: { value: [], modifier: "IS_NULL" } };
+    const savedFilter = {
+      id: 6,
+      name: "Images without a studio",
+      mode: "images",
+      findFilter: JSON.stringify({ sort: "title", direction: "asc" }),
+      objectFilter: JSON.stringify(objectFilter),
+      uiOptions: JSON.stringify({ displayMode: "list" }),
+    };
+    mocks.viewSavedFilters = [savedFilter];
+    mocks.savedFilterGet.mockImplementation(async () => savedFilter);
+    mocks.imagesFindFiltered.mockResolvedValue({
+      items: [
+        { id: 51, title: "Loose image one", files: [] },
+        { id: 52, title: "Loose image two", files: [] },
+      ],
+      totalCount: 2,
+    });
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "saved-images",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Images without a studio",
+        configuration: { source: "saved", savedFilterId: 6 },
+      },
+    ]);
+
+    const { onNavigate } = renderHome();
+
+    expect(await screen.findByRole("link", { name: "Loose image one" })).toHaveAttribute("href", "/image/51");
+    expect(screen.getByRole("link", { name: "Loose image two" })).toBeInTheDocument();
+    expect(mocks.imagesFindFiltered).toHaveBeenCalledWith({
+      findFilter: expect.objectContaining({ page: 1, sort: "title", direction: "asc" }),
+      objectFilter,
+    });
+    expect(mocks.imagesFind).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("link", { name: "Loose image one" }));
+    expect(onNavigate).toHaveBeenCalledWith({ page: "image", id: 51 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Loose image two" }));
+    const lightbox = await screen.findByRole("dialog", { name: "Lightbox" });
+    expect(lightbox).toHaveTextContent("Showing Loose image two");
+    expect(lightbox).toHaveTextContent("2 queued");
+    fireEvent.click(within(lightbox).getByRole("button", { name: "Close lightbox" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Lightbox" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /View All/ }));
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: "images", listObjectFilter: objectFilter, listView: "list" }),
+    );
+  });
+
   it("offers dynamic groups in the widget catalog and persists the selected group", async () => {
     mocks.groupsFind.mockImplementation(async (_filter?: unknown, extra?: { kind?: string }) =>
       extra?.kind === "dynamic"
@@ -1785,7 +1952,7 @@ describe("HomePage dashboards", () => {
     expect(await screen.findByText("This group has no items.")).toBeInTheDocument();
   });
 
-  it("offers to remove a dynamic group widget whose group was deleted", async () => {
+  it.each(["row", "feed"])("offers to remove a group %s widget whose group was deleted", async (layout) => {
     mocks.groupGet.mockRejectedValue(new Error("API Error 404: Not Found"));
     state.active = dashboard(1, "Home", true, [
       {
@@ -1793,7 +1960,7 @@ describe("HomePage dashboards", () => {
         owner: "cove.core",
         widgetKey: "collection",
         label: "Weekend queue",
-        configuration: { source: "group", groupId: 9 },
+        configuration: { source: "group", groupId: 9, layout },
       },
     ]);
     mocks.update.mockImplementationOnce(
@@ -2206,31 +2373,93 @@ describe("HomePage dashboards", () => {
 
   it("refreshes to the fallback after deleting the default dashboard at the home URL", async () => {
     state.dashboards = [summary(1, "Home", true), summary(2, "Fallback")];
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderHome();
 
     fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
 
+    const dialog = await screen.findByRole("dialog", { name: "Delete dashboard" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
     expect(await findCurrentDashboard("Fallback")).toBeInTheDocument();
     expect(screen.queryByText("Editing Dashboard")).not.toBeInTheDocument();
   });
 
-  it("blocks in-app navigation while dashboard edits are unsaved", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("keeps the draft on cancel and commits an approved in-app navigation once", async () => {
     renderHome();
     fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Dashboard name" }), { target: { value: "Changed" } });
 
-    await act(async () => {
-      expect(navigateToUrl("/videos")).toBe(false);
+    const onNavigated = vi.fn();
+    act(() => {
+      void navigateToUrl("/videos", { onNavigated });
     });
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    expect(navigateToUrl("/images", { onNavigated })).toBe(false);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("textbox", { name: "Dashboard name" })).toHaveValue("Changed");
+    expect(onNavigated).not.toHaveBeenCalled();
 
-    await act(async () => {
-      window.history.pushState(null, "", "/videos");
-      window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    act(() => {
+      void navigateToUrl("/videos", { onNavigated });
     });
-    expect(window.location.pathname).toBe("/");
+    const discard = await screen.findByRole("button", { name: "Discard changes" });
+    fireEvent.click(discard);
+    fireEvent.click(discard);
+    await waitFor(() => expect(window.location.pathname).toBe("/videos"));
+    expect(onNavigated).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the editor mounted during tentative Back and Forward traversals", async () => {
+    navigateToUrl("/videos", { replace: true });
+    navigateToUrl("/");
+    navigateToUrl("/images");
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+
+    const onRouteChange = vi.fn();
+    function RoutedHome() {
+      const [path, setPath] = useState(window.location.pathname);
+      useEffect(() => {
+        const handlePopState = () => {
+          onRouteChange(window.location.pathname);
+          setPath(window.location.pathname);
+        };
+        // A consumer registered before editing can receive the event at the window target.
+        window.addEventListener("popstate", handlePopState, true);
+        return () => window.removeEventListener("popstate", handlePopState, true);
+      }, []);
+      return path === "/" ? <HomePage onNavigate={vi.fn()} /> : <output>{path}</output>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConfirmationProvider>
+          <RoutedHome />
+        </ConfirmationProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Customize/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Dashboard name" }), { target: { value: "Changed" } });
+
+    for (const step of [-1, 1]) {
+      window.history.go(step);
+      const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+      expect(window.location.pathname).toBe("/");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(screen.getByRole("textbox", { name: "Dashboard name" })).toHaveValue("Changed");
+      expect(onRouteChange).not.toHaveBeenCalled();
+    }
+
+    window.history.forward();
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("/images")).toBeInTheDocument();
+    expect(onRouteChange).toHaveBeenCalledExactlyOnceWith("/images");
+    expect(screen.queryByRole("textbox", { name: "Dashboard name" })).not.toBeInTheDocument();
   });
 });

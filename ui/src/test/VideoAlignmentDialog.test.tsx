@@ -1,3 +1,4 @@
+import { ConfirmationProvider } from "../components/ConfirmationProvider";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoAlignmentDialog } from "../components/VideoAlignmentDialog";
@@ -29,7 +30,6 @@ describe("primary-file alignment", () => {
     vi.resetAllMocks();
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     api.assess.mockResolvedValue(assessment);
     api.analyze.mockResolvedValue({ anchors, sampleStep: 0.5, message: "matches" });
     api.preview.mockResolvedValue({
@@ -65,7 +65,9 @@ describe("primary-file alignment", () => {
   });
 
   it("automatically presents paired content previews and requires every unresolved dependency to be removed", async () => {
-    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} onApplied={vi.fn()} />);
+    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} onApplied={vi.fn()} />, {
+      wrapper: ConfirmationProvider,
+    });
     await screen.findByText(/selected file does not match the current primary file/i);
     expect(screen.queryByText(/video has 1 segment and 2 clip videos/i)).not.toBeInTheDocument();
     const affected = screen.getByRole("list", { name: "Affected timed content" });
@@ -122,6 +124,10 @@ describe("primary-file alignment", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Delete clip video" }));
     expect(apply).toBeEnabled();
     fireEvent.click(apply);
+    const confirmation = await screen.findByRole("dialog", { name: "Delete unmapped clip videos" });
+    expect(confirmation).toHaveTextContent("permanently delete 1 clip video");
+    expect(api.apply).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Delete clips and apply" }));
     await waitFor(() =>
       expect(api.apply).toHaveBeenCalledWith(
         42,
@@ -130,18 +136,20 @@ describe("primary-file alignment", () => {
       ),
     );
     expect(screen.queryByText(/saved alignment/i)).not.toBeInTheDocument();
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("permanently delete 1 clip video"));
   });
 
   it("does not apply when permanent clip deletion is not confirmed", async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
-    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />);
+    render(<VideoAlignmentDialog videoId={42} targetFileId={11} onClose={vi.fn()} />, {
+      wrapper: ConfirmationProvider,
+    });
     await screen.findByText(/selected file does not match the current primary file/i);
     fireEvent.click(screen.getByRole("button", { name: "Use automated matching" }));
     await screen.findByRole("heading", { name: "Review alignment" });
     fireEvent.click(screen.getByRole("checkbox", { name: "Delete clip video" }));
     fireEvent.click(screen.getByRole("button", { name: "Approve alignment and set primary" }));
-    await waitFor(() => expect(window.confirm).toHaveBeenCalled());
+    const confirmation = await screen.findByRole("dialog", { name: "Delete unmapped clip videos" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
     expect(api.apply).not.toHaveBeenCalled();
   });
 

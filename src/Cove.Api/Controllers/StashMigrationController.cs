@@ -38,10 +38,6 @@ public class StashMigrationController(StashMigrationService migrationService) : 
                 ct);
             return Accepted(new { jobId });
         }
-        catch (StashMigrationOwnerRequiredException ex)
-        {
-            return Conflict(new { code = "OWNER_REQUIRED", error = ex.Message });
-        }
         catch (StashMigrationInProgressException ex)
         {
             return Conflict(new { error = ex.Message });

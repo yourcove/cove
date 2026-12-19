@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Puzzle } from "lucide-react";
+import { captureActionStatusSession, reportActionStatus } from "../state/actionStatus";
+import { reportMutationFailure } from "../state/mutationFailure";
 import { extensions } from "../api/client";
 import type { ExtensionAction } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
@@ -116,9 +118,9 @@ export function ExtensionSelectionActions({ entityType, selectedIds }: Extension
     return getActionsForContext(normalizedEntityType, undefined, "bulk");
   }, [getActionsForContext, normalizedEntityType, selectedIdList.length]);
 
-  const invokeActionMut = useMutation<unknown, Error, ExtensionAction>({
+  const invokeActionMut = useMutation({
     meta: { suppressGlobalError: true },
-    mutationFn: async (action) => {
+    mutationFn: async (action: ExtensionAction) => {
       const payload = buildActionPayload(action, normalizedEntityType, selectedIdList);
 
       if (action.handlerName) {
@@ -138,17 +140,19 @@ export function ExtensionSelectionActions({ entityType, selectedIds }: Extension
       unregisterManualContextRef.current?.();
       unregisterManualContextRef.current = registerManualContext(...getActionManualContexts(action));
       setPendingActionId(action.id);
+      return captureActionStatusSession();
     },
-    onSuccess: (result, action) => {
+    onSuccess: (result, action, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       if (shouldSuppressResultToast(result) || shouldSuppressQueuedAlert(action)) {
         return;
       }
 
       queryClient.invalidateQueries();
-      window.alert(formatQueuedMessage(action, result, normalizedEntityType, selectedIdList.length));
+      reportActionStatus(formatQueuedMessage(action, result, normalizedEntityType, selectedIdList.length));
     },
-    onError: (error) => {
-      window.alert(error.message || "Failed to run the selected extension action.");
+    onError: (error, _action, isCurrentSession) => {
+      if (isCurrentSession?.()) reportMutationFailure(error);
     },
     onSettled: () => {
       unregisterManualContextRef.current?.();

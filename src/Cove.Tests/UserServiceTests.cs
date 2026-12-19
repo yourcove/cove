@@ -470,7 +470,7 @@ public class UserServiceTests
         Assert.True(owner.HasPassword);
         Assert.Contains(BuiltinRoles.Owner, owner.Roles);
         Assert.True(await svc.OwnerExistsAsync(TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.BootstrapOwnerAsync("other", "longenough123", null, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => svc.BootstrapOwnerAsync("other", "longenough123", null, TestContext.Current.CancellationToken));
     }
 
     [Fact]

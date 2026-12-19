@@ -33,6 +33,50 @@ vi.mock("../auth/AuthContext", () => ({
 }));
 
 describe("Navbar mobile menu", () => {
+  it("dismisses on Escape and restores focus after the focused control handles Escape", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Navbar currentPage="images" navigate={vi.fn()} />
+        <button onKeyDown={(event) => event.preventDefault()}>Inner panel</button>
+      </>,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Toggle navigation menu" });
+    await user.click(toggle);
+
+    screen.getByRole("button", { name: "Inner panel" }).focus();
+    await user.keyboard("{Escape}");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    screen.getByRole("button", { name: "Videos" }).focus();
+    await user.keyboard("{Escape}");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
+  });
+
+  it("lets a modal above the menu handle Escape at window level", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Navbar currentPage="images" navigate={vi.fn()} />);
+    const toggle = screen.getByRole("button", { name: "Toggle navigation menu" });
+    await user.click(toggle);
+    rerender(
+      <>
+        <Navbar currentPage="images" navigate={vi.fn()} />
+        <div role="dialog" aria-modal="true" />
+      </>,
+    );
+    const onEscape = vi.fn();
+    window.addEventListener("keydown", onEscape);
+    try {
+      await user.keyboard("{Escape}");
+      expect(onEscape).toHaveBeenCalledOnce();
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      window.removeEventListener("keydown", onEscape);
+    }
+  });
+
   it("closes without consuming a click outside the navigation", async () => {
     const handleOutsideClick = vi.fn();
     const user = userEvent.setup();

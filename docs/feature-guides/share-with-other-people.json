@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings → Security & Access → Authentication and check that Authentication required is ticked. While it is off, anyone on your network who can reach Cove uses it as the owner, with no password. If you tick it and no owner account exists yet, Cove asks you to create one."
+          "text": "Open Settings → Security & Access → Authentication and check that Authentication required is ticked. While it is off, anyone on your network who can reach Cove uses it as the owner, with no password. If the owner has no password yet, ticking this box prompts you to set the owner's username and password."
         },
         {
           "type": "paragraph",

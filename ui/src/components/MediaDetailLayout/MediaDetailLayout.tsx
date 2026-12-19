@@ -16,7 +16,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { DetailSkeleton } from "../DetailSkeleton";
 import { EngagementBar } from "../EngagementBar";
 import { MediaDetailLayoutContent } from "./Content";
@@ -479,16 +479,6 @@ function MediaDetailLayoutRoot({
     children
   );
 
-  // Header actions are mounted into the toolbar row at the top of the sidebar.
-  const headerActions: ReactNode[] = [];
-  if (actions) {
-    headerActions.push(
-      <div key="actions" className="flex items-center gap-1">
-        {actions}
-      </div>,
-    );
-  }
-
   const isCompactMedia = mediaAspectRatio === "compact";
   const hasFramedMedia = Boolean(
     media && !mediaFullBleed && (mediaAspectRatio === "video" || mediaAspectRatio === "square"),
@@ -541,27 +531,18 @@ function MediaDetailLayoutRoot({
             <h3 className="mt-1 break-words text-xl font-semibold leading-snug text-foreground sm:text-[1.5rem]">
               {title}
             </h3>
-            {!engagement && headerActions.length > 0 ? (
+            {!engagement && actions ? (
               // With no engagement bar to share a row with, the actions sit beside the subtitle instead of on a
               // line of their own.
               <div className="mt-1 flex items-center justify-between gap-2">
                 <div className="min-w-0 text-sm text-secondary">{subtitle}</div>
-                <div className="flex shrink-0 items-center gap-1">{headerActions}</div>
+                <div className="flex shrink-0 items-center gap-1">{actions}</div>
               </div>
             ) : subtitle ? (
               <div className="mt-1 text-sm text-secondary">{subtitle}</div>
             ) : null}
             {headerDetails ? <div className="mt-1">{headerDetails}</div> : null}
-            {engagement ? (
-              <div className="mt-3 flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <EngagementBar {...engagement} className="" />
-                </div>
-                {headerActions.length > 0 ? (
-                  <div className="flex shrink-0 items-center gap-1">{headerActions}</div>
-                ) : null}
-              </div>
-            ) : null}
+            {engagement ? <EngagementBar {...engagement} className="mt-3" actions={actions} /> : null}
           </div>
           {horizontalTabsNav}
           <div className="px-4 py-4 sm:pl-7 sm:pr-6 lg:pl-8">{contentNode}</div>

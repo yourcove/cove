@@ -59,10 +59,10 @@
           "type": "steps",
           "items": [
             "In the wizard, select Get Started and then Import from Stash.",
-            "Create the owner account when asked. It comes first because imported ratings and favorites are stored against it.",
             "Enter the path to stash-go.sqlite and select Preview. Check the counts under Database Summary against what Stash shows.",
             "If Cove sees your media under different paths than Stash did, for example in Docker, expand Optional import settings and add a row under Stash path mappings for each one.",
-            "Select Import and leave the page open until the progress card finishes."
+            "Select Import and leave the page open until the progress card finishes.",
+            "After the import, set the owner's password or select Skip, set it later. Imported ratings, favorites and play history belong to the same owner either way. Set the password before exposing Cove to the internet."
           ]
         },
         {

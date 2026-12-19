@@ -237,11 +237,31 @@ public sealed class ExtensionEndpointAuthorizationConventionTests
 public sealed class ExtensionEndpointAuthorizationMiddlewareTests
 {
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Extension_endpoint_without_policy_requires_authentication(
+        bool enforceDefaultDeny,
+        bool anonymousPrincipalKind)
+    {
+        var harness = CreateHarness(anonymousPrincipalKind ? CovePrincipal.Anonymous() : null);
+        harness.Configuration.Auth.EnforceDefaultDeny = enforceDefaultDeny;
+
+        await harness.InvokeAsync();
+
+        Assert.False(harness.NextCalled);
+        Assert.Equal(StatusCodes.Status401Unauthorized, harness.Context.Response.StatusCode);
+        Assert.Equal("UNAUTHORIZED", (await ReadBodyAsync(harness.Context)).GetProperty("code").GetString());
+        Assert.Empty(harness.Audit.Events);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Extension_endpoint_without_policy_preserves_anonymous_access(bool enforceDefaultDeny)
+    public async Task Extension_endpoint_without_policy_allows_any_authenticated_principal(bool enforceDefaultDeny)
     {
-        var harness = CreateHarness(principal: null);
+        var harness = CreateHarness(Principal([]));
         harness.Configuration.Auth.EnforceDefaultDeny = enforceDefaultDeny;
 
         await harness.InvokeAsync();
@@ -249,6 +269,18 @@ public sealed class ExtensionEndpointAuthorizationMiddlewareTests
         Assert.True(harness.NextCalled);
         Assert.Equal(StatusCodes.Status200OK, harness.Context.Response.StatusCode);
         Assert.Empty(harness.Audit.Events);
+    }
+
+    [Fact]
+    public async Task Extension_endpoint_without_policy_is_untouched_when_auth_is_disabled()
+    {
+        var harness = CreateHarness(principal: null);
+        harness.Configuration.Auth.Enabled = false;
+
+        await harness.InvokeAsync();
+
+        Assert.True(harness.NextCalled);
+        Assert.Equal(StatusCodes.Status200OK, harness.Context.Response.StatusCode);
     }
 
     [Fact]
@@ -558,29 +590,51 @@ public sealed class ExtensionEndpointAuthorizationMiddlewareTests
         Assert.True(ordinary.NextCalled);
     }
 
-    [Fact]
-    public async Task Routed_pipeline_allows_anonymous_extension_endpoint_without_policy()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Routed_pipeline_requires_sign_in_for_extension_endpoint_without_policy(bool enforceDefaultDeny)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(new CoveConfiguration
         {
-            Auth = new AuthConfig { Enabled = true, EnforceDefaultDeny = true },
+            Auth = new AuthConfig { Enabled = true, EnforceDefaultDeny = enforceDefaultDeny },
         });
-        builder.Services.AddSingleton<ICurrentPrincipalAccessor>(new TestPrincipalAccessor(current: null));
+        var principal = new TestPrincipalAccessor(CovePrincipal.Anonymous());
+        builder.Services.AddSingleton<ICurrentPrincipalAccessor>(principal);
         builder.Services.AddSingleton<IAuthorizationService, RecordingAuthorizationService>();
         var audit = new RecordingAuditService();
         builder.Services.AddSingleton<IAuditService>(audit);
 
         await using var app = builder.Build();
-        app.UseMiddleware<ExtensionEndpointAuthorizationMiddleware>();
-        app.MapGet("/extension-test", () => Results.Ok())
+        app.UseRouting();
+        ExtensionEndpointPipeline.Configure(app, _ => app.Services.CreateScope());
+        var reached = new List<string>();
+        var extension = app.MapGroup("/api/ext/test")
             .WithMetadata(new ExtensionEndpointMetadata("test.extension"));
+        extension.MapGet("/settings", () =>
+        {
+            reached.Add("settings");
+            return Results.Ok();
+        });
+        extension.MapGet("/public", () =>
+        {
+            reached.Add("public");
+            return Results.Ok();
+        }).AllowCoveAnonymous();
         await app.StartAsync(TestContext.Current.CancellationToken);
+        var client = app.GetTestClient();
 
-        var response = await app.GetTestClient().GetAsync("/extension-test", TestContext.Current.CancellationToken);
+        var anonymousPolicyless = await client.GetAsync("/api/ext/test/settings", TestContext.Current.CancellationToken);
+        var anonymousExplicit = await client.GetAsync("/api/ext/test/public", TestContext.Current.CancellationToken);
+        principal.Set(Principal([]));
+        var signedInPolicyless = await client.GetAsync("/api/ext/test/settings", TestContext.Current.CancellationToken);
 
-        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, anonymousPolicyless.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, anonymousExplicit.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, signedInPolicyless.StatusCode);
+        Assert.Equal(["public", "settings"], reached);
         Assert.Empty(audit.Events);
     }
 
