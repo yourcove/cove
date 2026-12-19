@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { captureActionStatusSession } from "../state/actionStatus";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { extensions } from "../api/client";
 import type { ExtensionKeyboardAction } from "../api/types";
@@ -32,9 +33,10 @@ export function ExtensionKeyboardActions({ route }: { route: Route }) {
             keys: action.defaultBindings?.[0] ?? "",
             surface: scope.surface,
             action: () => {
+              const isCurrentSession = captureActionStatusSession();
               const payload = buildInvocationPayload(action, route, scope.surface);
               void invokeExtensionKeyboardAction(action, payload, resolveActionHandler).catch((error) => {
-                reportMutationFailure(error);
+                if (isCurrentSession()) reportMutationFailure(error);
               });
             },
           },

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Puzzle } from "lucide-react";
-import { reportActionStatus } from "../state/actionStatus";
+import { captureActionStatusSession, reportActionStatus } from "../state/actionStatus";
+import { reportMutationFailure } from "../state/mutationFailure";
 import { extensions } from "../api/client";
 import type { ExtensionAction } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
@@ -126,8 +127,9 @@ export function ExtensionEntityActions({
     return getActionsForContext(normalizedEntityType, normalizedPageType, "toolbar");
   }, [getActionsForContext, normalizedEntityType, normalizedPageType]);
 
-  const invokeActionMut = useMutation<unknown, Error, ExtensionAction>({
-    mutationFn: async (action) => {
+  const invokeActionMut = useMutation({
+    meta: { suppressGlobalError: true },
+    mutationFn: async (action: ExtensionAction) => {
       const payload = buildActionPayload(action, normalizedEntityType, normalizedPageType, entityId);
 
       if (action.handlerName) {
@@ -147,14 +149,19 @@ export function ExtensionEntityActions({
       unregisterManualContextRef.current?.();
       unregisterManualContextRef.current = registerManualContext(...getActionManualContexts(action));
       setPendingActionId(action.id);
+      return captureActionStatusSession();
     },
-    onSuccess: (result, action) => {
+    onSuccess: (result, action, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       if (shouldSuppressResultToast(result) || shouldSuppressQueuedAlert(action)) {
         return;
       }
 
       queryClient.invalidateQueries();
       reportActionStatus(formatQueuedMessage(action, result, normalizedEntityType));
+    },
+    onError: (error, _action, isCurrentSession) => {
+      if (isCurrentSession?.()) reportMutationFailure(error);
     },
     onSettled: () => {
       unregisterManualContextRef.current?.();

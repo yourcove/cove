@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { captureActionStatusSession } from "../state/actionStatus";
+import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { galleries } from "../api/client";
 import type { EntityEngagement, Gallery, GalleryCreate, GalleryFilterCriteria } from "../api/types";
@@ -159,14 +161,20 @@ export function GalleriesPage({ onNavigate }: Props) {
   });
 
   const batchDownloadMut = useMutation({
+    meta: { suppressGlobalError: true },
     mutationFn: async (options: BatchDownloadOptions) =>
       queueBatchDownloads("Gallery", selectedDownloadTargets, options),
-    onSuccess: (result) => {
+    onMutate: captureActionStatusSession,
+    onSuccess: (result, _variables, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
       queryClient.invalidateQueries({ queryKey: ["jobs-history"] });
       queryClient.invalidateQueries({ queryKey: ["galleries"] });
       reportBatchDownload("gallery", result);
       selectNone();
+    },
+    onError: (error, _variables, isCurrentSession) => {
+      if (isCurrentSession?.()) reportMutationFailure(error);
     },
   });
 

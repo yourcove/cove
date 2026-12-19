@@ -1,11 +1,13 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { authStore } from "../auth/authStore";
 import { ActionStatusNotices } from "../components/ActionStatusNotices";
+import { ExtensionEntityActions } from "../components/ExtensionEntityActions";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 
 afterEach(() => {
-  authStore.clear();
+  act(() => authStore.clear());
   vi.useRealTimers();
 });
 
@@ -40,5 +42,43 @@ it("clears retained summaries on sign-out", () => {
   expect(screen.getByRole("status")).toHaveTextContent("No image downloads queued.");
 
   act(() => authStore.clear());
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+const invokeAction = vi.hoisted(() => vi.fn());
+
+vi.mock("../api/client", () => ({ extensions: { invokeAction } }));
+vi.mock("../extensions/ExtensionLoader", () => ({
+  useExtensions: () => ({
+    getActionsForContext: () => [
+      { id: "example-action", extensionId: "example", label: "Run example action", apiEndpoint: "/example" },
+    ],
+  }),
+}));
+
+it("discards a delayed extension result after switching accounts", async () => {
+  authStore.setUser({ id: "first-user", username: "first", permissions: [] });
+  let resolveResult!: (value: { message: string }) => void;
+  const result = new Promise<{ message: string }>((resolve) => {
+    resolveResult = resolve;
+  });
+  invokeAction.mockReturnValueOnce(result);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ActionStatusNotices />
+      <ExtensionEntityActions entityType="video" entityId={1} />
+    </QueryClientProvider>,
+  );
+
+  const button = screen.getByRole("button", { name: "Run example action" });
+  fireEvent.click(button);
+  await waitFor(() => expect(invokeAction).toHaveBeenCalledOnce());
+
+  act(() => {
+    authStore.setUser({ id: "second-user", username: "second", permissions: [] });
+    resolveResult({ message: "Prior account's result" });
+  });
+
+  await waitFor(() => expect(button).toBeEnabled());
   expect(screen.queryByRole("status")).toBeNull();
 });

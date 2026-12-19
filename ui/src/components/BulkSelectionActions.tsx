@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { captureActionStatusSession } from "../state/actionStatus";
+import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -577,6 +579,7 @@ export function BulkSelectionActions({
   }, [batchDownloadStorageKey]);
 
   const batchDownloadMut = useMutation({
+    meta: { suppressGlobalError: true },
     mutationFn: async (options: BatchDownloadOptions) => {
       if (!downloadEntity) {
         throw new Error("Bulk download is not available for this entity type.");
@@ -584,12 +587,17 @@ export function BulkSelectionActions({
 
       return queueBatchDownloads(downloadEntity, selectedDownloadItems, options);
     },
-    onSuccess: (result) => {
+    onMutate: captureActionStatusSession,
+    onSuccess: (result, _variables, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
       queryClient.invalidateQueries({ queryKey: ["jobs-history"] });
       queryClient.invalidateQueries();
       reportBatchDownload(downloadEntity!.toLowerCase(), result);
       onDone();
+    },
+    onError: (error, _variables, isCurrentSession) => {
+      if (isCurrentSession?.()) reportMutationFailure(error);
     },
   });
 

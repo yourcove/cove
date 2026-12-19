@@ -7,6 +7,7 @@ export interface ActionStatus {
 }
 
 let nextId = 0;
+let sessionVersion = 0;
 let statuses: ActionStatus[] = [];
 const listeners = new Set<() => void>();
 
@@ -34,12 +35,18 @@ export function dismissActionStatus(id: number) {
   listeners.forEach((listener) => listener());
 }
 
+export function captureActionStatusSession() {
+  const version = sessionVersion;
+  return () => version === sessionVersion;
+}
+
 export function watchActionStatusSession() {
   let userId = authStore.getUser()?.id;
   return authStore.subscribe(() => {
     const nextUserId = authStore.getUser()?.id;
     if (userId === nextUserId) return;
     userId = nextUserId;
+    sessionVersion++;
     statuses = [];
     listeners.forEach((listener) => listener());
   });

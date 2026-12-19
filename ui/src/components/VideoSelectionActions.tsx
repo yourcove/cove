@@ -1,3 +1,5 @@
+import { captureActionStatusSession } from "../state/actionStatus";
+import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { VideoMergeEditor } from "./VideoMergeEditor";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -156,12 +158,18 @@ export function VideoSelectionActions({
   });
 
   const batchDownloadMut = useMutation({
+    meta: { suppressGlobalError: true },
     mutationFn: async (options: BatchDownloadOptions) => queueBatchDownloads("Video", selectedDownloadTargets, options),
-    onSuccess: (result) => {
+    onMutate: captureActionStatusSession,
+    onSuccess: (result, _variables, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       for (const key of ["jobs", "jobs-history"]) queryClient.invalidateQueries({ queryKey: [key] });
       invalidate();
       reportBatchDownload("video", result);
       onSelectNone();
+    },
+    onError: (error, _variables, isCurrentSession) => {
+      if (isCurrentSession?.()) reportMutationFailure(error);
     },
   });
 
