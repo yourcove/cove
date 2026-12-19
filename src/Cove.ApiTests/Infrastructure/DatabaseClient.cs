@@ -542,6 +542,18 @@ public sealed class DatabaseClient
             .ExecuteUpdateAsync(update => update.SetProperty(video => video.PrimaryFileId, fileId), cancellationToken);
     }
 
+    /// <summary>The stored account rows, for asserting on state the API does not expose to anonymous callers.</summary>
+    internal async Task<IReadOnlyList<StoredUser>> GetUsersAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = CreateCoveContext();
+        return await db.Users.AsNoTracking()
+            .OrderBy(user => user.Id)
+            .Select(user => new StoredUser(user.Id, user.Username, user.IsSystem, user.PasswordHash != "", user.FailedLoginCount))
+            .ToListAsync(cancellationToken);
+    }
+
+    internal sealed record StoredUser(int Id, string Username, bool IsSystem, bool HasPassword, int FailedLoginCount);
+
     /// <summary>
     /// Moves a failed-login lockout's end into the past, as if its duration had elapsed.
     /// </summary>

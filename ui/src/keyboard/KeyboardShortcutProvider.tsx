@@ -13,7 +13,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useAppConfig } from "../state/AppConfigContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { updateAuthenticatedUserUiPreferences } from "../utils/userUiPreferences";
-import { isOverlayOpen } from "../utils/overlayState";
+import { hasDocumentKeyboardOverlay } from "../utils/overlayState";
 import { normalizeShortcutEvent, normalizeShortcutSequence } from "./keybindings";
 import { BUILTIN_KEYBOARD_PRESETS, COVE_KEYBOARD_ACTIONS, COVE_KEYBOARD_PRESET_ID } from "./catalog";
 import {
@@ -41,14 +41,6 @@ const SURFACE_PRIORITY: Record<KeyboardShortcutSurface, number> = {
   viewer: 50,
   overlay: 60,
 };
-
-function hasDocumentKeyboardOverlay(target: EventTarget | null) {
-  return (
-    isOverlayOpen() ||
-    document.querySelector("[role='dialog'], [aria-modal='true']") != null ||
-    (target instanceof Element && target.closest("[role='listbox'], [role='menu']") != null)
-  );
-}
 
 /** Host-owned dispatch context supplied after Cove resolves and claims a shortcut. */
 export interface KeyboardActionInvocation {

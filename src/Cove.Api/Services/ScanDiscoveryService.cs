@@ -58,10 +58,20 @@ internal sealed class ScanDiscoveryService(
             directoryScanSignature,
             directoryScanStates);
 
+        // A forced rescan validates every file again, whatever earlier scans made of it.
+        ScanRejectedFileIndex rejectedFiles;
+        await using (var rejectedScope = scopeFactory.CreateAsyncScope())
+        {
+            var rejectedDb = rejectedScope.ServiceProvider.GetRequiredService<CoveContext>();
+            if (rejectedDb.Database.IsRelational())
+                rejectedDb.Database.SetCommandTimeout(ScanCommandTimeout);
+            rejectedFiles = await ScanRejectedFileIndex.LoadAsync(rejectedDb, matchingEnabled: !options.Rescan, ct);
+        }
+
         if (scanTargets.Count == 0)
         {
             logger.LogWarning("No cove paths configured. Nothing to scan.");
-            return new ScanDiscoveryResult([], scanTargets, extensions, directoryScanContext);
+            return new ScanDiscoveryResult([], scanTargets, extensions, directoryScanContext, rejectedFiles);
         }
 
         var scanStopwatch = Stopwatch.StartNew();
@@ -102,6 +112,7 @@ internal sealed class ScanDiscoveryService(
                     ignoreRuleCache,
                     discoveryProgress,
                     directoryScanContext,
+                    rejectedFiles,
                     ct))
                     files.Add(file);
             }
@@ -117,16 +128,19 @@ internal sealed class ScanDiscoveryService(
                 discoveryProgress.IgnoredPathCount,
                 discoveryProgress.UnsupportedFileCount);
 
-            return new ScanDiscoveryResult(files, scanTargets, extensions, directoryScanContext);
+            return new ScanDiscoveryResult(files, scanTargets, extensions, directoryScanContext, rejectedFiles);
         }
         catch { files.Dispose(); throw; }
     }
 
     public async Task PersistDirectoryScanStatesAsync(DirectoryScanContext context, CancellationToken ct)
     {
+        // A scan that bypassed the checkpoints verifies nothing, but a file it left without a verdict still has to take
+        // its directory's checkpoint away: nothing else would make a later scan look at that file again.
         var observations = context.Observations
-            .Where(observation => observation.FullyEnumerated
-                || (observation.Skipped && observation.RequiresConfirmation))
+            .Where(observation => context.Enabled
+                ? observation.FullyEnumerated || (observation.Skipped && observation.RequiresConfirmation)
+                : observation.MustBeRevisited)
             .ToList();
         if (observations.Count == 0)
             return;
@@ -176,6 +190,17 @@ internal sealed class ScanDiscoveryService(
         {
             if (!foldersByPath.TryGetValue(observation.StoredPath, out var folder))
                 continue;
+
+            if (!context.Enabled)
+            {
+                if (folder.ScanVerifiedAt.HasValue)
+                {
+                    folder.ScanVerifiedAt = null;
+                    dirtyCount++;
+                }
+
+                continue;
+            }
 
             var currentMetadata = ScanDirectoryMetadata.TryRead(observation.FilesystemPath);
             var currentModTime = currentMetadata?.ModTime ?? observation.ObservedModTime;
@@ -330,6 +355,7 @@ internal sealed class ScanDiscoveryService(
         Dictionary<string, List<IgnoreRule>> ruleCache,
         ScanDiscoveryProgress discoveryProgress,
         DirectoryScanContext directoryScanContext,
+        ScanRejectedFileIndex rejectedFiles,
         CancellationToken ct)
     {
         var pending = new Stack<DirectoryScanFrame>();
@@ -455,6 +481,50 @@ internal sealed class ScanDiscoveryService(
 
                 discoveryProgress.RecordMediaFile(discoveredFile.Path);
                 yield return discoveredFile;
+            }
+
+            // The directory's own listing was skipped, but a file an earlier scan refused can be completed in place
+            // without the directory changing. Look at just those files so a finished download is still picked up.
+            if (observation.Skipped)
+            {
+                foreach (var rejectedPath in rejectedFiles.FilesIn(observation.StoredPath))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    DiscoveredFile? rejectedFile = null;
+                    try
+                    {
+                        var info = new FileInfo(rejectedPath);
+                        if (info.Exists)
+                        {
+                            var normalizedPath = ScanPath.Normalize(rejectedPath);
+                            rejectedFile = new DiscoveredFile(
+                                normalizedPath,
+                                ScanPath.NormalizeStoredFilePath(normalizedPath),
+                                Path.GetExtension(normalizedPath),
+                                new FileStat(
+                                    info.Length,
+                                    ScanPath.NormalizeFileModTime(info.LastWriteTimeUtc),
+                                    info.LastWriteTimeUtc));
+                        }
+                        else
+                        {
+                            // Missing, or a lookup that failed: Exists does not tell them apart. List the directory in full
+                            // next time, which forgets the file only if it really is gone.
+                            observation.MarkRequiresConfirmation();
+                        }
+                    }
+                    catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+                    {
+                        observation.MarkRequiresConfirmation();
+                        discoveryProgress.RecordUnreadablePath(rejectedPath);
+                        logger.LogWarning(ex, "Skipping unreadable scan file: {Path}", rejectedPath);
+                    }
+
+                    if (rejectedFile == null)
+                        continue;
+                    discoveryProgress.RecordMediaFile(rejectedFile.Path);
+                    yield return rejectedFile;
+                }
             }
         }
 
@@ -899,7 +969,8 @@ internal sealed record ScanDiscoveryResult(
     IReadOnlyCollection<DiscoveredFile> Files,
     IReadOnlyList<ScanTarget> Targets,
     ScanExtensionCatalog Extensions,
-    DirectoryScanContext DirectoryScanContext) : IDisposable
+    DirectoryScanContext DirectoryScanContext,
+    ScanRejectedFileIndex RejectedFiles) : IDisposable
 {
     public void Dispose() => (Files as IDisposable)?.Dispose();
     public bool HasForceGalleryHints => Files
@@ -1125,6 +1196,9 @@ internal sealed class DirectoryScanContext(
     public string Signature { get; } = signature;
     public IEnumerable<DirectoryScanObservation> Observations => _observations.Values;
 
+    public bool WasFullyEnumerated(string storedFolderPath)
+        => _observations.TryGetValue(storedFolderPath, out var observation) && observation.FullyEnumerated;
+
     public DirectoryScanObservation ObserveDirectory(string filesystemPath, bool blocksCache)
     {
         var storedPath = ScanPath.NormalizeStoredFolderPath(filesystemPath);
@@ -1166,13 +1240,31 @@ internal sealed class DirectoryScanContext(
 
     public void MarkRequiresConfirmation(string filePath)
     {
-        var directory = Path.GetDirectoryName(filePath);
-        if (string.IsNullOrWhiteSpace(directory))
+        if (ObservationOf(filePath) is { } observation)
+            observation.MarkRequiresConfirmation();
+    }
+
+    /// <summary>
+    /// The scan left this file out of the library and remembers no verdict for it, so the next scan has to list its
+    /// directory and try the file again. Unlike <see cref="MarkRequiresConfirmation"/>, this also takes the directory's
+    /// checkpoint away after a scan that bypassed the checkpoints, such as a forced rescan.
+    /// </summary>
+    public void MarkMustBeRevisited(string filePath)
+    {
+        if (ObservationOf(filePath) is not { } observation)
             return;
 
-        var storedPath = ScanPath.NormalizeStoredFolderPath(directory);
-        if (_observations.TryGetValue(storedPath, out var observation))
-            observation.MarkRequiresConfirmation();
+        observation.MarkRequiresConfirmation();
+        observation.MarkMustBeRevisited();
+    }
+
+    private DirectoryScanObservation? ObservationOf(string filePath)
+    {
+        var directory = Path.GetDirectoryName(filePath);
+        if (string.IsNullOrWhiteSpace(directory))
+            return null;
+
+        return _observations.TryGetValue(ScanPath.NormalizeStoredFolderPath(directory), out var observation) ? observation : null;
     }
 
 }
@@ -1216,6 +1308,7 @@ internal sealed class DirectoryScanObservation(
 {
     private int _blocksCache;
     private int _fullyEnumerated;
+    private int _mustBeRevisited;
     private int _requiresConfirmation;
     private int _skipped;
 
@@ -1231,6 +1324,8 @@ internal sealed class DirectoryScanObservation(
 
     public void MarkBlocksCache() => Interlocked.Exchange(ref _blocksCache, 1);
     public void MarkFullyEnumerated() => Interlocked.Exchange(ref _fullyEnumerated, 1);
+    public bool MustBeRevisited => Volatile.Read(ref _mustBeRevisited) != 0;
+    public void MarkMustBeRevisited() => Interlocked.Exchange(ref _mustBeRevisited, 1);
     public void MarkRequiresConfirmation() => Interlocked.Exchange(ref _requiresConfirmation, 1);
     public void MarkSkipped() => Interlocked.Exchange(ref _skipped, 1);
 }

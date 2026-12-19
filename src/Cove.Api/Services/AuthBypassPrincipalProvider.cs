@@ -1,66 +1,89 @@
 using Cove.Core.Auth;
-using Cove.Core.Entities.Auth;
 using Cove.Data;
 using Cove.Data.Auth;
-using Microsoft.EntityFrameworkCore;
 
 namespace Cove.Api.Services;
 
+/// <summary>
+/// The principal requests run as while authentication is off: the owner account. If the instance
+/// has no owner yet, one is created here. When the owner cannot be read or created (the database
+/// is down, or its schema is waiting for a migration to be approved), requests keep running as the
+/// owner last seen, unless accounts were changed since (a user edit, a backup restore): that owner
+/// may then be someone else, so it is not used again before a fresh lookup. Without a usable owner
+/// requests run as a principal without a user, so that the pages that repair that state stay reachable.
+/// </summary>
 public sealed class AuthBypassPrincipalProvider
 {
-    // When no eligible user exists yet (owner setup not completed), throttle the DB lookup so we don't
-    // re-query on every request, and only emit the warning once instead of spamming the log.
-    private static readonly TimeSpan LookupRetryInterval = TimeSpan.FromSeconds(15);
+    // Changes made in this process invalidate the cached owner at once. The lifetime bounds how long
+    // a change made elsewhere (another process on the same database, a restore, manual SQL) goes unseen.
+    private static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(30);
+
+    // After a failed lookup, wait this long before asking the database again, so an outage is not
+    // made worse by every request retrying.
+    private static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(5);
 
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IAuditService? _audit;
     private readonly ILogger<AuthBypassPrincipalProvider> _logger;
+    private readonly TimeProvider _time;
     private readonly SemaphoreSlim _lock = new(1, 1);
-    private int? _cachedUserId;
-    private string _cachedUsername = "owner";
-    private DateTime _lastLookupUtc = DateTime.MinValue;
-    private bool _loggedMissingWarning;
+    private volatile CachedOwner? _cached;
+    private DateTimeOffset _lastFailureLoggedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastFailureAt = DateTimeOffset.MinValue;
 
-    public AuthBypassPrincipalProvider(IServiceScopeFactory scopeFactory, ILogger<AuthBypassPrincipalProvider> logger)
+    public AuthBypassPrincipalProvider(
+        IServiceScopeFactory scopeFactory,
+        ILogger<AuthBypassPrincipalProvider> logger,
+        IAuditService? audit = null,
+        TimeProvider? time = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
+        _audit = audit;
+        _time = time ?? TimeProvider.System;
     }
 
     public async ValueTask<CovePrincipal> GetAsync(string? ip, string? userAgent, CancellationToken ct)
     {
-        if (_cachedUserId is int cachedUserId)
-            return CreatePrincipal(cachedUserId, _cachedUsername, ip, userAgent);
+        var cached = StillValid(_cached);
+        if (IsFresh(cached))
+            return CreatePrincipal(cached.Owner, ip, userAgent);
 
-        await _lock.WaitAsync(ct);
+        // With an owner that is merely due for a refresh, do not queue behind a lookup in progress.
+        if (cached is not null)
+        {
+            if (!await _lock.WaitAsync(0, ct))
+                return CreatePrincipal(cached.Owner, ip, userAgent);
+        }
+        else
+        {
+            await _lock.WaitAsync(ct);
+        }
+
         try
         {
-            if (_cachedUserId is null && DateTime.UtcNow - _lastLookupUtc >= LookupRetryInterval)
+            cached = StillValid(_cached);
+            if (!IsFresh(cached) && _time.GetUtcNow() - _lastFailureAt >= FailureBackoff)
             {
-                _lastLookupUtc = DateTime.UtcNow;
-
+                // Read the version before the lookup, so a change that lands during it is not missed.
+                var version = OwnerAccounts.Version;
                 using var scope = _scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
-                // Prefer the bootstrap-created system owner, but also accept any active user that holds
-                // the Owner role (e.g. one created from Security settings when owner setup was skipped),
-                // so auth-disabled mode runs as a real owner instead of the permission-less fallback.
-                var owner = await db.Users.AsNoTracking()
-                    .Where(UserService.IsNotLockedOut(DateTime.UtcNow))
-                    .Where(user => user.IsActive
-                        && (user.IsSystem || user.Roles.Any(assignment => assignment.Role!.Name == BuiltinRoles.Owner)))
-                    .OrderByDescending(user => user.IsSystem)
-                    .ThenBy(user => user.Id)
-                    .Select(user => new { user.Id, user.Username })
-                    .FirstOrDefaultAsync(ct);
-
-                if (owner is not null)
+                try
                 {
-                    _cachedUserId = owner.Id;
-                    _cachedUsername = owner.Username;
+                    var owner = await OwnerAccounts.EnsureAsync(db, _audit, _logger, ct);
+                    cached = new CachedOwner(owner, version, _time.GetUtcNow());
+                    _cached = cached;
                 }
-                else if (!_loggedMissingWarning)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _loggedMissingWarning = true;
-                    _logger.LogWarning("Authentication bypass requested with auth disabled, but no active owner/system user was found. Complete owner setup (or create an active user with the Owner role) so requests run as the owner.");
+                    var now = _time.GetUtcNow();
+                    _lastFailureAt = now;
+                    if (now - _lastFailureLoggedAt >= CacheLifetime)
+                    {
+                        _lastFailureLoggedAt = now;
+                        _logger.LogWarning(ex, "Could not read or create the owner account. Requests keep the owner last seen, or run without a user if there was none, until the database is available and up to date.");
+                    }
                 }
             }
         }
@@ -69,15 +92,22 @@ public sealed class AuthBypassPrincipalProvider
             _lock.Release();
         }
 
-        return _cachedUserId is int resolvedUserId
-            ? CreatePrincipal(resolvedUserId, _cachedUsername, ip, userAgent)
-            : CreateFallbackPrincipal(ip, userAgent);
+        return cached is null ? CreateUserlessPrincipal(ip, userAgent) : CreatePrincipal(cached.Owner, ip, userAgent);
     }
 
-    private static CovePrincipal CreatePrincipal(int userId, string username, string? ip, string? userAgent) => new()
+    /// <summary>The cached owner, unless accounts were changed since it was read.</summary>
+    private static CachedOwner? StillValid(CachedOwner? cached)
+        => cached is not null && cached.Version == OwnerAccounts.Version ? cached : null;
+
+    private bool IsFresh([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] CachedOwner? cached)
+        => cached is not null
+            && cached.Version == OwnerAccounts.Version
+            && _time.GetUtcNow() - cached.ResolvedAt < CacheLifetime;
+
+    private static CovePrincipal CreatePrincipal(OwnerAccountRef owner, string? ip, string? userAgent) => new()
     {
-        UserId = userId,
-        Username = username,
+        UserId = owner.Id,
+        Username = owner.Username,
         Kind = PrincipalKind.System,
         Roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Owner" },
         Permissions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "*" },
@@ -85,7 +115,7 @@ public sealed class AuthBypassPrincipalProvider
         UserAgent = userAgent,
     };
 
-    private static CovePrincipal CreateFallbackPrincipal(string? ip, string? userAgent) => new()
+    private static CovePrincipal CreateUserlessPrincipal(string? ip, string? userAgent) => new()
     {
         UserId = null,
         Username = "system",
@@ -95,4 +125,6 @@ public sealed class AuthBypassPrincipalProvider
         Ip = ip,
         UserAgent = userAgent,
     };
+
+    private sealed record CachedOwner(OwnerAccountRef Owner, long Version, DateTimeOffset ResolvedAt);
 }

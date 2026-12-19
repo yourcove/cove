@@ -24,7 +24,7 @@ import {
   type ProfileFormState,
   type RuleFormState,
 } from "./types";
-import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
+import { useUnsavedChangesGuard } from "../../../hooks/useUnsavedChangesGuard";
 import { compareNatural } from "../../../utils/naturalCompare";
 import { formatKindLabel, formatSourceLabel } from "../../segments/segmentDisplayUtils";
 
@@ -149,7 +149,7 @@ export function useDisplayProfilesSettings() {
   const activeDraft = draft != null && draft.profileId === selectedProfileId ? draft : null;
   const draftRules = activeDraft?.rules ?? savedRules;
   const hasUnsavedChanges = activeDraft != null && rulesSignature(activeDraft.rules) !== rulesSignature(savedRules);
-  useUnsavedChangesGuard(hasUnsavedChanges, DISCARD_RULE_CHANGES_MESSAGE);
+  const confirmDiscard = useUnsavedChangesGuard(hasUnsavedChanges, DISCARD_RULE_CHANGES_MESSAGE);
 
   const uniqueRuleTagIds = useMemo(
     () => Array.from(new Set(draftRules.map((rule) => rule.tagId).filter((tagId): tagId is number => tagId != null))),
@@ -413,19 +413,17 @@ export function useDisplayProfilesSettings() {
     queryClient.invalidateQueries({ queryKey: ["segment-display-profiles"] });
   };
 
-  /** Leaving the selected profile drops its unsaved rules, so ask first. */
-  const confirmDiscard = () => !hasUnsavedChanges || window.confirm(DISCARD_RULE_CHANGES_MESSAGE);
-
   const selectProfile = (profileId: number | null) => {
-    if (profileId === selectedProfileId) {
-      return;
-    }
-    if (!confirmDiscard()) {
-      return;
-    }
+    if (profileId === selectedProfileId) return;
 
-    discardChanges();
-    setSelectedProfileId(profileId);
+    const select = (confirmed: boolean) => {
+      if (!confirmed) return;
+      discardChanges();
+      setSelectedProfileId(profileId);
+    };
+    const decision = confirmDiscard();
+    if (typeof decision === "boolean") select(decision);
+    else void decision.then(select);
   };
 
   const createBulkRules = () => {
@@ -488,7 +486,6 @@ export function useDisplayProfilesSettings() {
 
     const payload = ruleFormToPayload(ruleForm, editingRule?.priority ?? getNextPriority(rules));
     if (!isRulePayloadMeaningful(payload)) {
-      window.alert("Choose at least one source key, kind, tag, or host type before saving a rule.");
       return;
     }
 
@@ -529,8 +526,8 @@ export function useDisplayProfilesSettings() {
     hasUnsavedChanges,
     /** Rules can be edited once they have loaded and while no save is in flight. */
     rulesEditable: rulesData != null && !saveChangesMutation.isPending,
-    openCreateProfile: () => {
-      if (!confirmDiscard()) {
+    openCreateProfile: async () => {
+      if (!(await confirmDiscard())) {
         return;
       }
 

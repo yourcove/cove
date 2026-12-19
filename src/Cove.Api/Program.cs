@@ -937,6 +937,9 @@ try
                 GrantedAt = now,
             }));
             await personaDb.SaveChangesAsync(cancellationToken);
+            // As after a real start, the instance has an owner even when no persona is one.
+            await Cove.Data.Auth.OwnerAccounts.EnsureAsync(personaDb, audit, null, cancellationToken);
+            Cove.Data.Auth.OwnerAccounts.Invalidate();
 
             var tokens = personaScope.ServiceProvider.GetRequiredService<ITokenService>();
             var sessions = new List<LoginResponse>(users.Length);

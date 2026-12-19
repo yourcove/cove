@@ -551,7 +551,11 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       }
       // The next video takes the deleted one's history entry, so browser Back does not return to it.
       const nextRoute: Route = { page: "video", id: nextVideoId, videoTab: activeTab };
-      if (navigateToUrl(buildRouteUrl(nextRoute), { state: nextRoute, replace: true })) window.scrollTo(0, 0);
+      navigateToUrl(buildRouteUrl(nextRoute), {
+        state: nextRoute,
+        replace: true,
+        onNavigated: () => window.scrollTo(0, 0),
+      });
     },
   });
 
@@ -1002,18 +1006,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         </a>
       ) : null}
 
-      {file && video.parentVideoId == null ? (
-        <a
-          href={streamUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center justify-center rounded p-1 text-secondary transition hover:bg-card hover:text-foreground"
-          title="Open in external player"
-        >
-          <ExternalLink className="h-4 w-4" />
-        </a>
-      ) : null}
-
       {queueLength > 1 ? (
         <button
           type="button"
@@ -1047,6 +1039,17 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
           onClose={() => setShowOpsMenu(false)}
           className="min-w-[220px] py-1"
         >
+          {file && video.parentVideoId == null ? (
+            <a
+              href={streamUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShowOpsMenu(false)}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground hover:bg-surface"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Open in external player
+            </a>
+          ) : null}
           {!file && canDownloadVideo ? (
             <button
               onClick={() => {
@@ -1628,12 +1631,20 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         activeTab={activeTab}
         onTabChange={(key) => setActiveTab(key as TabKey)}
         engagement={{
+          bookmarkHost: { hostType: "video", hostId: video.id },
           primaryContent: (
-            <InteractiveRating
-              value={videoRating}
-              onChange={(value) => setVideoRating(value)}
-              readOnly={!canEngageVideo}
-            />
+            <div className="flex items-center gap-3">
+              <InteractiveRating
+                value={videoRating}
+                onChange={(value) => setVideoRating(value)}
+                readOnly={!canEngageVideo}
+              />
+              <span className="inline-flex items-center gap-1 text-xs text-muted" title="Page visits">
+                <Eye className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only">Page visits: </span>
+                {videoPageVisitCount}
+              </span>
+            </div>
           ),
           favorite: videoFavorite,
           favoritePending: videoFavoritePending,
@@ -1646,12 +1657,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               title: "Likes",
               onClick: canEngageVideo ? () => incrementLikeMut.mutate() : undefined,
               active: videoLikeCount > 0,
-            },
-            {
-              label: "Page Visits",
-              value: videoPageVisitCount,
-              icon: <Eye className="h-4 w-4" />,
-              title: "Page visits",
             },
           ],
         }}
@@ -2007,6 +2012,7 @@ export function FileInfoTab({
   onAlignmentDialogOpenChange?: (open: boolean) => void;
   onChanged?: () => void;
 }) {
+  const [deletingFileId, setDeletingFileId] = useState<number | null>(null);
   const [movingFile, setMovingFile] = useState<Video["files"][number] | null>(null);
   const [splittingFileId, setSplittingFileId] = useState<number | null>(null);
   const [aligningFileId, setAligningFileId] = useState<number | null>(null);
@@ -2026,6 +2032,9 @@ export function FileInfoTab({
   // A compared file can leave this list (another video loads, or the file is moved or deleted); drop the
   // comparison then, so it neither keeps the player suspended nor reopens if the file comes back.
   if (comparing && !compareCopies) setComparing(null);
+  const deletingFile =
+    canDeleteFiles && deletingFileId !== primaryFileId ? files.find((file) => file.id === deletingFileId) : undefined;
+  if (deletingFileId != null && !deletingFile) setDeletingFileId(null);
   const comparisonOpen = compareCopies != null;
   useEffect(() => {
     onAlignmentDialogOpenChange?.(
@@ -2036,12 +2045,39 @@ export function FileInfoTab({
   const revealMutation = useMutation({ mutationFn: (fileId: number) => fileOps.reveal(fileId) });
   const deleteMutation = useMutation({
     mutationFn: ({ fileId, fromDisk }: { fileId: number; fromDisk: boolean }) => fileOps.delete(fileId, fromDisk),
-    onSuccess: onChanged,
+    onSuccess: () => {
+      setDeletingFileId(null);
+      onChanged?.();
+    },
   });
   const canReveal =
     typeof window !== "undefined" && ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
   return (
     <div className="space-y-4 text-sm">
+      {deletingFile && (
+        <ConfirmDialog
+          open
+          title="Delete video file"
+          message={
+            canDeleteFromDisk
+              ? `Remove the library record for ${deletingFile.basename} and keep the file on disk, or permanently delete both.`
+              : `Remove the library record for ${deletingFile.basename}. The file stays on disk.`
+          }
+          confirmLabel="Remove record"
+          onConfirm={() => deleteMutation.mutate({ fileId: deletingFile.id, fromDisk: false })}
+          additionalDestructiveAction={
+            canDeleteFromDisk
+              ? {
+                  label: "Delete from disk",
+                  onClick: () => deleteMutation.mutate({ fileId: deletingFile.id, fromDisk: true }),
+                }
+              : undefined
+          }
+          onCancel={() => setDeletingFileId(null)}
+          isPending={deleteMutation.isPending}
+          errorMessage={deleteMutation.error?.message}
+        />
+      )}
       {movingFile && videoId != null && (
         <MoveVideoFileDialog
           file={movingFile}
@@ -2169,10 +2205,10 @@ export function FileInfoTab({
               {file.id !== primaryFileId && canDeleteFiles && (
                 <button
                   className="rounded border border-red-500/60 px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                  disabled={deleteMutation.isPending}
                   onClick={() => {
-                    if (!window.confirm("Delete this video file record?")) return;
-                    const fromDisk = canDeleteFromDisk && window.confirm("Also delete the file from disk?");
-                    deleteMutation.mutate({ fileId: file.id, fromDisk });
+                    deleteMutation.reset();
+                    setDeletingFileId(file.id);
                   }}
                 >
                   Delete video file

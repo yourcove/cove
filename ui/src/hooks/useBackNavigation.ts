@@ -37,12 +37,12 @@ function returnToOrigin(origin: BackOrigin, options?: { replace?: boolean }) {
   // The origin opens as a new entry rather than rewinding history: it is a copy of where the run
   // started, so it does not depend on that entry still being reachable in this tab's history. It
   // takes back its own origin, so Back from there still leads to where that page's run began.
-  const opened = navigateToUrl(origin.url, {
+  navigateToUrl(origin.url, {
     state: origin.route,
     replace: options?.replace,
     backOrigin: origin.origin ?? null,
+    onNavigated: () => restoreWindowScroll(origin.scrollY),
   });
-  if (opened) restoreWindowScroll(origin.scrollY);
 }
 
 export function useBackNavigation(fallbackRoute: Route, onNavigate: (route: Route) => void): BackNavigation {
@@ -80,7 +80,11 @@ export function useBackNavigation(fallbackRoute: Route, onNavigate: (route: Rout
     const fallbackLabel = `Back to ${getRouteLabel(fallbackRoute)}`;
     const goFallback = () => onNavigate(fallbackRoute);
     const leaveForFallback = () => {
-      if (navigateToUrl(buildRouteUrl(fallbackRoute), { state: fallbackRoute, replace: true })) window.scrollTo(0, 0);
+      navigateToUrl(buildRouteUrl(fallbackRoute), {
+        state: fallbackRoute,
+        replace: true,
+        onNavigated: () => window.scrollTo(0, 0),
+      });
     };
     if (!previous.hasHistory || previousUrl === buildRouteUrl(fallbackRoute)) {
       return { backLabel: fallbackLabel, goBack: goFallback, goToOrigin: leaveForFallback };

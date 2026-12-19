@@ -22,12 +22,14 @@ describe("PerformerExternalLinks", () => {
 
     expect(screen.getAllByRole("link")).toHaveLength(4);
     const expand = screen.getByRole("button", { name: "Show all URLs" });
+    expect(expand.parentElement).toBe(screen.getAllByRole("link").at(-1)?.parentElement);
     expect(expand).toHaveAttribute("aria-expanded", "false");
 
     await user.click(expand);
 
     expect(screen.getAllByRole("link")).toHaveLength(6);
     const collapse = screen.getByRole("button", { name: "Show fewer URLs" });
+    expect(collapse.parentElement).toBe(screen.getAllByRole("link").at(-1)?.parentElement);
     expect(collapse).toHaveAttribute("aria-expanded", "true");
 
     await user.click(collapse);

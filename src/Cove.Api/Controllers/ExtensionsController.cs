@@ -469,6 +469,7 @@ public class ExtensionsController(
             ".webp" => "image/webp",
             ".woff2" => "font/woff2",
             ".woff" => "font/woff",
+            ".wasm" => "application/wasm",
             _ => "application/octet-stream"
         };
 

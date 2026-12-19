@@ -82,6 +82,27 @@ describe("VirtualizedInfiniteList grid with rows of different heights", () => {
     Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
   });
 
+  it("keeps requesting small synchronous pages while the viewport is underfilled", () => {
+    const loadMore = vi.fn();
+    const list = (count: number) => (
+      <VirtualizedInfiniteList
+        items={items.slice(0, count)}
+        getItemKey={(item) => item.id}
+        estimateSize={300}
+        hasNextPage
+        isFetchingNextPage={false}
+        loadMore={loadMore}
+        renderItem={() => <div data-h={300} />}
+      />
+    );
+    const { rerender } = render(list(1));
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    rerender(list(2));
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    rerender(list(2));
+    expect(loadMore).toHaveBeenCalledTimes(2);
+  });
+
   it("scrolls deep into the list without re-render loops, keeping every row at its own height", async () => {
     const { container } = render(
       <VirtualizedInfiniteList

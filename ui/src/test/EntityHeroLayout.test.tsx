@@ -2,6 +2,14 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../components/BookmarkButton", () => ({
+  BookmarkButton: ({ hostType, hostId }: { hostType: string; hostId: number }) => (
+    <button>
+      Save {hostType} {hostId}
+    </button>
+  ),
+}));
+
 interface OverrideRendererCall {
   targetComponent: string;
   componentProps: Record<string, unknown>;
@@ -40,6 +48,13 @@ describe("EntityHeroLayout entity media integration", () => {
   beforeEach(() => {
     overrideRendererCalls.length = 0;
     renderDefaultMedia.current = false;
+  });
+
+  it("offers a bookmark for the current entity even without edit actions", () => {
+    render(
+      <EntityHeroLayout entityType="performer" entityId={41} backLabel="Back" onGoBack={vi.fn()} title="Entity" />,
+    );
+    expect(screen.getByRole("button", { name: "Save performer 41" })).toBeVisible();
   });
 
   it("hides a fallback again when a replacement image loads after an error", () => {
@@ -179,7 +194,9 @@ describe("EntityHeroLayout entity media integration", () => {
 
     const hero = container.querySelector(".detail-hero-gradient");
     expect(hero).not.toHaveClass("border-b");
-    expect(hero?.querySelector(":scope > .absolute.inset-x-4.bottom-0.border-b")).toBeInTheDocument();
+    expect(hero?.querySelector(":scope > .absolute.bottom-0.border-b")).toHaveClass(
+      "inset-x-[calc(var(--hero-gutter-x)+--spacing(4))]",
+    );
 
     const content = screen.getByTestId("detail-content").parentElement;
     expect(content).toHaveClass("px-4", "py-6", "[&>[data-entity-detail-tabs]:first-child]:-mt-6");

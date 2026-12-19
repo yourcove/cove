@@ -4,7 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -15,6 +15,7 @@ import { useAppConfig } from "../state/AppConfigContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { useAuth } from "../auth/AuthContext";
 import { canShowNavPage } from "../auth/visibility";
+import { hasDocumentKeyboardOverlay } from "../utils/overlayState";
 import { openTutorialStoryboard } from "./tutorialStoryboardEvents";
 import { createManualOpenRequest } from "./ManualContext";
 import { buildRouteUrl, type Route } from "../router/location";
@@ -59,7 +60,7 @@ function NavOverflowMenuItems({ children, onClose }: { children: ReactNode; onCl
     (items.find((item) => item.getAttribute("aria-current") === "page") ?? items[0])?.focus();
   }, []);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = menuItems();
     const index = items.indexOf(document.activeElement as HTMLElement);
     let next: number | null = null;
@@ -147,8 +148,21 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
       setMobileMenuOpen(false);
     };
 
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (hasDocumentKeyboardOverlay(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMobileMenuOpen(false);
+      mobileMenuToggleRef.current?.focus();
+    };
+
     document.addEventListener("click", handleClick, true);
-    return () => document.removeEventListener("click", handleClick, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("click", handleClick, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, [mobileMenuOpen]);
 
   // Build ordered nav: if menuItems specifies order, use it; otherwise fall back to default
@@ -221,7 +235,7 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
   const defaultLogo = (
     <svg
       viewBox="0 0 347.11 91.99"
-      className="h-8 text-accent"
+      className="h-8 max-w-full text-accent"
       fill="currentColor"
       aria-hidden="true"
       style={{ width: "auto" }}
@@ -239,18 +253,18 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
       aria-label="Main navigation"
     >
       <div className="w-full px-4">
-        <div className="flex min-w-0 items-center h-12">
+        <div className="flex min-w-0 items-center h-(--navbar-row-height)">
           {/* Logo */}
           <a
             href={buildRouteUrl({ page: "home" })}
             onClick={(event) => handleAnchorNavigate(event, { page: "home" })}
-            className="flex items-center gap-2 mr-6 shrink-0 cursor-pointer"
+            className="flex min-w-0 items-center gap-2 mr-6 cursor-pointer md:shrink-0"
           >
             {customLogo ? (
               <LoadedImage
                 src={customLogo}
                 alt={config?.ui.title?.trim() || "Cove"}
-                className="h-8 w-auto max-w-[200px] object-contain"
+                className="h-8 w-auto max-w-[min(100%,200px)] object-contain"
                 fallback={defaultLogo}
               />
             ) : (

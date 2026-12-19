@@ -11,7 +11,8 @@ namespace Cove.Data.Auth;
 /// Bootstraps the auth system on startup:
 ///   1. Upserts the permission catalog from <see cref="IPermissionRegistry"/>.
 ///   2. Seeds the built-in roles (Owner / Admin / Member / Viewer / Guest).
-///   3. Backfills the Owner role for existing system users.
+///   3. Backfills the Owner role for existing system users and creates the owner account
+///      when the instance has none.
 ///
 /// Runs after the DB has been migrated by Program.cs (we register it as a hosted
 /// service that executes once at startup).
@@ -87,7 +88,7 @@ public sealed class BootstrapAuthService : IHostedService
             var livePermissions = await UpsertPermissionsAsync(db, ct);
             await SeedBuiltinRolesAsync(db, livePermissions, ct);
             if (includeOwnerUser)
-                await EnsureOwnerUserAsync(db, ct);
+                await EnsureOwnerUserAsync(db, scope.ServiceProvider.GetService<IAuditService>(), ct);
 
             _log.LogInformation("Auth bootstrap complete (permissions={PermCount}, roles={RoleCount}, users={UserCount})",
                 await db.Permissions.CountAsync(ct),
@@ -272,24 +273,26 @@ public sealed class BootstrapAuthService : IHostedService
             have.Add(key);
         }
     }
-    private async Task EnsureOwnerUserAsync(CoveContext db, CancellationToken ct)
+    private async Task EnsureOwnerUserAsync(CoveContext db, IAuditService? audit, CancellationToken ct)
     {
-        if (await db.Users.AnyAsync(ct))
+        // Backfill: a system user without the Owner role gets it.
+        var ownerRole = await db.Roles.FirstAsync(r => r.Name == BuiltinRoles.Owner, ct);
+        var systemUsers = await db.Users.Include(u => u.Roles).Where(u => u.IsSystem).ToListAsync(ct);
+        foreach (var su in systemUsers)
         {
-            // Backfill: if an "owner" user exists but has no Owner role, assign it.
-            var ownerRole = await db.Roles.FirstAsync(r => r.Name == BuiltinRoles.Owner, ct);
-            var systemUsers = await db.Users.Include(u => u.Roles).Where(u => u.IsSystem).ToListAsync(ct);
-            foreach (var su in systemUsers)
+            if (!su.Roles.Any(r => r.RoleId == ownerRole.Id))
             {
-                if (!su.Roles.Any(r => r.RoleId == ownerRole.Id))
+                db.UserRoleAssignments.Add(new UserRoleAssignment
                 {
-                    db.UserRoleAssignments.Add(new UserRoleAssignment
-                    {
-                        UserId = su.Id, RoleId = ownerRole.Id, GrantedAt = DateTime.UtcNow,
-                    });
-                }
+                    UserId = su.Id, RoleId = ownerRole.Id, GrantedAt = DateTime.UtcNow,
+                });
             }
-            await db.SaveChangesAsync(ct);
         }
+        await db.SaveChangesAsync(ct);
+
+        // Cove always has an owner. On a new install, and on an existing one that never set one up,
+        // this creates the owner without a password; whoever sets up sign-in later takes over that
+        // same account, so nothing recorded in the meantime is lost.
+        await OwnerAccounts.EnsureAsync(db, audit, _log, ct);
     }
 }

@@ -1,8 +1,9 @@
+import { useId, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { SegmentDisplayRule, TagDetail } from "../../../api/types";
 import { EntityMultiSelector } from "../../../components/EntityMultiSelector";
 import { EditModal, Field, NumberInput, SelectInput, TextInput } from "../../../components/EditModal";
-import { HOST_TYPE_OPTIONS, type RuleFormState } from "./types";
+import { HOST_TYPE_OPTIONS, isRulePayloadMeaningful, ruleFormToPayload, type RuleFormState } from "./types";
 
 interface Props {
   open: boolean;
@@ -31,42 +32,80 @@ export function RuleFormModal({
   onSave,
   onOpenTagDetail,
 }: Props) {
+  const errorId = useId();
+  const [submitted, setSubmitted] = useState(false);
+  const invalid = !isRulePayloadMeaningful(ruleFormToPayload(form, 0));
+  const showError = submitted && invalid;
+
+  function handleClose() {
+    setSubmitted(false);
+    onClose();
+  }
+
+  function handleSave() {
+    if (invalid) {
+      setSubmitted(true);
+      return;
+    }
+    setSubmitted(false);
+    onSave();
+  }
+
   return (
-    <EditModal title={editingRule ? "Edit Rule" : "Create Rule"} open={open} onClose={onClose}>
+    <EditModal title={editingRule ? "Edit Rule" : "Create Rule"} open={open} onClose={handleClose}>
       <div className="space-y-4 py-4">
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Source Key">
-            <SelectInput
-              value={form.sourceKey}
-              onChange={(value) => setForm((current) => ({ ...current, sourceKey: value }))}
-              options={sourceKeyOptions}
-            />
-          </Field>
-          <Field label="Kind">
-            <SelectInput
-              value={form.kind}
-              onChange={(value) => setForm((current) => ({ ...current, kind: value }))}
-              options={kindOptions}
-            />
-          </Field>
-          <Field label="Tag">
-            <EntityMultiSelector
-              entityType="tags"
-              values={form.tagId != null ? [form.tagId] : []}
-              onChange={(values) =>
-                setForm((current) => ({ ...current, tagId: values.length > 0 ? values[values.length - 1] : undefined }))
-              }
-              placeholder="Search tags..."
-              emptyMessage="No tags found"
-            />
-          </Field>
-          <Field label="Host Type">
-            <SelectInput
-              value={form.hostType}
-              onChange={(value) => setForm((current) => ({ ...current, hostType: value as RuleFormState["hostType"] }))}
-              options={HOST_TYPE_OPTIONS}
-            />
-          </Field>
+          <div
+            className="col-span-full grid gap-4 md:grid-cols-2"
+            role="group"
+            aria-label="Rule match criteria"
+            aria-describedby={showError ? errorId : undefined}
+          >
+            <Field label="Source Key">
+              <SelectInput
+                value={form.sourceKey}
+                onChange={(value) => setForm((current) => ({ ...current, sourceKey: value }))}
+                options={sourceKeyOptions}
+              />
+            </Field>
+            <Field label="Kind">
+              <SelectInput
+                value={form.kind}
+                onChange={(value) => setForm((current) => ({ ...current, kind: value }))}
+                options={kindOptions}
+              />
+            </Field>
+            <Field label="Tag">
+              <EntityMultiSelector
+                entityType="tags"
+                values={form.tagId != null ? [form.tagId] : []}
+                onChange={(values) =>
+                  setForm((current) => ({
+                    ...current,
+                    tagId: values.length > 0 ? values[values.length - 1] : undefined,
+                  }))
+                }
+                placeholder="Search tags..."
+                emptyMessage="No tags found"
+              />
+            </Field>
+            <Field label="Host Type">
+              <SelectInput
+                value={form.hostType}
+                onChange={(value) =>
+                  setForm((current) => ({ ...current, hostType: value as RuleFormState["hostType"] }))
+                }
+                options={HOST_TYPE_OPTIONS}
+              />
+            </Field>
+          </div>
+          <div className="col-span-full empty:hidden">
+            {showError && (
+              <p id={errorId} role="alert" className="text-sm text-red-300">
+                Choose at least one source key, kind, tag, or host type before saving a rule.
+              </p>
+            )}
+          </div>
           <Field label="Visible">
             <SelectInput
               value={form.visible ? "visible" : "hidden"}
@@ -184,7 +223,7 @@ export function RuleFormModal({
           <p className="text-xs text-muted">Nothing is saved until you press Save changes on the profile.</p>
           <button
             type="button"
-            onClick={onSave}
+            onClick={handleSave}
             className="rounded-lg bg-accent px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
           >
             {editingRule ? "Apply" : "Add rule"}

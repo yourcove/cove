@@ -22,8 +22,6 @@ vi.mock("../utils/userUiPreferences", () => ({
   updateAuthenticatedUserUiPreferences: vi.fn(),
 }));
 
-vi.mock("../utils/overlayState", () => ({ isOverlayOpen: () => false }));
-
 function renderToolbar(filter: FindFilter, totalCount: number) {
   const onFilterChange = vi.fn();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

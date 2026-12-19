@@ -1,3 +1,4 @@
+import { useConfirmation } from "./useConfirmation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Palette, Plus } from "lucide-react";
@@ -84,6 +85,7 @@ export function TagGroupsManager({
   const { hasPermission } = useAuth();
   const canWrite = hasPermission("taggroups.write") || hasPermission("tags.write");
   const canDelete = hasPermission("taggroups.delete");
+  const askConfirmation = useConfirmation(canDelete);
   // Saving a group's color needs taggroups.write on the server, unlike the form's looser gate.
   const canRecolor = hasPermission("taggroups.write");
   const { data: groups = [], isLoading } = useQuery({ queryKey: ["tag-groups"], queryFn: tagGroups.list });
@@ -341,8 +343,15 @@ export function TagGroupsManager({
               {canDelete ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (confirm(`Delete tag group "${group.name}"?`)) deleteMutation.mutate(group.id);
+                  onClick={async () => {
+                    if (
+                      await askConfirmation({
+                        title: "Delete tag group",
+                        confirmLabel: "Delete",
+                        message: `Delete tag group "${group.name}"?`,
+                      })
+                    )
+                      deleteMutation.mutate(group.id);
                   }}
                   className="rounded-lg border border-border px-2 py-1 text-xs text-red-300 hover:border-red-500 hover:text-red-200"
                 >

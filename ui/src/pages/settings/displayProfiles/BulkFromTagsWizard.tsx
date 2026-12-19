@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { EntityMultiSelector } from "../../../components/EntityMultiSelector";
 import { EditModal, Field, NumberInput, SelectInput, TextInput } from "../../../components/EditModal";
@@ -12,18 +13,44 @@ interface Props {
 }
 
 export function BulkFromTagsWizard({ open, form, setForm, onClose, onSave }: Props) {
+  const errorId = useId();
+  const [submitted, setSubmitted] = useState(false);
+  const invalid = form.tagIds.length === 0;
+  const showError = submitted && invalid;
+
+  function handleClose() {
+    setSubmitted(false);
+    onClose();
+  }
+
+  function handleSave() {
+    if (invalid) {
+      setSubmitted(true);
+      return;
+    }
+    setSubmitted(false);
+    onSave();
+  }
+
   return (
-    <EditModal title="Generate Rules From Tags" open={open} onClose={onClose}>
+    <EditModal title="Generate Rules From Tags" open={open} onClose={handleClose}>
       <div className="space-y-4 py-4">
-        <Field label="Tags">
-          <EntityMultiSelector
-            entityType="tags"
-            values={form.tagIds}
-            onChange={(values) => setForm((current) => ({ ...current, tagIds: values }))}
-            placeholder="Search tags to generate rules..."
-            emptyMessage="No tags found"
-          />
-        </Field>
+        <div role="group" aria-label="Tags" aria-describedby={showError ? errorId : undefined}>
+          <Field label="Tags">
+            <EntityMultiSelector
+              entityType="tags"
+              values={form.tagIds}
+              onChange={(values) => setForm((current) => ({ ...current, tagIds: values }))}
+              placeholder="Search tags to generate rules..."
+              emptyMessage="No tags found"
+            />
+          </Field>
+          {showError && (
+            <p id={errorId} role="alert" className="text-sm text-red-300">
+              Choose at least one tag for the bulk rule generator.
+            </p>
+          )}
+        </div>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Visibility">
             <SelectInput
@@ -97,7 +124,7 @@ export function BulkFromTagsWizard({ open, form, setForm, onClose, onSave }: Pro
           <p className="text-xs text-muted">Nothing is saved until you press Save changes on the profile.</p>
           <button
             type="button"
-            onClick={onSave}
+            onClick={handleSave}
             className="rounded-lg bg-accent px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
           >
             Add rules

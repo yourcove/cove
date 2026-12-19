@@ -3821,6 +3821,28 @@ namespace Cove.Data.Migrations
                     b.ToTable("saved_filters", (string)null);
                 });
 
+            modelBuilder.Entity("Cove.Core.Entities.ScanRejectedFile", b =>
+                {
+                    b.Property<string>("Path")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("ModTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("RejectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Path");
+
+                    b.ToTable("scan_rejected_files", (string)null);
+                });
+
             modelBuilder.Entity("Cove.Core.Entities.ScrapeAttempt", b =>
                 {
                     b.Property<Guid>("Id")

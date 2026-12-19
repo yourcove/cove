@@ -1,3 +1,4 @@
+import { ConfirmationProvider } from "./components/ConfirmationProvider";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Database, Loader2 } from "lucide-react";
@@ -46,6 +47,7 @@ import { DetailListStateCacheProvider } from "./hooks/useDetailListUrlState";
 import { AppFloatingUI } from "./components/AppFloatingUI";
 import { ServerAvailabilityBanner } from "./components/ServerAvailabilityBanner";
 import { MutationFailureNotice } from "./components/MutationFailureNotice";
+import { ActionStatusNotices } from "./components/ActionStatusNotices";
 import { StartupGate } from "./components/StartupGate";
 import { getApiValidationFailureDetail } from "./utils/requestFailure";
 import { ExtensionKeyboardActions } from "./extensions/ExtensionKeyboardActions";
@@ -267,13 +269,14 @@ export default function App() {
     } else {
       // Store the full route (including non-URL-serializable fields) in history.state
       // so the location change handler can recover it without URL round-tripping.
-      if (!navigateToUrl(nextUrl, { state: nextRoute })) return;
-      setRoute(nextRoute);
-      // Forward navigation to a different page should start at the top. Without this the
-      // window keeps the previous page's scroll offset (e.g. a deep scroll position in the
-      // faces list), so a shorter detail page opens scrolled to its bottom. Back/forward
-      // navigation goes through popstate instead and keeps the browser's restored position.
-      window.scrollTo(0, 0);
+      navigateToUrl(nextUrl, {
+        state: nextRoute,
+        onNavigated: () => {
+          setRoute(nextRoute);
+          // Browser history traversal restores its own scroll position.
+          window.scrollTo(0, 0);
+        },
+      });
     }
   }, []);
 
@@ -282,6 +285,7 @@ export default function App() {
       <AppConfigProvider>
         <ServerAvailabilityBanner />
         <MutationFailureNotice />
+        <ActionStatusNotices />
         <StartupGate>
           <AuthGate>
             <ExtensionLoaderProvider>
@@ -294,7 +298,9 @@ export default function App() {
                     <AppFloatingUI />
                     <AppKeyboardShortcuts navigate={navigate} />
                     <ExtensionKeyboardActions route={route} />
-                    <AppShell route={route} navigate={navigate} />
+                    <ConfirmationProvider>
+                      <AppShell route={route} navigate={navigate} />
+                    </ConfirmationProvider>
                   </VideoQueueProvider>
                 </KeyboardShortcutProvider>
               </ThemeGate>
@@ -445,7 +451,9 @@ function AuthGateInner({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
-  if (authEnabled && !user && bootstrapStatus?.ownerExists === false) {
+  // The owner may have no password while other accounts exist (Cove was used without authentication
+  // and users were added), so the sign-in page stays reachable at its own address.
+  if (authEnabled && !user && bootstrapStatus?.ownerExists === false && window.location.pathname !== "/login") {
     // Token-first setup: when an unconsumed setup token exists the owner must be created by redeeming
     // it (RedeemInvitePage auto-selects setup mode), not via the password-only bootstrap page. This
     // also covers odd URLs like a double-slashed "//auth/redeem-invite" that miss the exact-path
@@ -479,13 +487,6 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
   const extensionNames = useExtensionNames(tutorialOpen && hasExtensionGuideTopics);
   if (tutorialOpen && !tutorialLoaded) setTutorialLoaded(true);
   const [tutorialRequest, setTutorialRequest] = useState<TutorialOpenRequest | undefined>();
-
-  // Owner account status: initial setup must produce an owner before the app is usable. If the wizard
-  // was dismissed before an owner password was set (e.g. closed early when reaching Cove through a
-  // reverse proxy), re-show it on every visit until an owner exists so the owner step can be completed
-  // without needing a token. The failsafe lockdown only engages once an owner exists.
-  const { data: bootstrapStatus } = useQuery({ queryKey: ["auth", "bootstrap-status"], queryFn: auth.bootstrapStatus });
-  const ownerMissing = bootstrapStatus?.ownerExists === false;
 
   // Show setup wizard if config has no library paths and user hasn't dismissed it
   const needsSetup = config && config.covePaths.filter((p) => p.path.trim() !== "").length === 0 && !setupDismissed;
@@ -530,7 +531,9 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
     setTutorialOpen(true);
   }, [route]);
 
-  const showSetupWizard = Boolean(config) && (ownerMissing || (!setupDismissed && (needsSetup || setupFlowActive)));
+  // An owner password is not required to use Cove: the owner account exists from the first start and
+  // can be given a username and password later, so the wizard is never forced back open for it.
+  const showSetupWizard = Boolean(config) && !setupDismissed && (needsSetup || setupFlowActive);
 
   if (configLoading || statusLoading) {
     return (
@@ -653,7 +656,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
   return (
     <div className="cove-app-shell min-h-screen bg-background text-foreground">
       <Navbar currentPage={route.page} navigate={navigate} />
-      <main className="w-full px-3 sm:px-4 md:px-6 py-3 sm:py-5">
+      <main className="w-full px-(--main-gutter-x) py-(--main-gutter-y) [--main-gutter-x:--spacing(3)] [--main-gutter-y:--spacing(3)] sm:[--main-gutter-x:--spacing(4)] sm:[--main-gutter-y:--spacing(5)] md:[--main-gutter-x:--spacing(6)]">
         <ErrorBoundary>
           <Suspense
             fallback={
@@ -693,7 +696,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
               }
             }}
             onAppNavigate={(href) => {
-              if (navigateToUrl(href)) setTutorialOpen(false);
+              navigateToUrl(href, { onNavigated: () => setTutorialOpen(false) });
             }}
           />
         </Suspense>

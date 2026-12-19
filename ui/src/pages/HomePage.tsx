@@ -102,13 +102,20 @@ import {
   TextTile,
   VideoCard,
 } from "../components/EntityCards";
-import { groupFeedItemKey, useGroupFeedEntities, type GroupFeedEntity } from "../components/GroupItemFeed";
+import {
+  GroupItemFeed,
+  groupFeedItemKey,
+  useGroupFeedEntities,
+  type GroupFeedEntity,
+} from "../components/GroupItemFeed";
 import { useAuth } from "../auth/AuthContext";
 import { canReadEntity } from "../auth/visibility";
 import { resolveGroupFeedHost } from "../components/GroupItemFeed";
 import { canAccessExtensionContribution } from "../extensions/extension-permissions";
 import { ExtensionErrorBoundary } from "../components/ExtensionErrorBoundary";
-import { emitLocationChange, historyStateForNewEntry, registerNavigationBlocker, type Route } from "../router/location";
+import type { Route } from "../router/location";
+import { useConfirmation } from "../components/useConfirmation";
+import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { buildSpanSearchRequest } from "./segments/useDerivedSpansQuery";
 import { buildRawSegmentListOptions } from "./segments/useRawSegmentsQuery";
 import { createDefaultRawSegmentFilter, readRawSegmentListFilter } from "./segments/rawSegmentFilter";
@@ -162,6 +169,7 @@ interface SavedFilterRow {
 }
 
 interface GroupRow {
+  layout?: "feed" | "row";
   type: "group";
   groupId: number;
 }
@@ -387,7 +395,8 @@ function getWidgetLayout(widget: DashboardWidget): ResolvedWidgetLayout {
 
 /** Card-grid widgets are the core collection rows; only they take rows and card size. */
 function isCardGridWidget(widget: DashboardWidget) {
-  return widgetToContent(widget) !== null;
+  const content = widgetToContent(widget);
+  return content !== null && !(content.type === "group" && content.layout === "feed");
 }
 
 /** How many items a row fetches per API page; the row keeps fetching pages as the user pages through it. */
@@ -610,7 +619,11 @@ function contentToWidget(content: FrontPageContent, sourceName?: string): Dashbo
       owner: "cove.core",
       widgetKey: "collection",
       label: entityWidgetLabel(sourceName, content.groupId, "Group"),
-      configuration: { source: "group", groupId: content.groupId },
+      configuration: {
+        source: "group",
+        groupId: content.groupId,
+        ...(content.layout ? { layout: content.layout } : {}),
+      },
       presentation: FLOW_PRESENTATION,
     };
   }
@@ -639,7 +652,7 @@ function widgetToContent(widget: DashboardWidget): FrontPageContent | null {
     return { type: "saved", savedFilterId: config.savedFilterId };
   }
   if (config.source === "group" && typeof config.groupId === "number") {
-    return { type: "group", groupId: config.groupId };
+    return { type: "group", groupId: config.groupId, layout: config.layout === "feed" ? "feed" : "row" };
   }
   const mode = normalizeFilterMode(typeof config.mode === "string" ? config.mode : undefined);
   if (!mode || typeof config.sortBy !== "string" || (config.direction !== "asc" && config.direction !== "desc"))
@@ -1249,6 +1262,7 @@ function DashboardEditor({
     widgets: dashboard.widgets.map((widget) => ({ ...widget })),
   }));
   const [showCatalog, setShowCatalog] = useState(false);
+  const [showDuplicateDialog, setShowDuplicateDialog] = useState(false);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [operation, setOperation] = useState<"duplicate" | "delete" | "default" | null>(null);
@@ -1258,8 +1272,6 @@ function DashboardEditor({
   const widgetElements = useRef(new Map<string, HTMLElement>());
   const editorToolbar = useRef<HTMLElement | null>(null);
   const dashboardNameInput = useRef<HTMLInputElement | null>(null);
-  const editorUrl = useRef(`${window.location.pathname}${window.location.search}`);
-  const editorHistoryState = useRef(window.history.state);
   const dirty =
     JSON.stringify({ name: draft.name, widgets: draft.widgets }) !==
     JSON.stringify({ name: dashboard.name, widgets: dashboard.widgets });
@@ -1268,6 +1280,11 @@ function DashboardEditor({
   const { data: allSavedFilters } = useQuery({
     queryKey: ["saved-filters", "all", principalKey],
     queryFn: () => savedFilters.list(),
+  });
+  const { data: staticGroups } = useQuery({
+    queryKey: ["static-groups-all", "dashboard", principalKey],
+    queryFn: () => groups.find({ page: 1, perPage: 1000, sort: "name", direction: "asc" }, { kind: "static" }),
+    enabled: showCatalog,
   });
   const { data: dynamicGroups } = useQuery({
     queryKey: ["dynamic-groups-all", "dashboard", principalKey],
@@ -1284,28 +1301,8 @@ function DashboardEditor({
     dashboardNameInput.current?.select();
   }, [selectNameOnMount]);
 
-  useEffect(() => {
-    const confirmNavigation = () =>
-      allowNavigation.current || !dirty || window.confirm("Discard your unsaved dashboard changes?");
-    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const handlePopState = () => {
-      if (confirmNavigation()) return;
-      window.history.pushState(historyStateForNewEntry(editorHistoryState.current), "", editorUrl.current);
-      emitLocationChange();
-    };
-    const unregisterBlocker = registerNavigationBlocker(confirmNavigation);
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    window.addEventListener("popstate", handlePopState);
-    return () => {
-      unregisterBlocker();
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      window.removeEventListener("popstate", handlePopState);
-    };
-  }, [dirty]);
+  const askConfirmation = useConfirmation();
+  const confirmDiscard = useUnsavedChangesGuard(dirty, "Discard your unsaved dashboard changes?", allowNavigation);
 
   // Close the catalog and widget settings once an operation starts.
   const [prevBusy, setPrevBusy] = useState(busy);
@@ -1366,7 +1363,6 @@ function DashboardEditor({
     return stopObserving;
   }, [draft.widgets]);
 
-  const confirmDiscard = () => !dirty || window.confirm("Discard your unsaved dashboard changes?");
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -1383,7 +1379,11 @@ function DashboardEditor({
       const message = caught instanceof Error ? caught.message : "Dashboard save failed.";
       if (
         message.includes("DASHBOARD_VERSION_CONFLICT") &&
-        window.confirm("This dashboard changed elsewhere. Overwrite it with this draft?")
+        (await askConfirmation({
+          title: "Overwrite dashboard?",
+          message: "This dashboard changed elsewhere. Overwrite it with this draft?",
+          confirmLabel: "Overwrite",
+        }))
       ) {
         try {
           const current = await dashboards.get(draft.id);
@@ -1444,10 +1444,8 @@ function DashboardEditor({
     }));
   };
 
-  const duplicateDashboard = async () => {
-    if (!confirmDiscard()) return;
-    const name = window.prompt("Name for the duplicate", `${dashboard.name} Copy`)?.trim();
-    if (!name) return;
+  const duplicateDashboard = async (name: string) => {
+    setShowDuplicateDialog(false);
     setOperation("duplicate");
     setError(null);
     try {
@@ -1465,7 +1463,14 @@ function DashboardEditor({
       setError("The last dashboard cannot be deleted.");
       return;
     }
-    if (!window.confirm(`Delete dashboard “${dashboard.name}”?`)) return;
+    if (
+      !(await askConfirmation({
+        title: "Delete dashboard",
+        message: `Delete dashboard “${dashboard.name}”?`,
+        confirmLabel: "Delete",
+      }))
+    )
+      return;
     setOperation("delete");
     setError(null);
     try {
@@ -1480,7 +1485,7 @@ function DashboardEditor({
     }
   };
   const setDefault = async () => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setOperation("default");
     setError(null);
     try {
@@ -1534,7 +1539,9 @@ function DashboardEditor({
           ) : null}
           <button
             disabled={busy}
-            onClick={duplicateDashboard}
+            onClick={async () => {
+              if (await confirmDiscard()) setShowDuplicateDialog(true);
+            }}
             className="rounded border border-border px-3 py-2 text-sm text-foreground hover:border-accent disabled:opacity-50"
           >
             <Copy className="mr-1 inline h-4 w-4" />
@@ -1550,8 +1557,8 @@ function DashboardEditor({
           </button>
           <button
             disabled={busy}
-            onClick={() => {
-              if (confirmDiscard()) onCancel();
+            onClick={async () => {
+              if (await confirmDiscard()) onCancel();
             }}
             className="rounded px-3 py-2 text-sm text-muted hover:text-foreground disabled:opacity-50"
           >
@@ -1665,10 +1672,18 @@ function DashboardEditor({
         )}
       />
 
+      {showDuplicateDialog ? (
+        <DuplicateDashboardDialog
+          suggestedName={`${dashboard.name} Copy`}
+          onClose={() => setShowDuplicateDialog(false)}
+          onDuplicate={duplicateDashboard}
+        />
+      ) : null}
       {showCatalog ? (
         <WidgetCatalog
           currentWidgets={draft.widgets}
           savedFilters={allSavedFilters ?? []}
+          staticGroups={staticGroups?.items ?? []}
           dynamicGroups={dynamicGroups?.items ?? []}
           extensionDefinitions={definitions}
           disabled={busy}
@@ -1923,9 +1938,74 @@ function useDashboardDialog<T extends HTMLElement>(onClose: () => void) {
   return { dialogRef, onKeyDown };
 }
 
+function DuplicateDashboardDialog({
+  suggestedName,
+  onClose,
+  onDuplicate,
+}: {
+  suggestedName: string;
+  onClose: () => void;
+  onDuplicate: (name: string) => void;
+}) {
+  const titleId = useId();
+  const { dialogRef, onKeyDown } = useDashboardDialog<HTMLFormElement>(onClose);
+  const [name, setName] = useState(suggestedName);
+  const trimmedName = name.trim();
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4" onClick={onClose}>
+      <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (trimmedName) onDuplicate(trimmedName);
+        }}
+        className="w-full max-w-lg rounded-lg border border-border bg-surface p-5 shadow-xl"
+      >
+        <h2 id={titleId} className="mb-4 text-lg font-semibold text-foreground">
+          Duplicate dashboard
+        </h2>
+        <label className="block text-sm text-secondary">
+          Name for the duplicate
+          <input
+            data-dialog-initial-focus
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            className="mt-1 block w-full rounded border border-border bg-input px-3 py-2 text-foreground"
+          />
+        </label>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded border border-border px-3 py-2 text-sm text-foreground"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!trimmedName}
+            className="rounded bg-accent px-3 py-2 text-sm text-white disabled:opacity-50"
+          >
+            Duplicate
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function WidgetCatalog({
   currentWidgets,
   savedFilters: filters,
+  staticGroups,
   dynamicGroups,
   extensionDefinitions,
   disabled,
@@ -1934,6 +2014,7 @@ function WidgetCatalog({
 }: {
   currentWidgets: DashboardWidget[];
   savedFilters: SavedFilter[];
+  staticGroups: Group[];
   dynamicGroups: Group[];
   extensionDefinitions: ExtensionDashboardWidgetContribution[];
   disabled: boolean;
@@ -1967,15 +2048,19 @@ function WidgetCatalog({
       onClick: () => onAdd(contentToWidget({ type: "saved", savedFilterId: filter.id }, filter.name)),
     }))
     .filter((item) => matchesSearch(item.label, item.description));
-  const dynamicGroupItems = dynamicGroups
-    .map((group) => ({
-      key: `group:${group.id}`,
-      label: group.name,
-      description: hasCanvasWidget ? flowConflictDescription : "Dynamic group",
-      disabled: disabled || hasCanvasWidget,
-      onClick: () => onAdd(contentToWidget({ type: "group", groupId: group.id }, group.name)),
-    }))
-    .filter((item) => matchesSearch(item.label, item.description));
+  const groupItems = (entries: Group[], manual: boolean) =>
+    entries
+      .map((group) => ({
+        key: `group:${group.id}`,
+        label: group.name,
+        description: hasCanvasWidget ? flowConflictDescription : manual ? "Group feed" : "Dynamic group",
+        disabled: disabled || hasCanvasWidget,
+        onClick: () =>
+          onAdd(contentToWidget({ type: "group", groupId: group.id, layout: manual ? "feed" : undefined }, group.name)),
+      }))
+      .filter((item) => matchesSearch(item.label, item.description));
+  const dynamicGroupItems = groupItems(dynamicGroups, false);
+  const staticGroupItems = groupItems(staticGroups, true);
   const extensionItems = extensionDefinitions
     .map((definition) => {
       const alreadyAdded =
@@ -2015,7 +2100,12 @@ function WidgetCatalog({
     })
     .filter((item) => matchesSearch(item.label, item.description));
   const hasMatches =
-    builtInItems.length + savedFilterItems.length + dynamicGroupItems.length + extensionItems.length > 0;
+    builtInItems.length +
+      savedFilterItems.length +
+      staticGroupItems.length +
+      dynamicGroupItems.length +
+      extensionItems.length >
+    0;
   const onCatalogKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = Array.from(
@@ -2073,6 +2163,9 @@ function WidgetCatalog({
         ) : null}
         {savedFilterItems.length ? (
           <CatalogSection title="Saved Filters" items={savedFilterItems} onItemKeyDown={onCatalogKeyDown} />
+        ) : null}
+        {staticGroupItems.length ? (
+          <CatalogSection title="Groups" items={staticGroupItems} onItemKeyDown={onCatalogKeyDown} />
         ) : null}
         {dynamicGroupItems.length ? (
           <CatalogSection title="Dynamic Groups" items={dynamicGroupItems} onItemKeyDown={onCatalogKeyDown} />
@@ -2221,6 +2314,18 @@ function WidgetConfigurationDialog({
                 </select>
               </label>
             </div>
+          ) : widget.owner === "cove.core" && coreContent?.type === "group" ? (
+            <label className="block text-sm text-secondary">
+              Group layout
+              <select
+                className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-foreground"
+                value={coreContent.layout}
+                onChange={(event) => setConfiguration({ ...(configuration as object), layout: event.target.value })}
+              >
+                <option value="row">Row</option>
+                <option value="feed">Feed</option>
+              </select>
+            </label>
           ) : Editor && definition ? (
             <ExtensionErrorBoundary
               extensionId={definition.extensionId}
@@ -2308,6 +2413,22 @@ function RecommendationRow({
     );
   }
   if (content.type === "group") {
+    if (content.layout === "feed")
+      return (
+        <GroupItemFeed
+          missingGroupFallback={
+            <MissingSourceWidget
+              label={widgetLabel ?? "Group"}
+              reason="The group was deleted or is not visible to you."
+              onRemove={onRemove}
+            />
+          }
+          key={content.groupId}
+          contained
+          groupId={content.groupId}
+          onNavigate={onNavigate}
+        />
+      );
     return (
       <GroupRecommendationRow
         principalKey={principalKey}

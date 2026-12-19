@@ -444,13 +444,11 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
             </div>
             {studio.details ? (
               <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="details" block>
-                <NarrativeText className="mt-3 max-w-4xl text-sm leading-6 text-secondary">
-                  {studio.details}
-                </NarrativeText>
+                <NarrativeText className="max-w-4xl text-sm leading-6 text-secondary">{studio.details}</NarrativeText>
               </FieldProvenanceHover>
             ) : null}
             {canReadTags && studio.tags.length > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {studio.tags.map((tag) => (
                   <TagBadge
                     key={tag.id}
@@ -463,7 +461,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
               </div>
             ) : null}
             {studio.urls.length > 0 || studio.remoteIds.length > 0 ? (
-              <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="urls" block className="mt-3">
+              <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="urls" block>
                 <div className="flex flex-wrap gap-2">
                   <MetadataServerLinks
                     remoteIds={studio.remoteIds}
@@ -707,7 +705,7 @@ function StudioMetadataServerPanel({
   });
 
   return (
-    <div className="mt-6 rounded-xl border border-border bg-card p-4">
+    <div className="rounded-xl border border-border bg-card p-4">
       <button onClick={() => setExpanded(!expanded)} className="flex w-full items-center justify-between text-left">
         <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold text-foreground">MetadataServer</h2>

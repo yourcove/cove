@@ -1562,6 +1562,32 @@ public sealed class FileHealthTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ANotImportedFileThatValidatesStaysOpenWhileTheScanRemembersRefusingIt()
+    {
+        // An archive can list its images, which is all validation reads, and still fail when the scan extracts them.
+        var archive = Path.Combine(root, "library", "broken.zip");
+        await File.WriteAllBytesAsync(archive, new byte[16]);
+        var modTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(archive, modTime);
+        await RecordRejectedAsync((archive, ScanFileValidationResult.Invalid("the archive entry could not be read")));
+        await using (var db = NewDb())
+        {
+            db.ScanRejectedFiles.Add(new ScanRejectedFile { Path = archive, Size = 16, ModTime = modTime, Reason = "the archive entry could not be read", RejectedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Open, (await verify.FileHealthIssues.SingleAsync()).Status);
+
+        // The file changed, so the remembered verdict is about another file and the scan will try this one.
+        await File.WriteAllBytesAsync(archive, new byte[32]);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.UnreadableMedia]));
+        await using (var verify = NewDb())
+            Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync()).Status);
+    }
+
+    [Fact]
     public async Task ANotImportedFileClosesWhenGoneReadableImportedOrOutsideTheLibraryAndStaysOpenWhileItsFolderIsOffline()
     {
         var library = Path.Combine(root, "library");

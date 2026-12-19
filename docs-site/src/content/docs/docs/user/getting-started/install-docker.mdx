@@ -16,7 +16,7 @@ Docker works on any system that can run Linux containers: Docker Engine on Linux
 
 Install Docker with Compose first. On Windows, set Docker Desktop to run Linux containers.
 
-Do not expose a new deployment to the internet before first-run setup is complete. The provided Compose files publish port `5073` on all host interfaces, and owner creation stays open until the first owner exists. Keep the host on a trusted network, behind a firewall or reverse proxy, until you have created the owner account.
+The provided Compose files publish port `5073` on all host interfaces. Until you set the owner's password, anyone who can reach Cove can set it and take over the account. Keep Cove on a trusted network behind a firewall or reverse proxy until you have set the password.
 
 ## Prepare persistent storage and media
 

@@ -75,13 +75,20 @@ const BACK_ORIGIN_STATE_KEY = "backOrigin";
 const BACK_RETURNED_STATE_KEY = "backReturned";
 /** Identifies a history entry, so entries with the same URL are told apart. */
 const ENTRY_ID_STATE_KEY = "entryId";
-const ENTRY_STATE_KEYS = [BACK_ORIGIN_STATE_KEY, BACK_RETURNED_STATE_KEY, ENTRY_ID_STATE_KEY] as const;
+const ENTRY_INDEX_STATE_KEY = "entryIndex";
+const ENTRY_STATE_KEYS = [
+  BACK_ORIGIN_STATE_KEY,
+  BACK_RETURNED_STATE_KEY,
+  ENTRY_ID_STATE_KEY,
+  ENTRY_INDEX_STATE_KEY,
+] as const;
 
 /** What the app keeps in `history.state` next to the route; each field is optional. */
 interface EntryState {
   [BACK_ORIGIN_STATE_KEY]?: BackOrigin;
   [BACK_RETURNED_STATE_KEY]?: true;
   [ENTRY_ID_STATE_KEY]?: string;
+  [ENTRY_INDEX_STATE_KEY]?: number;
 }
 type RouteHistoryState = Partial<Route> & EntryState;
 
@@ -99,16 +106,6 @@ function readEntryState(): EntryState {
 function readEntryId(): string | undefined {
   const id = readEntryState()[ENTRY_ID_STATE_KEY];
   return typeof id === "string" && id ? id : undefined;
-}
-
-/**
- * A copy of a saved history state to push as a new entry. The entry id is left out, because two
- * entries must not share one; the next route-history sync gives the new entry its own.
- */
-export function historyStateForNewEntry(state: unknown): unknown {
-  if (state == null || typeof state !== "object" || !(ENTRY_ID_STATE_KEY in state)) return state;
-  const { [ENTRY_ID_STATE_KEY]: _id, ...rest } = state as EntryState & Record<string, unknown>;
-  return rest;
 }
 
 /** Whether the current entry was opened by returning to a saved origin. */
@@ -319,6 +316,7 @@ function withEntryState(
   }
 
   const details: EntryState = {
+    [ENTRY_INDEX_STATE_KEY]: (current[ENTRY_INDEX_STATE_KEY] ?? 0) + (replace ? 0 : 1),
     [ENTRY_ID_STATE_KEY]: (replace ? readEntryId() : undefined) ?? newEntryId(),
     ...(origin ? { [BACK_ORIGIN_STATE_KEY]: origin } : {}),
     ...(returned ? { [BACK_RETURNED_STATE_KEY]: true as const } : {}),
@@ -335,7 +333,7 @@ function ensureCurrentEntryId(): string | undefined {
   if (!isAppHistoryState(state)) return undefined;
 
   const id = newEntryId();
-  const nextState = state == null ? { [ENTRY_ID_STATE_KEY]: id } : { ...(state as object), [ENTRY_ID_STATE_KEY]: id };
+  const nextState = { ...(state as object), [ENTRY_ID_STATE_KEY]: id, [ENTRY_INDEX_STATE_KEY]: 0 };
   window.history.replaceState(
     nextState,
     "",
@@ -472,21 +470,113 @@ export function emitLocationChange(options?: { replace?: boolean }) {
   window.dispatchEvent(new CustomEvent(LOCATION_CHANGE_EVENT, { detail: options }));
 }
 
-type NavigationBlocker = () => boolean;
+type NavigationResult = boolean | Promise<boolean>;
+type NavigationBlocker = () => NavigationResult;
 const navigationBlockers = new Set<NavigationBlocker>();
+let navigationPending = false;
+let historyGuard: ReturnType<typeof guardHistoryTraversal> | undefined;
 
-/** Register a synchronous guard for in-app history mutations. Return false to keep the current URL. */
-export function registerNavigationBlocker(blocker: NavigationBlocker): () => void {
-  navigationBlockers.add(blocker);
-  return () => navigationBlockers.delete(blocker);
+// Install before route consumers mount so tentative traversals never reach them.
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", (event) => historyGuard?.onPopState(event), true);
 }
 
-/**
- * Asks every registered guard whether the current view may be left, for a view change that does not go
- * through navigateToUrl (a settings tab switch, for one). False means stay.
- */
-export function confirmLeavingCurrentView(): boolean {
-  return [...navigationBlockers].every((blocker) => blocker());
+export function registerNavigationBlocker(blocker: NavigationBlocker): () => void {
+  if (navigationBlockers.size === 0) historyGuard = guardHistoryTraversal();
+  navigationBlockers.add(blocker);
+  return () => {
+    navigationBlockers.delete(blocker);
+    if (navigationBlockers.size === 0) {
+      historyGuard?.dispose();
+      historyGuard = undefined;
+    }
+  };
+}
+
+export function confirmLeavingCurrentView(): NavigationResult {
+  if (navigationPending) return false;
+
+  const blockers = [...navigationBlockers];
+  let index = 0;
+  const next = (): NavigationResult => {
+    while (index < blockers.length) {
+      const blocker = blockers[index++];
+      if (!navigationBlockers.has(blocker)) continue;
+      const decision = blocker();
+      if (typeof decision !== "boolean") {
+        return decision.then((confirmed) => confirmed && next());
+      }
+      if (!decision) return false;
+    }
+    return true;
+  };
+
+  const decision = next();
+  if (typeof decision === "boolean") return decision;
+  navigationPending = true;
+  return decision.finally(() => {
+    navigationPending = false;
+  });
+}
+
+/** Rewind a tentative Back/Forward before showing the dialog, then replay on approval. */
+function guardHistoryTraversal() {
+  const snapshot = () => ({
+    state: window.history.state as unknown,
+    url: window.location.href,
+    index:
+      (window as Window & { navigation?: { currentEntry?: { index: number } } }).navigation?.currentEntry?.index ??
+      readEntryState()[ENTRY_INDEX_STATE_KEY],
+  });
+  let current = snapshot();
+  let traversal: { delta: number; phase: "restore" | "confirm" | "replay" } | undefined;
+  const onLocation = () => {
+    current = snapshot();
+  };
+  const onPopState = (event: PopStateEvent) => {
+    const target = snapshot();
+    if (traversal?.phase === "replay") {
+      traversal = undefined;
+      current = target;
+      return;
+    }
+    const delta = current.index != null && target.index != null ? target.index - current.index : 0;
+    event.stopImmediatePropagation();
+    if (traversal) {
+      if (delta) window.history.go(-delta);
+      if (traversal.phase === "restore" && !delta && target.url === current.url) {
+        const pending = traversal;
+        pending.phase = "confirm";
+        void Promise.resolve(confirmLeavingCurrentView()).then((confirmed) => {
+          traversal = confirmed ? { delta: pending.delta, phase: "replay" } : undefined;
+          if (confirmed) window.history.go(pending.delta);
+        });
+      }
+      return;
+    }
+    if (delta) {
+      traversal = { delta, phase: "restore" };
+      window.history.go(-delta);
+      return;
+    }
+
+    // Entries written outside the router can lack an index in older browsers.
+    if (target.url === current.url && target.state === current.state) return;
+    const savedState = current.state;
+    window.history.pushState(savedState, "", current.url);
+    current = snapshot();
+    void Promise.resolve(confirmLeavingCurrentView()).then((confirmed) => {
+      if (!confirmed) return;
+      window.history.replaceState(target.state, "", target.url);
+      emitLocationChange({ replace: true });
+    });
+  };
+
+  window.addEventListener(LOCATION_CHANGE_EVENT, onLocation);
+  return {
+    onPopState,
+    dispose: () => window.removeEventListener(LOCATION_CHANGE_EVENT, onLocation),
+  };
 }
 
 export function navigateToUrl(
@@ -495,26 +585,32 @@ export function navigateToUrl(
     replace?: boolean;
     state?: unknown;
     bypassBlockers?: boolean;
+    onNavigated?: () => void;
     /** The back origin to store with the entry instead of the computed one; `null` stores none. */
     backOrigin?: BackOrigin | null;
   },
-): boolean {
+): NavigationResult {
   const currentUrl = `${window.location.pathname}${window.location.search}`;
   if (currentUrl === url) {
+    options?.onNavigated?.();
     return true;
   }
 
-  if (!options?.bypassBlockers && !confirmLeavingCurrentView()) return false;
+  const commit = (confirmed: boolean) => {
+    if (!confirmed) return false;
+    const state = withEntryState(options?.state ?? null, url, options?.replace, options?.backOrigin);
+    if (options?.replace) {
+      window.history.replaceState(state, "", url);
+    } else {
+      window.history.pushState(state, "", url);
+    }
 
-  const state = withEntryState(options?.state ?? null, url, options?.replace, options?.backOrigin);
-  if (options?.replace) {
-    window.history.replaceState(state, "", url);
-  } else {
-    window.history.pushState(state, "", url);
-  }
-
-  emitLocationChange({ replace: options?.replace });
-  return true;
+    emitLocationChange({ replace: options?.replace });
+    options?.onNavigated?.();
+    return true;
+  };
+  const decision = options?.bypassBlockers ? true : confirmLeavingCurrentView();
+  return typeof decision === "boolean" ? commit(decision) : decision.then(commit);
 }
 
 function readRouteHistory(): RouteHistoryEntry[] {

@@ -790,7 +790,8 @@ export const videos = {
     }),
   previewUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/preview`),
   previewStatusUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/preview/status`),
-  captionUrl: (videoId: number, captionId: number) => buildMediaUrl(`/stream/video/${videoId}/caption/${captionId}`),
+  captionUrl: (videoId: number, captionId: number, format?: "vtt") =>
+    buildMediaUrl(`/stream/video/${videoId}/caption/${captionId}`, undefined, undefined, { format }),
   transcodeUrl: (id: number, resolution?: string, start?: number, fileId?: number) =>
     buildMediaUrl(`/stream/video/${id}/transcode`, undefined, undefined, { resolution, start, fileId }),
   hlsMasterUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/hls/master.m3u8`),
@@ -2988,6 +2989,7 @@ export interface ShareLinkIssuedRow {
 }
 
 export interface BootstrapStatusRow {
+  /** Whether an owner who can sign in exists. False while the owner account has no password yet. */
   ownerExists: boolean;
   authEnabled: boolean;
   hasSetupToken: boolean;
