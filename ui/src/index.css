@@ -90,12 +90,19 @@ html[data-color-scheme="light"] .filter-expression-exclude-label {
   color: #9f1239;
 }
 
+.cove-navbar {
+  --navbar-row-height: calc(var(--spacing) * 12);
+}
+
 .navbar-desktop-links {
   display: none;
 }
 
 .navbar-mobile-menu {
   display: block;
+  max-height: calc(100dvh - var(--navbar-row-height));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .navbar-mobile-toggle {

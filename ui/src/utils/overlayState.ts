@@ -22,3 +22,11 @@ export function pushOverlay(): () => void {
 export function isOverlayOpen(): boolean {
   return openOverlayCount > 0;
 }
+
+export function hasDocumentKeyboardOverlay(target: EventTarget | null) {
+  return (
+    isOverlayOpen() ||
+    document.querySelector("[role='dialog'], [aria-modal='true']") != null ||
+    (target instanceof Element && target.closest("[role='listbox'], [role='menu']") != null)
+  );
+}

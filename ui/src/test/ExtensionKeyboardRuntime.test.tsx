@@ -51,8 +51,6 @@ vi.mock("../utils/userUiPreferences", () => ({
   updateAuthenticatedUserUiPreferences: vi.fn(),
 }));
 
-vi.mock("../utils/overlayState", () => ({ isOverlayOpen: () => false }));
-
 function ExtensionHarness({
   enabled = true,
   handler = action,
