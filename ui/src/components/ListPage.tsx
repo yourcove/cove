@@ -177,6 +177,7 @@ export interface ListPageProps {
   customFilterSections?: FilterDialogCustomSection[];
   showClearAllObjectFilters?: boolean;
   supportsFilterExpressions?: boolean;
+  previewCount?: (draft: Record<string, unknown>, signal: AbortSignal) => Promise<number | null>;
   /** Restrictions the page applies outside the object filter, shown as removable chips beside its chips. */
   extraFilterChips?: ExtraFilterChip[];
 }
@@ -266,6 +267,7 @@ export function ListPage({
   customFilterSections,
   showClearAllObjectFilters = true,
   supportsFilterExpressions = false,
+  previewCount,
   extraFilterChips,
 }: ListPageProps) {
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
@@ -1309,6 +1311,12 @@ export function ListPage({
           activeFilter={editorObjectFilter}
           customSections={mergedCustomFilterSections}
           supportsFilterExpressions={supportsFilterExpressions}
+          previewCount={
+            previewCount
+              ? (draft, signal) =>
+                  previewCount(collapseExtensionCriteria(draft, objectFilter, multiIdExtensionFilterKeys), signal)
+              : undefined
+          }
           subjectLabel={title.toLowerCase()}
           onApply={(f) => {
             if (pageKey) {

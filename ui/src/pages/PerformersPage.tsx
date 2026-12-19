@@ -148,6 +148,19 @@ export function PerformersPage({ onNavigate }: Props) {
         onNew={canWritePerformer ? () => setShowCreate(true) : undefined}
         criteriaDefinitions={PERFORMER_CRITERIA}
         supportsFilterExpressions
+        previewCount={async (draft, signal) => {
+          const { [FILTER_EXPRESSION_STATE_KEY]: expression, ...objectFilter } = draft;
+
+          const result = await performers.findFiltered(
+            {
+              findFilter: { page: 1, perPage: 0, q: filter.q },
+              objectFilter,
+              filterExpression: expression as typeof filterExpression,
+            },
+            signal,
+          );
+          return result.totalCount;
+        }}
         objectFilter={objectFilter}
         onObjectFilterChange={setObjectFilter}
         selectedIds={selectedIds}

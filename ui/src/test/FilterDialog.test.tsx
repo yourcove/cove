@@ -63,6 +63,38 @@ function startRootSubgroupCreation() {
 }
 
 describe("FilterDialog", () => {
+  it("previews the applied expression and cancels stale counts", async () => {
+    const count = vi.fn().mockResolvedValueOnce(12).mockResolvedValueOnce(0);
+    const onApply = vi.fn();
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={VIDEO_CRITERIA}
+        activeFilter={{
+          _filterExpression: {
+            operator: "OR",
+            children: [
+              { filter: { favoriteCriterion: { value: true } } },
+              { filter: { favoriteCriterion: { value: false } } },
+            ],
+          },
+        }}
+        onApply={onApply}
+        supportsFilterExpressions
+        initialView="advanced"
+        previewCount={count}
+      />,
+    );
+    await screen.findByText("12 matches", {}, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Change Any of 2 operator" }));
+    fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
+    expect(screen.queryByText("12 matches")).not.toBeInTheDocument();
+    expect(count.mock.calls[0][1].aborted).toBe(true);
+    await screen.findByText("0 matches", {}, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(count.mock.calls.at(-1)?.[0]).toEqual(onApply.mock.calls[0][0]);
+  });
   it("applies a relative expression from the date input without resolving it", () => {
     const onApply = vi.fn();
     renderWithQueryClient(

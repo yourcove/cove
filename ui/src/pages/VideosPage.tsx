@@ -374,17 +374,6 @@ export function VideosPage({ onNavigate }: Props) {
     [normalizedObjectFilter],
   );
   const hasObjectFilter = Object.keys(backendObjectFilter).length > 0 || Boolean(filterExpression?.children.length);
-  const compilationBlockingObjectFilter = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(backendObjectFilter).filter(
-          ([key, value]) => key !== IS_VR_FILTER_KEY || getBoolCriterionValue(value) !== false,
-        ),
-      ),
-    [backendObjectFilter],
-  );
-  const hasCompilationBlockingObjectFilter =
-    Object.keys(compilationBlockingObjectFilter).length > 0 || Boolean(filterExpression?.children.length);
   const videoVrFilterValue = getBoolCriterionValue(backendObjectFilter[IS_VR_FILTER_KEY]);
   const compilationQueryExtra = useMemo(
     () => (videoVrFilterValue === false ? { isVr: false } : undefined),
@@ -519,12 +508,20 @@ export function VideosPage({ onNavigate }: Props) {
   const includeCompilationGroups = isIncludeCompilationGroupsEnabled(
     normalizedObjectFilter[INCLUDE_COMPILATIONS_FILTER_KEY],
   );
-  const canShowCompilationGroups =
+  const showsCompilations = (
+    enabled: boolean,
+    criteria: Record<string, unknown>,
+    expression: typeof filterExpression,
+  ) =>
     !infinitePageSize &&
-    includeCompilationGroups &&
+    enabled &&
     searchMode === "text" &&
-    !hasCompilationBlockingObjectFilter &&
-    (displayMode === "grid" || displayMode === "list");
+    (displayMode === "grid" || displayMode === "list") &&
+    !expression?.children.length &&
+    Object.entries(criteria).every(
+      ([key, value]) => key === IS_VR_FILTER_KEY && getBoolCriterionValue(value) === false,
+    );
+  const canShowCompilationGroups = showsCompilations(includeCompilationGroups, backendObjectFilter, filterExpression);
 
   // The aggregate request counts the matches once per filter. The page and infinite-scroll lists then
   // skip their own count, which on a broad search reads every match again for each page. If the
@@ -974,6 +971,34 @@ export function VideosPage({ onNavigate }: Props) {
         infinitePageSizeOnly={infiniteOnlyDisplayMode}
         criteriaDefinitions={VIDEO_FILTER_CRITERIA}
         supportsFilterExpressions
+        previewCount={
+          visualSearchActive
+            ? undefined
+            : async (draft, signal) => {
+                const {
+                  [FILTER_EXPRESSION_STATE_KEY]: expression,
+                  includeCompilationGroups: compilations,
+                  ...objectFilter
+                } = draft;
+                if (
+                  showsCompilations(
+                    isIncludeCompilationGroupsEnabled(compilations),
+                    objectFilter,
+                    expression as typeof filterExpression,
+                  )
+                )
+                  return null;
+                const result = await videos.findFiltered(
+                  {
+                    findFilter: { page: 1, perPage: 0, q: filter.q },
+                    objectFilter,
+                    filterExpression: expression as typeof filterExpression,
+                  },
+                  signal,
+                );
+                return result.totalCount;
+              }
+        }
         objectFilter={normalizedObjectFilter}
         onObjectFilterChange={setObjectFilter}
         wallColumnCount={wallColumnCount}
