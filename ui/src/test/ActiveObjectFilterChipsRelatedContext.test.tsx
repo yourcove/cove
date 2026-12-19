@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { performers, tags } from "../api/client";
 import { ActiveObjectFilterChips } from "../components/ActiveObjectFilterChips";
@@ -62,4 +62,34 @@ it.each([
       expect(screen.getAllByText(new RegExp(name)).length).toBeGreaterThan(0);
   });
   expect(screen.queryByText(/Unavailable item/)).not.toBeInTheDocument();
+});
+
+it.each([
+  ["distinct", "Must be different"],
+  ["reuse", "May be the same"],
+])("keeps the %s assignment visible after Apply", (matchMode, label) => {
+  const onEdit = vi.fn();
+  const rule = { filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: true } } } } };
+  const objectFilter = {
+    _filterExpression: {
+      operator: "AND",
+      relatedScope: { filterKey: "performerFilterCriterion", matchMode },
+      children: [rule, rule],
+    },
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ActiveObjectFilterChips
+        criteriaDefinitions={VIDEO_CRITERIA}
+        objectFilter={objectFilter}
+        onRemove={vi.fn()}
+        onEdit={onEdit}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(label)).toBeVisible();
+  expect(screen.getByText("AND")).toBeVisible();
+  expect(screen.getByText("Performer 2:")).toBeVisible();
+  fireEvent.click(screen.getByText("Performer 2:"));
+  expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ kind: "expression", path: [1] }));
 });
