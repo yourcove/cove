@@ -26,3 +26,5 @@ export const GROUP_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "show_in_video_lists", label: "Show In Video Lists" },
   { value: "aliases", label: "Aliases" },
 ];
+
+export { GROUP_MULTI_SORT_KEYS } from "./entityMultiSortKeys";

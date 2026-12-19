@@ -1,12 +1,13 @@
 import { CardSelectionToggle } from "../components/RouteCardLinkOverlay";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { GroupDetailPage, matchesTimestampCriterion } from "../pages/GroupDetailPage";
 import { sortSeededRandom } from "../utils/seededRandomSort";
 
-const { mockGroups, mockVideos, mockSegmentLibrary, mockGoBack } = vi.hoisted(() => ({
+const { mockGroups, mockVideos, mockImages, mockSegmentLibrary, mockGoBack, mockSelection } = vi.hoisted(() => ({
   mockGroups: {
     get: vi.fn(),
     find: vi.fn(),
@@ -26,11 +27,17 @@ const { mockGroups, mockVideos, mockSegmentLibrary, mockGoBack } = vi.hoisted(()
   },
   mockVideos: {
     find: vi.fn(),
+    bulkUpdate: vi.fn(),
+  },
+  mockImages: {
+    bulkUpdate: vi.fn(),
   },
   mockSegmentLibrary: {
     get: vi.fn(),
   },
   mockGoBack: vi.fn(),
+  // Most tests never select anything; the bulk edit tests switch to the real selection hook.
+  mockSelection: { real: false },
 }));
 
 vi.mock("../components/GroupItemFeed", async (importOriginal) => ({
@@ -47,7 +54,10 @@ vi.mock("../hooks/useDocumentTitle", () => ({
 vi.mock("../api/client", () => ({
   groups: mockGroups,
   videos: mockVideos,
+  images: mockImages,
   segmentLibrary: mockSegmentLibrary,
+  customFields: { list: vi.fn(async () => []) },
+  tagGroups: { list: vi.fn(async () => []) },
   entityImages: {
     groupFrontImageUrl: vi.fn(() => "/front.jpg"),
     uploadGroupFrontImage: vi.fn(),
@@ -143,28 +153,43 @@ vi.mock("../components/DetailListToolbar", () => ({
     availableDisplayModes,
     onDisplayModeChange,
     sortOptions,
+    multiSortKeys,
     filterMode,
     filterDefaultKey,
     filter,
     onFilterChange,
+    selectedCount,
+    onSelectAll,
+    selectionActions,
   }: {
     availableDisplayModes?: string[];
     onDisplayModeChange?: (mode: string) => void;
     sortOptions: Array<{ value: string; label: string }>;
+    multiSortKeys?: readonly string[];
     filterMode?: string;
     filterDefaultKey?: string;
     filter: Record<string, unknown>;
     onFilterChange: (filter: Record<string, unknown>) => void;
+    selectedCount?: number;
+    onSelectAll?: () => void;
+    selectionActions?: React.ReactNode;
   }) => (
     <>
       {availableDisplayModes?.includes("feed") && <button onClick={() => onDisplayModeChange?.("feed")}>Feed</button>}
       <MockDetailListToolbar
         sortOptions={sortOptions}
+        multiSortKeys={multiSortKeys}
         filterMode={filterMode}
         filterDefaultKey={filterDefaultKey}
         filter={filter}
         onFilterChange={onFilterChange}
       />
+      {onSelectAll ? (
+        <button type="button" onClick={onSelectAll}>
+          Select all items
+        </button>
+      ) : null}
+      {selectedCount ? <div data-testid="selection-actions">{selectionActions}</div> : null}
     </>
   ),
   DetailListPagination: () => null,
@@ -172,12 +197,14 @@ vi.mock("../components/DetailListToolbar", () => ({
 
 function MockDetailListToolbar({
   sortOptions,
+  multiSortKeys,
   filterMode,
   filterDefaultKey,
   filter,
   onFilterChange,
 }: {
   sortOptions: Array<{ value: string; label: string }>;
+  multiSortKeys?: readonly string[];
   filterMode?: string;
   filterDefaultKey?: string;
   filter: Record<string, unknown>;
@@ -192,6 +219,7 @@ function MockDetailListToolbar({
       data-mounted-default-key={mountedDefaultKey}
       data-sort={filter.sort}
       data-seed={filter.seed}
+      data-multi-sort-keys={multiSortKeys?.join(",")}
     >
       {sortOptions.map((option) => (
         <span key={option.value}>{option.label}</span>
@@ -231,14 +259,20 @@ vi.mock("../hooks/useBackNavigation", () => ({
   }),
 }));
 
-vi.mock("../hooks/useMultiSelect", () => ({
-  useMultiSelect: () => ({
-    selectedIds: new Set<number>(),
-    toggle: vi.fn(),
-    selectAll: vi.fn(),
-    selectNone: vi.fn(),
-  }),
-}));
+vi.mock("../hooks/useMultiSelect", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../hooks/useMultiSelect")>();
+  return {
+    useMultiSelect: (...args: Parameters<typeof actual.useMultiSelect>) =>
+      mockSelection.real
+        ? actual.useMultiSelect(...args)
+        : {
+            selectedIds: new Set<number>(),
+            toggle: vi.fn(),
+            selectAll: vi.fn(),
+            selectNone: vi.fn(),
+          },
+  };
+});
 
 vi.mock("../components/SortableList", () => ({
   SortableList: ({ items, renderItem }: { items: any[]; renderItem: (item: any, state: any) => React.ReactNode }) => (
@@ -318,6 +352,7 @@ function renderPage(id = 4) {
 describe("GroupDetailPage", () => {
   afterEach(() => {
     vi.clearAllMocks();
+    mockSelection.real = false;
     window.history.replaceState(null, "", "/");
   });
 
@@ -675,6 +710,166 @@ describe("GroupDetailPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add 1" }));
 
     await waitFor(() => expect(mockGroups.addSubGroup).toHaveBeenCalledWith(4, 8));
+  });
+
+  describe("bulk editing the group's items", () => {
+    function mockGroupContents(group: Record<string, unknown>, items: Array<Record<string, unknown>>) {
+      mockGroups.get.mockResolvedValue(buildGroup(group));
+      mockGroups.items.list.mockResolvedValue(items);
+      mockGroups.items.page.mockResolvedValue({ items, totalCount: items.length, page: 1, perPage: 40 });
+      mockGroups.items.playbackManifest.mockResolvedValue({ items: [] });
+      mockVideos.find.mockResolvedValue({ items: [], totalCount: 0 });
+      mockGroups.subGroups.mockResolvedValue([]);
+      mockGroups.containingGroups.mockResolvedValue([]);
+    }
+
+    async function selectEverything() {
+      mockSelection.real = true;
+      renderPage();
+      await screen.findByRole("heading", { name: "Summer Compilation" });
+      fireEvent.click(await screen.findByRole("button", { name: "Select all items" }));
+      return within(await screen.findByTestId("selection-actions"));
+    }
+
+    function bulkFieldLabels(dialog: HTMLElement) {
+      return within(dialog)
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.closest("label")?.textContent?.replace("Not changed", "").trim());
+    }
+
+    it("edits the selected videos of a static group with the Videos page dialog", async () => {
+      mockGroupContents({}, [
+        { id: 21, orderIndex: 0, videoId: 10, title: "Clip One", kind: "videoRange", startSec: 1, endSec: 5 },
+        { id: 23, orderIndex: 1, videoId: 11, title: "Clip Two", kind: "video" },
+      ]);
+      mockVideos.bulkUpdate.mockResolvedValue(undefined);
+
+      const actions = await selectEverything();
+      expect(actions.getByRole("button", { name: "Remove from group" })).toBeInTheDocument();
+      fireEvent.click(actions.getByRole("button", { name: "Edit" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Edit Videos" });
+      expect(dialog).toHaveTextContent("2 selected");
+      expect(bulkFieldLabels(dialog)).toEqual(
+        expect.arrayContaining(["Rating", "Organized", "Studio", "Date", "Tags", "Performers", "Groups"]),
+      );
+
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /Organized/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "True" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Apply/ }));
+      await waitFor(() =>
+        expect(mockVideos.bulkUpdate).toHaveBeenCalledWith(expect.objectContaining({ ids: [10, 11] })),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit Videos" })).not.toBeInTheDocument());
+      // Saving refreshes the group's lists and clears the selection.
+      await waitFor(() => expect(mockGroups.items.list.mock.calls.length).toBeGreaterThan(1));
+      expect(screen.queryByTestId("selection-actions")).not.toBeInTheDocument();
+    });
+
+    it("asks which type to edit when the selection mixes videos and images", async () => {
+      mockGroupContents({}, [
+        { id: 21, orderIndex: 0, videoId: 10, title: "Clip One", kind: "video" },
+        { id: 31, orderIndex: 1, imageId: 50, title: "Still One", kind: "image" },
+        { id: 32, orderIndex: 2, imageId: 51, title: "Still Two", kind: "image" },
+      ]);
+
+      const actions = await selectEverything();
+      fireEvent.click(actions.getByRole("button", { name: "Edit" }));
+
+      const menu = await screen.findByRole("menu", { name: "Choose what to edit" });
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Edit 1 video", "Edit 2 images"]);
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Edit 2 images" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Edit Images" });
+      expect(dialog).toHaveTextContent("2 selected");
+      expect(bulkFieldLabels(dialog)).toEqual(expect.arrayContaining(["Photographer", "Galleries"]));
+      expect(bulkFieldLabels(dialog)).not.toContain("Groups");
+    });
+
+    it("edits a dynamic group's videos without offering dynamic groups as a membership target", async () => {
+      mockGroupContents({ kind: "dynamic", queryJson: '{"entityType":"video"}' }, [
+        { id: 901, orderIndex: 0, videoId: 10, hostType: "video", hostId: 10, title: "Found One", kind: "video" },
+        { id: 902, orderIndex: 1, videoId: 12, hostType: "video", hostId: 12, title: "Found Two", kind: "video" },
+      ]);
+      mockGroups.find.mockResolvedValue({
+        items: [
+          { id: 4, name: "Summer Compilation", kind: "dynamic" },
+          { id: 9, name: "Summer Picks", kind: "static" },
+        ],
+        totalCount: 2,
+      });
+
+      const actions = await selectEverything();
+      // A dynamic group's contents come from its query, so there is nothing to remove from it.
+      expect(actions.queryByRole("button", { name: "Remove from group" })).not.toBeInTheDocument();
+      fireEvent.click(actions.getByRole("button", { name: "Edit" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Edit Videos" });
+      expect(dialog).toHaveTextContent("2 selected");
+      const user = userEvent.setup();
+      await user.click(within(dialog).getByRole("checkbox", { name: "Groups" }));
+      await user.type(within(dialog).getByPlaceholderText("Search groups..."), "Summer");
+      expect(await screen.findByRole("option", { name: /Summer Picks/ })).toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: /Summer Compilation/ })).not.toBeInTheDocument();
+    });
+  });
+
+  it("offers multi-level sorting for group items", async () => {
+    const items = [{ id: 21, orderIndex: 0, videoId: 10, title: "Clip One", kind: "video" }];
+    mockGroups.get.mockResolvedValue(buildGroup());
+    mockGroups.items.list.mockResolvedValue(items);
+    mockGroups.items.page.mockResolvedValue({ items, totalCount: 1, page: 1, perPage: 40 });
+    mockGroups.items.playbackManifest.mockResolvedValue({ items: [] });
+    mockVideos.find.mockResolvedValue({ items: [], totalCount: 0 });
+    mockGroups.subGroups.mockResolvedValue([]);
+    mockGroups.containingGroups.mockResolvedValue([]);
+
+    renderPage();
+
+    await waitFor(() => {
+      const itemToolbar = screen
+        .getAllByTestId("group-item-sort-options")
+        .find((options) => options.textContent?.includes("Item #"));
+      const keys = itemToolbar?.dataset.multiSortKeys?.split(",") ?? [];
+      expect(keys).toEqual(expect.arrayContaining(["kind", "date", "title", "order"]));
+      expect(keys).not.toContain("random");
+    });
+  });
+
+  it("orders group items by each sort clause in turn", async () => {
+    const items = [
+      { id: 31, orderIndex: 0, imageId: 50, title: "Bravo", kind: "image" },
+      { id: 21, orderIndex: 1, videoId: 10, title: "Charlie", kind: "video" },
+      { id: 32, orderIndex: 2, imageId: 51, title: "Alpha", kind: "image" },
+      { id: 22, orderIndex: 3, videoId: 11, title: "Delta", kind: "video" },
+    ];
+    mockGroups.get.mockResolvedValue(buildGroup());
+    mockGroups.items.list.mockResolvedValue(items);
+    mockGroups.items.page.mockResolvedValue({ items, totalCount: items.length, page: 1, perPage: 40 });
+    mockGroups.items.playbackManifest.mockResolvedValue({ items: [] });
+    mockVideos.find.mockResolvedValue({ items: [], totalCount: 0 });
+    mockGroups.subGroups.mockResolvedValue([]);
+    mockGroups.containingGroups.mockResolvedValue([]);
+
+    // Type descending puts the videos first; inside each type the titles run descending too.
+    window.history.replaceState(null, "", "/group/4?view=list&sort=kind&direction=desc&sorts=kind:desc,title:desc");
+    renderPage();
+
+    await waitFor(() => {
+      const titles = ["Alpha", "Bravo", "Charlie", "Delta"];
+      const order = titles
+        .map((title) => ({ title, node: screen.queryByText(title) }))
+        .filter((entry): entry is { title: string; node: HTMLElement } => entry.node != null)
+        .sort((left, right) =>
+          left.node.compareDocumentPosition(right.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+        )
+        .map((entry) => entry.title);
+      expect(order).toEqual(["Delta", "Charlie", "Bravo", "Alpha"]);
+    });
   });
 
   describe("segment items", () => {

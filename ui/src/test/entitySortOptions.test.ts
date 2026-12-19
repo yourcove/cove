@@ -11,6 +11,7 @@ import { TAG_MULTI_SORT_KEYS, TAG_SORT_OPTIONS } from "../components/tagSortOpti
 import {
   AUDIO_MULTI_SORT_KEYS as CONTRACT_AUDIO_KEYS,
   GALLERY_MULTI_SORT_KEYS,
+  GROUP_MULTI_SORT_KEYS,
   IMAGE_MULTI_SORT_KEYS as CONTRACT_IMAGE_KEYS,
   PERFORMER_MULTI_SORT_KEYS,
   STUDIO_MULTI_SORT_KEYS as CONTRACT_STUDIO_KEYS,
@@ -64,6 +65,7 @@ describe("canonical entity sort options", () => {
     ["performers", PERFORMER_MULTI_SORT_KEYS, PERFORMER_SORT_OPTIONS],
     ["studios", CONTRACT_STUDIO_KEYS, STUDIO_SORT_OPTIONS],
     ["tags", CONTRACT_TAG_KEYS, TAG_SORT_OPTIONS],
+    ["groups", GROUP_MULTI_SORT_KEYS, GROUP_SORT_OPTIONS],
   ])("keeps every %s compound key unique and visible in its sort options", (_entity, keys, options) => {
     expect(new Set(keys).size).toBe(keys.length);
     expect(options.map((option) => option.value)).toEqual(expect.arrayContaining(keys));
@@ -78,6 +80,7 @@ describe("canonical entity sort options", () => {
     ["performers", PERFORMER_MULTI_SORT_KEYS, PERFORMER_SORT_OPTIONS, ["random", "career_length", "measurements"]],
     ["studios", CONTRACT_STUDIO_KEYS, STUDIO_SORT_OPTIONS, ["random"]],
     ["tags", CONTRACT_TAG_KEYS, TAG_SORT_OPTIONS, ["random", "tag_group"]],
+    ["groups", GROUP_MULTI_SORT_KEYS, GROUP_SORT_OPTIONS, ["random"]],
   ])("lists every compound-capable %s option in the shared contract", (_entity, keys, options, singleSortOnlyKeys) => {
     const eligibleOptionKeys = options.map((option) => option.value).filter((key) => !singleSortOnlyKeys.includes(key));
 

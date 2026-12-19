@@ -30,7 +30,7 @@ import { BulkSelectionActions } from "../components/BulkSelectionActions";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
 import { EntityReferenceMultiSelector } from "../components/EntityReferenceSelector";
-import { GROUP_SORT_OPTIONS } from "../components/groupSortOptions";
+import { GROUP_MULTI_SORT_KEYS, GROUP_SORT_OPTIONS } from "../components/groupSortOptions";
 
 const SORT_OPTIONS = GROUP_SORT_OPTIONS;
 
@@ -204,6 +204,7 @@ export function GroupsPage({ onNavigate }: Props) {
           void listData.refetch();
         }}
         sortOptions={SORT_OPTIONS}
+        multiSortKeys={GROUP_MULTI_SORT_KEYS}
         displayMode={displayMode}
         onDisplayModeChange={setDisplayMode}
         availableDisplayModes={["grid", "list", "tagger"]}

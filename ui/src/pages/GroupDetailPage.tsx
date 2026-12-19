@@ -29,6 +29,7 @@ import type {
   SegmentDerivedQueryDescriptor,
   SegmentRecord,
   SegmentSpanDerivedQuery,
+  SortClause,
   StringCriterion,
   TextDocument,
   TimestampCriterion,
@@ -42,6 +43,7 @@ import {
 } from "../components/shared";
 import {
   Building2,
+  Edit,
   ExternalLink,
   FileText,
   Film,
@@ -93,6 +95,7 @@ import { CoverImageDialog } from "../components/CoverImageDialog";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { EntityDetailTabs } from "../components/EntityDetailTabs";
 import { BulkSelectionActions } from "../components/BulkSelectionActions";
+import { BulkEditEntityDialog, type BulkEditEntityType } from "../components/BulkEditEntityDialog";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
 import { InteractiveRating } from "../components/Rating";
 import { useExtensionTabs } from "../components/useExtensionTabs";
@@ -116,6 +119,7 @@ import { GroupAddItemsDialog } from "../components/GroupAddItemsDialog";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { sortSeededRandom } from "../utils/seededRandomSort";
+import { getSortClauses } from "../utils/sortClauses";
 import { parseDateFilterValue } from "../utils/relativeDate";
 import { useDetailListUrlState } from "../hooks/useDetailListUrlState";
 import { compareNatural } from "../utils/naturalCompare";
@@ -1160,6 +1164,7 @@ function GroupItemsPanel({
       onFilterChange={setMixedFilter}
       totalCount={totalItemCount}
       sortOptions={GROUP_ITEM_SORT_OPTIONS}
+      multiSortKeys={GROUP_ITEM_MULTI_SORT_KEYS}
       zoomLevel={zoomLevel}
       onZoomChange={setZoomLevel}
       cardSizeEntityType="groups"
@@ -1185,6 +1190,9 @@ function GroupItemsPanel({
       allowInfinitePageSize
       selectionActions={
         <>
+          {canBulkEditAnyGroupItem(hasPermission) ? (
+            <GroupItemsEditAction resolveSelectedItems={() => getSelectedItemsByIds(selectedIds)} onDone={selectNone} />
+          ) : null}
           {canWriteGroup && !isDynamic ? (
             <button
               type="button"
@@ -1452,14 +1460,7 @@ function pageMixedGroupItems(
   const filteredItems = searchedItems.filter((item) =>
     matchesGroupItemObjectFilter(item, objectFilter, hostData, engagementData, pathCaseSensitive, dateReference),
   );
-  const sortedItems = sortMixedGroupItems(
-    filteredItems,
-    filter.sort,
-    filter.direction,
-    filter.seed,
-    hostData,
-    engagementData,
-  );
+  const sortedItems = sortMixedGroupItems(filteredItems, getSortClauses(filter), filter.seed, hostData, engagementData);
   const page = Math.max(1, filter.page ?? 1);
   const infinitePageSize = (filter.perPage ?? 40) <= 0;
   const perPage = infinitePageSize ? Math.max(sortedItems.length, 1) : Math.max(1, filter.perPage ?? 40);
@@ -1473,7 +1474,11 @@ function pageMixedGroupItems(
 }
 
 function requiresFullDynamicItemResolution(filter: FindFilter, objectFilter: Record<string, unknown>) {
-  return Boolean(filter.q?.trim()) || Object.keys(objectFilter).length > 0 || (filter.sort ?? "order") !== "order";
+  return (
+    Boolean(filter.q?.trim()) ||
+    Object.keys(objectFilter).length > 0 ||
+    getSortClauses(filter).some((clause) => clause.key !== "order")
+  );
 }
 
 const HOST_METADATA_SORTS = new Set([
@@ -1525,18 +1530,19 @@ const HOST_METADATA_FILTER_KEYS = new Set([
 function requiresHostMetadata(filter: FindFilter, objectFilter: Record<string, unknown>) {
   return (
     Boolean(filter.q?.trim()) ||
-    HOST_METADATA_SORTS.has(filter.sort ?? "") ||
+    getSortClauses(filter).some((clause) => HOST_METADATA_SORTS.has(clause.key)) ||
     Object.keys(objectFilter).some((key) => HOST_METADATA_FILTER_KEYS.has(key))
   );
 }
 
 function requiresEngagementMetadata(filter: FindFilter, objectFilter: Record<string, unknown>) {
-  return filter.sort === "rating" || objectFilter.ratingCriterion != null;
+  return getSortClauses(filter).some((clause) => clause.key === "rating") || objectFilter.ratingCriterion != null;
 }
 
 function normalizeGroupItemPageFilter(filter: FindFilter): FindFilter {
+  const { sorts: _sorts, ...rest } = filter;
   return {
-    ...filter,
+    ...rest,
     sort: "order",
     perPage: filter.perPage && filter.perPage > 0 ? filter.perPage : 0,
   };
@@ -1881,16 +1887,21 @@ function groupItemHost(item: MixedGroupItem) {
   return { title, subtitle, kind: groupItem.kind, route };
 }
 
+/** Sort keys a group's items can combine into a multi-level sort: every key but Random. */
+const GROUP_ITEM_MULTI_SORT_KEYS = GROUP_ITEM_SORT_OPTIONS.map((option) => option.value).filter(
+  (key) => key !== "random",
+);
+
 function sortMixedGroupItems(
   items: MixedGroupItem[],
-  sort?: string,
-  direction?: FindFilter["direction"],
+  clauses: SortClause[],
   seed?: number,
   hostData?: HydratedGroupItemMap,
   engagementData?: GroupItemEngagementMap,
 ) {
-  if (sort === "random") {
-    return sortSeededRandom(items, (item) => item.id, seed, direction === "desc");
+  const [primary = { key: "order", direction: "asc" as const }] = clauses;
+  if (primary.key === "random") {
+    return sortSeededRandom(items, (item) => item.id, seed, primary.direction === "desc");
   }
 
   const sorted = [...items];
@@ -1898,93 +1909,80 @@ function sortMixedGroupItems(
     const leftMeta = getMixedItemMetadata(left, hostData, engagementData);
     const rightMeta = getMixedItemMetadata(right, hostData, engagementData);
 
-    let comparison = 0;
-    switch (sort ?? "order") {
-      case "title":
-        comparison = compareOptionalStrings(leftMeta.title, rightMeta.title);
-        break;
-      case "code":
-        comparison = compareOptionalStrings(leftMeta.code, rightMeta.code);
-        break;
-      case "date":
-        comparison = compareOptionalDates(leftMeta.date, rightMeta.date);
-        break;
-      case "kind":
-        comparison = compareOptionalStrings(leftMeta.kind, rightMeta.kind);
-        break;
-      case "rating":
-        comparison = compareOptionalNumbers(leftMeta.rating, rightMeta.rating);
-        break;
-      case "organized":
-        comparison = compareOptionalNumbers(boolSortValue(leftMeta.organized), boolSortValue(rightMeta.organized));
-        break;
-      case "path":
-        comparison = compareOptionalStrings(leftMeta.paths[0], rightMeta.paths[0]);
-        break;
-      case "url":
-        comparison = compareOptionalStrings(leftMeta.urls[0], rightMeta.urls[0]);
-        break;
-      case "studio":
-        comparison =
-          compareOptionalStrings(leftMeta.studioName, rightMeta.studioName) ||
-          compareOptionalNumbers(leftMeta.studioIds[0], rightMeta.studioIds[0]);
-        break;
-      case "tag_count":
-        comparison = compareOptionalNumbers(leftMeta.tagCount, rightMeta.tagCount);
-        break;
-      case "performer_count":
-        comparison = compareOptionalNumbers(leftMeta.performerCount, rightMeta.performerCount);
-        break;
-      case "file_count":
-        comparison = compareOptionalNumbers(leftMeta.fileCount, rightMeta.fileCount);
-        break;
-      case "duration":
-        comparison = compareOptionalNumbers(leftMeta.duration, rightMeta.duration);
-        break;
-      case "word_count":
-        comparison = compareOptionalNumbers(leftMeta.wordCount, rightMeta.wordCount);
-        break;
-      case "page_count":
-        comparison = compareOptionalNumbers(leftMeta.pageCount, rightMeta.pageCount);
-        break;
-      case "host_id":
-        comparison = compareOptionalNumbers(leftMeta.hostId, rightMeta.hostId);
-        break;
-      case "range_start":
-      case "start_sec":
-        comparison = compareOptionalNumbers(leftMeta.startSec, rightMeta.startSec);
-        break;
-      case "range_end":
-      case "end_sec":
-        comparison = compareOptionalNumbers(leftMeta.endSec, rightMeta.endSec);
-        break;
-      case "source_key":
-        comparison = compareOptionalStrings(leftMeta.sourceKey, rightMeta.sourceKey);
-        break;
-      case "confidence":
-        comparison = compareOptionalNumbers(leftMeta.confidence, rightMeta.confidence);
-        break;
-      case "added_at":
-        comparison = compareOptionalDates(leftMeta.addedAt, rightMeta.addedAt);
-        break;
-      case "created_at":
-        comparison = compareOptionalDates(leftMeta.createdAt, rightMeta.createdAt);
-        break;
-      case "updated_at":
-        comparison = compareOptionalDates(leftMeta.updatedAt, rightMeta.updatedAt);
-        break;
-      default:
-        comparison = left.orderIndex - right.orderIndex;
-        break;
+    for (const clause of clauses.length > 0 ? clauses : [primary]) {
+      const comparison = compareMixedItemsBy(clause.key, left, right, leftMeta, rightMeta);
+      if (comparison !== 0) return clause.direction === "desc" ? -comparison : comparison;
     }
 
-    if (comparison === 0) {
-      comparison = left.id.localeCompare(right.id, undefined, { numeric: true });
-    }
-
-    return direction === "desc" ? -comparison : comparison;
+    // Ties keep a stable order in the primary direction, as the server's id tiebreak does.
+    const tiebreak = left.id.localeCompare(right.id, undefined, { numeric: true });
+    return primary.direction === "desc" ? -tiebreak : tiebreak;
   });
   return sorted;
+}
+
+function compareMixedItemsBy(
+  key: string,
+  left: MixedGroupItem,
+  right: MixedGroupItem,
+  leftMeta: MixedGroupItemMetadata,
+  rightMeta: MixedGroupItemMetadata,
+) {
+  switch (key) {
+    case "title":
+      return compareOptionalStrings(leftMeta.title, rightMeta.title);
+    case "code":
+      return compareOptionalStrings(leftMeta.code, rightMeta.code);
+    case "date":
+      return compareOptionalDates(leftMeta.date, rightMeta.date);
+    case "kind":
+      return compareOptionalStrings(leftMeta.kind, rightMeta.kind);
+    case "rating":
+      return compareOptionalNumbers(leftMeta.rating, rightMeta.rating);
+    case "organized":
+      return compareOptionalNumbers(boolSortValue(leftMeta.organized), boolSortValue(rightMeta.organized));
+    case "path":
+      return compareOptionalStrings(leftMeta.paths[0], rightMeta.paths[0]);
+    case "url":
+      return compareOptionalStrings(leftMeta.urls[0], rightMeta.urls[0]);
+    case "studio":
+      return (
+        compareOptionalStrings(leftMeta.studioName, rightMeta.studioName) ||
+        compareOptionalNumbers(leftMeta.studioIds[0], rightMeta.studioIds[0])
+      );
+    case "tag_count":
+      return compareOptionalNumbers(leftMeta.tagCount, rightMeta.tagCount);
+    case "performer_count":
+      return compareOptionalNumbers(leftMeta.performerCount, rightMeta.performerCount);
+    case "file_count":
+      return compareOptionalNumbers(leftMeta.fileCount, rightMeta.fileCount);
+    case "duration":
+      return compareOptionalNumbers(leftMeta.duration, rightMeta.duration);
+    case "word_count":
+      return compareOptionalNumbers(leftMeta.wordCount, rightMeta.wordCount);
+    case "page_count":
+      return compareOptionalNumbers(leftMeta.pageCount, rightMeta.pageCount);
+    case "host_id":
+      return compareOptionalNumbers(leftMeta.hostId, rightMeta.hostId);
+    case "range_start":
+    case "start_sec":
+      return compareOptionalNumbers(leftMeta.startSec, rightMeta.startSec);
+    case "range_end":
+    case "end_sec":
+      return compareOptionalNumbers(leftMeta.endSec, rightMeta.endSec);
+    case "source_key":
+      return compareOptionalStrings(leftMeta.sourceKey, rightMeta.sourceKey);
+    case "confidence":
+      return compareOptionalNumbers(leftMeta.confidence, rightMeta.confidence);
+    case "added_at":
+      return compareOptionalDates(leftMeta.addedAt, rightMeta.addedAt);
+    case "created_at":
+      return compareOptionalDates(leftMeta.createdAt, rightMeta.createdAt);
+    case "updated_at":
+      return compareOptionalDates(leftMeta.updatedAt, rightMeta.updatedAt);
+    default:
+      return left.orderIndex - right.orderIndex;
+  }
 }
 
 function compareOptionalStrings(left?: string | null, right?: string | null) {
@@ -2273,6 +2271,190 @@ async function deleteSelectedGroupHosts(items: MixedGroupItem[], hasPermission: 
     textIds.size > 0 ? texts.bulkDelete([...textIds]) : Promise.resolve(),
     groupIds.size > 0 ? groups.bulkDelete([...groupIds]) : Promise.resolve(),
   ]);
+}
+
+const GROUP_ITEM_BULK_EDIT_TYPES = {
+  video: "videos",
+  videoRange: "videos",
+  image: "images",
+  audio: "audios",
+  text: "texts",
+  gallery: "galleries",
+  performer: "performers",
+  studio: "studios",
+  tag: "tags",
+  group: "groups",
+} as const satisfies Partial<Record<GroupItemKind, BulkEditEntityType>>;
+
+const BULK_EDIT_TARGET_RESOURCE = {
+  videos: "video",
+  images: "image",
+  audios: "audio",
+  texts: "text",
+  galleries: "gallery",
+  performers: "performer",
+  studios: "studio",
+  tags: "tag",
+  groups: "group",
+} as const satisfies Record<BulkEditEntityType, string>;
+
+const BULK_EDIT_TARGET_LABELS: Record<BulkEditEntityType, [singular: string, plural: string]> = {
+  videos: ["video", "videos"],
+  images: ["image", "images"],
+  audios: ["audio", "audio"],
+  texts: ["text", "texts"],
+  galleries: ["gallery", "galleries"],
+  performers: ["performer", "performers"],
+  studios: ["studio", "studios"],
+  tags: ["tag", "tags"],
+  groups: ["group", "groups"],
+};
+
+function bulkEditTargetLabel(entityType: BulkEditEntityType, count: number) {
+  const [singular, plural] = BULK_EDIT_TARGET_LABELS[entityType];
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function canBulkEditAnyGroupItem(hasPermission: (permission: string) => boolean) {
+  return Object.values(BULK_EDIT_TARGET_RESOURCE).some((resource) => canWriteEntity(resource, hasPermission));
+}
+
+/**
+ * The selected group entries as the entities a bulk edit changes, by type. Each entity appears once, however
+ * many entries (ranges of one video, say) point at it. Segments and faces have no bulk edit, and types the
+ * user cannot write are left out.
+ */
+function getGroupItemBulkEditTargets(
+  items: MixedGroupItem[],
+  hasPermission: (permission: string) => boolean,
+): { entityType: BulkEditEntityType; ids: number[] }[] {
+  const idsByType = new Map<BulkEditEntityType, Set<number>>();
+  for (const item of items) {
+    let entityType: BulkEditEntityType | undefined;
+    let hostId: number | null | undefined;
+    if (item.source === "subgroup") {
+      entityType = "groups";
+      hostId = item.group.id;
+    } else {
+      entityType = GROUP_ITEM_BULK_EDIT_TYPES[item.kind as keyof typeof GROUP_ITEM_BULK_EDIT_TYPES];
+      hostId =
+        item.kind === "video" || item.kind === "videoRange"
+          ? (item.item.videoId ?? item.item.hostId)
+          : item.kind === "image"
+            ? (item.item.imageId ?? item.item.hostId)
+            : item.kind === "group"
+              ? (item.item.childGroupId ?? item.item.hostId)
+              : item.item.hostId;
+    }
+    if (!entityType || !hostId || !canWriteEntity(BULK_EDIT_TARGET_RESOURCE[entityType], hasPermission)) continue;
+    const ids = idsByType.get(entityType) ?? new Set<number>();
+    ids.add(hostId);
+    idsByType.set(entityType, ids);
+  }
+  return (Object.keys(BULK_EDIT_TARGET_RESOURCE) as BulkEditEntityType[]).flatMap((entityType) => {
+    const ids = idsByType.get(entityType);
+    return ids ? [{ entityType, ids: [...ids] }] : [];
+  });
+}
+
+/**
+ * The selection bar's Edit action for a group's items. A group can hold several types, so a mixed
+ * selection first asks which type to edit; each type opens the same bulk edit dialog its list page uses.
+ */
+function GroupItemsEditAction({
+  resolveSelectedItems,
+  onDone,
+}: {
+  resolveSelectedItems: () => Promise<MixedGroupItem[]>;
+  onDone: () => void;
+}) {
+  const { hasPermission } = useAuth();
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [choices, setChoices] = useState<{ entityType: BulkEditEntityType; ids: number[] }[] | null>(null);
+  const [editing, setEditing] = useState<{ entityType: BulkEditEntityType; ids: number[] } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!choices) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !menuRef.current?.contains(event.target as Node))
+        setChoices(null);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [choices]);
+
+  const open = async () => {
+    setResolving(true);
+    setResolveError(null);
+    try {
+      const targets = getGroupItemBulkEditTargets(await resolveSelectedItems(), hasPermission);
+      if (targets.length === 1) setEditing(targets[0]);
+      else setChoices(targets);
+    } catch (error) {
+      setResolveError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  return (
+    <div ref={menuRef} className="relative">
+      <button
+        type="button"
+        onClick={() => void open()}
+        disabled={resolving}
+        title={resolveError ?? undefined}
+        className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-accent transition hover:bg-accent/10 hover:text-accent-hover disabled:opacity-60"
+      >
+        {resolving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Edit className="h-3 w-3" />}
+        Edit
+      </button>
+      {resolveError ? <span className="ml-1 text-xs text-red-400">{resolveError}</span> : null}
+      {choices ? (
+        <div
+          role="menu"
+          aria-label="Choose what to edit"
+          className="absolute left-0 top-full z-30 mt-1 min-w-[12rem] rounded-lg border border-border bg-surface p-1 shadow-lg shadow-black/30"
+        >
+          {choices.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-muted">None of the selected items can be bulk edited.</p>
+          ) : (
+            choices.map((choice) => (
+              <button
+                key={choice.entityType}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setChoices(null);
+                  setEditing(choice);
+                }}
+                className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-accent/10"
+              >
+                Edit {bulkEditTargetLabel(choice.entityType, choice.ids.length)}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+      {editing ? (
+        <BulkEditEntityDialog
+          entityType={editing.entityType}
+          ids={editing.ids}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            onDone();
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function getMixedItemHost(
