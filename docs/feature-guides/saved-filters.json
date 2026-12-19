@@ -76,6 +76,11 @@
           "type": "links",
           "items": [
             {
+              "label": "Search recipes",
+              "href": "/docs/user/library/search-and-filters/recipes/",
+              "topicId": "search-recipes"
+            },
+            {
               "label": "When to use dynamic groups",
               "href": "/docs/user/library/dynamic-groups/",
               "topicId": "dynamic-groups"

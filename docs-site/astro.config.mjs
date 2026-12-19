@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import sitemap from '@astrojs/sitemap';
@@ -21,6 +22,17 @@ const previewSitemap = { name: '@astrojs/sitemap', hooks: {} };
 export default defineConfig({
   site,
   base,
+  // Shared guide screenshots live outside the Astro project root.
+  vite: {
+    server: {
+      fs: {
+        allow: [
+          fileURLToPath(new URL('.', import.meta.url)),
+          fileURLToPath(new URL('../docs/feature-guides/assets/', import.meta.url)),
+        ],
+      },
+    },
+  },
   redirects: {
     '/docs/get-started/': '/docs/user/walkthroughs/first-library/',
     '/docs/tutorial/': '/docs/user/walkthroughs/first-library/',
@@ -154,6 +166,7 @@ export default defineConfig({
               items: [
                 { link: '/docs/user/library/search-and-filters/', label: 'Search and filters' },
                 { link: '/docs/user/library/search-and-filters/saved/', label: 'Use saved filters' },
+                { link: '/docs/user/library/search-and-filters/recipes/', label: 'Search recipes' },
                 { link: '/docs/user/library/search-and-filters/combine/', label: 'Combine filters' },
                 {
                   link: '/docs/user/library/search-and-filters/related-performers/',

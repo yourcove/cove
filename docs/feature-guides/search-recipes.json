@@ -1,0 +1,541 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "search-recipes",
+  "title": "Search recipes",
+  "parentTopicId": "search-and-filters",
+  "description": "Import a saved filter for Videos, Audios, or Performers. These recipes use your own favorites and play history and need no library-specific names or IDs.",
+  "order": 45,
+  "pages": ["search"],
+  "sections": [
+    {
+      "id": "import-a-recipe",
+      "title": "Import a recipe",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Expand a recipe under the list you want to search. Copy the entire JSON block.",
+            "Open the matching list in Cove. Choose Saved filters (the bookmark icon) → Import / Export → Import.",
+            "Paste the code into Paste exported JSON. Change the name under Save as if you already use it.",
+            "Choose Import filter. Open Saved filters again and select the new filter to run it."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/import-search-recipe.png",
+          "alt": "Import tab with the recipe JSON pasted and Two favorite videos in the Save as field."
+        },
+        {
+          "type": "paragraph",
+          "text": "To customize the search, open Filters → Combine Filters. Apply your changes, then use Saved filters to save a copy or update the original."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Use saved filters",
+              "href": "/docs/user/library/search-and-filters/saved/",
+              "topicId": "saved-filters"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "videos",
+      "title": "Videos",
+      "blocks": [
+        {
+          "type": "recipes",
+          "items": [
+            {
+              "id": "two-favorite-performers",
+              "title": "Two favorite performers",
+              "description": "Find videos featuring at least two different performers you’ve marked as favorites. Other performers can appear too. Switch to May be the same to include results with only one favorite performer.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"videos\",",
+                    "  \"name\": \"Two favorite performers\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"relatedScope\": {",
+                    "        \"filterKey\": \"performerFilterCriterion\",",
+                    "        \"matchMode\": \"distinct\"",
+                    "      },",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "favorites-or-a-favorite-performer",
+              "title": "Favorites or a favorite performer",
+              "description": "Find videos you’ve marked as favorites, videos featuring a favorite performer, or both.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"videos\",",
+                    "  \"name\": \"Favorites or a favorite performer\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"OR\",",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"favoriteCriterion\": {",
+                    "              \"value\": true",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "unplayed-picks-from-favorites",
+              "title": "Unplayed picks from favorites",
+              "description": "Find unplayed videos that you’ve marked as favorites or that feature a favorite performer. Play Count = 0 applies to both alternatives.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"videos\",",
+                    "  \"name\": \"Unplayed picks from favorites\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"playCountCriterion\": {",
+                    "              \"modifier\": \"EQUALS\",",
+                    "              \"value\": 0",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"group\": {",
+                    "            \"operator\": \"OR\",",
+                    "            \"children\": [",
+                    "              {",
+                    "                \"filter\": {",
+                    "                  \"favoriteCriterion\": {",
+                    "                    \"value\": true",
+                    "                  }",
+                    "                }",
+                    "              },",
+                    "              {",
+                    "                \"filter\": {",
+                    "                  \"performerFilterCriterion\": {",
+                    "                    \"objectFilter\": {",
+                    "                      \"favoriteCriterion\": {",
+                    "                        \"value\": true",
+                    "                      }",
+                    "                    }",
+                    "                  }",
+                    "                }",
+                    "              }",
+                    "            ]",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "audios",
+      "title": "Audios",
+      "blocks": [
+        {
+          "type": "recipes",
+          "items": [
+            {
+              "id": "two-favorite-performers",
+              "title": "Two favorite performers",
+              "description": "Find audios featuring at least two different performers you’ve marked as favorites. Other performers can appear too. Switch to May be the same to include results with only one favorite performer.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"audios\",",
+                    "  \"name\": \"Two favorite performers\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"relatedScope\": {",
+                    "        \"filterKey\": \"performerFilterCriterion\",",
+                    "        \"matchMode\": \"distinct\"",
+                    "      },",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "favorites-or-a-favorite-performer",
+              "title": "Favorites or a favorite performer",
+              "description": "Find audios you’ve marked as favorites, audios featuring a favorite performer, or both.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"audios\",",
+                    "  \"name\": \"Favorites or a favorite performer\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"OR\",",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"favoriteCriterion\": {",
+                    "              \"value\": true",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "unplayed-picks-from-favorites",
+              "title": "Unplayed picks from favorites",
+              "description": "Find unplayed audios that you’ve marked as favorites or that feature a favorite performer. Play Count = 0 applies to both alternatives.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"audios\",",
+                    "  \"name\": \"Unplayed picks from favorites\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"playCountCriterion\": {",
+                    "              \"modifier\": \"EQUALS\",",
+                    "              \"value\": 0",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"group\": {",
+                    "            \"operator\": \"OR\",",
+                    "            \"children\": [",
+                    "              {",
+                    "                \"filter\": {",
+                    "                  \"favoriteCriterion\": {",
+                    "                    \"value\": true",
+                    "                  }",
+                    "                }",
+                    "              },",
+                    "              {",
+                    "                \"filter\": {",
+                    "                  \"performerFilterCriterion\": {",
+                    "                    \"objectFilter\": {",
+                    "                      \"favoriteCriterion\": {",
+                    "                        \"value\": true",
+                    "                      }",
+                    "                    }",
+                    "                  }",
+                    "                }",
+                    "              }",
+                    "            ]",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "performers",
+      "title": "Performers",
+      "blocks": [
+        {
+          "type": "recipes",
+          "items": [
+            {
+              "id": "two-favorite-videos",
+              "title": "Two favorite videos",
+              "description": "Find performers who appear in at least two different videos you’ve marked as favorites. The performer’s own favorite status doesn’t matter.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"performers\",",
+                    "  \"name\": \"Two favorite videos\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"relatedScope\": {",
+                    "        \"filterKey\": \"videoFilterCriterion\",",
+                    "        \"matchMode\": \"distinct\"",
+                    "      },",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"videoFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"videoFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "two-favorite-audios",
+              "title": "Two favorite audios",
+              "description": "Find performers credited on at least two different favorite audios. A single favorite audio can’t satisfy both cards.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"performers\",",
+                    "  \"name\": \"Two favorite audios\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"relatedScope\": {",
+                    "        \"filterKey\": \"audioFilterCriterion\",",
+                    "        \"matchMode\": \"distinct\"",
+                    "      },",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"audioFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"audioFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "a-favorite-video-or-audio",
+              "title": "A favorite video or audio",
+              "description": "Find performers who appear in a favorite video, a favorite audio, or both. This search uses Any across the two media types.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"performers\",",
+                    "  \"name\": \"A favorite video or audio\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"OR\",",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"videoFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"audioFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"favoriteCriterion\": {",
+                    "                  \"value\": true",
+                    "                }",
+                    "              }",
+                    "            }",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 ---
+import { Code } from '@astrojs/starlight/components';
 import { withBase } from '../../lib/paths';
 
 type FeatureGuideContentBlock =
@@ -68,7 +69,9 @@ function resolveHref(href: string) {
     </table>
   </div>
 ) : null}
-{block.type === 'code' ? (
+{block.type === 'code' && block.language === 'json' ? (
+  <Code code={block.lines.join('\n')} lang="json" />
+) : block.type === 'code' ? (
   <div class="feature-guide-code">
     <pre><code class={block.language ? `language-${block.language}` : undefined}>{block.lines.join('\n')}</code></pre>
   </div>

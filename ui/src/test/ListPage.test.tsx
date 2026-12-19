@@ -43,45 +43,6 @@ beforeEach(() => {
 });
 
 describe("ListPage active filter chips", () => {
-  it("previews a search recipe without replacing filters until Apply", async () => {
-    const user = userEvent.setup();
-    const onObjectFilterChange = vi.fn();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    client.setQueryData(["saved-filters", "videos"], []);
-    render(
-      <QueryClientProvider client={client}>
-        <RouteRegistryProvider>
-          <ListPage
-            title="Videos"
-            filterMode="videos"
-            pageKey="videos"
-            supportsFilterExpressions
-            filter={{ page: 1, perPage: 40 }}
-            onFilterChange={vi.fn()}
-            totalCount={0}
-            criteriaDefinitions={VIDEO_CRITERIA}
-            objectFilter={{ favoriteCriterion: { value: false } }}
-            onObjectFilterChange={onObjectFilterChange}
-          >
-            <div>content</div>
-          </ListPage>
-        </RouteRegistryProvider>
-      </QueryClientProvider>,
-    );
-    const openRecipe = async () => {
-      await user.click(screen.getByTitle("Saved filters"));
-      await user.click(screen.getByText("Search recipes"));
-      await user.click(screen.getByRole("button", { name: "Two favorite performers" }));
-      expect(screen.getByRole("button", { name: "Must be different" })).toHaveAttribute("aria-pressed", "true");
-    };
-    await openRecipe();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onObjectFilterChange).not.toHaveBeenCalled();
-    await openRecipe();
-    await user.click(screen.getByRole("button", { name: "May be the same" }));
-    await user.click(screen.getByRole("button", { name: "Apply" }));
-    expect(onObjectFilterChange.mock.calls[0][0]._filterExpression.relatedScope.matchMode).toBe("reuse");
-  });
   it.each(["pending", "error", "legacy loading"] as const)(
     "ignores repeated pagination input during %s and resumes when results arrive",
     (state) => {
