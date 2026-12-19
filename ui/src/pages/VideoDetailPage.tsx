@@ -1630,11 +1630,18 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         engagement={{
           bookmarkHost: { hostType: "video", hostId: video.id },
           primaryContent: (
-            <InteractiveRating
-              value={videoRating}
-              onChange={(value) => setVideoRating(value)}
-              readOnly={!canEngageVideo}
-            />
+            <div className="flex items-center gap-3">
+              <InteractiveRating
+                value={videoRating}
+                onChange={(value) => setVideoRating(value)}
+                readOnly={!canEngageVideo}
+              />
+              <span className="inline-flex items-center gap-1 text-xs text-muted" title="Page visits">
+                <Eye className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only">Page visits: </span>
+                {videoPageVisitCount}
+              </span>
+            </div>
           ),
           favorite: videoFavorite,
           favoritePending: videoFavoritePending,
@@ -1647,12 +1654,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               title: "Likes",
               onClick: canEngageVideo ? () => incrementLikeMut.mutate() : undefined,
               active: videoLikeCount > 0,
-            },
-            {
-              label: "Page Visits",
-              value: videoPageVisitCount,
-              icon: <Eye className="h-4 w-4" />,
-              title: "Page visits",
             },
           ],
         }}
