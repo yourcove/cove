@@ -427,12 +427,15 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
         <div ref={mobileMenuRef} className="navbar-mobile-menu bg-nav border-t border-border shadow-lg">
           <div className="px-4 py-2 space-y-1">
             {allNavItems.map(({ page, label, icon: Icon }) => (
-              <button
+              <a
                 key={page}
-                onClick={() => {
-                  navigate({ page });
-                  setMobileMenuOpen(false);
+                href={buildRouteUrl({ page })}
+                onClick={(event) => {
+                  const clientNavigation = shouldHandleClientNavigation(event);
+                  handleAnchorNavigate(event, { page });
+                  if (clientNavigation) setMobileMenuOpen(false);
                 }}
+                aria-current={activePage === page ? "page" : undefined}
                 className={`flex items-center gap-2 w-full px-3 py-2 rounded text-sm font-medium transition-colors ${
                   activePage === page
                     ? "text-accent bg-accent/10"
@@ -441,7 +444,7 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
               >
                 {Icon && <Icon className="w-4 h-4" />}
                 {label}
-              </button>
+              </a>
             ))}
           </div>
         </div>
