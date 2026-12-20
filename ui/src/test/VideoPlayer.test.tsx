@@ -1635,6 +1635,7 @@ describe("VideoPlayer source lifecycle", () => {
       />,
     );
     const video = container.querySelector("video") as HTMLVideoElement;
+    act(() => video.dispatchEvent(new Event("loadedmetadata")));
     let currentTime = 5;
     const currentTimeSet = vi.fn((nextTime: number) => {
       currentTime = nextTime;
@@ -1798,6 +1799,7 @@ describe("VideoPlayer source lifecycle", () => {
       />,
     );
     const video = container.querySelector("video") as HTMLVideoElement;
+    act(() => video.dispatchEvent(new Event("loadedmetadata")));
     let currentTime = 260.279999;
     const currentTimeSet = vi.fn((nextTime: number) => {
       currentTime = nextTime;
@@ -2634,6 +2636,53 @@ describe("VideoPlayer source lifecycle", () => {
 
       expect(video.currentTime).toBe(20);
       expect(playMock).not.toHaveBeenCalled();
+    });
+
+    it("does not end a clip from the previous source's position while it switches to a transcode", async () => {
+      let answer: (verdict: { supported: boolean }) => void = () => {};
+      decodingInfo.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const onEnded = vi.fn();
+      let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+      const { container } = render(
+        <VideoPlayer
+          streamUrl="/api/stream/video/75"
+          format="mp4"
+          videoCodec="hevc"
+          audioCodec="aac"
+          duration={120}
+          videoId={75}
+          detections={[]}
+          trackingEnabled={false}
+          onEnded={onEnded}
+          onSeekRegister={(registeredSeek) => {
+            seek = registeredSeek;
+          }}
+          clip={{ start: 20, end: 30, loop: false }}
+        />,
+      );
+      const video = container.querySelector("video") as HTMLVideoElement;
+      act(() => seek?.(20));
+
+      await act(async () => answer({ supported: false }));
+      await waitFor(() =>
+        expect(container.querySelector("source")).toHaveAttribute(
+          "src",
+          "/api/stream/video/75/transcode?resolution=720p&start=20",
+        ),
+      );
+      // The element still reports the position the seek gave it, not one in the transcode.
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(onEnded).not.toHaveBeenCalled();
+
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+      expect(video.currentTime).toBe(0);
+      expect(playMock).toHaveBeenCalledOnce();
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(onEnded).not.toHaveBeenCalled();
+
+      video.currentTime = 10;
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(onEnded).toHaveBeenCalledOnce();
     });
 
     it("lets the viewer pick Direct after a capability transcode", async () => {

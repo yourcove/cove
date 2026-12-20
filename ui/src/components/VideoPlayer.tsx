@@ -1413,6 +1413,9 @@ export function VideoPlayer({
     }
 
     const handleClipBoundary = () => {
+      // Until the current source's metadata is handled, the element's position belongs to the previous
+      // source (or to none), and reading it against this source's transcode offset misplaces the clip.
+      if (metadataHandledGenerationRef.current !== sourceGenerationRef.current) return;
       const absoluteTime = toAbsoluteTime(video.currentTime);
       if (absoluteTime < clipStart - CLIP_BOUNDARY_TOLERANCE_SEC) {
         seekToAbsoluteTime(clipStart, false);

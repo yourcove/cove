@@ -130,6 +130,7 @@ describe("Compilation player autoplay token wiring", () => {
 
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeInstanceOf(HTMLVideoElement);
+    fireEvent(video, new Event("loadedmetadata"));
 
     video.currentTime = 15;
     fireEvent(video, new Event("timeupdate"));
