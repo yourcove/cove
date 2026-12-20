@@ -1,0 +1,139 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { Stats } from "../api/types";
+import { StatsPage } from "../pages/StatsPage";
+
+const day = 86_400;
+const hour = 3_600;
+
+const stats: Stats = {
+  videoCount: 0,
+  imageCount: 0,
+  galleryCount: 0,
+  performerCount: 0,
+  studioCount: 0,
+  tagCount: 0,
+  groupCount: 0,
+  audioCount: 0,
+  textCount: 0,
+  segmentCount: 0,
+  faceCount: 0,
+  faceAppearanceCount: 0,
+  embeddingCount: 0,
+  detectionCount: 0,
+  tagApplicationCount: 0,
+  aiRunCount: 0,
+  videoFileSize: 0,
+  imageFileSize: 0,
+  audioFileSize: 0,
+  textFileSize: 0,
+  totalFileSize: 0,
+  videoDuration: 640 * day + 3 * hour + 43,
+  audioDuration: 2 * hour + 20 * 60 + 3,
+  totalPlayDuration: 3 * day + 4 * hour + 5 * 60,
+  videoPlayCount: 0,
+  audioPlayCount: 0,
+  textReadCount: 0,
+  imageViewCount: 0,
+  segmentViewCount: 0,
+  videoCompleteCount: 0,
+  audioCompleteCount: 0,
+  textCompleteCount: 0,
+  imageCompleteCount: 0,
+  segmentCompleteCount: 0,
+  videoConsumedSeconds: 2 * day + 7 * hour + 30 * 60,
+  audioConsumedSeconds: 45 * 60 + 12,
+  textConsumedSeconds: 9,
+  imageConsumedSeconds: 0,
+  segmentConsumedSeconds: 26 * hour,
+  totalLikes: 0,
+  totalDerivedLikes: 0,
+  totalFavorites: 0,
+};
+
+const statsResponse = vi.hoisted(() => ({ current: undefined as Stats | undefined }));
+
+vi.mock("../api/client", () => ({
+  system: { stats: vi.fn(async () => statsResponse.current) },
+}));
+
+function renderStats(response: Stats) {
+  statsResponse.current = response;
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <StatsPage />
+    </QueryClientProvider>,
+  );
+}
+
+// Numbers are formatted in the runtime's locale, as on the page, so the expected text is built the same
+// way. Testing Library collapses whitespace in the page's text, including no-break spaces.
+function text(value: string) {
+  return value.replace(/\s+/g, " ");
+}
+
+function exact(value: number) {
+  return text(value.toLocaleString());
+}
+
+function estimate(value: number) {
+  return text(
+    `≈${new Intl.NumberFormat(undefined, { notation: "compact", maximumSignificantDigits: 3 }).format(value)}`,
+  );
+}
+
+function card(label: string) {
+  return screen.getByText(label).closest(".rounded-lg") as HTMLElement;
+}
+
+describe("StatsPage", () => {
+  it("shows durations in days, hours and minutes like the media list totals", async () => {
+    renderStats(stats);
+
+    expect(await screen.findByText("640d 3h 0m")).toBeTruthy();
+    expect(screen.getByText("2h 20m")).toBeTruthy();
+    expect(screen.getByText("3d 4h 5m")).toBeTruthy();
+    expect(screen.getByText("2d 7h 30m")).toBeTruthy();
+    expect(screen.getByText("45m 12s")).toBeTruthy();
+    expect(screen.getByText("9s")).toBeTruthy();
+    expect(screen.getByText("1d 2h 0m")).toBeTruthy();
+    expect(screen.getByText("0s")).toBeTruthy();
+    expect(screen.queryByText(/^\d+:\d{2}(:\d{2})?$/)).toBeNull();
+  });
+
+  it("shows every count exactly when none is an estimate", async () => {
+    renderStats({ ...stats, segmentCount: 1_234_567, videoCount: 10, estimatedCounts: [] });
+
+    expect(await screen.findByText(exact(1_234_567))).toBeTruthy();
+    expect(screen.getByText(`${exact(1_234_577)} total entities`)).toBeTruthy();
+    expect(screen.queryByText("Estimated")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+  });
+
+  it("rounds and marks only the counts the API reports as estimates", async () => {
+    renderStats({
+      ...stats,
+      videoCount: 34_881,
+      segmentCount: 54_115_532,
+      tagApplicationCount: 1_473_896,
+      detectionCount: 355_752,
+      estimatedCounts: ["segmentCount", "tagApplicationCount"],
+    });
+
+    expect(await screen.findByText(estimate(54_115_532))).toBeTruthy();
+    expect(screen.getByText(estimate(1_473_896))).toBeTruthy();
+    expect(screen.getByText(exact(355_752))).toBeTruthy();
+    expect(screen.getByText(exact(34_881))).toBeTruthy();
+    expect(screen.getAllByText("Estimated")).toHaveLength(2);
+
+    const segments = card("Segments");
+    expect(within(segments).getByText("Estimated")).toBeTruthy();
+    expect(segments.getAttribute("title")).toMatch(/estimate/i);
+    expect(within(card("Detections")).queryByText("Estimated")).toBeNull();
+
+    // Segments are part of the total, so it is an estimate too.
+    const total = screen.getByText(`${estimate(34_881 + 54_115_532)} total entities`);
+    expect(total.getAttribute("title")).toMatch(/estimate/i);
+  });
+});

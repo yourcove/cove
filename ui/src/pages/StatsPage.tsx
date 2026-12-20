@@ -23,8 +23,9 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { system } from "../api/client";
-import type { Stats } from "../api/types";
-import { formatDuration, formatFileSize } from "../components/shared";
+import type { Stats, StatsEstimableCount } from "../api/types";
+import { formatAggregateDuration } from "../components/MediaAggregateMetadata";
+import { formatFileSize } from "../components/shared";
 import type { Route } from "../router/location";
 
 type MetricTone = "cyan" | "emerald" | "amber" | "rose" | "violet" | "sky" | "slate";
@@ -33,9 +34,15 @@ interface MetricCardProps {
   label: string;
   value: string;
   detail?: string;
+  /** Hover text for the whole card. */
+  title?: string;
   icon: LucideIcon;
   tone?: MetricTone;
 }
+
+const estimateExplanation =
+  "PostgreSQL's row estimate, rounded. Counting this table exactly takes seconds on large libraries; " +
+  "the estimate follows the table's current size and is usually within a few percent.";
 
 const toneClasses: Record<MetricTone, string> = {
   cyan: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
@@ -73,13 +80,16 @@ export function StatsPage(_props?: { onNavigate?: (route: Route) => void }) {
     stats.audioCount +
     stats.textCount +
     stats.segmentCount;
+  const totalEstimated = isEstimated(stats, "segmentCount");
 
   return (
     <div className="space-y-8 p-6">
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold text-foreground">Stats</h1>
-          <p className="mt-1 text-sm text-secondary">{formatCount(totalEntities)} total entities</p>
+          <p className="mt-1 text-sm text-secondary" title={totalEstimated ? estimateExplanation : undefined}>
+            {totalEstimated ? formatEstimate(totalEntities) : formatCount(totalEntities)} total entities
+          </p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-secondary">
           <BarChart3 className="h-4 w-4 text-accent" />
@@ -120,9 +130,9 @@ function MetricSection({
   );
 }
 
-function MetricCard({ label, value, detail, icon: Icon, tone = "slate" }: MetricCardProps) {
+function MetricCard({ label, value, detail, title, icon: Icon, tone = "slate" }: MetricCardProps) {
   return (
-    <div className="rounded-lg border border-border bg-surface p-4">
+    <div className="rounded-lg border border-border bg-surface p-4" title={title}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="min-w-0 text-sm font-medium text-secondary">{label}</div>
         <div className={`shrink-0 rounded-md border p-2 ${toneClasses[tone]}`}>
@@ -155,7 +165,7 @@ function fileMetrics(stats: Stats): MetricCardProps[] {
     {
       label: "Video Files",
       value: formatFileSize(stats.videoFileSize),
-      detail: formatDuration(stats.videoDuration),
+      detail: formatAggregateDuration(stats.videoDuration),
       icon: Film,
       tone: "cyan",
     },
@@ -163,7 +173,7 @@ function fileMetrics(stats: Stats): MetricCardProps[] {
     {
       label: "Audio Files",
       value: formatFileSize(stats.audioFileSize),
-      detail: formatDuration(stats.audioDuration),
+      detail: formatAggregateDuration(stats.audioDuration),
       icon: Headphones,
       tone: "amber",
     },
@@ -208,23 +218,48 @@ function engagementMetrics(stats: Stats): MetricCardProps[] {
       icon: Layers,
       tone: "cyan",
     },
-    { label: "Video Watch Time", value: formatDuration(stats.videoConsumedSeconds), icon: CheckCircle2, tone: "sky" },
-    { label: "Audio Listen Time", value: formatDuration(stats.audioConsumedSeconds), icon: Activity, tone: "violet" },
-    { label: "Text Read Time", value: formatDuration(stats.textConsumedSeconds), icon: FileText, tone: "slate" },
-    { label: "Image View Time", value: formatDuration(stats.imageConsumedSeconds), icon: ImageIcon, tone: "emerald" },
-    { label: "Segment Watch Time", value: formatDuration(stats.segmentConsumedSeconds), icon: Layers, tone: "cyan" },
+    {
+      label: "Video Watch Time",
+      value: formatAggregateDuration(stats.videoConsumedSeconds),
+      icon: CheckCircle2,
+      tone: "sky",
+    },
+    {
+      label: "Audio Listen Time",
+      value: formatAggregateDuration(stats.audioConsumedSeconds),
+      icon: Activity,
+      tone: "violet",
+    },
+    {
+      label: "Text Read Time",
+      value: formatAggregateDuration(stats.textConsumedSeconds),
+      icon: FileText,
+      tone: "slate",
+    },
+    {
+      label: "Image View Time",
+      value: formatAggregateDuration(stats.imageConsumedSeconds),
+      icon: ImageIcon,
+      tone: "emerald",
+    },
+    {
+      label: "Segment Watch Time",
+      value: formatAggregateDuration(stats.segmentConsumedSeconds),
+      icon: Layers,
+      tone: "cyan",
+    },
   ];
 }
 
 function aiMetrics(stats: Stats): MetricCardProps[] {
   return [
     { label: "AI Runs", value: formatCount(stats.aiRunCount), icon: Sparkles, tone: "violet" },
-    { label: "Segments", value: formatCount(stats.segmentCount), icon: Layers, tone: "cyan" },
-    { label: "Embeddings", value: formatCount(stats.embeddingCount), icon: Brain, tone: "sky" },
-    { label: "Detections", value: formatCount(stats.detectionCount), icon: ScanSearch, tone: "amber" },
-    { label: "Tag Applications", value: formatCount(stats.tagApplicationCount), icon: Tags, tone: "emerald" },
+    { label: "Segments", ...countMetric(stats, "segmentCount"), icon: Layers, tone: "cyan" },
+    { label: "Embeddings", ...countMetric(stats, "embeddingCount"), icon: Brain, tone: "sky" },
+    { label: "Detections", ...countMetric(stats, "detectionCount"), icon: ScanSearch, tone: "amber" },
+    { label: "Tag Applications", ...countMetric(stats, "tagApplicationCount"), icon: Tags, tone: "emerald" },
     { label: "Faces", value: formatCount(stats.faceCount), icon: Fingerprint, tone: "rose" },
-    { label: "Face Appearances", value: formatCount(stats.faceAppearanceCount), icon: Eye, tone: "slate" },
+    { label: "Face Appearances", ...countMetric(stats, "faceAppearanceCount"), icon: Eye, tone: "slate" },
   ];
 }
 
@@ -233,10 +268,25 @@ function likeMetrics(stats: Stats): MetricCardProps[] {
     { label: "Likes", value: formatCount(stats.totalLikes), icon: Heart, tone: "rose" },
     { label: "Derived Likes", value: formatCount(stats.totalDerivedLikes), icon: Activity, tone: "amber" },
     { label: "Favorites", value: formatCount(stats.totalFavorites), icon: CheckCircle2, tone: "emerald" },
-    { label: "Consumed Time", value: formatDuration(stats.totalPlayDuration), icon: BarChart3, tone: "sky" },
+    { label: "Consumed Time", value: formatAggregateDuration(stats.totalPlayDuration), icon: BarChart3, tone: "sky" },
   ];
 }
 
 function formatCount(value: number) {
   return Math.round(value || 0).toLocaleString();
+}
+
+function isEstimated(stats: Stats, key: StatsEstimableCount) {
+  return stats.estimatedCounts?.includes(key) ?? false;
+}
+
+/** A count card's value, rounded and marked as an estimate when the API reports PostgreSQL's row estimate. */
+function countMetric(stats: Stats, key: StatsEstimableCount): Pick<MetricCardProps, "value" | "detail" | "title"> {
+  if (!isEstimated(stats, key)) return { value: formatCount(stats[key]) };
+  return { value: formatEstimate(stats[key]), detail: "Estimated", title: estimateExplanation };
+}
+
+/** Three significant figures, such as ≈1.47M: an estimate is not exact to the last row. */
+function formatEstimate(value: number) {
+  return `≈${new Intl.NumberFormat(undefined, { notation: "compact", maximumSignificantDigits: 3 }).format(value)}`;
 }

@@ -139,6 +139,83 @@ public class SystemController(
         return Ok(new { message = "Shutdown requested." });
     }
 
+    /// <summary>Tables with at least this many estimated rows report the estimate instead of an exact count.</summary>
+    internal const long StatsEstimateMinRows = 1_000_000;
+
+    /// <summary>The estimate threshold <see cref="GetStats"/> uses; tests lower it to reach the estimate with a few rows.</summary>
+    internal long StatsEstimateThreshold { get; init; } = StatsEstimateMinRows;
+
+    /// <summary>The table's row count, and whether it is PostgreSQL's estimate rather than an exact count.</summary>
+    internal static async Task<(int Count, bool Estimated)> CountLargeTableAsync<TEntity>(
+        CoveContext db, IQueryable<TEntity> exactQuery, bool allowEstimate, long estimateMinRows, CancellationToken ct)
+        where TEntity : class
+    {
+        if (allowEstimate)
+        {
+            var estimate = await EstimateRowCountAsync<TEntity>(db, ct);
+            if (estimate >= estimateMinRows)
+                return ((int)Math.Min(estimate, int.MaxValue), true);
+        }
+
+        return (await exactQuery.CountAsync(ct), false);
+    }
+
+    /// <summary>
+    /// Whether the entity's table may report PostgreSQL's row estimate to the current caller. The estimate
+    /// counts every row, so it may stand in only for an exact count that is unfiltered too: the caller's read
+    /// filters are bypassed, or the entity has no query filter at all. An entity that gains a filter stops
+    /// using the estimate for filtered callers without a change here.
+    /// </summary>
+    internal static bool MayEstimateRowCount<TEntity>(CoveContext db)
+        where TEntity : class
+    {
+        if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) != true)
+            return false;
+        if (db.AuthorizationBypassedForReadOptimization)
+            return true;
+
+        var entityType = db.Model.FindEntityType(typeof(TEntity));
+        return entityType is not null
+            && entityType.GetDeclaredQueryFilters().Count == 0
+            && entityType.GetRootType().GetDeclaredQueryFilters().Count == 0;
+    }
+
+    /// <summary>
+    /// PostgreSQL's row estimate for the entity's table, or -1 when the table had no pages at its last VACUUM
+    /// or ANALYZE, has never been analysed, or is not a plain table. Like the planner, it scales the row density of the last VACUUM or
+    /// ANALYZE (<c>reltuples / relpages</c>) by the table's current size, so it follows rows added since
+    /// then. Autovacuum re-analyses a large table only after about 10 % of it has changed.
+    /// </summary>
+    internal static async Task<long> EstimateRowCountAsync<TEntity>(CoveContext db, CancellationToken ct)
+        where TEntity : class
+    {
+        var entityType = db.Model.FindEntityType(typeof(TEntity));
+        var table = entityType?.GetTableName();
+        if (table is null)
+            return -1;
+
+        // Resolve the name as PostgreSQL does, through the search path when no schema is configured.
+        var qualifiedName = entityType!.GetSchema() is { } schema
+            ? $"{QuoteIdentifier(schema)}.{QuoteIdentifier(table)}"
+            : QuoteIdentifier(table);
+        var estimates = await db.Database.SqlQuery<long>($"""
+            SELECT CASE
+                       WHEN relation.reltuples < 0 OR relation.relpages <= 0 THEN -1
+                       ELSE (relation.reltuples / relation.relpages
+                             * (pg_catalog.pg_relation_size(relation.oid) / pg_catalog.current_setting('block_size')::bigint))::bigint
+                   END AS "Value"
+            FROM pg_catalog.pg_class relation
+            WHERE relation.oid = pg_catalog.to_regclass({qualifiedName})
+              AND relation.relkind = 'r'
+            """).ToListAsync(ct);
+        return estimates.Count == 1 ? estimates[0] : -1;
+    }
+
+    private static string QuoteIdentifier(string identifier) => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    private string FileTypeOf<TFile>() where TFile : BaseFileEntity
+        => (string)db.Model.FindEntityType(typeof(TFile))!.GetDiscriminatorValue()!;
+
     [HttpGet("stats")]
     [RequiresPermission(Permissions.SystemRead)]
     [RequiresUnscopedEntityAccess("read")]
@@ -154,22 +231,55 @@ public class SystemController(
         var audioCt = await db.Audios.CountAsync(ct);
         var textCt = await db.TextDocuments.CountAsync(ct);
 
-        var segmentCt = await db.Segments.CountAsync(ct);
+        // AI analysis fills these tables with tens of millions of rows, where an exact count takes seconds.
+        // When the exact count would be an unfiltered count(*) anyway, large tables report PostgreSQL's row
+        // estimate instead (see MayEstimateRowCount). Filtered counts stay exact: the estimate ignores
+        // authorization.
+        var estimatedCounts = new List<string>();
+        async Task<int> CountLargeAsync<TEntity>(IQueryable<TEntity> exactQuery, string dtoProperty) where TEntity : class
+        {
+            var (count, estimated) = await CountLargeTableAsync(
+                db, exactQuery, MayEstimateRowCount<TEntity>(db), StatsEstimateThreshold, ct);
+            if (estimated)
+                estimatedCounts.Add(JsonNamingPolicy.CamelCase.ConvertName(dtoProperty));
+            return count;
+        }
+
+        var segmentCt = await CountLargeAsync(db.Segments, nameof(StatsDto.SegmentCount));
         var faceCt = await db.Faces.CountAsync(ct);
-        var faceAppearanceCt = await db.FaceAppearances.CountAsync(ct);
-        var embeddingCt = await db.Embeddings.CountAsync(ct);
-        var detectionCt = await db.Detections.CountAsync(ct);
-        var tagApplicationCt = await db.TagApplications.CountAsync(ct);
+        var faceAppearanceCt = await CountLargeAsync(db.FaceAppearances, nameof(StatsDto.FaceAppearanceCount));
+        var embeddingCt = await CountLargeAsync(db.Embeddings, nameof(StatsDto.EmbeddingCount));
+        var detectionCt = await CountLargeAsync(db.Detections, nameof(StatsDto.DetectionCount));
+        var tagApplicationCt = await CountLargeAsync(db.TagApplications, nameof(StatsDto.TagApplicationCount));
         var aiRunCt = await db.AiRuns.CountAsync(ct);
 
-        var videoFileSize = await db.VideoFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
-        var imageFileSize = await db.ImageFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
-        var audioFileSize = await db.AudioFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
-        var textFileSize = await db.TextFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
+        // One pass over the files table for every size and duration total: a separate sum per file type
+        // scans the whole table each time, which dominated the page on libraries with a million images.
+        var fileTotals = (await db.Set<BaseFileEntity>()
+                .GroupBy(file => EF.Property<string>(file, "FileType"))
+                .Select(group => new
+                {
+                    FileType = group.Key,
+                    Size = group.Sum(file => (long?)file.Size) ?? 0L,
+                    VideoDuration = group.Sum(file => (double?)((VideoFile)file).Duration) ?? 0d,
+                    AudioDuration = group.Sum(file => (double?)((AudioFile)file).Duration) ?? 0d,
+                })
+                .ToListAsync(ct))
+            .ToDictionary(row => row.FileType);
+
+        var videoFiles = fileTotals.GetValueOrDefault(FileTypeOf<VideoFile>());
+        var imageFiles = fileTotals.GetValueOrDefault(FileTypeOf<ImageFile>());
+        var audioFiles = fileTotals.GetValueOrDefault(FileTypeOf<AudioFile>());
+        var textFiles = fileTotals.GetValueOrDefault(FileTypeOf<TextFile>());
+
+        var videoFileSize = videoFiles?.Size ?? 0L;
+        var imageFileSize = imageFiles?.Size ?? 0L;
+        var audioFileSize = audioFiles?.Size ?? 0L;
+        var textFileSize = textFiles?.Size ?? 0L;
         var totalFileSize = videoFileSize + imageFileSize + audioFileSize + textFileSize;
 
-        var videoDuration = await db.VideoFiles.SumAsync(file => (double?)file.Duration, ct) ?? 0d;
-        var audioDuration = await db.AudioFiles.SumAsync(file => (double?)file.Duration, ct) ?? 0d;
+        var videoDuration = videoFiles?.VideoDuration ?? 0d;
+        var audioDuration = audioFiles?.AudioDuration ?? 0d;
 
         var engagementHostTypes = new[]
         {
@@ -263,7 +373,10 @@ public class SystemController(
             segmentEngagement.ConsumedSeconds,
             totalLikes,
             totalDerivedLikes,
-            totalFavorites));
+            totalFavorites)
+        {
+            EstimatedCounts = estimatedCounts,
+        });
     }
 
     [HttpGet("config")]
