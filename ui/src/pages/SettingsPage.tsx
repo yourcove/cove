@@ -1,6 +1,6 @@
 import { useConfirmation } from "../components/useConfirmation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as signalR from "@microsoft/signalr";
 import { formatDate } from "../components/shared";
 import { applyStyleOption } from "../theme/themeBoot";
@@ -103,6 +103,8 @@ import { SortableList } from "../components/SortableList";
 import { JobCard } from "../components/JobCard";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PaginationControls } from "../components/PaginationControls";
+import { ListLoadError } from "../components/ListLoadError";
+import { getSearchResultState, normalizeQueryError } from "../utils/queryLoadState";
 import {
   CheckboxLabel,
   CollapsibleSection,
@@ -8979,7 +8981,7 @@ export function FindAndInstallExtensions() {
     setPage(1);
   }
 
-  const { data: searchResults, isLoading: searching } = useQuery({
+  const registrySearchQ = useQuery({
     queryKey: ["registry-search", searchQuery, category, registryType, registrySort, page],
     queryFn: () =>
       import("../api/client").then((m) =>
@@ -8992,8 +8994,13 @@ export function FindAndInstallExtensions() {
           pageSize: REGISTRY_PAGE_SIZE,
         }),
       ),
-    enabled: true,
+    // Keep the current results on screen while the next search, filter or page loads,
+    // instead of swapping the list for a spinner on every keystroke.
+    placeholderData: keepPreviousData,
   });
+  const searchResults = registrySearchQ.data;
+  // Results kept from the previous search answer the old text, so their actions are disabled until the new answer.
+  const showingPreviousResults = registrySearchQ.isPlaceholderData;
 
   const { data: registryCategories } = useQuery({
     queryKey: ["registry-categories"],
@@ -9145,6 +9152,17 @@ export function FindAndInstallExtensions() {
     getTransitiveExtensionDependents(installedList ?? [], extensionId).map(toExtensionDependencyImpact);
   const updateMap = new Map((updates ?? []).map((u) => [u.extensionId, u]));
   const registryItems = searchResults?.items ?? [];
+  // A failed refresh of results already on screen (after an install, or on refocus) keeps them; only a search
+  // with nothing to show reports the failure.
+  const searchState = getSearchResultState(
+    {
+      isError: registrySearchQ.isError && searchResults === undefined,
+      isFetching: registrySearchQ.isFetching,
+      isPending: registrySearchQ.isPending,
+      isPlaceholderData: registrySearchQ.isPlaceholderData,
+    },
+    registryItems.length,
+  );
   const totalPages = searchResults
     ? Math.max(1, Math.ceil(searchResults.totalCount / (searchResults.pageSize || REGISTRY_PAGE_SIZE)))
     : 1;
@@ -9699,16 +9717,23 @@ export function FindAndInstallExtensions() {
       )}
 
       {/* Results grid */}
-      {searching ? (
+      {searchState === "searching" ? (
         <div className="flex items-center justify-center py-8">
           <Loader2 className="w-5 h-5 animate-spin text-muted" />
         </div>
-      ) : !searchResults || registryItems.length === 0 ? (
+      ) : searchState === "error" ? (
+        <ListLoadError
+          error={normalizeQueryError(registrySearchQ.error) ?? new Error("Search failed")}
+          onRetry={() => void registrySearchQ.refetch()}
+          title="Could not search the extension registry"
+          className="mt-1"
+        />
+      ) : searchState === "empty" ? (
         <div className="text-sm text-muted text-center py-6">
           {searchQuery ? "No extensions found matching your search." : "No extensions available in the registry yet."}
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2" aria-busy={showingPreviousResults || undefined}>
           {registryItems.map((ext) => {
             const isInstalled = installedIds.has(ext.id);
             const update = updateMap.get(ext.id);
@@ -9758,7 +9783,7 @@ export function FindAndInstallExtensions() {
                         e.stopPropagation();
                         installMut.mutate({ extensionId: ext.id, version: ext.version, name: ext.name });
                       }}
-                      disabled={installMut.isPending}
+                      disabled={installMut.isPending || showingPreviousResults}
                       className="flex min-h-10 items-center gap-1 rounded bg-accent px-3 py-2 text-sm text-white hover:bg-accent-hover disabled:opacity-50 sm:min-h-0 sm:py-1.5 sm:text-xs"
                     >
                       {installMut.isPending ? (
@@ -9774,7 +9799,7 @@ export function FindAndInstallExtensions() {
                         e.stopPropagation();
                         installMut.mutate({ extensionId: ext.id, version: update.latestVersion, name: ext.name });
                       }}
-                      disabled={installMut.isPending}
+                      disabled={installMut.isPending || showingPreviousResults}
                       className="flex min-h-10 items-center gap-1 rounded bg-yellow-600 px-3 py-2 text-sm text-white hover:bg-yellow-500 disabled:opacity-50 sm:min-h-0 sm:py-1.5 sm:text-xs"
                     >
                       {installMut.isPending ? (
@@ -9795,7 +9820,7 @@ export function FindAndInstallExtensions() {
                           dependents: getInstalledDependents(ext.id),
                         });
                       }}
-                      disabled={uninstallMut.isPending}
+                      disabled={uninstallMut.isPending || showingPreviousResults}
                       className="flex min-h-10 items-center gap-1 rounded border border-border bg-card px-3 py-2 text-sm text-muted hover:border-red-500 hover:text-red-400 disabled:opacity-50 sm:min-h-0 sm:py-1.5 sm:text-xs"
                     >
                       {uninstallMut.isPending ? (
@@ -9813,14 +9838,15 @@ export function FindAndInstallExtensions() {
         </div>
       )}
 
-      {!searching && searchResults && registryItems.length > 0 && totalPages > 1 && (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-1">
+      {searchState === "results" && totalPages > 1 && (
+        // The page count belongs to the previous search until the new one answers, so paging waits for it.
+        <fieldset disabled={showingPreviousResults} className="mt-4 flex flex-wrap items-center justify-center gap-1">
           <PaginationControls
             page={page}
             totalPages={totalPages}
             goTo={(p) => setPage(Math.min(Math.max(1, p), totalPages))}
           />
-        </div>
+        </fieldset>
       )}
     </SectionCard>
   );
