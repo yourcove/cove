@@ -1293,7 +1293,7 @@ describe("DetailsTab tag hover", () => {
     };
     render(<DetailsTab video={video as any} onNavigate={vi.fn()} />);
 
-    fireEvent.mouseEnter(screen.getByRole("button", { name: "Featured" }));
+    fireEvent.mouseEnter(screen.getByRole("link", { name: "Featured" }));
 
     expect(screen.getByRole("tooltip", { name: "Media for Featured" })).toContainElement(
       screen.getByRole("img", { name: "Featured" }),

@@ -1,3 +1,4 @@
+import { createRouteLinkProps } from "../components/cardNavigation";
 import { FaceReviewPanel } from "../components/FaceReviewPanel";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -592,6 +593,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
                     name={tag.name}
                     tag={tag}
                     provenance={resolveTagProvenance(tag, performer.fieldProvenance)}
+                    route={{ page: "tag", id: tag.id }}
                     onClick={() => onNavigate({ page: "tag", id: tag.id })}
                   />
                 ))}
@@ -903,9 +905,10 @@ function SimilarPerformerAttributeCard({
     match.performer.imagePath || entityImages.performerImageUrl(match.performer.id, match.performer.updatedAt);
 
   return (
-    <button
-      type="button"
-      onClick={() => onNavigate({ page: "performer", id: match.performer.id })}
+    <a
+      {...createRouteLinkProps<HTMLAnchorElement>({ page: "performer", id: match.performer.id }, () =>
+        onNavigate({ page: "performer", id: match.performer.id }),
+      )}
       className="flex w-full gap-3 rounded-xl border border-border bg-surface/60 p-3 text-left transition-colors hover:border-accent/60"
     >
       <div className="h-20 w-14 flex-shrink-0 overflow-hidden rounded-lg bg-surface/90">
@@ -933,7 +936,7 @@ function SimilarPerformerAttributeCard({
           ))}
         </div>
       </div>
-    </button>
+    </a>
   );
 }
 
@@ -1097,14 +1100,15 @@ function PerformerFaceSimilarityPanel({
         <>
           <div className="mt-4 flex flex-wrap gap-2">
             {visibleLinkedFaces.map((face) => (
-              <button
+              <a
                 key={face.id}
-                type="button"
-                onClick={() => onNavigate({ page: "face", id: face.id })}
+                {...createRouteLinkProps<HTMLAnchorElement>({ page: "face", id: face.id }, () =>
+                  onNavigate({ page: "face", id: face.id }),
+                )}
                 className="rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-foreground transition-colors hover:border-accent"
               >
                 {faceDisplayName(face)}
-              </button>
+              </a>
             ))}
             {linkedFaces.length > visibleLinkedFaces.length ? (
               <span className="rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-muted">
@@ -1137,9 +1141,10 @@ function PerformerFaceSimilarityPanel({
 function SimilarPerformerFaceCard({ match, onNavigate }: { match: PerformerFaceMatch; onNavigate: (r: any) => void }) {
   return (
     <article className="overflow-hidden rounded-2xl border border-border bg-surface/60">
-      <button
-        type="button"
-        onClick={() => onNavigate({ page: "performer", id: match.performerId })}
+      <a
+        {...createRouteLinkProps<HTMLAnchorElement>({ page: "performer", id: match.performerId }, () =>
+          onNavigate({ page: "performer", id: match.performerId }),
+        )}
         className="flex w-full items-center gap-3 p-4 text-left"
       >
         <div className="h-16 w-16 overflow-hidden rounded-xl bg-surface/90">
@@ -1163,15 +1168,16 @@ function SimilarPerformerFaceCard({ match, onNavigate }: { match: PerformerFaceM
             Matched via {match.matchingFaceIds.length} face{match.matchingFaceIds.length === 1 ? "" : "s"}
           </div>
         </div>
-      </button>
+      </a>
       <div className="border-t border-border px-4 py-3 text-xs text-secondary">
-        <button
-          type="button"
-          onClick={() => onNavigate({ page: "face", id: match.bestFaceId })}
+        <a
+          {...createRouteLinkProps<HTMLAnchorElement>({ page: "face", id: match.bestFaceId }, () =>
+            onNavigate({ page: "face", id: match.bestFaceId }),
+          )}
           className="text-accent hover:underline"
         >
           Open best face match{match.bestFaceLabel ? `: ${match.bestFaceLabel}` : ""}
-        </button>
+        </a>
       </div>
     </article>
   );

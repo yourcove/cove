@@ -1,3 +1,5 @@
+import { createRouteLinkProps } from "../components/cardNavigation";
+import type { Route } from "../router/location";
 import { useConfirmation } from "../components/useConfirmation";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -526,12 +528,14 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
             {group.studioName && group.studioId ? (
               canReadStudios ? (
                 <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="studio">
-                  <button
-                    onClick={() => onNavigate({ page: "studio", id: group.studioId })}
+                  <a
+                    {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: group.studioId }, () =>
+                      onNavigate({ page: "studio", id: group.studioId }),
+                    )}
                     className="text-accent hover:underline"
                   >
                     {group.studioName}
-                  </button>
+                  </a>
                 </FieldProvenanceHover>
               ) : (
                 <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="studio">
@@ -723,6 +727,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
                     name={tag.name}
                     tag={tag}
                     provenance={resolveTagProvenance(tag, group.fieldProvenance)}
+                    route={{ page: "tag", id: tag.id }}
                     onClick={() => onNavigate({ page: "tag", id: tag.id })}
                   />
                 ))}
@@ -2731,24 +2736,22 @@ function GroupItemRow({
         </div>
       </div>
       {host.route ? (
-        <button
-          type="button"
-          onClick={() => onNavigate(host.route)}
+        <a
+          {...createRouteLinkProps<HTMLAnchorElement>(host.route, () => onNavigate(host.route))}
           className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
         >
           <ExternalLink className="h-4 w-4" />
           Open
-        </button>
+        </a>
       ) : null}
       {segmentVideoRoute ? (
-        <button
-          type="button"
-          onClick={() => onNavigate(segmentVideoRoute)}
+        <a
+          {...createRouteLinkProps<HTMLAnchorElement>(segmentVideoRoute, () => onNavigate(segmentVideoRoute))}
           className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
         >
           <Film className="h-4 w-4" />
           Open video
-        </button>
+        </a>
       ) : null}
     </div>
   );
@@ -3129,6 +3132,20 @@ function GroupVideosPanel({
           className="space-y-2"
           renderItem={(item, { dragHandleProps, isDragging, isOver }) => {
             const label = item.title || item.videoTitle || `Video #${item.videoId}`;
+            const videoId = item.videoId ?? undefined;
+            const videoRoute: Route =
+              item.startSec && item.startSec > 0
+                ? { page: "video", id: videoId, seekTo: item.startSec }
+                : { page: "video", id: videoId };
+            const segmentRoute: Route | undefined = item.sourceSpanKey
+              ? {
+                  page: "video-span",
+                  id: videoId,
+                  spanKey: item.sourceSpanKey,
+                  profileId: item.sourceProfileId,
+                  derivedQueryDescriptor: parseGroupItemDerivedQueryDescriptor(item.sourceQueryJson),
+                }
+              : undefined;
             return (
               <div
                 className={`rounded-xl border bg-card/80 p-4 transition-colors ${isDragging ? "border-accent opacity-40" : isOver ? "border-accent bg-accent/5" : "border-border"}`}
@@ -3155,36 +3172,20 @@ function GroupVideosPanel({
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
-                          item.startSec && item.startSec > 0
-                            ? { page: "video", id: item.videoId, seekTo: item.startSec }
-                            : { page: "video", id: item.videoId },
-                        )
-                      }
+                    <a
+                      {...createRouteLinkProps<HTMLAnchorElement>(videoRoute, () => onNavigate(videoRoute))}
                       className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent"
                     >
                       <ExternalLink className="h-4 w-4" />
                       Open video
-                    </button>
-                    {item.sourceSpanKey ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onNavigate({
-                            page: "video-span",
-                            id: item.videoId,
-                            spanKey: item.sourceSpanKey,
-                            profileId: item.sourceProfileId,
-                            derivedQueryDescriptor: parseGroupItemDerivedQueryDescriptor(item.sourceQueryJson),
-                          })
-                        }
+                    </a>
+                    {segmentRoute ? (
+                      <a
+                        {...createRouteLinkProps<HTMLAnchorElement>(segmentRoute, () => onNavigate(segmentRoute))}
                         className="rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent"
                       >
                         Open segment
-                      </button>
+                      </a>
                     ) : null}
                     {canWriteGroup ? (
                       <>

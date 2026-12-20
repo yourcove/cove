@@ -211,6 +211,7 @@ function VideoQuickView({ id, onClose, onNavigate }: Omit<VideoQuickViewProps, "
                   key={t.id}
                   name={t.name}
                   tag={t}
+                  route={{ page: "tag", id: t.id }}
                   onClick={() => {
                     onClose();
                     onNavigate({ page: "tag", id: t.id });
@@ -408,6 +409,7 @@ function ImageQuickView({ id, onClose, onNavigate }: Omit<ImageQuickViewProps, "
                   key={t.id}
                   name={t.name}
                   tag={t}
+                  route={{ page: "tag", id: t.id }}
                   onClick={() => {
                     onClose();
                     onNavigate({ page: "tag", id: t.id });

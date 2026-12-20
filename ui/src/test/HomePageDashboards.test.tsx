@@ -1836,7 +1836,7 @@ describe("HomePage dashboards", () => {
     fireEvent.click(within(lightbox).getByRole("button", { name: "Close lightbox" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Lightbox" })).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: /View All/ }));
+    fireEvent.click(screen.getByRole("link", { name: /View All/ }));
     expect(onNavigate).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: "images", listObjectFilter: objectFilter, listView: "list" }),
     );
@@ -1929,7 +1929,7 @@ describe("HomePage dashboards", () => {
 
     fireEvent.click(screen.getByRole("link", { name: /A story/ }));
     expect(onNavigate).toHaveBeenLastCalledWith({ page: "text", id: 63 });
-    fireEvent.click(screen.getByRole("button", { name: "View All" }));
+    fireEvent.click(screen.getByRole("link", { name: "View All" }));
     expect(onNavigate).toHaveBeenLastCalledWith({ page: "group", id: 9 });
   });
 

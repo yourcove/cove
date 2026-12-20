@@ -922,10 +922,15 @@ describe("GroupDetailPage", () => {
       window.history.replaceState(null, "", "/group/4?view=list");
       const { onNavigate } = renderPage();
 
-      fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+      const openSegment = await screen.findByRole("link", { name: "Open" });
+      const openVideo = screen.getByRole("link", { name: "Open video" });
+      expect(openSegment).toHaveAttribute("href", "/segment/501");
+      expect(openVideo).toHaveAttribute("href", expect.stringMatching(/^\/video\/10\?(.*&)?t=65\b/));
+
+      fireEvent.click(openSegment);
       expect(onNavigate).toHaveBeenLastCalledWith({ page: "segment", id: 501 });
 
-      fireEvent.click(screen.getByRole("button", { name: "Open video" }));
+      fireEvent.click(openVideo);
       expect(onNavigate).toHaveBeenLastCalledWith({ page: "video", id: 10, seekTo: 65 });
     });
 
@@ -935,9 +940,9 @@ describe("GroupDetailPage", () => {
       window.history.replaceState(null, "", "/group/4?view=list");
       const { onNavigate } = renderPage();
 
-      fireEvent.click(await screen.findByRole("button", { name: "Open video" }));
+      fireEvent.click(await screen.findByRole("link", { name: "Open video" }));
       expect(onNavigate).toHaveBeenLastCalledWith({ page: "video", id: 10, seekTo: 65 });
-      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+      fireEvent.click(screen.getByRole("link", { name: "Open" }));
       expect(onNavigate).toHaveBeenLastCalledWith({ page: "segment", id: 501 });
     });
 
@@ -954,9 +959,9 @@ describe("GroupDetailPage", () => {
       window.history.replaceState(null, "", "/group/4?view=list");
       const { onNavigate } = renderPage();
 
-      fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+      fireEvent.click(await screen.findByRole("link", { name: "Open" }));
       expect(onNavigate).toHaveBeenLastCalledWith({ page: "image", id: 77 });
-      expect(screen.queryByRole("button", { name: "Open video" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open video" })).not.toBeInTheDocument();
     });
   });
 });

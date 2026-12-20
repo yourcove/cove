@@ -3227,6 +3227,15 @@ function RecommendationRowShell({
     });
   };
   const scroll = (dir: "left" | "right") => goToPage(activePage + (dir === "left" ? -1 : 1));
+  const viewAllRoute = {
+    page: viewAllPage,
+    ...(viewAllId !== undefined ? { id: viewAllId } : {}),
+    ...(viewAllFilter ? { listFilter: viewAllFilter } : {}),
+    ...(viewAllObjectFilter !== undefined ? { listObjectFilter: viewAllObjectFilter } : {}),
+    ...(viewAllView ? { listView: viewAllView } : {}),
+    ...(viewAllProfileId ? { profileId: viewAllProfileId } : {}),
+    ...(viewAllSegmentsView ? { segmentsView: viewAllSegmentsView } : {}),
+  } as Route;
 
   return (
     <div className="recommendation-row">
@@ -3265,22 +3274,12 @@ function RecommendationRowShell({
               </button>
             </div>
           ) : null}
-          <button
-            onClick={() =>
-              onNavigate({
-                page: viewAllPage,
-                ...(viewAllId !== undefined ? { id: viewAllId } : {}),
-                ...(viewAllFilter ? { listFilter: viewAllFilter } : {}),
-                ...(viewAllObjectFilter !== undefined ? { listObjectFilter: viewAllObjectFilter } : {}),
-                ...(viewAllView ? { listView: viewAllView } : {}),
-                ...(viewAllProfileId ? { profileId: viewAllProfileId } : {}),
-                ...(viewAllSegmentsView ? { segmentsView: viewAllSegmentsView } : {}),
-              })
-            }
+          <a
+            {...createRouteLinkProps<HTMLAnchorElement>(viewAllRoute, () => onNavigate(viewAllRoute))}
             className="inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-sm text-muted hover:text-accent sm:min-h-0 sm:px-0 sm:text-xs"
           >
             View All
-          </button>
+          </a>
         </div>
       </div>
 

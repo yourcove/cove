@@ -32,7 +32,34 @@ vi.mock("../auth/AuthContext", () => ({
   }),
 }));
 
+function mobileMenu() {
+  const menu = document.querySelector<HTMLElement>(".navbar-mobile-menu");
+  if (!menu) throw new Error("The mobile menu is not open");
+  return menu;
+}
+
 describe("Navbar mobile menu", () => {
+  it("links each page and closes after opening one in place", async () => {
+    const user = userEvent.setup();
+    const navigate = vi.fn();
+    render(<Navbar currentPage="images" navigate={navigate} />);
+
+    const toggle = screen.getByRole("button", { name: "Toggle navigation menu" });
+    await user.click(toggle);
+    const studios = within(mobileMenu()).getByRole("link", { name: "Studios" });
+    expect(studios).toHaveAttribute("href", "/studios");
+    expect(within(mobileMenu()).getByRole("link", { name: "Images" })).toHaveAttribute("aria-current", "page");
+
+    // A modified click opens the page in a new tab and keeps the menu open here.
+    expect(fireEvent.click(studios, { ctrlKey: true })).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(studios);
+    expect(navigate).toHaveBeenCalledWith({ page: "studios" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("dismisses on Escape and restores focus after the focused control handles Escape", async () => {
     const user = userEvent.setup();
     render(
@@ -49,7 +76,7 @@ describe("Navbar mobile menu", () => {
     await user.keyboard("{Escape}");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
 
-    screen.getByRole("button", { name: "Videos" }).focus();
+    within(mobileMenu()).getByRole("link", { name: "Videos" }).focus();
     await user.keyboard("{Escape}");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
@@ -91,7 +118,7 @@ describe("Navbar mobile menu", () => {
     fireEvent.click(toggle);
 
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Videos" })).toBeInTheDocument();
+    expect(within(mobileMenu()).getByRole("link", { name: "Videos" })).toBeInTheDocument();
 
     const outsideButton = screen.getByRole("button", { name: "Open image" });
     fireEvent.pointerDown(outsideButton);
@@ -102,7 +129,7 @@ describe("Navbar mobile menu", () => {
 
     expect(handleOutsideClick).toHaveBeenCalledOnce();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Videos" })).not.toBeInTheDocument();
+    expect(document.querySelector(".navbar-mobile-menu")).toBeNull();
   });
 
   it("closes when the outside target stops click propagation", async () => {

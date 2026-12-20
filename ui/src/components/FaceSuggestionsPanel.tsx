@@ -2,6 +2,7 @@ import { Fingerprint } from "lucide-react";
 import type { Face, FaceSuggestion } from "../api/types";
 import { SuggestionEvidenceText } from "./SuggestionEvidenceText";
 import { LoadedImage } from "./LoadedImage";
+import { createRouteLinkProps } from "./cardNavigation";
 
 interface Props {
   face?: Face;
@@ -14,6 +15,8 @@ interface Props {
   onCompare?: (suggestion: FaceSuggestion) => void;
   onNavigate: (route: any) => void;
 }
+
+const PORTRAIT_CLASS = "block h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-surface/90";
 
 export function FaceSuggestionsPanel({
   suggestions,
@@ -47,65 +50,50 @@ export function FaceSuggestionsPanel({
             // A match sourced from a reference database, whether or not it already resolved to a local
             // performer (resolved ones have a positive id but still carry the external reference URL).
             const isReferenceMatch = isReferenceOnly || !!suggestion.externalUrl;
+            // A reference-only match has no local performer to open, and a user who cannot read performers gets none.
+            const performerRoute = { page: "performer", id: suggestion.performerId } as const;
+            const performerLinkProps =
+              !isReferenceOnly && canReadPerformers
+                ? createRouteLinkProps<HTMLAnchorElement>(performerRoute, () => onNavigate(performerRoute))
+                : undefined;
+            const portrait = suggestion.coverImageUrl ? (
+              <LoadedImage
+                src={suggestion.coverImageUrl}
+                alt={suggestion.performerName}
+                className="h-full w-full object-cover object-top"
+                loading="lazy"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-muted">
+                <Fingerprint className="h-6 w-6" />
+              </div>
+            );
 
             return (
               <article key={suggestion.performerId} className="rounded-2xl border border-border bg-surface/60 p-4">
                 <div className="flex gap-4">
-                  {isReferenceOnly ? (
-                    <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-surface/90 text-left">
-                      {suggestion.coverImageUrl ? (
-                        <LoadedImage
-                          src={suggestion.coverImageUrl}
-                          alt={suggestion.performerName}
-                          className="h-full w-full object-cover object-top"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-muted">
-                          <Fingerprint className="h-6 w-6" />
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => canReadPerformers && onNavigate({ page: "performer", id: suggestion.performerId })}
-                      className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-surface/90 text-left"
-                      disabled={!canReadPerformers}
+                  {performerLinkProps ? (
+                    <a
+                      {...performerLinkProps}
+                      className={PORTRAIT_CLASS}
                       aria-label={`Open performer ${suggestion.performerName}`}
                     >
-                      {suggestion.coverImageUrl ? (
-                        <LoadedImage
-                          src={suggestion.coverImageUrl}
-                          alt={suggestion.performerName}
-                          className="h-full w-full object-cover object-top"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-muted">
-                          <Fingerprint className="h-6 w-6" />
-                        </div>
-                      )}
-                    </button>
+                      {portrait}
+                    </a>
+                  ) : (
+                    <div className={PORTRAIT_CLASS}>{portrait}</div>
                   )}
 
                   <div className="min-w-0 flex-1 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          {isReferenceOnly ? (
-                            <span className="text-sm font-semibold text-foreground">{suggestion.performerName}</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                canReadPerformers && onNavigate({ page: "performer", id: suggestion.performerId })
-                              }
-                              className={`text-left text-sm font-semibold ${canReadPerformers ? "text-accent hover:underline" : "text-foreground"}`}
-                              disabled={!canReadPerformers}
-                            >
+                          {performerLinkProps ? (
+                            <a {...performerLinkProps} className="text-sm font-semibold text-accent hover:underline">
                               {suggestion.performerName}
-                            </button>
+                            </a>
+                          ) : (
+                            <span className="text-sm font-semibold text-foreground">{suggestion.performerName}</span>
                           )}
                           {isReferenceMatch ? (
                             <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
@@ -136,11 +124,12 @@ export function FaceSuggestionsPanel({
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {suggestion.evidence.slice(0, 5).map((evidence) => (
-                            <button
+                            <a
                               key={`${suggestion.performerId}-${evidence.faceId}`}
-                              type="button"
-                              onClick={() => onNavigate({ page: "face", id: evidence.faceId })}
-                              className="group relative h-11 w-11 overflow-hidden rounded-full border border-border bg-surface/80"
+                              {...createRouteLinkProps<HTMLAnchorElement>({ page: "face", id: evidence.faceId }, () =>
+                                onNavigate({ page: "face", id: evidence.faceId }),
+                              )}
+                              className="group relative block h-11 w-11 overflow-hidden rounded-full border border-border bg-surface/80"
                               aria-label={`Open evidence face ${evidence.faceId}`}
                               title={`${formatPercent(evidence.similarity)}% similar`}
                             >
@@ -156,7 +145,7 @@ export function FaceSuggestionsPanel({
                                   #{evidence.faceId}
                                 </div>
                               )}
-                            </button>
+                            </a>
                           ))}
                         </div>
                       )}

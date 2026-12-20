@@ -28,6 +28,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { useVideoSprites } from "../hooks/useVideoSprites";
 import { useAppConfig } from "../state/AppConfigContext";
+import type { Route } from "../router/location";
 import { faceDisplayName } from "../utils/faceDisplay";
 import { formatSourceKeyLabel } from "../utils/sourceKeyLabel";
 import { FaceSection, linkLabel } from "./segments/SegmentOverview";
@@ -610,8 +611,8 @@ function ResolvedSpanPlayerCard({
     [videoSpansQuery.data?.spans],
   );
   const spanPosition = orderedVideoSpans.findIndex((span) => span.spanKey === detail.span.spanKey);
-  const openVideo = canReadVideos
-    ? () => onNavigate({ page: "video", id: detail.videoId, seekTo: detail.span.startSec })
+  const videoRoute: Route | undefined = canReadVideos
+    ? { page: "video", id: detail.videoId, seekTo: detail.span.startSec }
     : undefined;
   const nearbySpan = (span: ResolvedSpan): NearbyItem => {
     const kindIcon = segmentKindIconKind(span.kind, true);
@@ -633,10 +634,8 @@ function ResolvedSpanPlayerCard({
     };
   };
   const tagId = detail.span.tagId;
-  const openTag =
-    !isDerivedQuery && tagId != null && canReadEntity("tag", hasPermission)
-      ? () => onNavigate({ page: "tag", id: tagId })
-      : undefined;
+  const tagRoute: Route | undefined =
+    !isDerivedQuery && tagId != null && canReadEntity("tag", hasPermission) ? { page: "tag", id: tagId } : undefined;
 
   // Facts shown under the title: the tag when the heading does not name it, and the source.
   const summaryLine = (
@@ -657,9 +656,10 @@ function ResolvedSpanPlayerCard({
         ) : hasTag && detail.span.tagName && detail.span.tagName !== spanTitle ? (
           <EntityLink
             key="tag"
-            label={linkLabel(detail.span.tagName, spanTitle, "tag", !!openTag)}
+            label={linkLabel(detail.span.tagName, spanTitle, "tag", !!tagRoute)}
             icon={<TagIcon className="h-3.5 w-3.5" />}
-            onClick={openTag}
+            route={tagRoute}
+            onNavigate={onNavigate}
           />
         ) : null,
         isDerivedQuery ? undefined : formatSourceKeyLabel(detail.span.sourceKey),
@@ -695,7 +695,7 @@ function ResolvedSpanPlayerCard({
             ? `${spanPosition + 1} of ${orderedVideoSpans.length} segments in this video`
             : undefined
         }
-        onOpen={openVideo}
+        route={videoRoute}
         onNavigate={onNavigate}
       />
       {!isDerivedQuery ? (
@@ -799,9 +799,10 @@ function ResolvedSpanPlayerCard({
         <>
           <SegmentHeaderLinks
             videoTitle={detail.videoTitle}
-            onOpenVideo={openVideo}
+            videoRoute={videoRoute}
             tagName={hasTag ? detail.span.tagName : undefined}
-            onOpenTag={openTag}
+            tagRoute={tagRoute}
+            onNavigate={onNavigate}
           />
           {canCreateSubVideo ? (
             <div className="relative" ref={opsMenuRef}>
@@ -878,6 +879,7 @@ function ResolvedSpanSourceDetails({
                   derivedOperator ?? derivedQueryDescriptor.operator,
                   profileName,
                 )}
+                route={{ page: "tag", id: tagId }}
                 onClick={() => onNavigate({ page: "tag", id: tagId })}
               />,
             ),
@@ -893,6 +895,7 @@ function ResolvedSpanSourceDetails({
                   derivedOperator ?? derivedQueryDescriptor.operator,
                   profileName,
                 )}
+                route={{ page: "performer", id: performerId }}
                 onClick={() => onNavigate({ page: "performer", id: performerId })}
               />,
             ),
@@ -908,6 +911,7 @@ function ResolvedSpanSourceDetails({
                   derivedOperator ?? derivedQueryDescriptor.operator,
                   profileName,
                 )}
+                route={{ page: "face", id: faceId }}
                 onClick={() => onNavigate({ page: "face", id: faceId })}
               />,
             ),
@@ -925,6 +929,7 @@ function ResolvedSpanSourceDetails({
         <TagBadge
           name={detail.span.tagName}
           provenance={buildSpanTagProvenance(detail, profileName)}
+          route={{ page: "tag", id: detail.span.tagId! }}
           onClick={() => onNavigate({ page: "tag", id: detail.span.tagId! })}
         />
       ) : (

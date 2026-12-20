@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { performers } from "../api/client";
 import { ResolvedSpanPlayPage } from "../pages/ResolvedSpanPlayPage";
 
 // The overview shows the parent video as a card, which loads its preview when it scrolls into view.
@@ -247,8 +248,8 @@ describe("ResolvedSpanPlayPage", () => {
     expect(screen.getByRole("button", { name: /^0:20 - 0:25/ })).toBeInTheDocument();
     expect(screen.getByText("Segment · 2 raw segments")).toBeInTheDocument();
     // The header leaves for the video at this segment and for its tag, each named in full.
-    expect(screen.getByRole("button", { name: "Open video Video Fourteen at this segment" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open tag Action Sequence" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open video Video Fourteen at this segment" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open tag Action Sequence" })).toBeInTheDocument();
   });
 
   it("seeks within one continuous clip when an interval is selected", async () => {
@@ -307,6 +308,39 @@ describe("ResolvedSpanPlayPage", () => {
     expect((await screen.findAllByText("Intersection")).length).toBeGreaterThan(0);
     expect(screen.getByText("Derived")).toBeInTheDocument();
     expect(screen.queryByText(/Union progress/i)).not.toBeInTheDocument();
+  });
+
+  it("links a derived segment's performer and face operands", async () => {
+    const detail = buildDetail();
+    detail.span.spanKey = "dq-intersection-5000-25000";
+    detail.span.tagName = "Intersection";
+
+    mockVideos.segments.spanDetail.mockResolvedValue(detail);
+    mockVideos.segments.spans.mockResolvedValue({ profileId: 3, spans: [] });
+    mockVideos.get.mockResolvedValue(buildVideo());
+    mockSegmentDisplayProfiles.get.mockResolvedValue({ id: 3, name: "Default Profile" });
+    vi.mocked(performers.get).mockResolvedValue({ id: 31, name: "Example Performer" } as never);
+    mockFaces.get.mockResolvedValue({ id: 41, label: "Example face" });
+
+    const onNavigate = vi.fn();
+    renderPage({
+      onNavigate,
+      spanKey: detail.span.spanKey,
+      profileId: 3,
+      derivedQueryDescriptor: {
+        operator: "intersection",
+        operands: [{ performerIds: [31] }, { faceIds: [41] }],
+      },
+    });
+
+    const performer = await screen.findByRole("link", { name: "Example Performer" });
+    expect(performer).toHaveAttribute("href", "/performer/31");
+    expect(await screen.findByRole("link", { name: "Example face" })).toHaveAttribute("href", "/face/41");
+
+    expect(fireEvent.click(performer, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+    fireEvent.click(performer);
+    expect(onNavigate).toHaveBeenCalledWith({ page: "performer", id: 31 });
   });
 
   it("creates a metadata-preserving video from the resolved span", async () => {
@@ -427,8 +461,8 @@ describe("ResolvedSpanPlayPage", () => {
       expect(await screen.findByRole("heading", { name: "Suggested Person (suggested)" })).toBeInTheDocument();
       expect(screen.getByText("Segment · 2 raw segments")).toBeInTheDocument();
       // An untagged span's stored title is not offered as a tag.
-      expect(screen.getByRole("button", { name: "face-0031" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Open tag" })).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "face-0031" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open tag" })).not.toBeInTheDocument();
       expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
     });
 

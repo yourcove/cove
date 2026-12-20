@@ -436,8 +436,13 @@ describe("RawSegmentListRow", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: "Open video" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open face" }));
+    expect(screen.queryByRole("link", { name: "Open video" })).not.toBeInTheDocument();
+    const openFace = screen.getByRole("link", { name: "Open face" });
+    expect(openFace).toHaveAttribute("href", "/face/31");
+    // A modified click opens the face in a new tab without navigating here.
+    expect(fireEvent.click(openFace, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+    fireEvent.click(openFace);
     expect(onNavigate).toHaveBeenCalledWith({ page: "face", id: 31 });
   });
 
@@ -455,8 +460,11 @@ describe("RawSegmentListRow", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Open video" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Open face" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open video" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^\/video\/7\?(.*&)?t=10\b/),
+    );
+    expect(screen.queryByRole("link", { name: "Open face" })).not.toBeInTheDocument();
   });
 });
 

@@ -486,6 +486,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   name={tag.name}
                   tag={tag}
                   provenance={resolveTagProvenance(tag, currentImage.fieldProvenance)}
+                  route={{ page: "tag", id: tag.id }}
                   onClick={() => onNavigate({ page: "tag", id: tag.id })}
                 />
               ))}
@@ -903,12 +904,14 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
             {image.studioName && image.studioId ? (
               canReadStudios ? (
                 <FieldProvenanceHover fieldProvenance={image.fieldProvenance} fieldKey="studio">
-                  <button
-                    onClick={() => onNavigate({ page: "studio", id: image.studioId })}
+                  <a
+                    {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: image.studioId }, () =>
+                      onNavigate({ page: "studio", id: image.studioId }),
+                    )}
                     className="text-accent hover:underline"
                   >
                     {image.studioName}
-                  </button>
+                  </a>
                 </FieldProvenanceHover>
               ) : (
                 <FieldProvenanceHover fieldProvenance={image.fieldProvenance} fieldKey="studio">

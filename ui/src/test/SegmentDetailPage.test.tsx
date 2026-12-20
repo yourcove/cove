@@ -250,7 +250,10 @@ describe("SegmentDetailPage", () => {
     expect(screen.getAllByText("Cold Open").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Action Beat").length).toBeGreaterThan(0);
     expect(screen.getByText("2 of 3 raw segments in this video")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Open segment 0:10 - 0:28" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Open segment 0:10 - 0:28" })).toBeInTheDocument();
+    // The header steps to the neighbouring raw segments with links, which can also open in a new tab.
+    expect(screen.getByRole("link", { name: "Open previous raw segment" })).toHaveAttribute("href", "/segment/6");
+    expect(screen.getByRole("link", { name: "Open next raw segment" })).toHaveAttribute("href", "/segment/8");
     expect(screen.getByText("joins 2 raw segments")).toBeInTheDocument();
   });
 
@@ -485,7 +488,7 @@ describe("SegmentDetailPage", () => {
 
       // The marker is hidden from screen readers, which hear the suggestion in the heading's name instead.
       expect(await screen.findByRole("heading", { name: "Suggested Person (suggested)" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "face-0031" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "face-0031" })).toBeInTheDocument();
       expect(screen.getByText("Not linked")).toBeInTheDocument();
       expect(screen.getByText("Looks alike")).toBeInTheDocument();
       expect(screen.getByText("AI Faces")).toBeInTheDocument();
@@ -500,7 +503,11 @@ describe("SegmentDetailPage", () => {
         ),
       );
 
-      fireEvent.click(await screen.findByRole("button", { name: "Open segment 0:10 - 0:30" }));
+      const segmentLink = await screen.findByRole("link", { name: "Open segment 0:10 - 0:30" });
+      // A modified click opens the segment in a new tab instead.
+      expect(fireEvent.click(segmentLink, { ctrlKey: true })).toBe(true);
+      expect(onNavigate).not.toHaveBeenCalledWith(expect.objectContaining({ page: "video-span" }));
+      fireEvent.click(segmentLink);
       expect(onNavigate).toHaveBeenCalledWith({ page: "video-span", id: 99, spanKey: "joined", profileId: 3 });
 
       // Showing the best frame stops on it rather than playing past it.
@@ -531,7 +538,7 @@ describe("SegmentDetailPage", () => {
       expect(await screen.findByRole("heading", { name: /Linked Person/ })).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: /Linked Person/ })).not.toHaveTextContent("suggested");
       // The rows link to the performer and face without repeating the name the heading shows.
-      expect(await screen.findByRole("button", { name: "Open performer" })).toBeInTheDocument();
+      expect(await screen.findByRole("link", { name: "Open performer" })).toBeInTheDocument();
       expect(screen.queryByText("Accept")).not.toBeInTheDocument();
       expect(mockFaces.suggestions).not.toHaveBeenCalled();
     });
@@ -613,7 +620,7 @@ describe("SegmentDetailPage", () => {
       renderPage();
 
       expect(await screen.findByRole("heading", { name: "Linked Person" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Open performer" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open performer" })).not.toBeInTheDocument();
       expect(screen.getAllByText("Linked Person").length).toBeGreaterThan(1);
     });
 
@@ -757,9 +764,13 @@ describe("SegmentDetailPage", () => {
       expect(heading.querySelector("svg.lucide-tag")).not.toBeNull();
       expect(screen.getAllByText("Opening")).toHaveLength(1);
       // The tag is opened from the header; the summary line does not repeat the heading.
-      expect(screen.queryByRole("button", { name: "Open tag" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Open video Video 99 at this segment" })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Open tag Opening" }));
+      expect(screen.queryByRole("link", { name: "Open tag" })).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Open video Video 99 at this segment" })).toHaveAttribute(
+        "href",
+        expect.stringMatching(/^\/video\/99\?(.*&)?t=12\b/),
+      );
+      expect(screen.getByRole("link", { name: "Open tag Opening" })).toHaveAttribute("href", "/tag/5");
+      fireEvent.click(screen.getByRole("link", { name: "Open tag Opening" }));
       expect(onNavigate).toHaveBeenCalledWith({ page: "tag", id: 5 });
       expect(mockFaces.get).not.toHaveBeenCalled();
     });

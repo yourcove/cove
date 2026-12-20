@@ -2145,7 +2145,18 @@ describe("FaceDetailPage", () => {
       mockHeaderFace(linkedFace);
       const { onNavigate } = renderPage();
 
-      fireEvent.click(await screen.findByRole("button", { name: "Linked to Jane Doe" }));
+      const chip = await screen.findByRole("link", { name: "Linked to Jane Doe" });
+      expect(chip).toHaveAttribute("href", "/performer/12");
+      // The Overview tab's Linked Performer section links the same way.
+      const overviewLink = screen.getByRole("link", { name: "Jane Doe" });
+      expect(overviewLink).toHaveAttribute("href", "/performer/12");
+
+      // A modified click leaves the browser to open the link in a new tab.
+      expect(fireEvent.click(chip, { ctrlKey: true })).toBe(true);
+      expect(fireEvent.click(overviewLink, { ctrlKey: true })).toBe(true);
+      expect(onNavigate).not.toHaveBeenCalled();
+
+      fireEvent.click(chip);
       expect(onNavigate).toHaveBeenCalledWith({ page: "performer", id: 12 });
       expect(screen.queryByText("Unlinked")).not.toBeInTheDocument();
     });
@@ -2156,11 +2167,12 @@ describe("FaceDetailPage", () => {
       renderPage();
 
       await screen.findByRole("heading", { level: 1 });
-      // The header chip, not the Overview tab's own performer button, which also names the performer.
+      // The header chip, not the Overview tab's own performer name, which also names the performer.
       const headerChip = screen.getAllByText("Performer #12").find((element) => element.closest(".basis-full"));
       expect(headerChip).toBeDefined();
-      expect(headerChip?.closest("button")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Linked to Performer #12" })).not.toBeInTheDocument();
+      expect(headerChip?.closest("a")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Linked to Performer #12" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Performer #12" })).not.toBeInTheDocument();
     });
 
     it("says an unlinked face is unlinked and marks a suggested title", async () => {
@@ -2175,7 +2187,7 @@ describe("FaceDetailPage", () => {
 
       expect(await screen.findByRole("heading", { level: 1, name: "Jane Doe (suggested)" })).toBeInTheDocument();
       expect(screen.getByText("Unlinked")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Linked to Jane Doe" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Linked to Jane Doe" })).not.toBeInTheDocument();
     });
   });
 });

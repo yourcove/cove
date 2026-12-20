@@ -62,6 +62,7 @@ import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { EntityDetailTabs } from "../components/EntityDetailTabs";
 import { FaceAppearanceTile, SuggestedNameMarker } from "../components/EntityCards";
 import { FieldProvenanceHover, formatDate } from "../components/shared";
+import { createRouteLinkProps } from "../components/cardNavigation";
 import { useDetailListQuery } from "../hooks/useDetailListQuery";
 import {
   DetailListStateCacheProvider,
@@ -849,16 +850,23 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           </div>
 
           {face.performerId ? (
-            <div className="mt-4 space-y-3">
-              <button
-                type="button"
-                onClick={() => canReadPerformers && onNavigate({ page: "performer", id: face.performerId })}
-                className={`text-left text-base font-medium ${canReadPerformers ? "text-accent hover:underline" : "text-foreground"}`}
-              >
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="text-base font-medium">
                 <FieldProvenanceHover fieldProvenance={face.fieldProvenance} fieldKey="performer_id">
-                  {face.performerName || `Performer #${face.performerId}`}
+                  {canReadPerformers ? (
+                    <a
+                      {...createRouteLinkProps<HTMLAnchorElement>({ page: "performer", id: face.performerId }, () =>
+                        onNavigate({ page: "performer", id: face.performerId }),
+                      )}
+                      className="text-accent hover:underline"
+                    >
+                      {face.performerName || `Performer #${face.performerId}`}
+                    </a>
+                  ) : (
+                    <span className="text-foreground">{face.performerName || `Performer #${face.performerId}`}</span>
+                  )}
                 </FieldProvenanceHover>
-              </button>
+              </div>
               {canWriteFace ? (
                 <button
                   type="button"
@@ -1762,13 +1770,14 @@ function FacePerformerChip({
   return (
     <FieldProvenanceHover fieldProvenance={face.fieldProvenance} fieldKey="performer_id">
       {canReadPerformers ? (
-        <button
-          type="button"
-          onClick={() => onNavigate({ page: "performer", id: performerId })}
+        <a
+          {...createRouteLinkProps<HTMLAnchorElement>({ page: "performer", id: performerId }, () =>
+            onNavigate({ page: "performer", id: performerId }),
+          )}
           className={`${PERFORMER_CHIP_CLASS} border-accent/30 bg-accent/10 text-accent transition-colors hover:bg-accent/20`}
         >
           {content}
-        </button>
+        </a>
       ) : (
         <span className={`${PERFORMER_CHIP_CLASS} border-border bg-card/60 text-foreground`}>{content}</span>
       )}

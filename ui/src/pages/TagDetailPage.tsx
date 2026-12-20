@@ -636,6 +636,7 @@ function TagHierarchyLinks({
                 name={parent.name}
                 tag={parent}
                 provenance={resolveTagProvenance(parent, tag.fieldProvenance, "parents")}
+                route={{ page: "tag", id: parent.id }}
                 onClick={() => onNavigate({ page: "tag", id: parent.id })}
               />
             ))}
@@ -652,6 +653,7 @@ function TagHierarchyLinks({
                 name={child.name}
                 tag={child}
                 provenance={resolveTagProvenance(child, tag.fieldProvenance, "children")}
+                route={{ page: "tag", id: child.id }}
                 onClick={() => onNavigate({ page: "tag", id: child.id })}
               />
             ))}

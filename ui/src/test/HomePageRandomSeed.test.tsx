@@ -258,7 +258,7 @@ describe("HomePage random rows", () => {
 
     renderHomePage(onNavigate);
 
-    fireEvent.click(await screen.findByRole("button", { name: "View All" }));
+    fireEvent.click(await screen.findByRole("link", { name: "View All" }));
 
     expect(onNavigate).toHaveBeenCalledWith({
       page: "videos",
@@ -290,7 +290,7 @@ describe("HomePage random rows", () => {
     expect(await screen.findByText("Resume item")).toBeInTheDocument();
     expect(mocks.videoGet).toHaveBeenCalledWith(10);
 
-    fireEvent.click(screen.getByRole("button", { name: "View All" }));
+    fireEvent.click(screen.getByRole("link", { name: "View All" }));
     expect(onNavigate).toHaveBeenCalledWith({ page: "group", id: 3 });
   });
 
@@ -353,7 +353,13 @@ describe("HomePage random rows", () => {
 
     renderHomePage(onNavigate);
 
-    fireEvent.click(await screen.findByRole("button", { name: "View All" }));
+    const viewAll = await screen.findByRole("link", { name: "View All" });
+    // The address carries the row's sort and seed, so a new tab opens the same list.
+    const href = new URL(viewAll.getAttribute("href")!, window.location.origin);
+    expect(href.pathname).toBe("/videos");
+    expect(href.searchParams.get("sort")).toBe("random");
+    expect(href.searchParams.get("seed")).toBe(String(expectedSeed));
+    fireEvent.click(viewAll);
 
     expect(onNavigate).toHaveBeenCalledWith({
       page: "videos",
@@ -406,7 +412,7 @@ describe("HomePage random rows", () => {
 
     renderHomePage(onNavigate);
 
-    fireEvent.click(await screen.findByRole("button", { name: "View All" }));
+    fireEvent.click(await screen.findByRole("link", { name: "View All" }));
 
     expect(onNavigate).toHaveBeenCalledWith({
       page: "videos",
@@ -429,7 +435,7 @@ describe("HomePage random rows", () => {
 
     renderHomePage(onNavigate);
 
-    fireEvent.click(await screen.findByRole("button", { name: "View All" }));
+    fireEvent.click(await screen.findByRole("link", { name: "View All" }));
 
     expect(onNavigate).toHaveBeenCalledWith({
       page: "videos",
@@ -475,7 +481,7 @@ describe("HomePage random rows", () => {
       findFilter: expect.objectContaining({ q: "saved", page: 1, perPage: 25, sort: "date", direction: "asc" }),
       objectFilter: { organizedCriterion: { modifier: "EQUALS", value: true } },
     });
-    fireEvent.click(screen.getByRole("button", { name: "View All" }));
+    fireEvent.click(screen.getByRole("link", { name: "View All" }));
     expect(onNavigate).toHaveBeenCalledWith({
       page: mode,
       listFilter: { q: "saved", page: 1, sort: "date", direction: "asc" },
@@ -536,7 +542,7 @@ describe("HomePage random rows", () => {
         }),
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "View All" }));
+    fireEvent.click(screen.getByRole("link", { name: "View All" }));
     expect(onNavigate).toHaveBeenCalledWith(
       expect.objectContaining({ page: "segments", profileId: 7, listView: "list" }),
     );
@@ -615,7 +621,7 @@ describe("HomePage random rows", () => {
         seed: expect.any(Number),
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "View All" }));
+    fireEvent.click(screen.getByRole("link", { name: "View All" }));
     expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ page: "segments", segmentsView: "raw" }));
   });
 });

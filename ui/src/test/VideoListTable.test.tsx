@@ -120,6 +120,37 @@ describe("VideoListTable", () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it("links a row's studio and performers without opening the row's video", () => {
+    const onNavigate = vi.fn();
+    const video = {
+      ...makeVideo(4, "Linked"),
+      studioId: 7,
+      studioName: "Example Studio",
+      performers: [{ id: 12, name: "Example Performer" }],
+    } as Video;
+    render(
+      <VideoListTable
+        entries={[{ kind: "video", id: 4, video }]}
+        columnIds={["studio", "performers"]}
+        engagementById={new Map()}
+        onNavigate={onNavigate}
+      />,
+    );
+
+    const studio = screen.getByRole("link", { name: "Example Studio" });
+    const performer = screen.getByRole("link", { name: "Example Performer" });
+    expect(studio).toHaveAttribute("href", "/studio/7");
+    expect(performer).toHaveAttribute("href", "/performer/12");
+
+    // A modified click opens a new tab and neither navigates here nor opens the row.
+    expect(fireEvent.click(studio, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(performer);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith({ page: "performer", id: 12 });
+  });
+
   it("sizes fixed columns and leaves fluid columns to share the rest", () => {
     render(
       <VideoListTable
@@ -244,7 +275,14 @@ describe("VideoListTable", () => {
     );
     const cell = screen.getByText("Best of").closest("td");
     expect(cell).toHaveAttribute("colspan", "4");
-    fireEvent.click(screen.getByText("Best of"));
+    const link = screen.getByRole("link", { name: "Best of" });
+    expect(link).toHaveAttribute("href", "/compilation/9/play");
+    // A modified click opens a new tab and does not also open the row here.
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith({ page: "compilation", id: 9 });
   });
 

@@ -203,6 +203,7 @@ export function PerformerContextTagList({
           name={application.tag.name}
           tag={application.tag}
           provenance={[toTagProvenance(application)]}
+          route={onNavigate ? { page: "tag", id: application.tag.id } : undefined}
           onClick={onNavigate ? () => onNavigate({ page: "tag", id: application.tag.id }) : undefined}
         />
       ))}

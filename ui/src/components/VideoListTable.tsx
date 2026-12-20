@@ -11,6 +11,7 @@ import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import type { EntityEngagement, Group, VideoListEntry } from "../api/types";
 import { toggleOptionsFromEvent, type MultiSelectToggleHandler } from "../hooks/useMultiSelect";
 import { useListPageCardSizeContext } from "./ListPageCardSizeContext";
+import { createNestedRouteLinkProps } from "./cardNavigation";
 import {
   clampVideoListColumnWidth,
   DEFAULT_VIDEO_LIST_COLUMN_IDS,
@@ -345,16 +346,14 @@ function CompilationRow({
             <Layers className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onNavigate({ page: "compilation", id: group.id });
-              }}
+            <a
+              {...createNestedRouteLinkProps<HTMLAnchorElement>({ page: "compilation", id: group.id }, () =>
+                onNavigate({ page: "compilation", id: group.id }),
+              )}
               className="min-w-0 truncate text-left font-medium text-foreground transition-colors hover:text-accent"
             >
               {group.name}
-            </button>
+            </a>
             <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-accent">
               Compilation
             </span>

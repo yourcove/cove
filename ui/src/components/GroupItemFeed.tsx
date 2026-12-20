@@ -1,3 +1,4 @@
+import { createRouteLinkProps } from "./cardNavigation";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Film, Image as ImageIcon, Layers, RotateCcw } from "lucide-react";
 import { buildMixedGroupItems, toFeedItem } from "../utils/mixedGroupItems";
@@ -203,13 +204,14 @@ export function GroupItemFeed({
               {totalCount} {totalCount === 1 ? "item" : "items"}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate({ page: "group", id: normalizedGroupId })}
+          <a
+            {...createRouteLinkProps<HTMLAnchorElement>({ page: "group", id: normalizedGroupId }, () =>
+              onNavigate({ page: "group", id: normalizedGroupId }),
+            )}
             className="rounded-md border border-border px-3 py-2 text-sm text-foreground hover:border-accent"
           >
             Open group
-          </button>
+          </a>
         </div>
       ) : null}
 

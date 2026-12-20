@@ -1,3 +1,4 @@
+import { createNestedRouteLinkProps } from "../../components/cardNavigation";
 import { useMemo } from "react";
 import { Fingerprint, FolderOpen } from "lucide-react";
 import { VirtualizedEntityGrid } from "../../components/VirtualizedEntityLayouts";
@@ -210,32 +211,25 @@ export function RawSegmentListRow({
           {canReadVideos || faceRoute ? (
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {canReadVideos ? (
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onNavigate({ page: "video", id: item.hostId, seekTo: item.startSec });
-                  }}
+                <a
+                  {...createNestedRouteLinkProps<HTMLAnchorElement>(
+                    { page: "video", id: item.hostId, seekTo: item.startSec },
+                    () => onNavigate({ page: "video", id: item.hostId, seekTo: item.startSec }),
+                  )}
                   className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   Open video
-                </button>
+                </a>
               ) : null}
               {faceRoute ? (
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onNavigate(faceRoute);
-                  }}
+                <a
+                  {...createNestedRouteLinkProps<HTMLAnchorElement>(faceRoute, () => onNavigate(faceRoute))}
                   className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
                 >
                   <Fingerprint className="h-3.5 w-3.5" />
                   Open face
-                </button>
+                </a>
               ) : null}
             </div>
           ) : null}

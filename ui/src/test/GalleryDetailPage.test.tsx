@@ -292,6 +292,7 @@ describe("GalleryDetailPage", () => {
 
     expect((await screen.findAllByRole("heading", { name: "Summer Set" })).length).toBeGreaterThan(0);
     expect(screen.getByText("Alex")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sunset Studio" })).toBeInTheDocument();
     expect(await screen.findByText("Cover Frame")).toBeInTheDocument();
 
     const tabs = screen.getByRole("tablist", { name: /detail tabs/i });
