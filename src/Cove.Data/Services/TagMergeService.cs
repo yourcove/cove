@@ -761,8 +761,9 @@ public sealed class TagMergeService(
         foreach (var interval in playbackIntervals)
             interval.Context = TagReferenceJsonRewriter.Rewrite(interval.Context, tagIdMap);
 
+        // Every supported reference names a tag in a key, filter entity or custom field type.
         var payloadSegments = await StoredJsonReferenceScan.PrefilterBySourceIds(
-            db.Segments, "segments", "Payload", sourceIds).ToListAsync(ct);
+            db.Segments, "segments", "Payload", sourceIds, requiredText: "tag").ToListAsync(ct);
         foreach (var segment in payloadSegments)
             segment.Payload = TagReferenceJsonRewriter.Rewrite(segment.Payload, tagIdMap);
 
