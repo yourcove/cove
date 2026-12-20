@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Stats } from "../api/types";
 import { StatsPage } from "../pages/StatsPage";
@@ -52,17 +52,28 @@ const stats: Stats = {
   totalFavorites: 0,
 };
 
+const statsResponse = vi.hoisted(() => ({ current: undefined as Stats | undefined }));
+
 vi.mock("../api/client", () => ({
-  system: { stats: vi.fn(async () => stats) },
+  system: { stats: vi.fn(async () => statsResponse.current) },
 }));
+
+function renderStats(response: Stats) {
+  statsResponse.current = response;
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <StatsPage />
+    </QueryClientProvider>,
+  );
+}
+
+function card(label: string) {
+  return screen.getByText(label).closest(".rounded-lg") as HTMLElement;
+}
 
 describe("StatsPage", () => {
   it("shows durations in days, hours and minutes like the media list totals", async () => {
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <StatsPage />
-      </QueryClientProvider>,
-    );
+    renderStats(stats);
 
     expect(await screen.findByText("640d 3h 0m")).toBeTruthy();
     expect(screen.getByText("2h 20m")).toBeTruthy();
@@ -73,5 +84,40 @@ describe("StatsPage", () => {
     expect(screen.getByText("1d 2h 0m")).toBeTruthy();
     expect(screen.getByText("0s")).toBeTruthy();
     expect(screen.queryByText(/^\d+:\d{2}(:\d{2})?$/)).toBeNull();
+  });
+
+  it("shows every count exactly when none is an estimate", async () => {
+    renderStats({ ...stats, segmentCount: 1_234_567, videoCount: 10, estimatedCounts: [] });
+
+    expect(await screen.findByText("1,234,567")).toBeTruthy();
+    expect(screen.getByText("1,234,577 total entities")).toBeTruthy();
+    expect(screen.queryByText("Estimated")).toBeNull();
+    expect(screen.queryByText(/≈/)).toBeNull();
+  });
+
+  it("rounds and marks only the counts the API reports as estimates", async () => {
+    renderStats({
+      ...stats,
+      videoCount: 34_881,
+      segmentCount: 54_115_532,
+      tagApplicationCount: 1_473_896,
+      detectionCount: 355_752,
+      estimatedCounts: ["segmentCount", "tagApplicationCount"],
+    });
+
+    expect(await screen.findByText("≈54.1M")).toBeTruthy();
+    expect(screen.getByText("≈1.47M")).toBeTruthy();
+    expect(screen.getByText("355,752")).toBeTruthy();
+    expect(screen.getByText("34,881")).toBeTruthy();
+    expect(screen.getAllByText("Estimated")).toHaveLength(2);
+
+    const segments = card("Segments");
+    expect(within(segments).getByText("Estimated")).toBeTruthy();
+    expect(segments.getAttribute("title")).toMatch(/estimate/i);
+    expect(within(card("Detections")).queryByText("Estimated")).toBeNull();
+
+    // Segments are part of the total, so it is an estimate too.
+    const total = screen.getByText("≈54.2M total entities");
+    expect(total.getAttribute("title")).toMatch(/estimate/i);
   });
 });

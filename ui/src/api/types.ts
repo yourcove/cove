@@ -2313,6 +2313,8 @@ export interface Stats {
   totalLikes: number;
   totalDerivedLikes: number;
   totalFavorites: number;
+  /** The names of the counts above that are PostgreSQL row estimates rather than exact counts. */
+  estimatedCounts?: string[];
 }
 
 export interface SystemStatus {
