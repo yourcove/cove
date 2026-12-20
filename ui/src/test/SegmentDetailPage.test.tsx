@@ -251,6 +251,9 @@ describe("SegmentDetailPage", () => {
     expect(screen.getAllByText("Action Beat").length).toBeGreaterThan(0);
     expect(screen.getByText("2 of 3 raw segments in this video")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Open segment 0:10 - 0:28" })).toBeInTheDocument();
+    // The header steps to the neighbouring raw segments with links, which can also open in a new tab.
+    expect(screen.getByRole("link", { name: "Open previous raw segment" })).toHaveAttribute("href", "/segment/6");
+    expect(screen.getByRole("link", { name: "Open next raw segment" })).toHaveAttribute("href", "/segment/8");
     expect(screen.getByText("joins 2 raw segments")).toBeInTheDocument();
   });
 

@@ -1,3 +1,4 @@
+import { createRouteLinkProps } from "../components/cardNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1068,26 +1069,28 @@ export function SegmentDetailPage({ id, onNavigate }: Props) {
         actions={
           <>
             {previousSegment ? (
-              <button
-                type="button"
+              <a
                 aria-label="Open previous raw segment"
                 title="Open previous raw segment"
-                onClick={() => onNavigate({ page: "segment", id: previousSegment.id })}
+                {...createRouteLinkProps<HTMLAnchorElement>({ page: "segment", id: previousSegment.id }, () =>
+                  onNavigate({ page: "segment", id: previousSegment.id }),
+                )}
                 className="inline-flex items-center justify-center rounded p-1 text-secondary transition hover:bg-card hover:text-foreground"
               >
                 <ChevronLeft className="h-4 w-4" />
-              </button>
+              </a>
             ) : null}
             {nextSegment ? (
-              <button
-                type="button"
+              <a
                 aria-label="Open next raw segment"
                 title="Open next raw segment"
-                onClick={() => onNavigate({ page: "segment", id: nextSegment.id })}
+                {...createRouteLinkProps<HTMLAnchorElement>({ page: "segment", id: nextSegment.id }, () =>
+                  onNavigate({ page: "segment", id: nextSegment.id }),
+                )}
                 className="inline-flex items-center justify-center rounded p-1 text-secondary transition hover:bg-card hover:text-foreground"
               >
                 <ChevronRight className="h-4 w-4" />
-              </button>
+              </a>
             ) : null}
             <SegmentHeaderLinks
               videoTitle={segment.hostTitle}
