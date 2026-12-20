@@ -878,6 +878,7 @@ function ResolvedSpanSourceDetails({
                   derivedOperator ?? derivedQueryDescriptor.operator,
                   profileName,
                 )}
+                route={{ page: "tag", id: tagId }}
                 onClick={() => onNavigate({ page: "tag", id: tagId })}
               />,
             ),
@@ -925,6 +926,7 @@ function ResolvedSpanSourceDetails({
         <TagBadge
           name={detail.span.tagName}
           provenance={buildSpanTagProvenance(detail, profileName)}
+          route={{ page: "tag", id: detail.span.tagId! }}
           onClick={() => onNavigate({ page: "tag", id: detail.span.tagId! })}
         />
       ) : (

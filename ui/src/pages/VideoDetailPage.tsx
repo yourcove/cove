@@ -1855,6 +1855,7 @@ export function DetailsTab({
                 name={tag.name}
                 tag={tag}
                 provenance={resolveTagProvenance(tag, video.fieldProvenance)}
+                route={{ page: "tag", id: tag.id }}
                 onClick={() => onNavigate({ page: "tag", id: tag.id })}
               />
             ))}

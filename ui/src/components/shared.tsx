@@ -13,6 +13,8 @@ export { FieldProvenanceHover } from "./FieldProvenanceHover";
 export { TagProvenanceHover } from "./TagProvenanceHover";
 import { getResolutionBucketLabel } from "../utils/resolutionBuckets";
 import { usePopoverPosition } from "../hooks/usePopoverPosition";
+import type { Route } from "../router/location";
+import { createRouteLinkProps } from "./cardNavigation";
 
 type TagBadgeData = Pick<Tag, "color" | "tagGroupColor"> &
   Partial<Pick<Tag, "id" | "name" | "description" | "imagePath" | "hasImage" | "tagGroupName">>;
@@ -23,6 +25,7 @@ export function TagBadge({
   groupColor,
   groupName,
   onClick,
+  route,
   provenance,
   reportable,
   onReportIncorrect,
@@ -34,6 +37,8 @@ export function TagBadge({
   groupColor?: string | null;
   groupName?: string | null;
   onClick?: () => void;
+  /** Where a clickable chip leads: with onClick and a route the chip is a link that runs onClick on a plain click. */
+  route?: Route;
   provenance?: TagProvenance[];
   reportable?: boolean;
   onReportIncorrect?: () => void;
@@ -73,14 +78,14 @@ export function TagBadge({
   // Without a menu, the whole chip is a single button (or static span) as before.
   if (!hasMenu) {
     const badge = interactive ? (
-      <button
-        type="button"
+      <TagBadgeTrigger
+        route={route}
         onClick={onClick}
         style={colorStyle}
         className="inline-flex min-h-9 items-center gap-1.5 rounded border border-border bg-card px-2.5 py-1 text-xs font-medium text-secondary transition hover:bg-card-hover hover:text-foreground sm:min-h-0 sm:px-2 sm:py-0.5"
       >
         {badgeContent}
-      </button>
+      </TagBadgeTrigger>
     ) : (
       <span
         style={colorStyle}
@@ -107,6 +112,7 @@ export function TagBadge({
       colorStyle={colorStyle}
       interactive={interactive}
       onClick={onClick}
+      route={route}
       provenance={provenance}
       mediaTag={mediaTag}
       onReportIncorrect={onReportIncorrect}
@@ -123,6 +129,7 @@ function TagBadgeWithMenu({
   colorStyle,
   interactive,
   onClick,
+  route,
   provenance,
   mediaTag,
   children,
@@ -133,6 +140,7 @@ function TagBadgeWithMenu({
   colorStyle?: CSSProperties;
   interactive: boolean;
   onClick?: () => void;
+  route?: Route;
   provenance?: TagProvenance[];
   mediaTag?: TagMediaReference;
   children: ReactNode;
@@ -145,13 +153,13 @@ function TagBadgeWithMenu({
       className="inline-flex min-h-9 items-center gap-1 rounded border border-border bg-card py-1 pl-2.5 pr-1 text-xs font-medium text-secondary sm:min-h-0 sm:py-0.5 sm:pl-2"
     >
       {interactive ? (
-        <button
-          type="button"
+        <TagBadgeTrigger
+          route={route}
           onClick={onClick}
           className="inline-flex items-center gap-1.5 transition hover:text-foreground"
         >
           {children}
-        </button>
+        </TagBadgeTrigger>
       ) : (
         <span className="inline-flex items-center gap-1.5">{children}</span>
       )}
@@ -169,6 +177,34 @@ function TagBadgeWithMenu({
     <TagProvenanceHover provenance={provenance} mediaTag={mediaTag}>
       {chip}
     </TagProvenanceHover>
+  );
+}
+
+/** The clickable part of a tag chip: a link when it has a route, otherwise a button. */
+function TagBadgeTrigger({
+  route,
+  onClick,
+  style,
+  className,
+  children,
+}: {
+  route?: Route;
+  onClick?: () => void;
+  style?: CSSProperties;
+  className: string;
+  children: ReactNode;
+}) {
+  if (route) {
+    return (
+      <a {...createRouteLinkProps<HTMLAnchorElement>(route, onClick)} style={style} className={className}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <button type="button" onClick={onClick} style={style} className={className}>
+      {children}
+    </button>
   );
 }
 

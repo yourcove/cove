@@ -455,6 +455,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
                     name={tag.name}
                     tag={tag}
                     provenance={resolveTagProvenance(tag, studio.fieldProvenance)}
+                    route={{ page: "tag", id: tag.id }}
                     onClick={() => onNavigate({ page: "tag", id: tag.id })}
                   />
                 ))}

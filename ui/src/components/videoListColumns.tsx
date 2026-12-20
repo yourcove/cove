@@ -313,6 +313,7 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
               key={tag.id}
               name={tag.name}
               tag={tag}
+              route={{ page: "tag", id: tag.id }}
               onClick={() => context.onNavigate({ page: "tag", id: tag.id })}
             />
           ))}

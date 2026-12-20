@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { TagBadge } from "../components/shared";
 
 const groupedTag = { color: null, tagGroupColor: "#5f95ce", tagGroupName: "Example group" };
@@ -45,5 +45,41 @@ describe("TagBadge group marker", () => {
     render(<TagBadge name="Ungrouped tag" tag={{ color: null, tagGroupColor: null, tagGroupName: null }} />);
 
     expect(screen.queryByTitle(/Tag group/)).not.toBeInTheDocument();
+  });
+});
+
+describe("TagBadge link", () => {
+  it("is a link to its route that leaves modified clicks to the browser", () => {
+    const onClick = vi.fn();
+    render(<TagBadge name="Linked tag" route={{ page: "tag", id: 5 }} onClick={onClick} />);
+
+    const link = screen.getByRole("link", { name: "Linked tag" });
+    expect(link).toHaveAttribute("href", "/tag/5");
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+    expect(onClick).not.toHaveBeenCalled();
+
+    fireEvent.click(link);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the link beside the action menu of a reportable tag", () => {
+    render(
+      <TagBadge
+        name="Detected tag"
+        route={{ page: "tag", id: 5 }}
+        onClick={() => {}}
+        reportable
+        onReportIncorrect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "Detected tag" })).toHaveAttribute("href", "/tag/5");
+  });
+
+  it("stays a button without a route", () => {
+    render(<TagBadge name="Action tag" onClick={() => {}} />);
+
+    expect(screen.getByRole("button", { name: "Action tag" })).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });
