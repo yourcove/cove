@@ -895,6 +895,7 @@ function ResolvedSpanSourceDetails({
                   derivedOperator ?? derivedQueryDescriptor.operator,
                   profileName,
                 )}
+                route={{ page: "performer", id: performerId }}
                 onClick={() => onNavigate({ page: "performer", id: performerId })}
               />,
             ),
@@ -910,6 +911,7 @@ function ResolvedSpanSourceDetails({
                   derivedOperator ?? derivedQueryDescriptor.operator,
                   profileName,
                 )}
+                route={{ page: "face", id: faceId }}
                 onClick={() => onNavigate({ page: "face", id: faceId })}
               />,
             ),

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { performers } from "../api/client";
 import { ResolvedSpanPlayPage } from "../pages/ResolvedSpanPlayPage";
 
 // The overview shows the parent video as a card, which loads its preview when it scrolls into view.
@@ -307,6 +308,39 @@ describe("ResolvedSpanPlayPage", () => {
     expect((await screen.findAllByText("Intersection")).length).toBeGreaterThan(0);
     expect(screen.getByText("Derived")).toBeInTheDocument();
     expect(screen.queryByText(/Union progress/i)).not.toBeInTheDocument();
+  });
+
+  it("links a derived segment's performer and face operands", async () => {
+    const detail = buildDetail();
+    detail.span.spanKey = "dq-intersection-5000-25000";
+    detail.span.tagName = "Intersection";
+
+    mockVideos.segments.spanDetail.mockResolvedValue(detail);
+    mockVideos.segments.spans.mockResolvedValue({ profileId: 3, spans: [] });
+    mockVideos.get.mockResolvedValue(buildVideo());
+    mockSegmentDisplayProfiles.get.mockResolvedValue({ id: 3, name: "Default Profile" });
+    vi.mocked(performers.get).mockResolvedValue({ id: 31, name: "Example Performer" } as never);
+    mockFaces.get.mockResolvedValue({ id: 41, label: "Example face" });
+
+    const onNavigate = vi.fn();
+    renderPage({
+      onNavigate,
+      spanKey: detail.span.spanKey,
+      profileId: 3,
+      derivedQueryDescriptor: {
+        operator: "intersection",
+        operands: [{ performerIds: [31] }, { faceIds: [41] }],
+      },
+    });
+
+    const performer = await screen.findByRole("link", { name: "Example Performer" });
+    expect(performer).toHaveAttribute("href", "/performer/31");
+    expect(await screen.findByRole("link", { name: "Example face" })).toHaveAttribute("href", "/face/41");
+
+    expect(fireEvent.click(performer, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+    fireEvent.click(performer);
+    expect(onNavigate).toHaveBeenCalledWith({ page: "performer", id: 31 });
   });
 
   it("creates a metadata-preserving video from the resolved span", async () => {

@@ -78,14 +78,14 @@ export function TagBadge({
   // Without a menu, the whole chip is a single button (or static span) as before.
   if (!hasMenu) {
     const badge = interactive ? (
-      <TagBadgeTrigger
+      <ChipTrigger
         route={route}
         onClick={onClick}
         style={colorStyle}
         className="inline-flex min-h-9 items-center gap-1.5 rounded border border-border bg-card px-2.5 py-1 text-xs font-medium text-secondary transition hover:bg-card-hover hover:text-foreground sm:min-h-0 sm:px-2 sm:py-0.5"
       >
         {badgeContent}
-      </TagBadgeTrigger>
+      </ChipTrigger>
     ) : (
       <span
         style={colorStyle}
@@ -153,13 +153,13 @@ function TagBadgeWithMenu({
       className="inline-flex min-h-9 items-center gap-1 rounded border border-border bg-card py-1 pl-2.5 pr-1 text-xs font-medium text-secondary sm:min-h-0 sm:py-0.5 sm:pl-2"
     >
       {interactive ? (
-        <TagBadgeTrigger
+        <ChipTrigger
           route={route}
           onClick={onClick}
           className="inline-flex items-center gap-1.5 transition hover:text-foreground"
         >
           {children}
-        </TagBadgeTrigger>
+        </ChipTrigger>
       ) : (
         <span className="inline-flex items-center gap-1.5">{children}</span>
       )}
@@ -180,8 +180,8 @@ function TagBadgeWithMenu({
   );
 }
 
-/** The clickable part of a tag chip: a link when it has a route, otherwise a button. */
-function TagBadgeTrigger({
+/** The clickable part of a tag or provenance chip: a link when it has a route, otherwise a button. */
+function ChipTrigger({
   route,
   onClick,
   style,
@@ -393,12 +393,15 @@ export function ProvenanceBadge({
   name,
   provenance,
   onClick,
+  route,
   sourceLabel = "Source",
   children,
 }: {
   name: string;
   provenance?: TagProvenance[];
   onClick?: () => void;
+  /** Where a clickable badge leads: with onClick and a route the badge is a link that runs onClick on a plain click. */
+  route?: Route;
   sourceLabel?: string;
   children?: ReactNode;
 }) {
@@ -411,13 +414,13 @@ export function ProvenanceBadge({
   );
 
   const badge = interactive ? (
-    <button
-      type="button"
+    <ChipTrigger
+      route={route}
       onClick={onClick}
       className="inline-flex min-h-9 items-center gap-1.5 rounded border border-border bg-card px-2.5 py-1 text-xs font-medium text-secondary transition hover:bg-card-hover hover:text-foreground sm:min-h-0 sm:px-2 sm:py-0.5"
     >
       {badgeContent}
-    </button>
+    </ChipTrigger>
   ) : (
     <span className="inline-flex items-center gap-1.5 rounded border border-border bg-card px-2 py-0.5 text-xs font-medium text-secondary">
       {badgeContent}
