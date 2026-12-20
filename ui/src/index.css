@@ -69,6 +69,38 @@ body {
   font-family: "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
+.filter-result-include {
+  color: var(--color-green-400);
+}
+
+.filter-result-exclude {
+  color: var(--color-red-400);
+}
+
+html[data-color-scheme="light"] .filter-result-include {
+  color: var(--color-green-700);
+}
+
+html[data-color-scheme="light"] .filter-result-exclude {
+  color: var(--color-red-700);
+}
+
+.filter-result-action[aria-pressed="false"]:not(:hover) svg {
+  opacity: 0.72;
+}
+
+.filter-result-action[aria-pressed="true"] circle {
+  fill: currentColor;
+}
+
+.filter-result-action[aria-pressed="true"] path {
+  stroke: #111827;
+}
+
+html[data-color-scheme="light"] .filter-result-action[aria-pressed="true"] path {
+  stroke: white;
+}
+
 /* Logical filter colors retain their dark-theme character while meeting text contrast in light themes. */
 html[data-color-scheme="light"] .filter-expression-any-label {
   color: #5b21b6;

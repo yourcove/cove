@@ -1841,10 +1841,17 @@ describe("FilterDialog", () => {
       );
 
       const option = await screen.findByRole("option", { name: optionName });
+      const include = within(option).getByRole("button", { name: `Include ${optionName}` });
+      const exclude = within(option).getByRole("button", { name: `Exclude ${optionName}` });
+      expect(include).toHaveAttribute("aria-pressed", "false");
+      expect(exclude).toHaveAttribute("aria-pressed", "false");
       await user.click(within(option).getByText(optionName));
       expect(screen.getByRole("button", { name: `Remove ${optionName}` })).toBeInTheDocument();
 
-      await user.click(within(option).getByRole("button", { name: `Exclude ${optionName}` }));
+      expect(include).toHaveAttribute("aria-pressed", "true");
+      await user.click(exclude);
+      expect(include).toHaveAttribute("aria-pressed", "false");
+      expect(exclude).toHaveAttribute("aria-pressed", "true");
       expect(
         within(screen.getByRole("group", { name: `Excluded ${criterion}` })).getByRole("button", {
           name: `Remove ${optionName}`,
