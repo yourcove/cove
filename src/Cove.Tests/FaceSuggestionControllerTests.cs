@@ -1141,7 +1141,7 @@ public sealed class FaceSuggestionControllerTests
             TopSuggestionComputedAt = DateTime.UtcNow,
         };
         context.Faces.AddRange(
-            Suggested("a 0.6", 0.6f),
+            Suggested("a 0.4", 0.4f),
             Suggested("b 1", 1f),
             Suggested("c 40", 40f),
             Suggested("d 90", 90f),
@@ -1155,7 +1155,7 @@ public sealed class FaceSuggestionControllerTests
             new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
             principalAccessor: scope.PrincipalAccessor);
 
-        async Task<string[]> ListLabelsAsync(string modifier, float value, float? value2 = null, float? minSuggestionConfidence = null)
+        async Task<string[]> ListLabelsAsync(string? modifier, float value, float? value2 = null, float? minSuggestionConfidence = null)
         {
             var result = await controller.List(
                 suggestionConfidence: value,
@@ -1169,12 +1169,31 @@ public sealed class FaceSuggestionControllerTests
         }
 
         // The criterion is entered in percent, so 1 means one percent rather than a 0..1 fraction of a hundred.
+        // (Stored suggestions start at 30%, so no card shows the rows below 1; they pin down the API's reading.)
         Assert.Equal(["b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.8f));
-        Assert.Equal(["a 0.6"], await ListLabelsAsync("LESS_THAN", 1));
-        Assert.Equal(["a 0.6", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.5f));
+        Assert.Equal(["a 0.4"], await ListLabelsAsync("LESS_THAN", 1));
+        Assert.Equal(["b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.5f));
         // Greater than is strict, like less than.
         Assert.Equal(["c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 1));
-        Assert.Equal(["e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 90));
+        // Every mode compares the whole percent a card shows: 90.4 shows as 90%, 92.4 as 92% and 92.5 as 93%.
+        Assert.Equal(["f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 90));
+        Assert.Equal(["f 92.4"], await ListLabelsAsync("EQUALS", 92));
+        Assert.Equal(["d 90", "e 90.4"], await ListLabelsAsync("EQUALS", 90));
+        Assert.Empty(await ListLabelsAsync("EQUALS", 92.5f));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "f 92.4", "g 92.5"], await ListLabelsAsync("NOT_EQUALS", 90));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4", "f 92.4"], await ListLabelsAsync("LESS_THAN", 93));
+        Assert.Equal(["a 0.4", "b 1", "c 40"], await ListLabelsAsync("LESS_THAN", 90));
+        Assert.Equal(["d 90", "e 90.4", "f 92.4"], await ListLabelsAsync("BETWEEN", 92, 90));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "g 92.5"], await ListLabelsAsync("NOT_BETWEEN", 90, 92));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("NOT_EQUALS", 92.5f));
+        Assert.Equal(["d 90", "e 90.4"], await ListLabelsAsync("BETWEEN", 89.5f, 91.5f));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4"], await ListLabelsAsync("LESS_THAN", 91.5f));
+        // Equality compares its value alone, even when a second value is sent.
+        Assert.Equal(["d 90", "e 90.4"], await ListLabelsAsync("EQUALS", 90, 95));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "f 92.4", "g 92.5"], await ListLabelsAsync("NOT_EQUALS", 90, 95));
+        // Without a modifier the value is a strict lower bound, and a between without its second value filters nothing.
+        Assert.Equal(["f 92.4", "g 92.5"], await ListLabelsAsync(null, 90));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("BETWEEN", 90));
         // The older minSuggestionConfidence parameter still reads a value of at most 1 as a fraction.
         Assert.Equal(["d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0, minSuggestionConfidence: 0.9f));
     }

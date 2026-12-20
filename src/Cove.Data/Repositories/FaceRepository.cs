@@ -216,16 +216,28 @@ public class FaceRepository : IFaceRepository
         => confidence <= 1f ? confidence * 100f : confidence;
 
     // Translates the suggestion-confidence criterion onto the stored Face.TopSuggestionConfidence column
-    // so filtering happens in SQL. Equality carries a small tolerance because the stored confidence is a
-    // float. The criterion is always a percent: unlike minSuggestionConfidence, a value of at most 1 is
-    // not a fraction, so that "greater than 1" means one percent.
+    // so filtering happens in SQL. The criterion is always a percent: unlike minSuggestionConfidence, a
+    // value of at most 1 is not a fraction, so that "greater than 1" means one percent.
+    //
+    // Cards show the confidence rounded to a whole percent (half up), so every mode compares that shown
+    // value: "equals 92" matches a stored 92.4, and "greater than 92" leaves it out. Each comparison
+    // of the rounded value becomes a bound on the stored one: rounded >= n exactly when
+    // stored >= ceil(n) - 0.5, and rounded <= n exactly when stored < floor(n) + 0.5.
     private static IQueryable<Face> ApplyStoredConfidenceCriterion(IQueryable<Face> query, DoubleCriterion? criterion)
     {
         if (criterion is null)
             return query;
 
-        var value = (float)criterion.Value;
-        var value2 = criterion.Value2.HasValue ? (float)criterion.Value2.Value : (float?)null;
+        static float ShownAtLeast(double percent) => (float)(Math.Ceiling(percent) - 0.5);
+        static float ShownAbove(double percent) => (float)(Math.Floor(percent) + 0.5);
+
+        var value = criterion.Value;
+        // Only the between modes have a second value; equality compares the first alone even if one is sent.
+        var isRange = criterion.Modifier is CriterionModifier.Between or CriterionModifier.NotBetween && criterion.Value2.HasValue;
+        var lo = isRange ? Math.Min(value, criterion.Value2!.Value) : value;
+        var hi = isRange ? Math.Max(value, criterion.Value2!.Value) : value;
+        var from = ShownAtLeast(lo);
+        var until = ShownAbove(hi);
 
         switch (criterion.Modifier)
         {
@@ -234,31 +246,24 @@ public class FaceRepository : IFaceRepository
                 return query.Where(face => face.TopSuggestionPerformerId == null);
             case CriterionModifier.NotNull:
                 return query;
-            case CriterionModifier.NotEquals:
-                return query.Where(face => face.TopSuggestionConfidence < value - 0.0001f || face.TopSuggestionConfidence > value + 0.0001f);
-            case CriterionModifier.LessThan:
-                return query.Where(face => face.TopSuggestionConfidence < value);
-            case CriterionModifier.Between:
-                if (value2.HasValue)
-                {
-                    var lo = Math.Min(value, value2.Value);
-                    var hi = Math.Max(value, value2.Value);
-                    return query.Where(face => face.TopSuggestionConfidence >= lo && face.TopSuggestionConfidence <= hi);
-                }
-                return query;
-            case CriterionModifier.NotBetween:
-                if (value2.HasValue)
-                {
-                    var lo = Math.Min(value, value2.Value);
-                    var hi = Math.Max(value, value2.Value);
-                    return query.Where(face => face.TopSuggestionConfidence < lo || face.TopSuggestionConfidence > hi);
-                }
-                return query;
             case CriterionModifier.Equals:
-                return query.Where(face => face.TopSuggestionConfidence >= value - 0.0001f && face.TopSuggestionConfidence <= value + 0.0001f);
+            case CriterionModifier.Between when criterion.Value2.HasValue:
+                // An equality with a fractional value gives from > until and so matches nothing.
+                return query.Where(face => face.TopSuggestionConfidence >= from && face.TopSuggestionConfidence < until);
+            case CriterionModifier.NotEquals:
+            case CriterionModifier.NotBetween when criterion.Value2.HasValue:
+                return query.Where(face => face.TopSuggestionConfidence < from || face.TopSuggestionConfidence >= until);
+            case CriterionModifier.Between or CriterionModifier.NotBetween:
+                return query;
+            case CriterionModifier.LessThan:
+                // Shown below n means shown at most ceil(n) - 1.
+                var below = ShownAtLeast(value);
+                return query.Where(face => face.TopSuggestionConfidence < below);
             default:
-                // Greater than, the default, is strict like less than: "greater than 90" leaves out exactly 90.
-                return query.Where(face => face.TopSuggestionConfidence > value);
+                // Greater than, the default, is strict like less than: shown above n means shown at
+                // least floor(n) + 1, so "greater than 90" leaves out faces shown as 90%.
+                var above = ShownAbove(value);
+                return query.Where(face => face.TopSuggestionConfidence >= above);
         }
     }
 
