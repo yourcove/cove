@@ -1059,6 +1059,61 @@ public sealed class FaceSuggestionControllerTests
         Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(Assert.IsType<OkObjectResult>(noPerformerRead.Result).Value));
     }
 
+    // The faces list filter dialog can exclude performers and choose a match mode for both performer criteria.
+    // The list used to read only the included ids and treat them as "includes", so a filter that only excluded
+    // a performer was dropped and a match mode had no effect.
+    [Fact]
+    public async Task List_AppliesTheMatchModeAndExcludedPerformersOfBothPerformerCriteria()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var first = new Performer { Name = "First" };
+        var second = new Performer { Name = "Second" };
+        context.Performers.AddRange(first, second);
+        await context.SaveChangesAsync(ct);
+        var suggestsFirst = new Face { Label = "Suggests first", TopSuggestionPerformerId = first.Id, TopSuggestionLocalPerformerId = first.Id, TopSuggestionPerformerName = first.Name, TopSuggestionConfidence = 90, TopSuggestionComputedAt = DateTime.UtcNow };
+        var suggestsSecond = new Face { Label = "Suggests second", TopSuggestionPerformerId = second.Id, TopSuggestionLocalPerformerId = second.Id, TopSuggestionPerformerName = second.Name, TopSuggestionConfidence = 80, TopSuggestionComputedAt = DateTime.UtcNow };
+        var suggestsExternal = new Face { Label = "Suggests an external performer", TopSuggestionPerformerId = 900_000, TopSuggestionPerformerName = "External", TopSuggestionConfidence = 70, TopSuggestionComputedAt = DateTime.UtcNow };
+        var linkedFirst = new Face { Label = "Linked first", PerformerId = first.Id };
+        var linkedSecond = new Face { Label = "Linked second", PerformerId = second.Id };
+        context.Faces.AddRange(suggestsFirst, suggestsSecond, suggestsExternal, linkedFirst, linkedSecond);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor);
+
+        async Task<string[]> ListLabelsAsync(
+            string? performerIds = null, string? performersModifier = null, string? performerExcludes = null,
+            string? topSuggestionPerformerIds = null, string? topSuggestionPerformersModifier = null, string? topSuggestionPerformerExcludes = null)
+        {
+            var result = await controller.List(
+                performerIds: performerIds,
+                performersModifier: performersModifier,
+                performerExcludes: performerExcludes,
+                topSuggestionPerformerIds: topSuggestionPerformerIds,
+                topSuggestionPerformersModifier: topSuggestionPerformersModifier,
+                topSuggestionPerformerExcludes: topSuggestionPerformerExcludes,
+                sort: "label",
+                cancellationToken: ct);
+            var page = Assert.IsType<PaginatedResponse<FaceDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            return page.Items.Select(face => face.Label!).ToArray();
+        }
+
+        Assert.Equal(["Suggests an external performer", "Suggests second"], await ListLabelsAsync(topSuggestionPerformerExcludes: $"{first.Id}"));
+        Assert.Equal(["Suggests an external performer", "Suggests second"], await ListLabelsAsync(topSuggestionPerformerIds: $"{first.Id}", topSuggestionPerformersModifier: "EXCLUDES"));
+        Assert.Equal(["Suggests first"], await ListLabelsAsync(topSuggestionPerformerIds: $"{first.Id}", topSuggestionPerformersModifier: "includes_all"));
+        Assert.Equal(["Suggests second"], await ListLabelsAsync(topSuggestionPerformerIds: $"{first.Id},{second.Id}", topSuggestionPerformerExcludes: $"{first.Id}"));
+        Assert.Equal(["Suggests an external performer"], await ListLabelsAsync(topSuggestionPerformersModifier: "IS_NULL"));
+        Assert.Equal(["Suggests first", "Suggests second"], await ListLabelsAsync(topSuggestionPerformersModifier: "NOT_NULL"));
+
+        Assert.Equal(["Linked second", "Suggests an external performer", "Suggests first", "Suggests second"], await ListLabelsAsync(performerExcludes: $"{first.Id}"));
+        Assert.Equal(["Linked first", "Linked second"], await ListLabelsAsync(performersModifier: "NOT_NULL"));
+        Assert.Equal(["Linked first"], await ListLabelsAsync(performerIds: $"{first.Id}"));
+    }
+
     [Fact]
     public async Task GetSimilar_MarksFacesTheUserRejectedForTheSourcePerformer()
     {

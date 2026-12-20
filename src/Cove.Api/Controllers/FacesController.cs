@@ -392,6 +392,8 @@ public partial class FacesController(
         [FromQuery] string? q = null,
         [FromQuery] int? performerId = null,
         [FromQuery] string? performerIds = null,
+        [FromQuery] string? performersModifier = null,
+        [FromQuery] string? performerExcludes = null,
         [FromQuery] bool? linked = null,
         [FromQuery] bool? ignored = null,
         [FromQuery] bool? merged = null,
@@ -424,6 +426,8 @@ public partial class FacesController(
         [FromQuery] float? suggestionConfidence2 = null,
         [FromQuery] string? suggestionConfidenceModifier = null,
         [FromQuery] string? topSuggestionPerformerIds = null,
+        [FromQuery] string? topSuggestionPerformersModifier = null,
+        [FromQuery] string? topSuggestionPerformerExcludes = null,
         [FromQuery] string? performerFilter = null,
         [FromQuery] string? sort = null,
         [FromQuery] SortDirection direction = SortDirection.Asc,
@@ -444,7 +448,7 @@ public partial class FacesController(
         var filter = new FaceFilter
         {
             PerformerId = performerId,
-            PerformersCriterion = BuildIncludesCriterion(ParseIntList(performerIds)),
+            PerformersCriterion = BuildMultiIdCriterion(performerIds, performerExcludes, performersModifier),
             LinkedCriterion = BuildBoolCriterion(linked),
             IgnoredCriterion = BuildBoolCriterion(ignored),
             MergedIntoFaceId = mergedIntoFaceId,
@@ -460,7 +464,7 @@ public partial class FacesController(
             ImageCountCriterion = BuildIntCriterion(imageCount, imageCount2, imageCountModifier),
             MinSuggestionConfidence = minSuggestionConfidence,
             SuggestionConfidenceCriterion = BuildConfidenceCriterion(suggestionConfidence, suggestionConfidence2, suggestionConfidenceModifier),
-            TopSuggestionPerformersCriterion = BuildIncludesCriterion(ParseIntList(topSuggestionPerformerIds)),
+            TopSuggestionPerformersCriterion = BuildMultiIdCriterion(topSuggestionPerformerIds, topSuggestionPerformerExcludes, topSuggestionPerformersModifier),
             PerformerFilterCriterion = performerFilterCriterion,
             CustomFieldCriteria = ParseCustomFieldCriteria(customFieldCriteria),
         };
@@ -609,8 +613,32 @@ public partial class FacesController(
     private static BoolCriterion? BuildBoolCriterion(bool? value)
         => value.HasValue ? new BoolCriterion { Value = value.Value } : null;
 
-    private static MultiIdCriterion? BuildIncludesCriterion(List<int> ids)
-        => ids.Count > 0 ? new MultiIdCriterion { Value = ids, Modifier = CriterionModifier.Includes } : null;
+    // A performer criterion as the filter dialog writes it: the selected ids, the match mode, and the ids it excludes.
+    // Without a modifier the ids are included, as the list always took them. IS_NULL and NOT_NULL need no ids.
+    private static MultiIdCriterion? BuildMultiIdCriterion(string? ids, string? excludes, string? modifier)
+    {
+        var parsedModifier = ParseMultiIdModifier(modifier) ?? CriterionModifier.Includes;
+        var value = ParseIntList(ids);
+        var excluded = ParseIntList(excludes);
+        if (parsedModifier is CriterionModifier.IsNull or CriterionModifier.NotNull)
+            return new MultiIdCriterion { Modifier = parsedModifier };
+        if (value.Count == 0 && excluded.Count == 0)
+            return null;
+
+        return new MultiIdCriterion { Value = value, Modifier = parsedModifier, Excludes = excluded.Count > 0 ? excluded : null };
+    }
+
+    private static CriterionModifier? ParseMultiIdModifier(string? value)
+        => value?.Trim().ToUpperInvariant() switch
+        {
+            "INCLUDES" => CriterionModifier.Includes,
+            "INCLUDES_ALL" => CriterionModifier.IncludesAll,
+            "EXCLUDES" => CriterionModifier.Excludes,
+            "EXCLUDES_ALL" => CriterionModifier.ExcludesAll,
+            "IS_NULL" => CriterionModifier.IsNull,
+            "NOT_NULL" => CriterionModifier.NotNull,
+            _ => null,
+        };
 
     // The confidence params are percents (or a 0..1 fraction from older clients, which the repository
     // normalizes). A modifier without a value has nothing to compare against and is ignored, as the
