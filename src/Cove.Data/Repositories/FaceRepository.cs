@@ -257,7 +257,8 @@ public class FaceRepository : IFaceRepository
             case CriterionModifier.Equals:
                 return query.Where(face => face.TopSuggestionConfidence >= value - 0.0001f && face.TopSuggestionConfidence <= value + 0.0001f);
             default:
-                return query.Where(face => face.TopSuggestionConfidence >= value);
+                // Greater than, the default, is strict like less than: "greater than 90" leaves out exactly 90.
+                return query.Where(face => face.TopSuggestionConfidence > value);
         }
     }
 

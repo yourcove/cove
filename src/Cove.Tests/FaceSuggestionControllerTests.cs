@@ -1172,6 +1172,9 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(["b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.8f));
         Assert.Equal(["a 0.6"], await ListLabelsAsync("LESS_THAN", 1));
         Assert.Equal(["a 0.6", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.5f));
+        // Greater than is strict, like less than.
+        Assert.Equal(["c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 1));
+        Assert.Equal(["e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 90));
         // The older minSuggestionConfidence parameter still reads a value of at most 1 as a fraction.
         Assert.Equal(["d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0, minSuggestionConfidence: 0.9f));
     }
