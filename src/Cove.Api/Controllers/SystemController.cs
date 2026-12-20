@@ -190,6 +190,9 @@ public class SystemController(
         return estimates.Count == 1 ? estimates[0] : -1;
     }
 
+    private string FileTypeOf<TFile>() where TFile : BaseFileEntity
+        => (string)db.Model.FindEntityType(typeof(TFile))!.GetDiscriminatorValue()!;
+
     [HttpGet("stats")]
     [RequiresPermission(Permissions.SystemRead)]
     [RequiresUnscopedEntityAccess("read")]
@@ -219,14 +222,33 @@ public class SystemController(
         var tagApplicationCt = await CountLargeTableAsync(db.TagApplications, estimateLargeTables, ct);
         var aiRunCt = await db.AiRuns.CountAsync(ct);
 
-        var videoFileSize = await db.VideoFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
-        var imageFileSize = await db.ImageFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
-        var audioFileSize = await db.AudioFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
-        var textFileSize = await db.TextFiles.SumAsync(file => (long?)file.Size, ct) ?? 0L;
+        // One pass over the files table for every size and duration total: a separate sum per file type
+        // scans the whole table each time, which dominated the page on libraries with a million images.
+        var fileTotals = (await db.Set<BaseFileEntity>()
+                .GroupBy(file => EF.Property<string>(file, "FileType"))
+                .Select(group => new
+                {
+                    FileType = group.Key,
+                    Size = group.Sum(file => (long?)file.Size) ?? 0L,
+                    VideoDuration = group.Sum(file => (double?)((VideoFile)file).Duration) ?? 0d,
+                    AudioDuration = group.Sum(file => (double?)((AudioFile)file).Duration) ?? 0d,
+                })
+                .ToListAsync(ct))
+            .ToDictionary(row => row.FileType);
+
+        var videoFiles = fileTotals.GetValueOrDefault(FileTypeOf<VideoFile>());
+        var imageFiles = fileTotals.GetValueOrDefault(FileTypeOf<ImageFile>());
+        var audioFiles = fileTotals.GetValueOrDefault(FileTypeOf<AudioFile>());
+        var textFiles = fileTotals.GetValueOrDefault(FileTypeOf<TextFile>());
+
+        var videoFileSize = videoFiles?.Size ?? 0L;
+        var imageFileSize = imageFiles?.Size ?? 0L;
+        var audioFileSize = audioFiles?.Size ?? 0L;
+        var textFileSize = textFiles?.Size ?? 0L;
         var totalFileSize = videoFileSize + imageFileSize + audioFileSize + textFileSize;
 
-        var videoDuration = await db.VideoFiles.SumAsync(file => (double?)file.Duration, ct) ?? 0d;
-        var audioDuration = await db.AudioFiles.SumAsync(file => (double?)file.Duration, ct) ?? 0d;
+        var videoDuration = videoFiles?.VideoDuration ?? 0d;
+        var audioDuration = audioFiles?.AudioDuration ?? 0d;
 
         var engagementHostTypes = new[]
         {
