@@ -34,6 +34,7 @@ export default defineConfig({
     },
   },
   redirects: {
+    '/docs/user/walkthroughs/mark-moments-and-build-compilations/': '/docs/user/walkthroughs/mark-and-discover-moments-with-segments/',
     '/docs/get-started/': '/docs/user/walkthroughs/first-library/',
     '/docs/tutorial/': '/docs/user/walkthroughs/first-library/',
     '/docs/user/getting-started/first-run-setup/': '/docs/user/walkthroughs/first-library/',
@@ -130,7 +131,8 @@ export default defineConfig({
             { link: '/docs/user/walkthroughs/match-your-library/', label: 'Match your library' },
             { link: '/docs/user/walkthroughs/add-new-content/', label: 'Add new content' },
             { link: '/docs/user/walkthroughs/clean-up-a-library/', label: 'Clean up a library' },
-            { link: '/docs/user/walkthroughs/mark-moments-and-build-compilations/', label: 'Mark moments and build compilations' },
+            { link: '/docs/user/walkthroughs/mark-and-discover-moments-with-segments/', label: 'Mark and discover moments with segments' },
+            { link: '/docs/user/walkthroughs/build-and-play-compilations/', label: 'Build and play compilations' },
             { link: '/docs/user/walkthroughs/share-with-other-people/', label: 'Share with other people' },
           ],
         },

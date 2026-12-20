@@ -289,7 +289,18 @@ describe("TutorialStoryboardDialog", () => {
     expect(
       screen.getByAltText("Display Profiles settings with built-in profiles and a resolution rule"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mark moments and build compilations" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark and discover moments with segments" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build and play compilations" })).toBeInTheDocument();
+  });
+
+  it("opens the segments walkthrough from the old combined topic and continues to compilations", async () => {
+    const user = userEvent.setup();
+    const topicId = "mark-moments-and-build-compilations";
+    render(<TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId }} extensionTopics={[]} />);
+
+    expect(screen.getByRole("heading", { name: "Mark the first kiss" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Build and play compilations" }));
+    expect(screen.getByRole("heading", { name: "Choose two scenes" })).toBeInTheDocument();
   });
 
   it("renders search and filters from the shared website guide", () => {

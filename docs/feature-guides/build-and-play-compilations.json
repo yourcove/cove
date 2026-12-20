@@ -1,0 +1,204 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "build-and-play-compilations",
+  "title": "Build and play compilations",
+  "description": "Play two favorite scenes back to back. Save your own running order or let a filter choose the scenes.",
+  "order": 18,
+  "sections": [
+    {
+      "id": "build-a-compilation",
+      "title": "Choose two scenes",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Start with two segments that have start and end times. In this example, First kiss and Farewell kiss come from different videos. Both have the Kissing tag. If you already have two scenes, use those instead."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Mark and discover moments with segments",
+              "href": "/docs/user/walkthroughs/mark-and-discover-moments-with-segments/",
+              "topicId": "mark-and-discover-moments-with-segments"
+            }
+          ]
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open Segments.",
+            "If Raw segments is active, switch to Segments.",
+            "Open Filters.",
+            "Choose Tags.",
+            "Include Kissing.",
+            "Select Apply.",
+            "Select the checkbox for the kiss in the first video.",
+            "Select the checkbox for the kiss in the second video.",
+            "Choose Add to group in the selection bar.",
+            "Enter Favorite kisses under Or create a new group.",
+            "Select Add to group to confirm."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Open Groups and choose Favorite kisses. Look for two ranges on the Items tab. Both may be labeled Kissing, so use the source videos and times to tell them apart. Select Play. When the first range ends, playback should jump to the other video."
+        },
+        {
+          "type": "image",
+          "src": "assets/tutorial-group-detail.webp",
+          "alt": "Sample static group detail page showing its description, media counts, and member videos",
+          "caption": "The group page shows its purpose, kind, item count, and members."
+        }
+      ]
+    },
+    {
+      "id": "arrange",
+      "title": "Change the running order",
+      "blocks": [
+        {
+          "type": "steps",
+          "items": [
+            "Open the Items tab of Favorite kisses.",
+            "Sort by Item # in ascending order.",
+            "Use the drag handle to move the second scene above the first.",
+            "Select Play."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The scene you watched second should now play first. If you cannot drag an item, clear the search, filters and selection. Use the first page with a fixed page size."
+        },
+        {
+          "type": "paragraph",
+          "text": "To take a scene out of the compilation, select the item and choose Remove from group. Confirm with Remove. The original video and segment stay in your library."
+        }
+      ]
+    },
+    {
+      "id": "add-items",
+      "title": "Add another scene or a whole video",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "On a video’s Segments tab, select one more row. Choose Add 1 to group. Select Favorite kisses and confirm with Add to group. Look for the new range at the end of the group. You can add the same scene to another group."
+        },
+        {
+          "type": "paragraph",
+          "text": "Each Video Range keeps the times it had when you added it. If you correct the start of First kiss later, remove the old range from the group and add the corrected segment. Move it back into position."
+        },
+        {
+          "type": "paragraph",
+          "text": "To include a complete video, open the group menu and choose Add items. Select the video you want to include. Confirm with Add 1. A static group can also contain images, audio and text."
+        }
+      ]
+    },
+    {
+      "id": "play-it",
+      "title": "Control playback",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Select Play on the group. Open Playlist to check which scene comes next. Under Options, choose which types of items to play and how long each image or text stays on screen."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Key",
+            "Does"
+          ],
+          "rows": [
+            [
+              "[ and ]",
+              "Previous and next item"
+            ],
+            [
+              "l",
+              "Loop the compilation"
+            ],
+            [
+              "x",
+              "Remove the playing item from the group"
+            ],
+            [
+              "z",
+              "Toggle Organized on the source video for a video range"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dynamic",
+      "title": "Include new kisses automatically",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Keep Favorite kisses for your own selections. Create a second group called All kisses to find every matching segment, including new ones."
+        },
+        {
+          "type": "image",
+          "src": "assets/dynamic-groups.png",
+          "alt": "Blank Create Group form configured as a dynamic group",
+          "caption": "Choose Filtered Entities as the source. For this compilation, select only Segments."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open Groups.",
+            "Select + New.",
+            "Enter All kisses.",
+            "Under Kind, select dynamic.",
+            "Set Source to Filtered Entities.",
+            "Under Entity types, select only Segments.",
+            "Under Segments, select Filters.",
+            "Choose Tags.",
+            "Enter Kissing in Search tags.",
+            "Select Include Kissing.",
+            "Select Apply.",
+            "Choose Recently Added as the sort order.",
+            "Select Save."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Mark another kiss with the Kissing tag. Open All kisses and check for the new scene. Favorite kisses still has your original selection. To change the contents of All kisses, edit its filter."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "When to use dynamic groups",
+              "href": "/docs/user/library/dynamic-groups/",
+              "topicId": "dynamic-groups"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "title": "Can I save the compilation as one file?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Play reads each range from its source video. Cove does not export the group as a single video file. Keep the source files available."
+        },
+        {
+          "type": "paragraph",
+          "text": "For a separate file of one scene, open the source video’s ⋮ menu and choose Trim…. Set the start and end times. Leave Replace the original off to keep the full video."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "How segments, sub-videos and compilations relate",
+              "href": "/docs/user/library/segments-and-compilations/",
+              "topicId": "segments-and-compilations"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

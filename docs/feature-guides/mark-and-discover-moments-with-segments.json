@@ -1,0 +1,167 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "mark-and-discover-moments-with-segments",
+  "title": "Mark and discover moments with segments",
+  "description": "Mark a kiss in two videos, check the timing and find both scenes by tag.",
+  "order": 17,
+  "sections": [
+    {
+      "id": "mark-a-segment",
+      "title": "Mark the first kiss",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open a video with a scene you want to watch again. In this example, a kiss starts at 0:30 and ends at 0:44. Use the times in your video. You can follow these steps without an AI extension."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Pause the video where the kiss starts.",
+            "Press n to add a segment. Cove sets Start to the current playback time.",
+            "Leave Tag selected.",
+            "Enter Kissing in the Tag field.",
+            "Select Kissing from the list. If the tag does not exist, select Create “Kissing”.",
+            "Enter First kiss in Segment title (optional).",
+            "Resume playback.",
+            "Pause the video where the kiss ends.",
+            "Select the clock button beside End (Use current time).",
+            "Select Save."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Press s to open the Segments tab. Choose Raw under Profile. Look for Kissing and the times you saved. Select the time in the row to jump to the start of the kiss."
+        },
+        {
+          "type": "image",
+          "src": "assets/tagged-segments.png",
+          "alt": "A couple dances in the player. The Segments tab groups four ranges by tag. The timeline shows Dancing, two Kissing ranges and Embracing.",
+          "caption": "The two pink bars show two raw segments with the Kissing tag. Select Default under Profile to play them as one scene."
+        }
+      ]
+    },
+    {
+      "id": "check-the-range",
+      "title": "Check the start and end",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Suppose playback starts after the couple has already kissed. You can move the start back without marking the scene again."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Pause the video at the first frame you want to keep.",
+            "Move the pointer over the row in the Segments tab.",
+            "Select Edit segment.",
+            "Select Use current time beside Start.",
+            "Select Update.",
+            "Select the time in the row to check the new start."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "To change the end, use the clock beside End. To remove an unwanted mark, select Delete segment on its row and confirm. The video stays in your library."
+        }
+      ]
+    },
+    {
+      "id": "second-video",
+      "title": "Mark a scene in a second video",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open another video. Repeat the steps for the first kiss with the same Kissing tag. Give this scene the title Farewell kiss. Set both times so you can play just the kiss in a compilation."
+        },
+        {
+          "type": "paragraph",
+          "text": "For a bookmark, such as the instant the couple meets, leave End empty. To find the part where a person appears, select Performer instead of Tag and choose the person."
+        }
+      ]
+    },
+    {
+      "id": "find-segments",
+      "title": "Find both scenes across your library",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To find kissing scenes across your library, filter by the tag on the segment. Video Tags checks the tags on the whole video."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open Segments in the navigation bar or press g then m.",
+            "Open Filters.",
+            "Choose Tags.",
+            "Include Kissing.",
+            "Select Apply.",
+            "Select Play to watch the matching segments in order."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Check that the results include scenes from both videos. If an AI extension has already tagged other kisses, you can play those too. Use Duration or Performers to narrow the results."
+        }
+      ]
+    },
+    {
+      "id": "segments-and-raw-segments",
+      "title": "Why do two marks play as one scene?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Look at the two pink bars in the screenshot. An AI model detected Kissing from 0:30 to 0:36 and again from 0:38 to 0:44. The camera cut away for two seconds."
+        },
+        {
+          "type": "paragraph",
+          "text": "On the video’s Segments tab, switch Profile from Raw to Default. The Default profile joins compatible ranges up to eight seconds apart. You can watch the whole scene, including the cutaway. The two original ranges stay intact."
+        },
+        {
+          "type": "paragraph",
+          "text": "If a scene is missing on the Segments page, switch to Raw segments. If you see it there, check the profile in View settings. A minimum duration rule can hide a short scene. Review the rules under Settings → Library → Display Profiles."
+        },
+        {
+          "type": "image",
+          "src": "assets/segments-and-compilations.png",
+          "alt": "Display Profiles settings with built-in profiles and a resolution rule",
+          "caption": "The built-in Default profile shows a merge gap of 8 seconds and a minimum duration of 10 seconds for videos."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "How segments, sub-videos and compilations relate",
+              "href": "/docs/user/library/segments-and-compilations/",
+              "topicId": "segments-and-compilations"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reuse-a-scene",
+      "title": "Give one scene its own video page",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To give First kiss its own tags and artwork, select Open segment on its row. Open the menu on the segment page and select Make video. The new sub-video plays from the original file. Keep that file in your library."
+        },
+        {
+          "type": "paragraph",
+          "text": "To watch First kiss and Farewell kiss together, you can use the two segments directly."
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Build and play compilations",
+              "href": "/docs/user/walkthroughs/build-and-play-compilations/",
+              "topicId": "build-and-play-compilations"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
