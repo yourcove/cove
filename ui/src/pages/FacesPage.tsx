@@ -9,7 +9,6 @@ import type {
   FindFilter,
   FaceTopSuggestion,
   IntCriterion,
-  MultiIdCriterion,
   PaginatedResponse,
   RelatedFilterCriterion,
   StringCriterion,
@@ -18,6 +17,12 @@ import { faces } from "../api/client";
 import type { Face, FaceBatchOperationResult } from "../api/types";
 import { faceDisplayName } from "../utils/faceDisplay";
 import { describeBatchLinkOutcome } from "../utils/faceBatchLink";
+import {
+  facePerformerQuery,
+  matchesFacePerformerCriterion,
+  readFacePerformerCriterion,
+  type FacePerformerCriterion,
+} from "../utils/facePerformerCriterion";
 import { Fingerprint, Link2, Trash2 } from "lucide-react";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
@@ -190,17 +195,6 @@ function readBoolCriterion(value: unknown): BoolCriterion | undefined {
   return typeof candidate.value === "boolean" ? { value: candidate.value } : undefined;
 }
 
-function readMultiIdIncludes(value: unknown) {
-  if (!value || typeof value !== "object") {
-    return [] as number[];
-  }
-
-  const criterion = value as Partial<MultiIdCriterion>;
-  return Array.isArray(criterion.value)
-    ? criterion.value.filter((item): item is number => typeof item === "number" && Number.isFinite(item) && item > 0)
-    : [];
-}
-
 function isCriterionModifier(value: unknown): value is CriterionModifier {
   return (
     value === "EQUALS" ||
@@ -220,10 +214,6 @@ function isCriterionModifier(value: unknown): value is CriterionModifier {
     value === "UNDER_PATH" ||
     value === "NOT_UNDER_PATH"
   );
-}
-
-function hasMultiIdIncludes(value: unknown) {
-  return readMultiIdIncludes(value).length > 0;
 }
 
 function readCustomFieldCriteria(value: unknown): CustomFieldCriterion[] {
@@ -275,11 +265,11 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   if (performerFilterCriterion) next.performerFilterCriterion = performerFilterCriterion;
   if (customFieldCriteria.length > 0) next.customFieldCriteria = customFieldCriteria;
 
-  if (hasMultiIdIncludes(filter.performersCriterion)) {
+  if (readFacePerformerCriterion(filter.performersCriterion)) {
     next.performersCriterion = filter.performersCriterion;
   }
 
-  if (hasMultiIdIncludes(filter.topSuggestionPerformersCriterion)) {
+  if (readFacePerformerCriterion(filter.topSuggestionPerformersCriterion)) {
     next.topSuggestionPerformersCriterion = filter.topSuggestionPerformersCriterion;
   }
 
@@ -288,34 +278,24 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
 
 type FaceQueryPatchOptions = {
   linked?: boolean;
-  performerIds?: string;
-  topSuggestionPerformerIds?: string;
+  performers?: FacePerformerCriterion;
+  topSuggestionPerformers?: FacePerformerCriterion;
 };
 
 function faceMatchesPatchedQuery(face: Face, query: FaceQueryPatchOptions) {
   if (query.linked === true && !face.performerId) return false;
   if (query.linked === false && face.performerId) return false;
 
-  const performerIds = parseIdSet(query.performerIds);
-  if (performerIds && (!face.performerId || !performerIds.has(face.performerId))) return false;
+  if (query.performers && !matchesFacePerformerCriterion(face.performerId, query.performers)) return false;
 
-  const topSuggestionPerformerIds = parseIdSet(query.topSuggestionPerformerIds);
-  if (
-    topSuggestionPerformerIds &&
-    (!face.topSuggestion || !topSuggestionPerformerIds.has(face.topSuggestion.performerId))
-  )
-    return false;
+  // The server filters top suggestions only among unlinked faces that have one, by the suggestion's local performer.
+  if (query.topSuggestionPerformers) {
+    if (face.performerId || !face.topSuggestion) return false;
+    if (!matchesFacePerformerCriterion(face.topSuggestion.localPerformerId, query.topSuggestionPerformers))
+      return false;
+  }
 
   return true;
-}
-
-function parseIdSet(value?: string) {
-  if (!value) return null;
-  const ids = value
-    .split(",")
-    .map((item) => Number(item))
-    .filter((item) => Number.isFinite(item) && item > 0);
-  return ids.length > 0 ? new Set(ids) : null;
 }
 
 function patchFacePage(page: PaginatedResponse<Face>, updatedFace: Face, keepFace: boolean): PaginatedResponse<Face> {
@@ -390,14 +370,16 @@ export function FacesPage({ onNavigate }: Props) {
   const videoCountCriterion = readCountCriterion(objectFilter.videoCountCriterion);
   const imageCountCriterion = readCountCriterion(objectFilter.imageCountCriterion);
   const performerFilterCriterion = useMemo(() => readPerformerFilterCriterion(objectFilter), [objectFilter]);
-  const linkedPerformerIds = useMemo(
-    () => readMultiIdIncludes(objectFilter.performersCriterion),
+  const linkedPerformersCriterion = useMemo(
+    () => readFacePerformerCriterion(objectFilter.performersCriterion),
     [objectFilter.performersCriterion],
   );
-  const topSuggestionPerformerIds = useMemo(
-    () => readMultiIdIncludes(objectFilter.topSuggestionPerformersCriterion),
+  const topSuggestionPerformersCriterion = useMemo(
+    () => readFacePerformerCriterion(objectFilter.topSuggestionPerformersCriterion),
     [objectFilter.topSuggestionPerformersCriterion],
   );
+  const linkedPerformersQuery = facePerformerQuery(linkedPerformersCriterion);
+  const topSuggestionPerformersQuery = facePerformerQuery(topSuggestionPerformersCriterion);
   const customFieldCriteria = useMemo(
     () => readCustomFieldCriteria(objectFilter.customFieldCriteria),
     [objectFilter.customFieldCriteria],
@@ -444,8 +426,12 @@ export function FacesPage({ onNavigate }: Props) {
       suggestionConfidence: suggestionConfidenceCriterion?.value,
       suggestionConfidence2: suggestionConfidenceCriterion?.value2,
       suggestionConfidenceModifier: suggestionConfidenceCriterion?.modifier,
-      performerIds: linkedPerformerIds.length > 0 ? linkedPerformerIds.join(",") : undefined,
-      topSuggestionPerformerIds: topSuggestionPerformerIds.length > 0 ? topSuggestionPerformerIds.join(",") : undefined,
+      performerIds: linkedPerformersQuery.ids,
+      performerExcludes: linkedPerformersQuery.excludes,
+      performersModifier: linkedPerformersQuery.modifier,
+      topSuggestionPerformerIds: topSuggestionPerformersQuery.ids,
+      topSuggestionPerformerExcludes: topSuggestionPerformersQuery.excludes,
+      topSuggestionPerformersModifier: topSuggestionPerformersQuery.modifier,
       performerFilter: performerFilterCriterion,
       sort,
       direction: filter.direction,
@@ -479,7 +465,9 @@ export function FacesPage({ onNavigate }: Props) {
       labelCriterion?.modifier,
       labelCriterion?.value,
       linkedCriterion?.value,
-      linkedPerformerIds,
+      linkedPerformersQuery.excludes,
+      linkedPerformersQuery.ids,
+      linkedPerformersQuery.modifier,
       minSuggestionConfidence,
       pathCriterion?.modifier,
       pathCriterion?.value,
@@ -493,7 +481,9 @@ export function FacesPage({ onNavigate }: Props) {
       suggestionConfidenceCriterion?.modifier,
       suggestionConfidenceCriterion?.value,
       suggestionConfidenceCriterion?.value2,
-      topSuggestionPerformerIds,
+      topSuggestionPerformersQuery.excludes,
+      topSuggestionPerformersQuery.ids,
+      topSuggestionPerformersQuery.modifier,
     ],
   );
   const listData = useInfiniteListData<Face>({
@@ -638,7 +628,11 @@ export function FacesPage({ onNavigate }: Props) {
     onSuccess: (updatedFace, variables) => {
       queryClient.setQueryData(["face", variables.faceId], updatedFace);
       if (variables.decision === "accept") {
-        const keepFace = faceMatchesPatchedQuery(updatedFace, query);
+        const keepFace = faceMatchesPatchedQuery(updatedFace, {
+          linked: query.linked,
+          performers: linkedPerformersCriterion,
+          topSuggestionPerformers: topSuggestionPerformersCriterion,
+        });
         queryClient.setQueriesData({ queryKey: ["faces", query] }, (data) =>
           patchFaceListCache(data, updatedFace, keepFace),
         );

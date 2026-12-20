@@ -1025,6 +1025,9 @@ type FaceListOptions = {
   q?: string;
   performerId?: number;
   performerIds?: string;
+  /** The match mode of performerIds and performerExcludes, such as INCLUDES, EXCLUDES or IS_NULL. */
+  performersModifier?: string;
+  performerExcludes?: string;
   linked?: boolean;
   ignored?: boolean;
   merged?: boolean;
@@ -1058,6 +1061,8 @@ type FaceListOptions = {
   suggestionConfidence2?: number;
   suggestionConfidenceModifier?: string;
   topSuggestionPerformerIds?: string;
+  topSuggestionPerformersModifier?: string;
+  topSuggestionPerformerExcludes?: string;
   /** Matched against the linked performer, or the top suggestion's performer for an unlinked face. */
   performerFilter?: RelatedFilterCriterion;
   sort?: string;
@@ -1175,6 +1180,8 @@ export const faces: {
         {
           performerId: opts?.performerId,
           performerIds: opts?.performerIds,
+          performersModifier: opts?.performersModifier,
+          performerExcludes: opts?.performerExcludes,
           linked: opts?.linked,
           ignored: opts?.ignored,
           merged: opts?.merged,
@@ -1207,6 +1214,8 @@ export const faces: {
           suggestionConfidence2: opts?.suggestionConfidence2,
           suggestionConfidenceModifier: opts?.suggestionConfidenceModifier,
           topSuggestionPerformerIds: opts?.topSuggestionPerformerIds,
+          topSuggestionPerformersModifier: opts?.topSuggestionPerformersModifier,
+          topSuggestionPerformerExcludes: opts?.topSuggestionPerformerExcludes,
           performerFilter: opts?.performerFilter
             ? JSON.stringify(normalizeCriterionPayload(opts.performerFilter), (key, value) =>
                 // Keys starting with an underscore hold editor state, such as the names of selected items.
