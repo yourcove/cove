@@ -1,3 +1,4 @@
+import { toolbarActionClass } from "../components/listToolbarStyles";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useMemo, useState, useCallback, useEffect, useRef, useSyncExternalStore, lazy, Suspense } from "react";
@@ -1039,14 +1040,14 @@ export function VideosPage({ onNavigate }: Props) {
               type="button"
               onClick={() => playRandomMutation.mutate()}
               disabled={playRandomMutation.isPending || loading || (totalCount ?? items.length) === 0}
-              className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-border bg-card/70 px-2.5 py-2 text-sm text-secondary transition-colors hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 sm:py-1 sm:text-xs"
+              className={`${toolbarActionClass} disabled:cursor-not-allowed disabled:opacity-60`}
               title="Play random"
               aria-label="Play random"
             >
               {playRandomMutation.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="size-4 animate-spin" />
               ) : (
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <Play className="size-4" aria-hidden="true" />
               )}
             </button>
           </>

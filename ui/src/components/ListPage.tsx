@@ -70,7 +70,12 @@ import {
 } from "../utils/relevanceSort";
 import { trackInteraction } from "../utils/interactionTracking";
 import { AutoScrollControls } from "./AutoScrollControls";
-import { toolbarIconButtonClass, toolbarSegmentClass } from "./listToolbarStyles";
+import {
+  toolbarActionClass,
+  toolbarControlClass,
+  toolbarIconButtonClass,
+  toolbarSegmentClass,
+} from "./listToolbarStyles";
 import { PageSizeSelect } from "./PageSizeSelect";
 import { ListPageCardSizeContext } from "./ListPageCardSizeContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
@@ -888,14 +893,14 @@ export function ListPage({
 
               {/* Display mode */}
               {onDisplayModeChange && availableDisplayModes && (
-                <div className={`${toolbarSegmentClass} gap-0.5`}>
+                <div className={toolbarSegmentClass}>
                   {availableDisplayModes.includes("grid") && (
                     <button
                       onClick={() => onDisplayModeChange("grid")}
                       className={`${toolbarIconButtonClass} ${displayMode === "grid" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="Grid"
                     >
-                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <LayoutGrid className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("list") && (
@@ -904,7 +909,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "list" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="List"
                     >
-                      <List className="w-3.5 h-3.5" />
+                      <List className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("wall") && (
@@ -913,7 +918,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "wall" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="Wall"
                     >
-                      <Grid3X3 className="w-3.5 h-3.5" />
+                      <Grid3X3 className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("tagger") && (
@@ -922,7 +927,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "tagger" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="Tagger"
                     >
-                      <Tags className="w-3.5 h-3.5" />
+                      <Tags className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("graph") && (
@@ -931,7 +936,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "graph" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="Graph/Tree"
                     >
-                      <Share2 className="w-3.5 h-3.5" />
+                      <Share2 className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("byGroup") && (
@@ -940,7 +945,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "byGroup" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="By Group"
                     >
-                      <FolderTree className="w-3.5 h-3.5" />
+                      <FolderTree className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("feed") && (
@@ -949,7 +954,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "feed" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="Feed"
                     >
-                      <Rows3 className="w-3.5 h-3.5" />
+                      <Rows3 className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("vertical") && (
@@ -958,7 +963,7 @@ export function ListPage({
                       className={`${toolbarIconButtonClass} ${displayMode === "vertical" ? "bg-background/60 text-accent shadow-sm" : ""}`}
                       title="Vertical Viewer"
                     >
-                      <MonitorPlay className="w-3.5 h-3.5" />
+                      <MonitorPlay className="size-4" />
                     </button>
                   )}
                 </div>
@@ -984,7 +989,7 @@ export function ListPage({
                 {/* Zoom slider (standard card size slider) */}
                 {(displayMode === "grid" || displayMode === "list") && (
                   <div className="hidden items-center gap-1 pl-1 md:flex">
-                    <ZoomOut className="w-3 h-3 text-muted" />
+                    <ZoomOut className="size-4 text-muted" />
                     <input
                       type="range"
                       min={0}
@@ -1000,7 +1005,7 @@ export function ListPage({
                       className="themed-range-input h-1 w-16 cursor-pointer sm:w-20"
                       title={`Card size: ${getEntityCardMinWidthPx(cardSizeEntityType, zoomLevel)}px`}
                     />
-                    <ZoomIn className="w-3 h-3 text-muted" />
+                    <ZoomIn className="size-4 text-muted" />
                   </div>
                 )}
 
@@ -1015,7 +1020,7 @@ export function ListPage({
 
             {/* Operations */}
             <div
-              className="list-page-operations ml-auto flex flex-wrap items-center justify-end gap-2 sm:ml-0 lg:flex-1 lg:basis-0 lg:min-w-fit"
+              className="list-page-operations self-start ml-auto flex flex-wrap items-center justify-end gap-2 sm:ml-0 lg:flex-1 lg:basis-0 lg:min-w-fit"
               hidden={toolbarCondensed}
               {...condenseHiddenProps}
             >
@@ -1026,7 +1031,7 @@ export function ListPage({
               {onNew && (
                 <button
                   onClick={onNew}
-                  className="inline-flex min-h-10 items-center rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent-hover sm:min-h-0 sm:py-1 sm:text-xs"
+                  className={`${toolbarControlClass} inline-flex items-center bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover sm:text-xs`}
                 >
                   + New
                 </button>
@@ -1035,7 +1040,7 @@ export function ListPage({
 
             {toolbarCondensed && (
               <div
-                className="list-page-condensed-nav ml-auto flex items-center justify-end gap-1 sm:ml-0 lg:flex-1 lg:basis-0 lg:min-w-fit"
+                className="list-page-condensed-nav self-start ml-auto flex items-center justify-end gap-1 sm:ml-0 lg:flex-1 lg:basis-0 lg:min-w-fit"
                 {...condenseOnlyProps}
               >
                 {showPagingControls && !infinitePageSize && resolvedLoadState.status !== "error" && totalPages > 1 && (
@@ -1044,10 +1049,10 @@ export function ListPage({
                       type="button"
                       onClick={() => goTo(page - 1)}
                       disabled={page <= 1}
-                      className={`${toolbarIconButtonClass} disabled:opacity-40`}
+                      className={`${toolbarActionClass} disabled:opacity-40`}
                       aria-label="Previous page"
                     >
-                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <ChevronLeft className="size-4" />
                     </button>
                     <span className="px-1 text-xs whitespace-nowrap text-secondary tabular-nums">
                       Page <span className="font-semibold text-foreground">{page.toLocaleString()}</span> /{" "}
@@ -1057,21 +1062,21 @@ export function ListPage({
                       type="button"
                       onClick={() => goTo(page + 1)}
                       disabled={page >= totalPages}
-                      className={`${toolbarIconButtonClass} disabled:opacity-40`}
+                      className={`${toolbarActionClass} disabled:opacity-40`}
                       aria-label="Next page"
                     >
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <ChevronRight className="size-4" />
                     </button>
                   </>
                 )}
                 <button
                   type="button"
                   onClick={scrollToTop}
-                  className={toolbarIconButtonClass}
+                  className={toolbarActionClass}
                   aria-label="Back to top"
                   title="Back to top"
                 >
-                  <ArrowUp className="h-3.5 w-3.5" />
+                  <ArrowUp className="size-4" />
                 </button>
               </div>
             )}

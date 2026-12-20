@@ -1,23 +1,18 @@
+import { toolbarControlClass } from "./listToolbarStyles";
+
 export function FilterButton({ activeCount, onClick }: { activeCount: number; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={activeCount > 0 ? `Filters, ${activeCount} active` : "Filters"}
-      className={`flex items-center gap-1 rounded border px-2 py-1 text-xs ${
+      className={`${toolbarControlClass} flex items-center gap-1 border px-2 py-1 text-xs ${
         activeCount > 0
           ? "border-accent bg-accent/10 text-accent"
           : "border-border bg-card/70 text-secondary hover:border-accent hover:text-foreground"
       }`}
     >
-      <svg
-        className="h-3.5 w-3.5"
-        aria-hidden="true"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth={2}
-      >
+      <svg className="size-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
         <path
           strokeLinecap="round"
           strokeLinejoin="round"

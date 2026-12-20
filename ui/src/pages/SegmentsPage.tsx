@@ -1,3 +1,4 @@
+import { toolbarActionClass, toolbarInsetClass, toolbarSegmentClass } from "../components/listToolbarStyles";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderOpen, Loader2, Play, Trash2 } from "lucide-react";
@@ -860,21 +861,21 @@ export function SegmentsPage({ onNavigate }: Props) {
         summaryLoading={isRawView ? rawAggregateQuery.isLoading : false}
         renderOperations={() => (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-border bg-card/70 p-1 text-xs">
+            <div className={`${toolbarSegmentClass} text-xs`}>
               <button
                 type="button"
                 onClick={() => switchContentView("spans")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors ${!isRawView ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}
+                className={`${toolbarInsetClass} inline-flex items-center gap-1 rounded-md px-2 transition-colors ${!isRawView ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}
               >
-                <SegmentIcon className="h-3.5 w-3.5" aria-hidden />
+                <SegmentIcon className="size-4" aria-hidden />
                 Segments
               </button>
               <button
                 type="button"
                 onClick={() => switchContentView("raw")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors ${isRawView ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}
+                className={`${toolbarInsetClass} inline-flex items-center gap-1 rounded-md px-2 transition-colors ${isRawView ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}
               >
-                <RawSegmentIcon className="h-3.5 w-3.5" aria-hidden />
+                <RawSegmentIcon className="size-4" aria-hidden />
                 Raw segments
               </button>
             </div>
@@ -884,7 +885,7 @@ export function SegmentsPage({ onNavigate }: Props) {
               disabled={!canPlay}
               title="Play these results in order"
               aria-label="Play"
-              className="inline-flex items-center rounded-lg border border-border bg-card/70 p-2 text-secondary transition-colors hover:border-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className={`${toolbarActionClass} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <Play className="h-4 w-4" aria-hidden="true" />
             </button>

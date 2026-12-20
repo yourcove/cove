@@ -1027,12 +1027,11 @@ describe("FilterDialog", () => {
     else Reflect.deleteProperty(window, "matchMedia");
   });
 
-  it("keeps the toolbar trigger at the compact toolbar scale", () => {
+  it("uses the responsive toolbar height with an active filter count", () => {
     render(<FilterButton activeCount={2} onClick={vi.fn()} />);
 
     const trigger = screen.getByRole("button", { name: "Filters, 2 active" });
-    expect(trigger).toHaveClass("px-2", "py-1", "text-xs");
-    expect(trigger).not.toHaveClass("min-h-11");
+    expect(trigger).toHaveClass("min-h-11", "sm:min-h-9");
   });
 
   const metadataServiceModifiers: CriterionModifier[] = [

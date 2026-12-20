@@ -28,7 +28,7 @@ export function WallSizeControl({ sizeLevel, onChange }: WallSizeControlProps) {
 
   return (
     <div className="hidden items-center gap-1 pl-1 md:flex">
-      <ZoomOut className="w-3 h-3 text-muted" />
+      <ZoomOut className="size-4 text-muted" />
       <input
         type="range"
         min={MIN_WALL_SIZE_LEVEL}
@@ -45,7 +45,7 @@ export function WallSizeControl({ sizeLevel, onChange }: WallSizeControlProps) {
         aria-label="Wall card size"
         title={`Wall card size: ${effectiveSizeLevel}`}
       />
-      <ZoomIn className="w-3 h-3 text-muted" />
+      <ZoomIn className="size-4 text-muted" />
       <span className="min-w-[2.25rem] text-[10px] text-muted">{columnCount} cols</span>
     </div>
   );

@@ -1,3 +1,4 @@
+import { toolbarActionClass } from "../components/listToolbarStyles";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tags, tagGroups } from "../api/client";
@@ -178,12 +179,8 @@ export function TagsPage({ onNavigate }: Props) {
         onObjectFilterChange={setObjectFilter}
         renderOperations={() =>
           canWriteTag ? (
-            <button
-              type="button"
-              onClick={() => setShowTagGroups(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card/70 px-3 py-1 text-xs text-secondary hover:border-accent hover:text-foreground"
-            >
-              <Layers className="h-3.5 w-3.5" />
+            <button type="button" onClick={() => setShowTagGroups(true)} className={toolbarActionClass}>
+              <Layers className="size-4" />
               Groups
             </button>
           ) : null

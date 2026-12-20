@@ -1,3 +1,4 @@
+import { toolbarControlClass } from "./listToolbarStyles";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Glasses } from "lucide-react";
@@ -112,7 +113,7 @@ export function ViewInVrButton({ source, onNavigate }: { source: VrListSource; o
     <button
       type="button"
       onClick={() => void enter()}
-      className={`inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border px-2.5 py-2 text-sm transition-colors sm:min-h-0 sm:py-1 sm:text-xs ${
+      className={`${toolbarControlClass} inline-flex items-center justify-center gap-1 border px-2.5 text-sm transition-colors sm:text-xs ${
         wall
           ? "border-accent bg-accent/15 text-accent"
           : "border-border bg-card/70 text-secondary hover:border-accent/50 hover:text-accent"
@@ -121,7 +122,7 @@ export function ViewInVrButton({ source, onNavigate }: { source: VrListSource; o
       aria-label={label}
       aria-pressed={wall != null}
     >
-      <Glasses className="h-3.5 w-3.5" />
+      <Glasses className="size-4" />
       <span className="hidden lg:inline">{label}</span>
     </button>
   );

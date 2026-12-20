@@ -1,3 +1,4 @@
+import { toolbarActionClass } from "../../components/listToolbarStyles";
 import { useId, useRef, useState } from "react";
 import { Settings } from "lucide-react";
 import type { SegmentDisplayProfile } from "../../api/types";
@@ -31,7 +32,7 @@ export function SegmentsViewSettings({ profiles, activeProfileId, onProfileChang
         aria-haspopup="dialog"
         aria-expanded={open}
         title={nonDefaultProfile ? `View settings: ${activeProfile.name} profile` : "View settings"}
-        className="relative inline-flex items-center rounded-lg border border-border bg-card/70 p-2 text-secondary transition-colors hover:border-accent hover:text-foreground"
+        className={`${toolbarActionClass} relative`}
       >
         <Settings className="h-4 w-4" aria-hidden="true" />
         {nonDefaultProfile ? (

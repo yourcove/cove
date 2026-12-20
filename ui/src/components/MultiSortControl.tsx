@@ -3,7 +3,12 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GripVertical, Plus, Shuffle
 import type { FindFilter, SortClause } from "../api/types";
 import { reshuffleRandomSort, withSeededRandomSort } from "../utils/seededRandomSort";
 import { defaultSortDirection, getSortClauses, MAX_SORT_CLAUSES, withSortClauses } from "../utils/sortClauses";
-import { toolbarIconButtonClass, toolbarSegmentClass, toolbarSelectClass } from "./listToolbarStyles";
+import {
+  toolbarInsetClass,
+  toolbarIconButtonClass,
+  toolbarSegmentClass,
+  toolbarSelectClass,
+} from "./listToolbarStyles";
 
 interface MultiSortControlProps {
   filter: FindFilter;
@@ -128,7 +133,7 @@ export function MultiSortControl({ filter, onFilterChange, options, multiSortKey
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="inline-flex min-h-10 max-w-[18rem] items-center gap-1.5 overflow-hidden rounded-md px-2.5 py-2 text-sm text-foreground transition-colors hover:bg-card/80 focus:outline-none focus:ring-1 focus:ring-accent sm:min-h-[30px] sm:py-1 sm:text-xs"
+          className={`${toolbarInsetClass} inline-flex max-w-[18rem] items-center gap-1.5 overflow-hidden rounded-md px-2.5 py-1 text-sm text-foreground transition-colors hover:bg-card/80 focus:outline-none focus:ring-1 focus:ring-accent sm:text-xs`}
           title={fullSortSummary}
           aria-label={`Edit sort order: ${fullSortSummary}`}
         >
@@ -179,11 +184,7 @@ export function MultiSortControl({ filter, onFilterChange, options, multiSortKey
               title={primary.direction === "desc" ? "Sort descending" : "Sort ascending"}
               aria-label={primary.direction === "desc" ? "Sort descending" : "Sort ascending"}
             >
-              {primary.direction === "desc" ? (
-                <ArrowDown className="h-3.5 w-3.5" />
-              ) : (
-                <ArrowUp className="h-3.5 w-3.5" />
-              )}
+              {primary.direction === "desc" ? <ArrowDown className="size-4" /> : <ArrowUp className="size-4" />}
             </button>
           )}
 
@@ -195,7 +196,7 @@ export function MultiSortControl({ filter, onFilterChange, options, multiSortKey
               title="Shuffle"
               aria-label="Shuffle"
             >
-              <Shuffle className="h-3.5 w-3.5" />
+              <Shuffle className="size-4" />
             </button>
           )}
 
@@ -207,7 +208,7 @@ export function MultiSortControl({ filter, onFilterChange, options, multiSortKey
               title="Add another sort"
               aria-label="Add another sort"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="size-4" />
             </button>
           )}
         </>
