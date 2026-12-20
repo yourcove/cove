@@ -24,7 +24,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { system } from "../api/client";
 import type { Stats } from "../api/types";
-import { formatDuration, formatFileSize } from "../components/shared";
+import { formatAggregateDuration } from "../components/MediaAggregateMetadata";
+import { formatFileSize } from "../components/shared";
 import type { Route } from "../router/location";
 
 type MetricTone = "cyan" | "emerald" | "amber" | "rose" | "violet" | "sky" | "slate";
@@ -155,7 +156,7 @@ function fileMetrics(stats: Stats): MetricCardProps[] {
     {
       label: "Video Files",
       value: formatFileSize(stats.videoFileSize),
-      detail: formatDuration(stats.videoDuration),
+      detail: formatAggregateDuration(stats.videoDuration),
       icon: Film,
       tone: "cyan",
     },
@@ -163,7 +164,7 @@ function fileMetrics(stats: Stats): MetricCardProps[] {
     {
       label: "Audio Files",
       value: formatFileSize(stats.audioFileSize),
-      detail: formatDuration(stats.audioDuration),
+      detail: formatAggregateDuration(stats.audioDuration),
       icon: Headphones,
       tone: "amber",
     },
@@ -208,11 +209,36 @@ function engagementMetrics(stats: Stats): MetricCardProps[] {
       icon: Layers,
       tone: "cyan",
     },
-    { label: "Video Watch Time", value: formatDuration(stats.videoConsumedSeconds), icon: CheckCircle2, tone: "sky" },
-    { label: "Audio Listen Time", value: formatDuration(stats.audioConsumedSeconds), icon: Activity, tone: "violet" },
-    { label: "Text Read Time", value: formatDuration(stats.textConsumedSeconds), icon: FileText, tone: "slate" },
-    { label: "Image View Time", value: formatDuration(stats.imageConsumedSeconds), icon: ImageIcon, tone: "emerald" },
-    { label: "Segment Watch Time", value: formatDuration(stats.segmentConsumedSeconds), icon: Layers, tone: "cyan" },
+    {
+      label: "Video Watch Time",
+      value: formatAggregateDuration(stats.videoConsumedSeconds),
+      icon: CheckCircle2,
+      tone: "sky",
+    },
+    {
+      label: "Audio Listen Time",
+      value: formatAggregateDuration(stats.audioConsumedSeconds),
+      icon: Activity,
+      tone: "violet",
+    },
+    {
+      label: "Text Read Time",
+      value: formatAggregateDuration(stats.textConsumedSeconds),
+      icon: FileText,
+      tone: "slate",
+    },
+    {
+      label: "Image View Time",
+      value: formatAggregateDuration(stats.imageConsumedSeconds),
+      icon: ImageIcon,
+      tone: "emerald",
+    },
+    {
+      label: "Segment Watch Time",
+      value: formatAggregateDuration(stats.segmentConsumedSeconds),
+      icon: Layers,
+      tone: "cyan",
+    },
   ];
 }
 
@@ -233,7 +259,7 @@ function likeMetrics(stats: Stats): MetricCardProps[] {
     { label: "Likes", value: formatCount(stats.totalLikes), icon: Heart, tone: "rose" },
     { label: "Derived Likes", value: formatCount(stats.totalDerivedLikes), icon: Activity, tone: "amber" },
     { label: "Favorites", value: formatCount(stats.totalFavorites), icon: CheckCircle2, tone: "emerald" },
-    { label: "Consumed Time", value: formatDuration(stats.totalPlayDuration), icon: BarChart3, tone: "sky" },
+    { label: "Consumed Time", value: formatAggregateDuration(stats.totalPlayDuration), icon: BarChart3, tone: "sky" },
   ];
 }
 
