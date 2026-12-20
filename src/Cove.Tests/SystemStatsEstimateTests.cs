@@ -49,7 +49,7 @@ public sealed class SystemStatsEstimateTests
         await using var database = await CovePostgresDatabase.CreateAsync(ct);
         await using var db = new CoveContext(database.CreateOptions());
 
-        db.Tags.AddRange(Enumerable.Range(0, 500).Select(i => new Tag { Name = $"Before analyse {i}" }));
+        db.Tags.AddRange(Enumerable.Range(0, 3_000).Select(i => new Tag { Name = $"Before analyse {i}" }));
         await db.SaveChangesAsync(ct);
         await db.Database.ExecuteSqlRawAsync("ANALYZE tags", ct);
         var analysed = await db.Tags.CountAsync(ct);
@@ -57,13 +57,13 @@ public sealed class SystemStatsEstimateTests
         // AI analysis keeps inserting between autovacuum's analyses, which wait for about 10 % of a large
         // table to change. The estimate scales the analysed row density by the table's current size, as
         // PostgreSQL's planner does, so it follows that growth instead of lagging until the next analyse.
-        db.Tags.AddRange(Enumerable.Range(0, 1500).Select(i => new Tag { Name = $"After analyse {i}" }));
+        db.Tags.AddRange(Enumerable.Range(0, 6_000).Select(i => new Tag { Name = $"After analyse {i}" }));
         await db.SaveChangesAsync(ct);
         var exact = await db.Tags.CountAsync(ct);
 
         var estimate = await SystemController.EstimateRowCountAsync<Tag>(db, ct);
 
-        Assert.True(estimate > analysed * 3, $"estimate {estimate} still near the analysed {analysed} rows; exact {exact}");
+        Assert.True(estimate > analysed * 2, $"estimate {estimate} still near the analysed {analysed} rows; exact {exact}");
         Assert.InRange(estimate, exact * 0.9, exact * 1.1);
     }
 
@@ -94,6 +94,56 @@ public sealed class SystemStatsEstimateTests
         var json = System.Text.Json.JsonSerializer.SerializeToElement(estimated, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
         Assert.Equal("detectionCount", Assert.Single(json.GetProperty("estimatedCounts").EnumerateArray()).GetString());
         Assert.Equal(20, json.GetProperty("detectionCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task FilteredCallersGetEstimatesOnlyForTablesWithoutAQueryFilter()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        var principalAccessor = new CurrentPrincipalAccessor();
+        await using var db = new CoveContext(database.CreateOptions(), principalAccessor);
+
+        var tag = new Tag { Name = "Applied" };
+        db.Tags.Add(tag);
+        await db.SaveChangesAsync(ct);
+        db.TagApplications.AddRange(Enumerable.Range(0, 20).Select(i => new TagApplication
+        {
+            HostType = AffinityHostType.Tag,
+            HostId = tag.Id,
+            TagId = tag.Id,
+            SourceRunId = $"run {i}",
+        }));
+        db.Detections.AddRange(Enumerable.Range(0, 20).Select(i => new Detection
+        {
+            HostType = DetectionHostType.Video,
+            HostId = i,
+            Class = "person",
+            SourceKey = "test",
+        }));
+        await db.SaveChangesAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("ANALYZE", ct);
+
+        // The owner's read filters are bypassed, so both large tables may report the estimate.
+        var owner = await GetStatsAsync(db, estimateThreshold: 1, ct);
+        Assert.Equal(["detectionCount", "tagApplicationCount"], owner.EstimatedCounts.Order());
+
+        // A member's tag applications go through the TagApplication query filter, so they stay exact.
+        // Detections have no query filter: the member's exact count would be an unfiltered count(*) too.
+        principalAccessor.Set(new CovePrincipal
+        {
+            UserId = 2,
+            Username = "member",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string> { "member" },
+            Permissions = new HashSet<string> { Permissions.SystemRead, Permissions.TagsRead },
+        });
+        Assert.False(SystemController.MayEstimateRowCount<TagApplication>(db));
+        Assert.True(SystemController.MayEstimateRowCount<Detection>(db));
+
+        var member = await GetStatsAsync(db, estimateThreshold: 1, ct);
+        Assert.Equal(["detectionCount"], member.EstimatedCounts);
+        Assert.Equal(20, member.TagApplicationCount);
     }
 
     private static async Task<StatsDto> GetStatsAsync(CoveContext db, long estimateThreshold, CancellationToken ct)
