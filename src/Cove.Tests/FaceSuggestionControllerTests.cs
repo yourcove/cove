@@ -1059,6 +1059,145 @@ public sealed class FaceSuggestionControllerTests
         Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(Assert.IsType<OkObjectResult>(noPerformerRead.Result).Value));
     }
 
+    // The faces list filter dialog can exclude performers and choose a match mode for both performer criteria.
+    // The list used to read only the included ids and treat them as "includes", so a filter that only excluded
+    // a performer was dropped and a match mode had no effect.
+    [Fact]
+    public async Task List_AppliesTheMatchModeAndExcludedPerformersOfBothPerformerCriteria()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var first = new Performer { Name = "First" };
+        var second = new Performer { Name = "Second" };
+        context.Performers.AddRange(first, second);
+        await context.SaveChangesAsync(ct);
+        var suggestsFirst = new Face { Label = "Suggests first", TopSuggestionPerformerId = first.Id, TopSuggestionLocalPerformerId = first.Id, TopSuggestionPerformerName = first.Name, TopSuggestionConfidence = 90, TopSuggestionComputedAt = DateTime.UtcNow };
+        var suggestsSecond = new Face { Label = "Suggests second", TopSuggestionPerformerId = second.Id, TopSuggestionLocalPerformerId = second.Id, TopSuggestionPerformerName = second.Name, TopSuggestionConfidence = 80, TopSuggestionComputedAt = DateTime.UtcNow };
+        var suggestsExternal = new Face { Label = "Suggests an external performer", TopSuggestionPerformerId = 900_000, TopSuggestionPerformerName = "External", TopSuggestionConfidence = 70, TopSuggestionComputedAt = DateTime.UtcNow };
+        var linkedFirst = new Face { Label = "Linked first", PerformerId = first.Id };
+        var linkedSecond = new Face { Label = "Linked second", PerformerId = second.Id };
+        context.Faces.AddRange(suggestsFirst, suggestsSecond, suggestsExternal, linkedFirst, linkedSecond);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor);
+
+        async Task<string[]> ListLabelsAsync(
+            string? performerIds = null, string? performersModifier = null, string? performerExcludes = null,
+            string? topSuggestionPerformerIds = null, string? topSuggestionPerformersModifier = null, string? topSuggestionPerformerExcludes = null)
+        {
+            var result = await controller.List(
+                performerIds: performerIds,
+                performersModifier: performersModifier,
+                performerExcludes: performerExcludes,
+                topSuggestionPerformerIds: topSuggestionPerformerIds,
+                topSuggestionPerformersModifier: topSuggestionPerformersModifier,
+                topSuggestionPerformerExcludes: topSuggestionPerformerExcludes,
+                sort: "label",
+                cancellationToken: ct);
+            var page = Assert.IsType<PaginatedResponse<FaceDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            return page.Items.Select(face => face.Label!).ToArray();
+        }
+
+        Assert.Equal(["Suggests an external performer", "Suggests second"], await ListLabelsAsync(topSuggestionPerformerExcludes: $"{first.Id}"));
+        Assert.Equal(["Suggests an external performer", "Suggests second"], await ListLabelsAsync(topSuggestionPerformerIds: $"{first.Id}", topSuggestionPerformersModifier: "EXCLUDES"));
+        Assert.Equal(["Suggests first"], await ListLabelsAsync(topSuggestionPerformerIds: $"{first.Id}", topSuggestionPerformersModifier: "includes_all"));
+        Assert.Equal(["Suggests second"], await ListLabelsAsync(topSuggestionPerformerIds: $"{first.Id},{second.Id}", topSuggestionPerformerExcludes: $"{first.Id}"));
+        Assert.Equal(["Suggests an external performer"], await ListLabelsAsync(topSuggestionPerformersModifier: "IS_NULL"));
+        Assert.Equal(["Suggests first", "Suggests second"], await ListLabelsAsync(topSuggestionPerformersModifier: "NOT_NULL"));
+
+        Assert.Equal(["Linked second", "Suggests an external performer", "Suggests first", "Suggests second"], await ListLabelsAsync(performerExcludes: $"{first.Id}"));
+        Assert.Equal(["Linked first", "Linked second"], await ListLabelsAsync(performersModifier: "NOT_NULL"));
+        Assert.Equal(["Linked first"], await ListLabelsAsync(performerIds: $"{first.Id}"));
+        Assert.Equal(["Suggests an external performer", "Suggests first", "Suggests second"], await ListLabelsAsync(performersModifier: "IS_NULL"));
+        Assert.Equal(["Linked first"], await ListLabelsAsync(performerIds: $"{first.Id}", performersModifier: "SOMETHING_ELSE"));
+
+        // A match mode with no performers is no filter at all; in particular it must not narrow the list to faces
+        // that have a top suggestion.
+        string[] everyFace = ["Linked first", "Linked second", "Suggests an external performer", "Suggests first", "Suggests second"];
+        Assert.Equal(everyFace, await ListLabelsAsync(topSuggestionPerformersModifier: "EXCLUDES"));
+        Assert.Equal(everyFace, await ListLabelsAsync(performersModifier: "INCLUDES"));
+    }
+
+    [Fact]
+    public async Task List_FiltersSuggestionConfidenceAsTheWholePercentTheCardsShow()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Suggested" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        Face Suggested(string label, float confidence) => new()
+        {
+            Label = label,
+            TopSuggestionPerformerId = performer.Id,
+            TopSuggestionLocalPerformerId = performer.Id,
+            TopSuggestionPerformerName = performer.Name,
+            TopSuggestionConfidence = confidence,
+            TopSuggestionComputedAt = DateTime.UtcNow,
+        };
+        context.Faces.AddRange(
+            Suggested("a 0.4", 0.4f),
+            Suggested("b 1", 1f),
+            Suggested("c 40", 40f),
+            Suggested("d 90", 90f),
+            Suggested("e 90.4", 90.4f),
+            Suggested("f 92.4", 92.4f),
+            Suggested("g 92.5", 92.5f));
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor);
+
+        async Task<string[]> ListLabelsAsync(string? modifier, float value, float? value2 = null, float? minSuggestionConfidence = null)
+        {
+            var result = await controller.List(
+                suggestionConfidence: value,
+                suggestionConfidence2: value2,
+                suggestionConfidenceModifier: modifier,
+                minSuggestionConfidence: minSuggestionConfidence,
+                sort: "label",
+                cancellationToken: ct);
+            var page = Assert.IsType<PaginatedResponse<FaceDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            return page.Items.Select(face => face.Label!).ToArray();
+        }
+
+        // The criterion is entered in percent, so 1 means one percent rather than a 0..1 fraction of a hundred.
+        // (Stored suggestions start at 30%, so no card shows the rows below 1; they pin down the API's reading.)
+        Assert.Equal(["b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.8f));
+        Assert.Equal(["a 0.4"], await ListLabelsAsync("LESS_THAN", 1));
+        Assert.Equal(["b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.5f));
+        // Greater than is strict, like less than.
+        Assert.Equal(["c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 1));
+        // Every mode compares the whole percent a card shows: 90.4 shows as 90%, 92.4 as 92% and 92.5 as 93%.
+        Assert.Equal(["f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 90));
+        Assert.Equal(["f 92.4"], await ListLabelsAsync("EQUALS", 92));
+        Assert.Equal(["d 90", "e 90.4"], await ListLabelsAsync("EQUALS", 90));
+        Assert.Empty(await ListLabelsAsync("EQUALS", 92.5f));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "f 92.4", "g 92.5"], await ListLabelsAsync("NOT_EQUALS", 90));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4", "f 92.4"], await ListLabelsAsync("LESS_THAN", 93));
+        Assert.Equal(["a 0.4", "b 1", "c 40"], await ListLabelsAsync("LESS_THAN", 90));
+        Assert.Equal(["d 90", "e 90.4", "f 92.4"], await ListLabelsAsync("BETWEEN", 92, 90));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "g 92.5"], await ListLabelsAsync("NOT_BETWEEN", 90, 92));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("NOT_EQUALS", 92.5f));
+        Assert.Equal(["d 90", "e 90.4"], await ListLabelsAsync("BETWEEN", 89.5f, 91.5f));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4"], await ListLabelsAsync("LESS_THAN", 91.5f));
+        // Equality compares its value alone, even when a second value is sent.
+        Assert.Equal(["d 90", "e 90.4"], await ListLabelsAsync("EQUALS", 90, 95));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "f 92.4", "g 92.5"], await ListLabelsAsync("NOT_EQUALS", 90, 95));
+        // Without a modifier the value is a strict lower bound, and a between without its second value filters nothing.
+        Assert.Equal(["f 92.4", "g 92.5"], await ListLabelsAsync(null, 90));
+        Assert.Equal(["a 0.4", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("BETWEEN", 90));
+        // The older minSuggestionConfidence parameter still reads a value of at most 1 as a fraction.
+        Assert.Equal(["d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0, minSuggestionConfidence: 0.9f));
+    }
+
     [Fact]
     public async Task GetSimilar_MarksFacesTheUserRejectedForTheSourcePerformer()
     {
