@@ -1638,7 +1638,14 @@ public record StatsDto(
     double SegmentConsumedSeconds,
     long TotalLikes,
     long TotalDerivedLikes,
-    long TotalFavorites);
+    long TotalFavorites)
+{
+    /// <summary>
+    /// The JSON names of the counts that are PostgreSQL's row estimate instead of an exact count, such as
+    /// <c>segmentCount</c>. Empty when every count is exact.
+    /// </summary>
+    public IReadOnlyList<string> EstimatedCounts { get; init; } = [];
+}
 
 // ===== AUTH DTOs =====
 public record LoginRequest(string Username, string Password);

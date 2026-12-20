@@ -142,11 +142,15 @@ public class SystemController(
     /// <summary>Tables with at least this many estimated rows report the estimate instead of an exact count.</summary>
     internal const long StatsEstimateMinRows = 1_000_000;
 
-    private Task<int> CountLargeTableAsync<TEntity>(IQueryable<TEntity> exactQuery, bool allowEstimate, CancellationToken ct)
-        where TEntity : class
-        => CountLargeTableAsync(db, exactQuery, allowEstimate, StatsEstimateMinRows, ct);
+    /// <summary>The estimate threshold <see cref="GetStats"/> uses; tests lower it to reach the estimate with a few rows.</summary>
+    internal long StatsEstimateThreshold { get; init; } = StatsEstimateMinRows;
 
-    internal static async Task<int> CountLargeTableAsync<TEntity>(
+    private Task<(int Count, bool Estimated)> CountLargeTableAsync<TEntity>(IQueryable<TEntity> exactQuery, bool allowEstimate, CancellationToken ct)
+        where TEntity : class
+        => CountLargeTableAsync(db, exactQuery, allowEstimate, StatsEstimateThreshold, ct);
+
+    /// <summary>The table's row count, and whether it is PostgreSQL's estimate rather than an exact count.</summary>
+    internal static async Task<(int Count, bool Estimated)> CountLargeTableAsync<TEntity>(
         CoveContext db, IQueryable<TEntity> exactQuery, bool allowEstimate, long estimateMinRows, CancellationToken ct)
         where TEntity : class
     {
@@ -154,10 +158,10 @@ public class SystemController(
         {
             var estimate = await EstimateRowCountAsync<TEntity>(db, ct);
             if (estimate >= estimateMinRows)
-                return (int)Math.Min(estimate, int.MaxValue);
+                return ((int)Math.Min(estimate, int.MaxValue), true);
         }
 
-        return await exactQuery.CountAsync(ct);
+        return (await exactQuery.CountAsync(ct), false);
     }
 
     /// <summary>
@@ -214,12 +218,21 @@ public class SystemController(
         // filtered count: the estimate ignores authorization.
         var estimateLargeTables = db.AuthorizationBypassedForReadOptimization
             && db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
-        var segmentCt = await CountLargeTableAsync(db.Segments, estimateLargeTables, ct);
+        var estimatedCounts = new List<string>();
+        async Task<int> CountAsync<TEntity>(IQueryable<TEntity> exactQuery, string dtoProperty) where TEntity : class
+        {
+            var (count, estimated) = await CountLargeTableAsync(exactQuery, estimateLargeTables, ct);
+            if (estimated)
+                estimatedCounts.Add(JsonNamingPolicy.CamelCase.ConvertName(dtoProperty));
+            return count;
+        }
+
+        var segmentCt = await CountAsync(db.Segments, nameof(StatsDto.SegmentCount));
         var faceCt = await db.Faces.CountAsync(ct);
-        var faceAppearanceCt = await CountLargeTableAsync(db.FaceAppearances, estimateLargeTables, ct);
-        var embeddingCt = await CountLargeTableAsync(db.Embeddings, estimateLargeTables, ct);
-        var detectionCt = await CountLargeTableAsync(db.Detections, estimateLargeTables, ct);
-        var tagApplicationCt = await CountLargeTableAsync(db.TagApplications, estimateLargeTables, ct);
+        var faceAppearanceCt = await CountAsync(db.FaceAppearances, nameof(StatsDto.FaceAppearanceCount));
+        var embeddingCt = await CountAsync(db.Embeddings, nameof(StatsDto.EmbeddingCount));
+        var detectionCt = await CountAsync(db.Detections, nameof(StatsDto.DetectionCount));
+        var tagApplicationCt = await CountAsync(db.TagApplications, nameof(StatsDto.TagApplicationCount));
         var aiRunCt = await db.AiRuns.CountAsync(ct);
 
         // One pass over the files table for every size and duration total: a separate sum per file type
@@ -342,7 +355,10 @@ public class SystemController(
             segmentEngagement.ConsumedSeconds,
             totalLikes,
             totalDerivedLikes,
-            totalFavorites));
+            totalFavorites)
+        {
+            EstimatedCounts = estimatedCounts,
+        });
     }
 
     [HttpGet("config")]
