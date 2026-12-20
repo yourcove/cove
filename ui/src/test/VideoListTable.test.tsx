@@ -275,7 +275,14 @@ describe("VideoListTable", () => {
     );
     const cell = screen.getByText("Best of").closest("td");
     expect(cell).toHaveAttribute("colspan", "4");
-    fireEvent.click(screen.getByText("Best of"));
+    const link = screen.getByRole("link", { name: "Best of" });
+    expect(link).toHaveAttribute("href", "/compilation/9/play");
+    // A modified click opens a new tab and does not also open the row here.
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith({ page: "compilation", id: 9 });
   });
 
