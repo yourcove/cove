@@ -8,6 +8,8 @@ const { searchMock } = vi.hoisted(() => ({ searchMock: vi.fn() }));
 
 vi.mock("../api/client", () => ({
   globalSearch: { find: searchMock },
+  videos: { screenshotUrl: () => "/video" },
+  entityImages: { performerImageUrl: () => "/portrait" },
 }));
 
 vi.mock("../auth/AuthContext", () => ({
@@ -19,25 +21,35 @@ vi.mock("../auth/AuthContext", () => ({
 
 vi.mock("../utils/interactionTracking", () => ({ trackInteraction: vi.fn() }));
 
-function renderSearch(navigate = vi.fn()) {
+function renderSearch(navigate = vi.fn(), launch = true) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <GlobalSearch navigate={navigate} />
     </QueryClientProvider>,
   );
-  return { navigate, queryClient };
+  const opener = screen.getByRole("button", { name: "Search" });
+  if (launch) opener.focus();
+  if (launch) fireEvent.click(opener);
+  return { navigate, queryClient, opener };
 }
 
 afterEach(() => {
   // Unmount first, so the reset does not update a still-mounted component outside act.
   cleanup();
+  window.history.replaceState(null, "", "/");
   resetServerAvailabilityForTests();
 });
 
 describe("GlobalSearch", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
     searchMock.mockResolvedValue({
       groups: [{ type: "video", items: [{ id: 42, title: "Matching video", subtitle: "Example studio" }] }],
       failedTypes: [],
@@ -49,9 +61,55 @@ describe("GlobalSearch", () => {
     vi.clearAllMocks();
   });
 
+  it.each(["", "A + B & 雪"])(
+    "opens a browser search for %s and removes only the search parameter on dismissal",
+    async (term) => {
+      window.history.replaceState({ page: "home" }, "", "/?keep=yes&search=" + encodeURIComponent(term) + "#anchor");
+      const { opener } = renderSearch(vi.fn(), false);
+      const input = screen.getByRole("searchbox");
+      expect(input).toHaveValue(term);
+      expect(input).toHaveFocus();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(location.search).toBe("?keep=yes");
+      expect(location.hash).toBe("#anchor");
+      expect(history.state.page).toBe("home");
+      fireEvent.click(opener);
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+    },
+  );
+  it("searches on arrival and opens the result with Enter", async () => {
+    history.replaceState(null, "", "/?search=Matching+video");
+    const { navigate } = renderSearch(vi.fn(), false);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(searchMock).toHaveBeenCalledWith("Matching video", 8, expect.any(AbortSignal));
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+    expect(navigate).toHaveBeenCalledWith({ page: "video", id: 42 });
+    expect(location.search).toBe("");
+  });
+
+  it("leaves list search parameters alone", () => {
+    history.replaceState(null, "", "/videos?search=local");
+    renderSearch(vi.fn(), false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(location.search).toBe("?search=local");
+  });
+
+  it("handles history traversal and leaves ordinary searches out of the URL", () => {
+    renderSearch(vi.fn(), false);
+    history.replaceState(null, "", "/?search=two+words");
+    fireEvent.popState(window);
+    expect(screen.getByRole("searchbox")).toHaveValue("two words");
+    history.replaceState(null, "", "/");
+    fireEvent.popState(window);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "local" } });
+    expect(location.search).toBe("");
+  });
   it("debounces rapid typing into one consolidated request", async () => {
     renderSearch();
-    const input = screen.getByRole("combobox", { name: "Search all..." });
+    const input = screen.getByRole("searchbox", { name: "Search all..." });
 
     fireEvent.change(input, { target: { value: "quick" } });
     fireEvent.change(input, { target: { value: "quick search" } });
@@ -70,7 +128,7 @@ describe("GlobalSearch", () => {
 
     expect(searchMock).toHaveBeenCalledTimes(1);
     expect(searchMock).toHaveBeenCalledWith("quick search", 8, expect.any(AbortSignal));
-    expect(screen.getAllByText("Matching video")).toHaveLength(2);
+    expect(screen.getAllByText("Matching video")).toHaveLength(1);
   });
 
   it("navigates search results with the arrow keys and opens the active result", async () => {
@@ -87,7 +145,7 @@ describe("GlobalSearch", () => {
       failedTypes: [],
     });
     const { navigate } = renderSearch();
-    const input = screen.getByRole("combobox", { name: "Search all..." });
+    const input = screen.getByRole("searchbox", { name: "Search all..." });
     act(() => input.focus());
 
     fireEvent.change(input, { target: { value: "test" } });
@@ -101,73 +159,84 @@ describe("GlobalSearch", () => {
     });
 
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    const firstMatch = screen.getAllByRole("option", { name: /First match/ })[0];
-    expect(firstMatch).toHaveAttribute("aria-selected", "true");
-    expect(firstMatch).toHaveClass("bg-accent/15", "ring-accent");
-    expect(input).toHaveAttribute("aria-activedescendant");
-    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    expect(screen.getAllByRole("option", { name: /Second match/ })[0]).toHaveAttribute("aria-selected", "true");
-
-    fireEvent.keyDown(input, { key: "ArrowUp" });
-    expect(screen.getAllByRole("option", { name: /First match/ })[0]).toHaveAttribute("aria-selected", "true");
-
-    fireEvent.keyDown(input, { key: "Enter" });
+    const first = screen.getByRole("button", { name: /First match/ });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    const second = screen.getByRole("button", { name: /Second match/ });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowLeft" });
+    expect(first).toHaveFocus();
+    fireEvent.click(first);
     expect(navigate).toHaveBeenCalledWith({ page: "video", id: 42 });
-    expect(input).not.toHaveFocus();
   });
 
-  it("focuses mobile search on open and returns focus to its button on Escape", () => {
-    renderSearch();
-    const desktopInput = screen.getByRole("combobox", { name: "Search all..." });
-    const opener = screen.getByRole("button", { name: "Search" });
-
-    fireEvent.click(opener);
-
-    const mobileInput = screen
-      .getAllByRole("combobox", { name: "Search all..." })
-      .find((input) => input !== desktopInput)!;
-    expect(mobileInput).toHaveFocus();
-
-    fireEvent.keyDown(mobileInput, { key: "Escape" });
-
-    expect(mobileInput).not.toBeInTheDocument();
-    expect(opener).toHaveFocus();
+  it.each([false, true])("opens the exact performer unless scoped to videos (scoped %s)", async (scoped) => {
+    searchMock.mockResolvedValue({
+      groups: [
+        { type: "video", items: [{ id: 1, title: "Example Name" }] },
+        { type: "performer", items: [{ id: 2, title: "Example Name" }] },
+      ],
+      failedTypes: [],
+    });
+    const { navigate } = renderSearch();
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "example name" } });
+    await act(async () => vi.advanceTimersByTimeAsync(105));
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("Best match")).toBeVisible();
+    expect(screen.getAllByText("Example Name")).toHaveLength(2);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(document.activeElement?.querySelector("img")).toHaveAttribute("src", "/portrait");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    if (scoped) {
+      fireEvent.click(screen.getByRole("tab", { name: "Videos" }));
+      await act(async () => vi.advanceTimersByTimeAsync(5));
+    }
+    expect(screen.getAllByText("Example Name")).toHaveLength(scoped ? 1 : 2);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(navigate).toHaveBeenCalledWith(scoped ? { page: "video", id: 1 } : { page: "performer", id: 2 });
   });
 
-  it("clears, closes, and blurs global search on Escape", () => {
+  it("uses a single category stop and cycles without losing the query", () => {
     renderSearch();
-    const input = screen.getByRole("combobox", { name: "Search all..." });
-    act(() => input.focus());
-    fireEvent.change(input, { target: { value: "test" } });
-
-    fireEvent.keyDown(input, { key: "Escape" });
-
-    expect(input).toHaveValue("");
-    expect(input).toHaveAttribute("aria-expanded", "false");
-    expect(input).not.toHaveFocus();
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "abc" } });
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.filter((t) => t.tabIndex === 0)).toEqual([tabs[0]]);
+    tabs[0].focus();
+    for (const [key, index] of [
+      ["ArrowLeft", tabs.length - 1],
+      ["Home", 0],
+      ["ArrowRight", 1],
+      ["End", tabs.length - 1],
+    ] as const) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      expect(tabs[index]).toHaveFocus();
+      expect(tabs[index]).toHaveAttribute("aria-selected", "true");
+      expect(tabs.filter((t) => t.tabIndex === 0)).toEqual([tabs[index]]);
+    }
+    input.focus();
+    fireEvent.keyDown(input, { key: "ArrowRight", altKey: true });
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(input).toHaveValue("abc");
+    expect(input).toHaveFocus();
   });
-
-  it("closes global search when tabbing away", () => {
-    renderSearch();
-    const input = screen.getByRole("combobox", { name: "Search all..." });
-    fireEvent.change(input, { target: { value: "test" } });
-
+  it("blurs search and its launcher on Escape", () => {
+    const { opener } = renderSearch();
+    const input = screen.getByRole("searchbox");
+    expect(input).toHaveFocus();
     fireEvent.keyDown(input, { key: "Tab" });
-
-    expect(input).toHaveValue("test");
-    expect(input).toHaveAttribute("aria-expanded", "false");
-    expect(input).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.getByRole("dialog")).toBeVisible();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).not.toHaveFocus();
+    expect(input).not.toHaveFocus();
   });
 
   it("does not search terms shorter than two trimmed characters", async () => {
     renderSearch();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Search all..." }), { target: { value: "a " } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search all..." }), { target: { value: "a " } });
     await act(async () => vi.advanceTimersByTime(500));
 
     expect(searchMock).not.toHaveBeenCalled();
@@ -176,7 +245,7 @@ describe("GlobalSearch", () => {
   it("cancels an in-flight request when a newer term is committed", async () => {
     searchMock.mockImplementationOnce(() => new Promise(() => {}));
     renderSearch();
-    const input = screen.getByRole("combobox", { name: "Search all..." });
+    const input = screen.getByRole("searchbox", { name: "Search all..." });
 
     fireEvent.change(input, { target: { value: "first term" } });
     await act(async () => {
@@ -201,7 +270,7 @@ describe("GlobalSearch", () => {
     searchMock.mockRejectedValue(new Error("Search API unavailable"));
     renderSearch();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Search all..." }), { target: { value: "test" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search all..." }), { target: { value: "test" } });
     await act(async () => {
       vi.advanceTimersByTime(100);
       await Promise.resolve();
@@ -229,7 +298,7 @@ describe("GlobalSearch", () => {
     searchMock.mockRejectedValue(new Error("Search API unavailable"));
     renderSearch();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Search all..." }), { target: { value: "test" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search all..." }), { target: { value: "test" } });
     await act(async () => {
       vi.advanceTimersByTime(100);
       await Promise.resolve();
@@ -243,11 +312,26 @@ describe("GlobalSearch", () => {
     expect(screen.queryByText("Cove could not load any searchable library.")).not.toBeInTheDocument();
   });
 
+  it("offers a retry when only the selected category fails", async () => {
+    searchMock.mockResolvedValue({
+      groups: [{ type: "performer", items: [{ id: 2, title: "Example" }] }],
+      failedTypes: ["video"],
+    });
+    renderSearch();
+    fireEvent.click(screen.getByRole("tab", { name: "Videos" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Example" } });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole("alert")).toHaveTextContent("Search failed for Videos.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(screen.queryByText(/No results/)).toBeNull();
+  });
+
   it("distinguishes partial failures from an empty successful search", async () => {
     searchMock.mockResolvedValue({ groups: [], failedTypes: ["video"] });
     renderSearch();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Search all..." }), { target: { value: "test" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search all..." }), { target: { value: "test" } });
     await act(async () => {
       vi.advanceTimersByTime(100);
       await Promise.resolve();

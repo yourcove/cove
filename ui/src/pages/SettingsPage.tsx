@@ -536,6 +536,8 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
 const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
   "api-tokens": ["api", "token", "personal access token", "swagger", "openapi", "rest api"],
   "my-appearance-theme": [
+    "browser search",
+    "opensearch",
     "appearance",
     "search",
     "relevance",
@@ -3977,6 +3979,7 @@ export function SettingsPage() {
 
         {resolvedActiveTab === "my-appearance-theme" && <MarkdownRenderingPreferencePanel />}
         {resolvedActiveTab === "my-appearance-theme" && <BackNavigationPreferencePanel />}
+        {resolvedActiveTab === "my-appearance-theme" && <BrowserSearchPanel />}
 
         {resolvedActiveTab === "keyboard-shortcuts" && (
           <SectionCard
@@ -9855,5 +9858,52 @@ export function FindAndInstallExtensions() {
 function ExtBadge({ label }: { label: string }) {
   return (
     <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent border border-accent/25">{label}</span>
+  );
+}
+
+function BrowserSearchPanel() {
+  const template = window.location.origin + "/?search=%s";
+  const [message, setMessage] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(template);
+      setMessage("URL copied.");
+    } catch {
+      field.current?.select();
+      setMessage("Copy the selected URL manually.");
+    }
+  }
+  return (
+    <SectionCard
+      title="Browser search"
+      description="Search Cove from your address bar. In your browser’s site search settings, add Cove with a shortcut such as cove and paste this URL."
+    >
+      <div className="flex flex-wrap gap-2">
+        <input
+          aria-label="Browser search URL"
+          readOnly
+          ref={field}
+          value={template}
+          onFocus={(event) => event.target.select()}
+          className="min-w-0 flex-1 rounded-lg border border-border bg-input px-3 py-2 font-mono text-sm"
+        />
+        <button
+          type="button"
+          onClick={copy}
+          className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:border-accent"
+        >
+          <Copy className="size-4" />
+          Copy URL
+        </button>
+      </div>
+      <p role="status" className="text-sm text-secondary">
+        {message}
+      </p>
+      <p className="mt-2 text-xs text-muted">
+        Browsers that support OpenSearch can discover Cove automatically. Searches from the address bar may appear in
+        browser history.
+      </p>
+    </SectionCard>
   );
 }

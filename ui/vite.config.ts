@@ -167,6 +167,7 @@ export default defineConfig(({ command }) => {
         allow: [import.meta.dirname, path.resolve(import.meta.dirname, "../docs/feature-guides")],
       },
       proxy: {
+        "/opensearch.xml": { target: "http://localhost:5073", changeOrigin: false },
         "/api": {
           target: "http://localhost:5073",
           changeOrigin: true,
