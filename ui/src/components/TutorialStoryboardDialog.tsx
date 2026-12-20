@@ -1011,6 +1011,7 @@ const legacyTopicAliases: Record<string, string> = {
   tagging: "organizing",
   groups: "dynamic-groups",
   segments: "segments-and-compilations",
+  "mark-moments-and-build-compilations": "mark-and-discover-moments-with-segments",
   "segments-raw-derived": "segments-and-compilations",
   "segments-display-profiles": "segments-and-compilations",
   "segments-compilations": "segments-and-compilations",

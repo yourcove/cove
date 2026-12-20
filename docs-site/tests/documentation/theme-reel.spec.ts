@@ -1,3 +1,5 @@
+import { arrangeVerticalVideo } from './vertical-video-fixtures';
+import { openAuthenticatedPage } from './capture-helpers';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -11,11 +13,6 @@ const thumbnailDirectory = path.join(docsSiteRoot, 'public/images/screenshots/th
 const videoCapturePath = '/videos?q=&page=1&perPage=40&sort=date&direction=desc&view=grid&filters=%7B%7D&searchMode=text';
 const frozenMotionCss = '*, *::before, *::after { animation: none !important; caret-color: transparent !important; scroll-behavior: auto !important; transition: none !important; }';
 
-function requiredEnvironment(name: 'COVE_DEV_APP_USERNAME' | 'COVE_DEV_APP_PASSWORD') {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} must be set when the demo app requires authentication.`);
-  return value;
-}
 
 function optionName(label: string) {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -23,18 +20,7 @@ function optionName(label: string) {
 }
 
 async function openThemeSettings(page: Page) {
-  await page.goto('/settings/my/theme');
-  const username = page.getByRole('textbox', { name: 'Username' });
-  const themeHeading = page.getByRole('heading', { level: 2, name: 'Theme' });
-  await expect(username.or(themeHeading)).toBeVisible();
-  if (await username.isVisible()) {
-    await username.fill(requiredEnvironment('COVE_DEV_APP_USERNAME'));
-    await page.getByRole('textbox', { name: 'Password' }).fill(requiredEnvironment('COVE_DEV_APP_PASSWORD'));
-    await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible({ timeout: 15_000 });
-    await page.goto('/settings/my/theme');
-  }
-  await expect(themeHeading).toBeVisible();
+  await openAuthenticatedPage(page, '/settings/my/theme', page.getByRole('heading', { level: 2, name: 'Theme' }));
 }
 
 async function selectTheme(page: Page, label: string, themeId?: string) {
@@ -58,11 +44,12 @@ async function waitForVisibleImages(page: Page) {
 }
 
 test('capture the homepage theme reel from the demo library', async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await mkdir(originalFrameDirectory, { recursive: true });
   await mkdir(thumbnailDirectory, { recursive: true });
   await openThemeSettings(page);
 
+  await arrangeVerticalVideo(page);
   const paletteText = await page.getByRole('button', { name: /^Color Palette\(/ }).innerText();
   const originalThemeLabel = paletteText.match(/\((.+)\)/)?.[1];
   expect(originalThemeLabel, 'The active color palette should be shown in Theme settings.').toBeTruthy();
@@ -87,7 +74,7 @@ test('capture the homepage theme reel from the demo library', async ({ page }) =
         await expect(page.getByRole('button', { name: 'Grid', exact: true })).toHaveClass(/text-accent/);
         await page.getByRole('slider', { name: /^Card size:/ }).fill('1');
         await expect(page.getByRole('slider', { name: 'Card size: 275px' })).toHaveValue('1');
-        await expect(page.getByRole('link', { name: /^Open video / })).toHaveCount(25);
+        await expect(page.getByRole('link', { name: /^Open video / })).toHaveCount(26);
         await waitForVisibleImages(page);
 
         const originalPath = path.join(originalFrameDirectory, `${frame.name}.png`);

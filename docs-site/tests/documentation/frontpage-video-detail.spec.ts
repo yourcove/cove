@@ -29,7 +29,8 @@ test('capture the frontpage video detail screenshot from the selected demo scene
     element.currentTime = Math.min(4, element.duration);
     await new Promise<void>((resolve) => element.addEventListener('seeked', () => resolve(), { once: true }));
   });
-  await expect(page.getByText('0:04 / 0:15', { exact: true })).toBeVisible();
+  await expect(page.getByText('0:04 / 1:20', { exact: true })).toBeVisible();
+  await video.hover();
   await page.getByRole('button', { name: 'Set loop start (A)' }).click();
   await expect(page.getByRole('button', { name: 'A', exact: true })).toBeVisible();
 

@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove can download a file from a web page, from inside Cove or from a browser extension. Or you put the file in a library folder and scan. Cove does not watch folders and has no upload, so a file you copy in appears only after a scan."
+          "text": "If you already have a file, copy it into a library folder. Run a scan to make it appear in Cove. Cove does not watch folders or accept file uploads. If you have a web address, use a downloader in Cove or the browser extension."
         }
       ]
     },
@@ -51,16 +51,17 @@
         {
           "type": "steps",
           "items": [
-            "On the Videos page, select + New.",
-            "Under Create From, choose URL and paste the page address.",
-            "Leave Download on Now. Later saves the address on the record without fetching anything.",
-            "Leave Scrape/store metadata ticked if you want the title and other details filled in from the page.",
+            "On Videos, select + New.",
+            "Under Create From, choose URL.",
+            "Paste the address of the video page.",
+            "Set Download to Now. Choose Later if you only want to save the address.",
+            "If you chose Now, select Scrape/store metadata to get the title and other details from the page.",
             "Select Save."
           ]
         },
         {
           "type": "paragraph",
-          "text": "If nothing you have installed handles that address, the dialog says No downloader found for this URL and offers to create the record without a file. Images, audio and texts have the same URL choice in their New dialogs."
+          "text": "If you see No downloader found for this URL, you can still create the record without a file. You can also choose URL when you add images, audio or text."
         },
         {
           "type": "paragraph",

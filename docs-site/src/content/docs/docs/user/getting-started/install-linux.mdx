@@ -9,21 +9,36 @@ next:
   label: Set up your first library
 ---
 
-The Linux release is for 64-bit x86 (`x64`) systems. Cove can set up its own managed PostgreSQL only on Debian- and Ubuntu-family distributions. On another distribution, use [Docker](../install-docker/) or install PostgreSQL 18 and pgvector locally so a compatible `pg_ctl` is on `PATH`. On a Linux ARM64 host, use Docker. There is no native ARM64 archive.
+Use the native archive on a 64-bit x86 (`x64`) computer. On Debian or Ubuntu and their derivatives, Cove can set up PostgreSQL for you. On other distributions, use [Docker](../install-docker/) or install PostgreSQL 18 and pgvector. For a local installation, make sure `PATH` includes the compatible `pg_ctl` executable. On Linux ARM64, use Docker.
 
 ## Download and extract Cove
 
 1. Open the [latest Cove release](https://github.com/yourcove/cove/releases/latest).
-2. Download `cove-linux-x64.tar.gz`. Download its `.sha256` file too if you want to check the archive against the published checksum.
-3. In a terminal, change to the directory containing the download and extract it:
+2. Download `cove-linux-x64.tar.gz`.
+3. Download the matching `.sha256` file to the same folder.
+4. In a terminal, change to the folder that contains the archive.
+5. Check the archive.
+
+   ```bash
+   sha256sum --check cove-linux-x64.tar.gz.sha256
+   ```
+
+   If the check fails, stop. Do not extract the archive.
+
+6. Extract the archive.
 
    ```bash
    tar --extract --gzip --file cove-linux-x64.tar.gz
+   ```
+
+7. Give the programs permission to run.
+
+   ```bash
    chmod u+x Cove Cove.InstanceManager
    ```
 
-4. Keep `Cove` and `Cove.InstanceManager` together in a directory that will stay where it is.
-5. Start the manager from that directory:
+8. Keep `Cove` and `Cove.InstanceManager` together in a permanent folder.
+9. Start the manager from that directory:
 
    ```bash
    ./Cove.InstanceManager
@@ -31,7 +46,7 @@ The Linux release is for 64-bit x86 (`x64`) systems. Cove can set up its own man
 
 On the first start, Cove uses a compatible system PostgreSQL 18 installation if it finds one. Otherwise, on a Debian- or Ubuntu-family distribution, it downloads the managed PostgreSQL components into the instance home. Cove may also download FFmpeg. Stay online and expect startup to take longer.
 
-Cove does not download Debian packages on other distribution families, and this page has no untested distribution-specific commands.
+Cove downloads Debian packages only on Debian or Ubuntu and their derivatives.
 
 ## Start an instance
 

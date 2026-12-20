@@ -1,10 +1,10 @@
-# In-app manual screenshots
+# User Guide and manual screenshots
 
-The manual uses screenshots with baked-in, color-coded callouts. The matching explanation points are declared in `ui/src/components/TutorialStoryboardDialog.tsx` with prefixes such as `[green]` and `[blue]`; the dialog strips those prefixes from the visible copy and uses them to color the explanation cards.
+The website and in-app guide both read the images referenced by the JSON topics in `docs/feature-guides/`. The annotated PNG sources live in `ui/public/manual/screenshots/`. Updating a PNG alone does not refresh the shared guide.
 
-New screenshots should be generated from the live demo app instead of annotated by hand. The helpers in `manual-capture-helpers.ts` calculate each target's browser bounding box, add a temporary labeled overlay in the matching color, and save a deterministic 1700×2000 PNG under `ui/public/manual/screenshots/`.
+Use the [complete capture instructions](../../README.md#refresh-all-documentation-screenshots) for a release. The full command runs the Playwright suites serially, then runs `scripts/refresh-guide-images.mjs` only after all tests pass. That script maps annotated PNGs and public gallery originals to the corresponding guide files, using lossless WebP where required. It leaves separate crops and unrelated illustrations alone.
 
-The automated batches currently cover 23 of the manual's 43 unique screenshots: Getting Started, List Pages, Search and Browsing, Content Types, and Settings and Access. From the repository root, load the codebay environment and run:
+For a focused refresh, choose the relevant command from the repository root.
 
 ```sh
 source gitignored/dev/agent.env
@@ -13,6 +13,13 @@ npm --prefix docs-site run capture:manual-list-pages
 npm --prefix docs-site run capture:manual-search-browsing
 npm --prefix docs-site run capture:manual-content-types
 npm --prefix docs-site run capture:manual-settings-access
+npm --prefix docs-site run capture:manual-organization-playback
+npm --prefix docs-site run capture:manual-video-metadata
+npm --prefix docs-site run capture:manual-troubleshooting
 ```
 
-Every capture test must use role- or label-based locators, assert the intended live state before capture, avoid save/run actions, and block engagement writes when the page would otherwise record a visit. When a public-friendly frame needs to differ from disposable demo configuration, use capture-time visual overrides; these change only DOM properties after all loading waits and are asserted immediately before the screenshot.
+The filter dialog, tagged video timeline, tagger evidence and SRT player tests write directly to the shared assets folder. For mapped images, run `node docs-site/scripts/refresh-guide-images.mjs` after the focused capture. This reads all mapped source files. Review the resulting diff before publishing.
+
+Use role or label locators, check the intended state before capture and block engagement writes. The manual helpers draw colored callouts from the live element bounds. Check their positions, the visible data and the guide captions together. Keep examples fictional and use capture-only overrides for private values. The captions example exposes only the SRT track from a demo video that also has a WebVTT sidecar.
+
+The tagged timeline capture imports `fixtures/last-waltz.mp4` into the demo library. This 72-second sequence uses generated stills. A two-second cutaway separates the two Kissing ranges. The test captures the Raw profile and checks the joined range in Default.

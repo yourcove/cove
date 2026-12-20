@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Each image has its own tags, performers and other metadata. The attached file holds the path, dimensions, format, size and fingerprints."
+          "text": "To identify a person in one photograph, open it in Images. Add the performer to that image. Each image keeps its own tags and performers. The file details show its path, dimensions, format, size and fingerprints."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Opening an image shows it next to its metadata. Open the lightbox to see it full size and zoom in. You can step to the previous or next image without going back to the list."
+          "text": "Open the lightbox to see the image at full size. Zoom in to check a detail. Use the previous and next controls to compare nearby images."
         },
         {
           "type": "paragraph",

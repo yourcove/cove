@@ -13,7 +13,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "An item's page shows the player or viewer next to its metadata. A video has Details, Segments, Filters (picture adjustments such as brightness), File Info, History and Edit tabs, plus Similar and Audio Similar when Cove has similarity data for it. Other media types have fewer tabs, and tabs your role cannot use are hidden."
+          "text": "Open a video to see the player beside its details. Use File Info to check the resolution or History to check when you watched it. Use Filters to adjust the picture, such as its brightness. The Similar and Audio Similar tabs appear when Cove has matching data. The available tabs depend on the media type and your role."
         },
         {
           "type": "image",
@@ -31,6 +31,10 @@
           "text": "Ratings and favorites are your own. Other users keep theirs. Organized is a marker for an item whose metadata you have finished checking. Use it or ignore it. The History tab shows how many times you have played the item and for how long."
         },
         {
+          "type": "paragraph",
+          "text": "Use Save for Later beside Favorite to put an item aside. On a video, the count beside the stars records page visits. Check History for actual plays. To use an external player, open Operations."
+        },
+        {
           "type": "image",
           "src": "assets/video-detail-actions.webp",
           "alt": "Rating, favorite, and Organized controls on a video detail page"
@@ -43,7 +47,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "If your role can edit, the Edit tab changes the title, date, description, performers, tags, groups and other fields. Cove records you as the source of each value you edit, so you can tell your edits apart from what a scraper or metadata server supplied."
+          "text": "If your role permits changes, use Edit to change the title, date, description, performers, tags, groups or other fields. Cove lists you as the source of each value you edit. You can check which values came from a scraper or a metadata server."
         },
         {
           "type": "image",
@@ -56,6 +60,24 @@
             { "label": "Metadata provenance", "href": "/docs/user/metadata/provenance/", "topicId": "metadata-provenance" },
             { "label": "Playback and timeline", "href": "/docs/user/library/playback/", "topicId": "detail-pages-playback" }
           ]
+        }
+      ]
+    },
+    {
+      "id": "compare-files",
+      "title": "Choose a primary video file",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open File Info and select Compare with primary beside another file. Both versions play in sync. Drag the slider or switch to side by side, then zoom to 1:1 to judge detail. You can also compare from Set primary video file."
+        },
+        {
+          "type": "paragraph",
+          "text": "Check that scenes start at the same time before switching. Even a short extra opening can shift segments and clips. Review the timing warning before confirming a change."
+        },
+        {
+          "type": "paragraph",
+          "text": "Removing a file record leaves the file on disk where a later scan can find it again. Choose disk deletion only if you intend to erase the file."
         }
       ]
     }

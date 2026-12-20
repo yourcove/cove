@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="docs-site/public/images/screenshots/search-and-filters.png" width="880" alt="Cove videos page">
+  <img src="docs-site/public/images/screenshots/search-and-filters.png" width="880" alt="Filter criteria on the Videos page">
 </p>
 
 ## Why Cove
@@ -52,14 +52,14 @@
   </tr>
   <tr>
     <td><img src="docs-site/public/images/screenshots/feed-viewer.png" alt="Feed view"></td>
-    <td><strong>Browse it your way.</strong><br>Grid and list pages for sorting and cleanup; feed and vertical pages for when you just want to watch. Watch later, history, and continue watching let you pick up where you left off.</td>
+    <td><strong>Browse it your way.</strong><br>Grid and list pages for sorting and cleanup; feed and vertical pages for when you just want to watch. Save for Later, Watch History, and Continue Watching let you pick up where you left off.</td>
   </tr>
   <tr>
     <td><img src="docs-site/public/images/screenshots/group-detail.png" alt="Groups Page"></td>
     <td><strong>Go beyond flat tagging.</strong><br>Tag groups, dynamic groups that fill themselves based on rules, segments, sub-scenes, and compilations give your library real structure as it grows.</td>
   </tr>
   <tr>
-    <td><img src="docs-site/public/images/screenshots/security-and-sharing.png" alt="Security and Sharing"></td>
+    <td><img src="docs-site/public/images/screenshots/roles-permission-editor.png" alt="Role editor with permissions grouped by feature"></td>
     <td><strong>Share one library safely.</strong><br>Give each person on your network their own account with roles and permissions that control what they can see and do. Or give someone a share link to specific content.</td>
   </tr>
   <tr>

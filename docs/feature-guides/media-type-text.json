@@ -14,12 +14,12 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Text items open in Cove's reader. A PDF shows its original pages, with page controls. Other formats show the text Cove extracted from the file."
+          "text": "Open a script or an interview transcript in Texts. For a PDF, use the page controls to find a scene. For other formats, the reader shows the text that Cove extracts from the file."
         },
         {
           "type": "image",
           "src": "assets/texts-view.webp",
-          "alt": "Cove text detail page showing a document reader with PDF page controls"
+          "alt": "Cove text detail page showing a formatted article in the reader"
         }
       ]
     },
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Like a video, a text item has files attached: usually one, but it can have several or none. Cove reads from the primary file. The title, description, tags and other metadata belong to the item, not to the file."
+          "text": "A text item can have one file, several files or no file. If you attach two drafts of a script, Cove displays the primary file. Both drafts share the title, description and tags on the item."
         },
         {
           "type": "links",

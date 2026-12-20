@@ -1,3 +1,4 @@
+import { arrangeDemoVideo } from "./demo-video";
 import { expect, test, type Page } from "@playwright/test";
 import { blockEngagementWrites } from "./capture-helpers";
 import {
@@ -79,10 +80,10 @@ async function showRawSegments(page: Page) {
   await profile.selectOption({ label: "Raw" });
   await expect(profile.locator("option:checked")).toHaveText("Raw");
   await expect(
-    page.getByRole("button", { name: /The handoff 1×/ }),
+    page.getByRole("button", { name: "The handoff", expanded: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /The briefing 1×/ }),
+    page.getByRole("button", { name: "The briefing", expanded: true }),
   ).toBeVisible();
   await expect(page.getByText("Timeline overlays")).toBeVisible();
 }
@@ -146,12 +147,12 @@ test("captures a scraper result without creating a backend scrape attempt", asyn
   const query = dialog.getByRole("textbox", { name: "Title or name..." });
   await expect(query).toBeVisible();
   await query.press("Enter");
-  await expect(dialog.getByRole("button", { name: "Save" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Apply 1 change" })).toBeVisible();
   await expect(
     dialog.locator("select").first().locator("option:checked"),
   ).toHaveText("Demo catalog (Scraper)");
   await expect(
-    dialog.getByText("Lucia Ferrer", { exact: true }).last(),
+    dialog.getByText(/Details replaced from Demo catalog/),
   ).toBeVisible();
   await pinVideo(page, 4);
 
@@ -170,7 +171,7 @@ test("captures a scraper result without creating a backend scrape attempt", asyn
       tone: "blue",
       targets: [
         dialog.getByText(featuredVideoTitle, { exact: true }).last(),
-        dialog.getByRole("button", { name: "Save" }),
+        dialog.getByRole("button", { name: "Apply 1 change" }),
       ],
       padding: 7,
       labelAlign: "right",
@@ -300,8 +301,8 @@ test("captures raw segments and their display profile", async ({ page }) => {
       label: "Source segment ranges",
       tone: "green",
       targets: [
-        page.getByRole("button", { name: /The handoff 1×/ }),
-        page.getByRole("button", { name: /The briefing 1×/ }),
+        page.getByRole("button", { name: "The handoff", expanded: true }),
+        page.getByRole("button", { name: "The briefing", expanded: true }),
       ],
       padding: 7,
     },
@@ -447,6 +448,7 @@ test("captures the scrubber swimlanes and playback controls", async ({
   await expect(
     page.getByRole("button", { name: /object \(98%\) at 0:08/ }),
   ).toBeVisible();
+  await page.locator("video").hover();
   const speed = page.getByRole("button", { name: "1x" });
   const loopStart = page.getByRole("button", { name: "Set loop start (A)" });
   const loopVideo = page.getByRole("button", { name: "Loop video" });
@@ -475,4 +477,107 @@ test("captures the scrubber swimlanes and playback controls", async ({
       labelAlign: "right",
     },
   ]);
+});
+
+test("captures tagged ranges on one video timeline", async ({ page }) => {
+  await preventAutoplay(page);
+  await openManualCapturePage(
+    page,
+    "/videos",
+    page.getByRole("heading", { name: "Videos", level: 1 }),
+  );
+  const title = "The Last Waltz in Paris";
+  const videoId = await arrangeDemoVideo(page, "last-waltz.mp4", {
+    title,
+    date: "2020-05-16",
+    details: "Two dancers share a last waltz before they part at midnight.",
+  });
+  const url = `/api/videos/${videoId}/segments`;
+  const tagsResponse = await page.request.get("/api/tags/lookup");
+  const segmentsResponse = await page.request.get(url);
+  await expect(tagsResponse).toBeOK();
+  await expect(segmentsResponse).toBeOK();
+  const tags: { id: number; name: string }[] = await tagsResponse.json();
+  const segments: {
+    id: number;
+    tagId: number;
+    sourceKey: string;
+    startSec: number;
+  }[] = await segmentsResponse.json();
+  const sourceKey = "documentation-capture";
+  const scenes = [
+    { name: "Dancing", color: "#38bdf8", ranges: [[4, 22]] },
+    {
+      name: "Kissing",
+      color: "#f472b6",
+      ranges: [
+        [30, 36],
+        [38, 44],
+      ],
+    },
+    { name: "Embracing", color: "#34d399", ranges: [[53, 69]] },
+  ];
+  for (const { name, color, ranges } of scenes) {
+    let tag = tags.find((tag) => tag.name === name);
+    if (!tag) {
+      const created = await page.request.post("/api/tags", {
+        data: { name, color, showAsSegment: true },
+      });
+      await expect(created).toBeOK();
+      tag = await created.json();
+    }
+    const tagId = tag!.id;
+    for (const [startSec, endSec] of ranges) {
+      const existing = segments.find(
+        (segment) =>
+          segment.sourceKey === sourceKey &&
+          segment.tagId === tagId &&
+          segment.startSec === startSec,
+      );
+      const data = {
+        kind: "tag",
+        sourceKey,
+        tagId,
+        startSec,
+        endSec,
+        colorHint: color,
+      };
+      await expect(
+        existing
+          ? await page.request.put(`${url}/${existing.id}`, { data })
+          : await page.request.post(url, { data }),
+      ).toBeOK();
+    }
+  }
+  await openManualCapturePage(
+    page,
+    `/video/${videoId}`,
+    page.getByRole("heading", { name: title, level: 3 }),
+  );
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await page.getByRole("tab", { name: /Segments/ }).click();
+  await page
+    .getByRole("combobox", { name: "Profile" })
+    .selectOption({ label: "Raw" });
+  for (const { name } of scenes)
+    await expect(
+      page.getByRole("button", { name, expanded: true }),
+    ).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await expect(page.getByText("0:30–0:36", { exact: true })).toBeVisible();
+  await expect(page.getByText("0:38–0:44", { exact: true })).toBeVisible();
+  await pinVideo(page, 8);
+  await page.screenshot({
+    path: "../docs/feature-guides/assets/tagged-segments.png",
+    animations: "disabled",
+  });
+  const profile = page.getByRole("combobox", { name: "Profile" });
+  await profile.selectOption(
+    (await profile
+      .getByRole("option", { name: /^Default\b/ })
+      .getAttribute("value")) ?? "",
+  );
+  await expect(page.getByText("Segments · Default")).toBeVisible();
+  await expect(page.getByText("0:30–0:44", { exact: true })).toBeVisible();
 });

@@ -15,6 +15,10 @@
       "title": "The four pieces",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "To let someone watch videos without editing them, give them a Viewer account. To share one gallery with a guest, create a share link. Use a content rule to hide selected items from a role."
+        },
+        {
           "type": "table",
           "columns": [
             "Piece",
@@ -46,7 +50,7 @@
         },
         {
           "type": "paragraph",
-          "text": "None of this applies until Authentication required is ticked under Settings → Security & Access → Authentication. While it is off, everyone who can reach Cove on your network acts as the owner."
+          "text": "Enable Authentication required under Settings → Security & Access → Authentication to enforce access rules. API tokens and Share links appear under Security & Access once you sign in with the appropriate permissions. While authentication is off, everyone who can reach Cove on your network acts as the owner."
         },
         {
           "type": "links",
@@ -135,7 +139,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A role's permissions cover a whole kind of record: it can read videos or it cannot. A content rule narrows that to part of the library. A rule belongs to a role, names an entity kind, is either allow or deny, applies to read, write, delete or all three, and has a scope: everything, a tag, a studio, an attribute such as rating, or an expression combining several. A deny rule beats an allow rule."
+          "text": "A role gives permission to work with a type of item, such as videos. A content rule controls which items that role can read, change or delete. For example, you can deny access to videos with the Private tag. Choose a scope for the rule. It can cover all items, a tag, a studio, an attribute such as rating, or a combination of conditions. If rules conflict, deny takes priority over allow."
         },
         {
           "type": "note",

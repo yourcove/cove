@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A studio is a source or publisher of library content. Its page shows the studio's metadata and media counts, with tabs for its videos, performers, galleries, images, audio, text, groups, and child studios."
+          "text": "To find more releases from the same publisher, select the studio name on a video. The studio page shows the number of items on each tab. Open Videos to browse releases or Performers to see the cast."
         },
         {
           "type": "image",
@@ -27,6 +27,10 @@
       "id": "nested-studios",
       "title": "Set up parent and child studios",
       "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Suppose a studio releases documentaries under a separate label. Add the label as a sub-studio. You can then browse the documentaries alone or include them in the parent studio’s catalog."
+        },
         {
           "type": "list",
           "items": [

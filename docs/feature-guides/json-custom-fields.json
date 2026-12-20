@@ -15,7 +15,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A JSON custom field holds one JSON document per record. Cove checks that it is valid as you edit and shows it as an expandable tree on the item's page. By itself you can only filter on whether a record has a document. To filter or sort on something inside it, add a path."
+          "text": "Suppose you store a review score and approval status together. A JSON field keeps both values in one document for each item. Cove checks the document as you edit it. Open the tree on the item page to inspect it. You can filter by the presence of a document. To filter by score, add a path such as /production/score for the example below."
         },
         {
           "type": "paragraph",
@@ -63,7 +63,7 @@
           "items": [
             "Begin with / and add one /-separated token for each object property or array position.",
             "Property names are case-sensitive. /production/score and /Production/score are different paths.",
-            "A numeric token selects an array position when the current value is an array, or a property with that exact name when the current value is an object.",
+            "In an array, 0 selects the first entry. In an object, 0 selects the property named 0.",
             "Escape a slash inside a property name as ~1 and a tilde as ~0. The property a/b~c uses the token a~1b~0c.",
             "The root pointer cannot be a query target. Point to a non-root Text, Number, or Boolean value."
           ]
@@ -77,12 +77,15 @@
         {
           "type": "steps",
           "items": [
-            "Open Settings → Library → Custom Fields and add or locate the JSON field.",
+            "Open Settings → Library → Custom Fields.",
+            "Find or add the JSON field.",
             "Under Queryable JSON paths, choose Add path.",
-            "Enter the JSON Pointer and a Label that describes the resolved property, not the whole document.",
-            "Choose the property's Value type: Text, Number, or Boolean.",
-            "Enable Filterable, Sortable, or both. Add a path for each other property that needs its own query control.",
-            "There is no Save button. Cove saves when you click or tab out of a box, then builds the database index each filterable path needs."
+            "Enter the JSON Pointer, such as /production/score.",
+            "Enter a Label for that property, such as Review score.",
+            "Choose the Value type. Use Number for this score. Other options are Text and Boolean.",
+            "Enable Filterable, Sortable or both.",
+            "Press Tab to leave the field. Cove saves automatically and builds an index for each filterable path.",
+            "Repeat these steps for each property you need to search or sort."
           ]
         },
         {
@@ -114,11 +117,14 @@
         {
           "type": "steps",
           "items": [
-            "Open a record that has the field and choose Edit.",
-            "Under Custom Fields, choose Add JSON or Edit JSON for the field.",
-            "Enter the complete JSON value. Choose Format JSON to validate and indent it.",
-            "Choose Apply JSON, then choose Save on the record editor.",
-            "On the Details tab, choose View JSON to inspect the expandable document."
+            "Open an item that has the field.",
+            "Choose Edit.",
+            "Under Custom Fields, choose Add JSON or Edit JSON.",
+            "Enter the complete JSON value.",
+            "Choose Format JSON to check and indent the document.",
+            "Choose Apply JSON.",
+            "Choose Save on the item.",
+            "On Details, choose View JSON to check the document."
           ]
         },
         {
@@ -139,10 +145,14 @@
         {
           "type": "steps",
           "items": [
-            "Open the list for a kind of record that has the field and choose Filters → Custom Fields.",
-            "Choose Add custom field filter and select the JSON Field.",
-            "Under Target, choose a configured path label. Choose Presence to filter on whether the whole JSON value exists.",
-            "Choose a Match operator for the type, enter a value if it needs one, then choose Apply."
+            "Open the list that uses the field.",
+            "Choose Filters → Custom Fields.",
+            "Choose Add custom field filter.",
+            "Select the JSON field.",
+            "Under Target, choose a path label such as Review score. To find items with a JSON document, choose Presence.",
+            "Choose a Match operator.",
+            "If the operator requires a value, enter it.",
+            "Choose Apply."
           ]
         },
         {

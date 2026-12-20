@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A custom field is a field you add yourself, for anything Cove has no built-in field for. You set it up once in Settings: its name, its type, which kinds of record have it, and whether you can filter and sort on it. Each video, audio, image, text, performer, tag, studio, gallery or group of those kinds can then hold its own value."
+          "text": "Suppose you want to record which videos still need a sound check. Add a Long Text field called Review notes to videos. Enter Check sound on one video. Other videos can have different notes. In Settings, choose which types of items can use the field and whether you can filter or sort by it."
         },
         {
           "type": "note",
@@ -65,13 +65,18 @@
         {
           "type": "steps",
           "items": [
-            "Open Settings → Library → Custom Fields and choose Add field.",
-            "Enter a Key and a Label. The key is what extensions and the API use, such as review_notes, so pick one you will not need to change. The label is what people see, such as Review notes.",
-            "Choose the Type. For Enum, enter one allowed option per line. For JSON, configure queryable paths only for properties that need filtering or sorting.",
-            "Under Entities, tick each kind of record that should have this field.",
-            "Tick Filterable or Sortable if you want the field in the filter or sort menus.",
-            "There is no Save button. Cove saves when you click or tab out of a box."
+            "Open Settings → Library → Custom Fields.",
+            "Choose Add field.",
+            "Enter a permanent Key such as review_notes. Extensions and the API use this key.",
+            "Enter a Label such as Review notes. People see this name in Cove.",
+            "For Review notes, set Type to Long Text.",
+            "Under Entities, select Videos. To use the same field on performer pages, also select Performers.",
+            "Click outside the field or press Tab. Cove saves the change automatically."
           ]
+        },
+        {
+          "type": "note",
+          "text": "Long Text has no Filterable or Sortable controls. You can check whether a video has notes. For JSON, configure filtering and sorting on each path. For Enum, enter one option per line. For other types, select Filterable or Sortable where available."
         },
         {
           "type": "image",
@@ -102,11 +107,11 @@
         {
           "type": "steps",
           "items": [
-            "Open a record of a kind that has the field.",
-            "Choose Edit and find Custom Fields.",
-            "Enter or select the value. JSON opens a validated editor with Format JSON and Apply JSON actions.",
-            "Choose Save on the record editor.",
-            "Return to Details to confirm the value. Long Text keeps line breaks, URLs become links, and JSON appears as an expandable document."
+            "Open an item that has the field.",
+            "Choose Edit.",
+            "Under Custom Fields, enter or select the value. For example, enter Check sound in Review notes. For JSON, the editor provides Format JSON and Apply JSON.",
+            "Choose Save.",
+            "Check the value on Details. Long Text keeps line breaks. URLs appear as links. You can expand a JSON document."
           ]
         },
         {
@@ -121,10 +126,14 @@
         {
           "type": "steps",
           "items": [
-            "Select the videos or performers in the list and choose Edit.",
-            "Expand Custom fields and tick each field you want to change. Fields you do not tick are left unchanged.",
-            "Pick the mode. It applies to every ticked custom field. Overwrite replaces the value, Add appends entries to multi-value fields and overwrites single-value fields, and Remove drops matching entries.",
-            "Choose Clear value on a field to remove it from every selected record."
+            "Select the videos or performers to change.",
+            "Choose Edit.",
+            "Expand Custom fields.",
+            "Select the fields to change. Other fields keep their values.",
+            "Choose one mode for the selected fields. Overwrite replaces values. Add appends entries to lists but replaces single values. Remove deletes matching entries.",
+            "Enter the value for each selected field.",
+            "To remove a value from every selected record, choose Clear value on that field.",
+            "Select Apply."
           ]
         },
         {
@@ -155,10 +164,14 @@
         {
           "type": "steps",
           "items": [
-            "Open the list for a kind of record that has the field, and choose Filters.",
-            "Select Custom Fields, then choose Add custom field filter.",
-            "Choose the Field. For JSON, also choose either Presence or one configured path under Target.",
-            "Choose a Match operator, enter the value when the operator needs one, and choose Apply."
+            "Open a list that uses the field.",
+            "Choose Filters → Custom Fields.",
+            "Choose Add custom field filter.",
+            "Select the Field.",
+            "For JSON, set Target to Presence or a configured path.",
+            "Choose a Match operator.",
+            "If the operator requires a value, enter it.",
+            "Choose Apply."
           ]
         },
         {

@@ -3,6 +3,12 @@
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) for setup, PR expectations, and the AI policy —
 in particular, every change needs a human author who understands it and stands behind it.
 
+## Writing documentation
+
+Follow the [Cove documentation style guide](docs-site/src/content/docs/docs/developer/contributing/website.mdx). Apply ASD-STE100 Simplified Technical English principles. Use short, active sentences and consistent terms. Give one action per step. Keep UI labels, commands, identifiers and technical constraints exact.
+
+For Get Started and User Guide pages, lead with a task. Show a practical example with fictional data, then tell the reader how to check the result. Prefer examples from the demo library that readers can adapt. Keep definitions and implementation details in Reference or Developer pages when possible. Edit shared topics in `docs/feature-guides/` so the website and the in-app guide stay in sync.
+
 ## The extension ABI is `Cove.Core`, `Cove.Plugins`, `Cove.Sdk`
 
 Extensions are separately compiled DLLs that ship on their own schedule and load into the running

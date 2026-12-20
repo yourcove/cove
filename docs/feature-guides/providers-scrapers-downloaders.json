@@ -15,6 +15,10 @@
       "title": "What each one does",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "If you have a video file but need its title and cast, try a metadata server. If you have the page address, use a scraper to read the details. To get the file itself, use a downloader that supports the site."
+        },
+        {
           "type": "table",
           "columns": [
             "Tool",

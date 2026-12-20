@@ -11,13 +11,18 @@
       "title": "The order to do it in",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "Start with a video you recognize. Compare its title, date and cast with the suggested match. A similar title alone can lead you to the wrong film."
+        },
+        {
           "type": "steps",
           "items": [
-            "Add a metadata server. You do this once.",
+            "Add a metadata server. You only need to do this once.",
             "Generate perceptual hashes for your videos.",
-            "Open your videos in Tagger view and apply matches by hand.",
-            "When you are confident you can trust the matches, run Research with a confidence threshold. The default is 95%.",
-            "For videos no server knows, scrape the data with a scraper."
+            "Open Tagger view on Videos.",
+            "Check a few matches by hand before you apply them.",
+            "When the matches are reliable, run Research with a confidence threshold. The default is 95%.",
+            "For videos without a match, try a scraper."
           ]
         }
       ]
@@ -44,10 +49,14 @@
         {
           "type": "steps",
           "items": [
-            "Pick a server from that list and create an account on its website. Your account there has an API key.",
-            "In Cove, open Settings → Data Sources & Data → Metadata Servers and select Add MetadataServer instance.",
-            "Fill in Name, Endpoint and API key. The endpoint is the address in the list.",
-            "Select Validate. A green line under the row means the key works."
+            "Create an account on the website of a server in the list.",
+            "Find the API key for your account.",
+            "In Cove, open Settings → Data Sources & Data → Metadata Servers.",
+            "Select Add MetadataServer instance.",
+            "Enter a name for the server.",
+            "In Endpoint, enter the address from the list.",
+            "Enter your API key.",
+            "Select Validate. A green line under the row confirms that the key works."
           ]
         },
         {
@@ -113,11 +122,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Each candidate scene gets one percentage, added up from everything Cove can compare: fingerprints, duration, names in the file name and folder, performers and URLs already on the video, and recognised faces. At 95% or more, Research applies it."
+          "text": "Cove gives each match a confidence score. It compares fingerprints, duration, names in file and folder paths, performers, links and recognized faces. By default, Research applies matches that score at least 95%."
         },
         {
           "type": "paragraph",
-          "text": "Weaker kinds of evidence are capped at 89%, so they wait for you. That covers a scene found by title search alone, a fingerprint match whose length is more than 10 seconds off your file, and a cast that shares nobody with the video."
+          "text": "For some matches, the highest possible score is 89%. Examples include a title match alone or a cast with no performers in common. The same limit applies when fingerprints match but the durations differ by more than 10 seconds. Review these matches yourself."
         }
       ]
     },
@@ -212,8 +221,11 @@
           "type": "steps",
           "items": [
             "In Tagger view, change Source to the scraper.",
-            "Set the row's input to URL and paste the page address. URLs already saved on the video are offered in a list.",
-            "Select Search, check the fields, and apply."
+            "Set the input for the row to URL.",
+            "Paste the page address or choose a saved address from the list.",
+            "Select Search.",
+            "Check the proposed values.",
+            "Apply the changes you want."
           ]
         },
         {

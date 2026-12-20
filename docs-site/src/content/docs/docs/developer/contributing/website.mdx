@@ -95,6 +95,39 @@ Each terminology entry must:
 
 When a concept needs more than one sentence, put lookup facts on its reference page. Create an explanation page only when readers also need a mental model, decisions, or tradeoffs, and link back instead of repeating the reference inventory.
 
+## Apply Simplified Technical English
+
+Use the writing principles in [ASD-STE100 Simplified Technical English](https://www.asd-ste100.org/) for Cove documentation. The following rules adapt those principles to software. They do not establish full compliance with the controlled vocabulary.
+
+- Write short sentences. Use the active voice and present tense.
+- Use the same word for the same action or object. Keep product names and visible labels exact.
+- Start each step with an action verb. Give one instruction per step.
+- Put a condition before the action it controls. Explain a risk before the step that can cause harm.
+- Keep commands, configuration keys, units and API names exact. Explain unfamiliar terms when you first use them.
+
+### Show a task and its result
+
+On Get Started and User Guide pages, lead with what the reader wants to do. Use a practical example to show the choices and the result. Use fictional demo data when possible. Explain what readers can substitute from their own libraries.
+
+For example, a definition of a dynamic group does not tell readers when to use one. Show how to keep a list of mystery films up to date.
+
+1. Open **Groups**.
+2. Select **+ New**.
+3. Enter **Mystery films** as the group name.
+4. Under **Kind**, select **dynamic**.
+5. Set **Source** to **Filtered Entities**.
+6. Under **Entity types**, leave only **Videos** selected.
+7. Under **Videos**, select **Filters**.
+8. Choose **Tags**.
+9. Enter **Mystery** in **Search tags**.
+10. Select **Include Mystery**.
+11. Select **Apply**.
+12. Select **Save**.
+
+Open the group to check its members. Add the **Mystery** tag to another video. The video now appears in the group. You can use any tag from your library for this example.
+
+Keep explanations close to the decision they help the reader make. Link to Reference for a complete list of options. Developer and Reference pages can use precise technical terms and provide more detail. Include a working example when it helps the reader verify a command or understand a contract.
+
 ## Style and voice
 
 - Address the reader as “you” when describing an action.
@@ -120,6 +153,8 @@ Before publishing a page, confirm that:
 - its title and description accurately describe its scope
 - it uses Cove terminology consistently
 - it provides enough context to stand on its own
+- procedures give one action per step and use the exact interface labels
+- user guides show a practical task and a result the reader can check
 - instructions state prerequisites, expected results, and verification
 - reference material distinguishes current support from limitations
 - headings describe meaningful sections rather than divide short bullet lists
@@ -136,7 +171,7 @@ Before publishing a page, confirm that:
 Run the production build before publishing changes:
 
 ```bash
-npm --prefix docs-site run build
+COVE_DOCS_DEPLOYMENT=production npm --prefix docs-site run build
 ```
 
 GitHub Pages publishes the built site from the deployment workflow.

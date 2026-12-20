@@ -281,13 +281,26 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Segments and compilations" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose the right representation" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Choose what to play" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Raw segment" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Display profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How a display profile joins AI detections" })).toBeInTheDocument();
+    expect(screen.getByText(/one 14-second segment from 0:30 to 0:44/)).toBeInTheDocument();
+    expect(screen.getByAltText(/The Segments tab groups four ranges by tag/)).toBeInTheDocument();
     expect(
       screen.getByAltText("Display Profiles settings with built-in profiles and a resolution rule"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mark moments and build compilations" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark and discover moments with segments" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build and play compilations" })).toBeInTheDocument();
+  });
+
+  it("opens the segments walkthrough from the old combined topic and continues to compilations", async () => {
+    const user = userEvent.setup();
+    const topicId = "mark-moments-and-build-compilations";
+    render(<TutorialStoryboardDialog open onClose={vi.fn()} request={{ topicId }} extensionTopics={[]} />);
+
+    expect(screen.getByRole("heading", { name: "Mark the first kiss" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Build and play compilations" }));
+    expect(screen.getByRole("heading", { name: "Choose two scenes" })).toBeInTheDocument();
   });
 
   it("renders search and filters from the shared website guide", () => {
@@ -519,7 +532,7 @@ describe("TutorialStoryboardDialog", () => {
     expect(screen.getByRole("heading", { name: "Follow a relationship" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Save one for later" })).toBeInTheDocument();
     expect(
-      screen.getByAltText("Cove home page showing rows of sample videos, studios, groups, and performers"),
+      screen.getByAltText("Cove home page showing rows of recently released videos and recently added studios"),
     ).toBeInTheDocument();
     expect(
       screen.getByAltText("Sample video detail page with metadata and relationships beside the video player"),

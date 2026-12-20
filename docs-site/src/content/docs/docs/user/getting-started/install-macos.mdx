@@ -9,21 +9,36 @@ next:
   label: Set up your first library
 ---
 
-The macOS release is for Apple silicon (`arm64`). There is currently no native Intel (`x64`) macOS archive. If the native package does not match your Mac, use [Docker](../install-docker/) on a supported container host.
+Use the native archive on a Mac with Apple silicon (`arm64`). Cove does not supply a native archive for Intel Macs. For an Intel Mac, use [Docker](../install-docker/) on a supported container host.
 
 ## Download and extract Cove
 
 1. Open the [latest Cove release](https://github.com/yourcove/cove/releases/latest).
-2. Download `cove-osx-arm64.tar.gz`. Download its `.sha256` file too if you want to check the archive against the published checksum.
-3. In Terminal, change to the directory containing the download and extract it:
+2. Download `cove-osx-arm64.tar.gz`.
+3. Download the matching `.sha256` file to the same folder.
+4. In Terminal, change to the folder that contains the archive.
+5. Check the archive.
+
+   ```bash
+   shasum -a 256 -c cove-osx-arm64.tar.gz.sha256
+   ```
+
+   If the check fails, stop. Do not extract the archive.
+
+6. Extract the archive.
 
    ```bash
    tar --extract --gzip --file cove-osx-arm64.tar.gz
+   ```
+
+7. Give the programs permission to run.
+
+   ```bash
    chmod u+x Cove Cove.InstanceManager
    ```
 
-4. Keep `Cove` and `Cove.InstanceManager` together in a directory that will stay where it is.
-5. Start the manager from that directory:
+8. Keep `Cove` and `Cove.InstanceManager` together in a permanent folder.
+9. Start the manager from that directory:
 
    ```bash
    ./Cove.InstanceManager

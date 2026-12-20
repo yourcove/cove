@@ -17,11 +17,17 @@
   "sections": [
     {
       "id": "choose-the-right-representation",
-      "title": "Choose the right representation",
+      "title": "Choose what to play",
       "blocks": [
         {
+          "type": "image",
+          "src": "assets/tagged-segments.png",
+          "alt": "A couple dances in the player. The Segments tab groups four ranges by tag. The timeline shows Dancing, two Kissing ranges and Embracing.",
+          "caption": "Select Raw under Profile to see all four raw segments. The two pink bars show the same kiss before and after a camera cut."
+        },
+        {
           "type": "paragraph",
-          "text": "Cove has four ways to work with part of a video. None of them makes a new video file."
+          "text": "To watch the kissing scenes in your library, filter Segments by the Kissing tag. To check exactly what an AI model detected, switch to Raw segments."
         },
         {
           "type": "heading",
@@ -30,7 +36,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A mark exactly as it was added, by you, a metadata provider or an analysis extension. It keeps its original start and end, where it came from, the analyzer's confidence when there is one, and any extra data its source attached."
+          "text": "If you use an AI extension, the model may create most of the raw segments in your library. Each detection has a source and a start time. A range also has an end time. The model can include a confidence score. Cove also saves segments you add by hand or import from a metadata provider as raw segments."
         },
         {
           "type": "heading",
@@ -39,7 +45,7 @@
         },
         {
           "type": "paragraph",
-          "text": "What you see on the Segments page and the player timeline. Cove builds segments from raw segments: a performer marked as five short pieces a few seconds apart becomes one segment. A display profile decides which raw segments to use and how to merge them. The raw segments never change."
+          "text": "Cove automatically applies your display profile to the raw segments. The interface calls each result a segment. A derived segment can keep the original times or combine several nearby ranges into one scene. The profile can also hide short ranges without deleting them."
         },
         {
           "type": "heading",
@@ -48,7 +54,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A stretch of a video made into a video of its own, with its own title, tags and performers. It plays from the parent video's file."
+          "text": "To give a scene its own video page, create a sub-video. You can give it a title, tags and performers. It plays from the original file."
         },
         {
           "type": "heading",
@@ -57,7 +63,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A group that plays whole videos, or stretches of them, in the order you set. The members stay ordinary videos and segments."
+          "text": "To play several scenes in a specific order, add them to a group. You can mix whole videos and selected ranges without copying the files."
         },
         {
           "type": "links",
@@ -84,9 +90,14 @@
           "type": "links",
           "items": [
             {
-              "label": "Mark moments and build compilations",
-              "href": "/docs/user/walkthroughs/mark-moments-and-build-compilations/",
-              "topicId": "mark-moments-and-build-compilations"
+              "label": "Mark and discover moments with segments",
+              "href": "/docs/user/walkthroughs/mark-and-discover-moments-with-segments/",
+              "topicId": "mark-and-discover-moments-with-segments"
+            },
+            {
+              "label": "Build and play compilations",
+              "href": "/docs/user/walkthroughs/build-and-play-compilations/",
+              "topicId": "build-and-play-compilations"
             }
           ]
         }
@@ -94,30 +105,59 @@
     },
     {
       "id": "raw-derived-and-display-profiles",
-      "title": "Raw segments, segments and display profiles",
+      "title": "How a display profile joins AI detections",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove calculates segments from raw segments, tags, performers, faces and the display profile. Look at raw segments when you want to know exactly what a source added. To browse, play, filter or build compilations, use segments."
+          "text": "An AI model can lose sight of a kiss when the camera cuts away. Suppose the same model saves two ranges with the Kissing tag."
+        },
+        {
+          "type": "list",
+          "items": [
+            "0:30 to 0:36 — The model detects the first six seconds of the kiss.",
+            "0:38 to 0:44 — The model detects another six seconds after the camera returns."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The built-in Default profile joins compatible ranges with gaps of up to 8 seconds. Here the gap is 2 seconds. Cove joins the ranges first, then checks the 10-second minimum duration. You get one 14-second segment from 0:30 to 0:44. Both original detections remain available."
+        },
+        {
+          "type": "paragraph",
+          "text": "If you save the whole kiss from 0:30 to 0:44 yourself, one raw segment is enough. The Default profile keeps those times. You do not need to run AI analysis."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Check what the profile shows"
+        },
+        {
+          "type": "paragraph",
+          "text": "On Segments, open View settings to check the active display profile. Switch to Raw segments to compare the original times. For example, an isolated six-second kiss falls below the Default profile’s minimum duration. You can still find it in Raw segments."
+        },
+        {
+          "type": "paragraph",
+          "text": "Open Settings → Library → Display Profiles to review the rules. Select a preview video to see how a rule changes the results. Rules can also filter detections by confidence or give one source priority. A shorter merge gap keeps more scenes separate. A lower minimum duration lets you see shorter scenes."
         },
         {
           "type": "image",
           "src": "assets/segments-and-compilations.png",
           "alt": "Display Profiles settings with built-in profiles and a resolution rule",
-          "caption": "Profile rules can control visibility, minimum duration, merging, and precedence."
-        },
-        {
-          "type": "heading",
-          "level": 3,
-          "text": "Display profiles"
+          "caption": "The built-in Default profile shows a merge gap of 8 seconds and a minimum duration of 10 seconds for videos."
         },
         {
           "type": "paragraph",
-          "text": "A display profile is a saved set of rules: which marks to show, the shortest segment to keep, when to merge nearby marks, and which source wins when they overlap. Switching profiles changes what you see, not the raw segments."
-        },
+          "text": "Select Save changes in Settings to apply new rules. Cove updates the segments in the background. On Segments, check how many videos remain. A large library can take a few minutes. Cove stores the results for each profile to speed up browsing. Deleting a profile frees the space for its results."
+        }
+      ]
+    },
+    {
+      "id": "segment-covers",
+      "title": "Show the start of each segment",
+      "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove prepares the segments each profile shows ahead of time, so the Segments page stays fast on a large library. Rule changes in Settings are kept on the page until you press Save changes. Cove then updates the profile's segments in the background. On a large library this can take a few minutes, and the Segments page shows how many videos are left. Each profile in use takes disk space for its prepared segments, which is freed when the profile is deleted."
+          "text": "Open Overview on a segment or raw segment to check its boundaries. To make cards show the exact opening frame, select the videos and choose Generate → Segment Covers. Cove preserves covers you chose by hand. Until generation finishes, cards can show a nearby preview frame or the video cover."
         }
       ]
     }

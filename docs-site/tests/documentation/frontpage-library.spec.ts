@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { captureScreenshotPair, openAuthenticatedPage, prepareDefaultAppearance } from './capture-helpers';
+import { captureScreenshotPair, openAuthenticatedPage, prepareDefaultAppearance, showGlobalSearch } from './capture-helpers';
 
 const feedPath = '/videos?q=&page=1&perPage=infinite&sort=date&direction=desc&view=feed&filters=%7B%7D&searchMode=text';
 const rolesPath = '/settings/security-access/roles-permissions';
@@ -20,19 +20,10 @@ test('capture the frontpage feed browsing screenshot', async ({ page }) => {
 });
 
 test('capture the frontpage global search screenshot', async ({ page }) => {
-  await openAuthenticatedPage(page, '/', page.getByRole('combobox', { name: 'Dashboard' }));
+  await openAuthenticatedPage(page, '/', page.getByRole('heading', { name: 'Home', level: 1 }));
   await prepareDefaultAppearance(page);
 
-  const search = page.getByRole('combobox', { name: 'Search all...' });
-  await search.fill('Lucia');
-  await expect(search).toHaveValue('Lucia');
-  const results = page.getByRole('listbox', { name: 'Global search results' });
-  await expect(results).toBeVisible();
-  for (const section of ['Performers', 'Galleries', 'Images', 'Audios', 'Texts']) {
-    await expect(results.getByText(section, { exact: true })).toBeAttached();
-  }
-  await expect(results.getByRole('option', { name: 'Lucia Ferrer', exact: true })).toBeVisible();
-
+  await showGlobalSearch(page);
   await captureScreenshotPair(page, 'global-search');
 });
 
@@ -50,11 +41,11 @@ test('capture the frontpage role permissions screenshot', async ({ page }) => {
 });
 
 test('capture the homepage dashboard screenshot', async ({ page }) => {
-  await openAuthenticatedPage(page, '/', page.getByRole('combobox', { name: 'Dashboard' }));
+  await openAuthenticatedPage(page, '/', page.getByRole('heading', { name: 'Home', level: 1 }));
   await prepareDefaultAppearance(page);
 
-  await expect(page.getByRole('combobox', { name: 'Dashboard' }).locator('option:checked')).toHaveText('Home');
-  for (const section of ['Continue Watching', 'Recently Released Videos', 'Recently Added Studios', 'Recently Released Groups', 'Recently Added Performers']) {
+  await expect(page.getByRole('navigation', { name: 'Dashboards' }).getByRole('link', { name: 'Home' })).toBeVisible();
+  for (const section of ['Recently Released Videos', 'Recently Added Studios', 'Recently Released Groups', 'Recently Added Performers']) {
     await expect(page.getByRole('heading', { level: 2, name: section })).toBeAttached();
   }
   for (const image of ['Dangerously Overdressed', 'Exit Music for Two', 'Available Light Cooperative', 'New Voices and Old Orders', 'Noor Haddad']) {

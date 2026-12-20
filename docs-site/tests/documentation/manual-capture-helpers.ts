@@ -77,14 +77,9 @@ export async function openManualCapturePage(
   pagePath: string,
   ready: Locator,
 ) {
-  if (authenticationCookies) {
-    await page.context().addCookies(authenticationCookies);
-    await page.goto(pagePath);
-    await expect(ready).toBeVisible();
-  } else {
-    await openAuthenticatedPage(page, pagePath, ready);
-    authenticationCookies = await page.context().cookies();
-  }
+  if (authenticationCookies) await page.context().addCookies(authenticationCookies);
+  await openAuthenticatedPage(page, pagePath, ready);
+  authenticationCookies ??= await page.context().cookies();
   await prepareDefaultAppearance(page);
   await prepareManualCapture(page);
 }

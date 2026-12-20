@@ -4,7 +4,7 @@
   "id": "share-with-other-people",
   "title": "Share with other people",
   "description": "Turn on sign-in, give people their own accounts, hide parts of the library from a role, and send a link to someone with no account.",
-  "order": 18,
+  "order": 19,
   "sections": [
     {
       "id": "turn-on-sign-in",
@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings → Security & Access → Authentication and check that Authentication required is ticked. While it is off, anyone on your network who can reach Cove uses it as the owner, with no password. If the owner has no password yet, ticking this box prompts you to set the owner's username and password."
+          "text": "Before you share Cove, open Settings → Security & Access → Authentication. Enable Authentication required. If the owner has no password, Cove asks for a username and password. Without authentication, anyone who can reach Cove on your network can act as the owner."
         },
         {
           "type": "paragraph",
@@ -27,10 +27,14 @@
         {
           "type": "steps",
           "items": [
-            "Open Settings → Security & Access → Users and select + New user.",
-            "Enter a username and tick a role.",
-            "Under Password setup choose Set now to type a password yourself, or Invite link to let them choose one.",
-            "Select Create. An invite link is shown once, so copy it before closing the dialog."
+            "Open Settings → Security & Access → Users.",
+            "Select + New user.",
+            "Enter a username.",
+            "Select a role.",
+            "Under Password setup, choose Set now or Invite link.",
+            "If you chose Set now, enter the password.",
+            "Select Create.",
+            "If you chose Invite link, copy the link before you close the dialog. Cove shows it only once."
           ]
         },
         {
@@ -84,11 +88,23 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A permission is all or nothing: a role can read videos or it cannot. A content rule narrows that. Open Settings → Security & Access → Content rules and create one."
+          "text": "Suppose viewers can watch most videos but must not see private recordings. Test the rule with a sample video before you rely on it."
         },
         {
-          "type": "paragraph",
-          "text": "For example, to keep everything tagged Private away from Viewers: Role Viewer, Entity kind video, Effect deny, Applies to read, Scope kind tag, and the tag."
+          "type": "steps",
+          "items": [
+            "Add the Private tag to a test video.",
+            "Open Settings → Security & Access → Content rules.",
+            "Select + New rule.",
+            "Set Role to Viewer.",
+            "Set Entity kind to video.",
+            "Set Effect to deny.",
+            "Under Applies to, choose read.",
+            "Set Scope kind to tag.",
+            "Select Private.",
+            "Select Create.",
+            "Check the video list with a Viewer account. The test video should no longer appear."
+          ]
         },
         {
           "type": "paragraph",
@@ -103,10 +119,14 @@
         {
           "type": "steps",
           "items": [
-            "Open Settings → Security & Access → Share links and select + New share link.",
-            "Choose the Entity kind and enter the ids of the items. A video's id is the number in its page address, such as 42 in /video/42.",
-            "Set an expiry date, and a password if you want one.",
-            "Copy the link from the dialog. It is shown once."
+            "Open Settings → Security & Access → Share links.",
+            "Select + New share link.",
+            "Choose the Entity kind.",
+            "Enter the IDs of the items. For a video, use the number in its page address.",
+            "To limit access, enter a future date and time in Expires. For example, 2030-07-01T12:00:00Z means noon UTC on 1 July 2030. A blank field means the link never expires.",
+            "If you want to protect the link, set a password.",
+            "Select Create.",
+            "Copy the link before you close the dialog. Cove shows it only once."
           ]
         },
         {

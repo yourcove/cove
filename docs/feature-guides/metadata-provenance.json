@@ -11,6 +11,10 @@
       "title": "See where a value came from",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "If a video has the wrong release date, check where the date came from before you edit it. A wrong title and date from the same source can indicate a match to another video."
+        },
+        {
           "type": "image",
           "src": "assets/metadata-provenance.png",
           "alt": "Tag provenance popup showing a manual source and applied time",
@@ -38,10 +42,10 @@
         {
           "type": "steps",
           "items": [
-            "Hover the field and note its source.",
-            "Look at the other fields from the same source. If they are all wrong, the item was probably matched to the wrong scene.",
-            "Decide where to fix it, using the list below.",
-            "If you change a scraper or matching setting, try it on a few items before running it on the whole library."
+            "Hold the pointer over the field to see its source.",
+            "Check the other fields from that source.",
+            "Use the list below to decide where to correct the error.",
+            "If you change a scraper or a matching rule, test it on a few items first."
           ]
         }
       ]

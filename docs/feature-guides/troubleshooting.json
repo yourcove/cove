@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Make the problem happen once, with the smallest action that shows it, and note the time. Then look at the job and the log entries from that moment. Do not keep queuing full scans or imports while you investigate."
+          "text": "Suppose a scan misses one video. Run a selective scan on its folder once. Note the time. Check the job and the log entries for that time. Avoid repeated full scans or imports while you investigate."
         },
         {
           "type": "image",
@@ -111,7 +111,7 @@
         },
         {
           "type": "paragraph",
-          "text": "ls shows each directory's permissions and owner, but that alone does not tell you whether Cove can use it. The test commands check as the Cove user, without creating or deleting anything: -r checks that Cove can read, -w that it can write, and -x that it can open the directory. A command that prints nothing and exits with 0 passed. A nonzero exit status shows which path failed."
+          "text": "Use ls to check the owner and permissions of each folder. The test commands check access as the Cove user without changing files. Use -r for read access, -w for write access and -x to check whether Cove can enter the folder. A successful test prints nothing and returns 0. A nonzero result indicates a problem with the path you tested."
         },
         {
           "type": "note",
@@ -145,7 +145,7 @@
             "No files found: enter the container path from the media mount, not the host path. Then check Settings → Library → Paths & Storage, media-type exclusions, file extensions, and exclude patterns.",
             "Permission denied: verify Cove can read source media and write /generated. A read-only /media mount still supports scanning but disables source-file deletion and extension-provided rename operations.",
             "Some files are skipped: run a selective scan on one folder and inspect the job and logs. Use Force rescan (ignore mtime) only for files that should be reconsidered.",
-            "Covers or previews fail: open Settings → Library → Scanning & Assets, confirm the generated path and FFmpeg settings, then inspect FFmpeg errors in the logs.",
+            "If covers or previews fail, open Settings → Library → Scanning & Assets. Check the generated path and FFmpeg settings. Look for FFmpeg errors in the logs.",
             "A job appears stuck: open Settings → Operations → Jobs before queueing another job. Record its name, progress text, and last update."
           ]
         }
@@ -193,6 +193,20 @@
         {
           "type": "paragraph",
           "text": "Open Settings → Extensions → Installed Extensions and check that the extension is enabled and compatible with your Cove version. Look in Settings → System Info → Logs for its identifier around the time of the failure. Then disable the extension you suspect and try again. If you suspect several, disable one at a time, and turn them back on afterwards."
+        }
+      ]
+    },
+    {
+      "id": "sign-in-and-media",
+      "title": "Check sign-in and missing images",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "If too many incorrect passwords lock your account, wait 15 minutes. An administrator can also select Unlock in Settings → Security & Access → Users."
+        },
+        {
+          "type": "paragraph",
+          "text": "If signing in to one instance breaks images or playback on another, check the address of each instance. When a reverse proxy serves several instances on different ports of the same host, forward the browser’s Host header including its port. Cove uses the port to distinguish the sign-in cookies."
         }
       ]
     },

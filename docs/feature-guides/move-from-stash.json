@@ -12,11 +12,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The Stash importer is part of the setup wizard on a new Cove. It is not in Settings, so start a fresh instance for it."
+          "text": "Start a new Cove instance to import your Stash library. The importer is available only in the setup wizard."
         },
         {
           "type": "paragraph",
-          "text": "It reads stash-go.sqlite and the config.yml beside it, and changes neither. Your media files stay where they are, so Cove has to be able to read the same folders Stash did."
+          "text": "Cove reads stash-go.sqlite and the config.yml file beside it. It leaves both files unchanged. Your media stays in its original folders. Give Cove access to those folders before you start."
         },
         {
           "type": "steps",
@@ -58,11 +58,16 @@
         {
           "type": "steps",
           "items": [
-            "In the wizard, select Get Started and then Import from Stash.",
-            "Enter the path to stash-go.sqlite and select Preview. Check the counts under Database Summary against what Stash shows.",
-            "If Cove sees your media under different paths than Stash did, for example in Docker, expand Optional import settings and add a row under Stash path mappings for each one.",
-            "Select Import and leave the page open until the progress card finishes.",
-            "After the import, set the owner's password or select Skip, set it later. Imported ratings, favorites and play history belong to the same owner either way. Set the password before exposing Cove to the internet."
+            "In the wizard, select Get Started.",
+            "Choose Import from Stash.",
+            "Enter the path to stash-go.sqlite.",
+            "Select Preview.",
+            "Compare the counts under Database Summary with the counts in Stash.",
+            "If the paths differ, expand Optional import settings.",
+            "Under Stash path mappings, add one row for each path that differs. For example, a host folder can appear as /media in Docker.",
+            "Select Import.",
+            "Keep the page open until the import finishes.",
+            "Set the owner’s password before you expose Cove to the internet. If you skip this step, the owner still keeps the imported ratings, favorites and play history."
           ]
         },
         {
@@ -118,7 +123,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Images, galleries and their chapters, performers, studios, tags and their parent links, custom fields, captions, play history and resume points come across under the same names. So do file fingerprints, phash included."
+          "text": "Cove keeps the same names for images, galleries, chapters, performers, studios, tags and custom fields. It also imports tag hierarchies, captions, play history, resume points and file fingerprints, including pHash."
         },
         {
           "type": "paragraph",
@@ -161,10 +166,12 @@
         {
           "type": "steps",
           "items": [
-            "Open a few videos from different folders and play them. A video that will not play usually means a path mapping was missed.",
-            "Run a scan from Settings → Operations → Scan & Generate. It picks up files Stash never had.",
-            "If generated content was not migrated, expand Generate on the same page and tick what you want made.",
-            "Run Research on the videos Stash never matched. Your servers and fingerprints are already in place."
+            "Play a video from each folder. If a video does not play, check its path mapping.",
+            "Run a scan from Settings → Operations → Scan & Generate to find files that Stash missed.",
+            "If you did not import generated content, expand Generate on the same page.",
+            "Select the assets you need.",
+            "To create those assets, select Run on the Generate card.",
+            "Run Research on videos that Stash could not match. Cove can use the imported servers and fingerprints."
           ]
         },
         {

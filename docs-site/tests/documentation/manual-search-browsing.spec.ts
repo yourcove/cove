@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { blockEngagementWrites } from "./capture-helpers";
+import { blockEngagementWrites, showGlobalSearch } from "./capture-helpers";
 import {
   captureAnnotatedManualScreenshot,
   openManualCapturePage,
@@ -59,17 +59,7 @@ test("captures global search across related library records", async ({
     videoGridPath,
     page.getByRole("heading", { name: "Videos", level: 1 }),
   );
-  const search = page.getByRole("combobox", { name: "Search all..." });
-  await search.fill("Lucia");
-  const results = page.getByRole("listbox");
-  await expect(results).toBeVisible();
-  await expect(results.getByText("Performers", { exact: true })).toBeAttached();
-  await expect(results.getByText("Galleries", { exact: true })).toBeAttached();
-  await expect(results.getByText("Images", { exact: true })).toBeAttached();
-  await expect(
-    results.getByText("Lucia Ferrer", { exact: true }).first(),
-  ).toBeVisible();
-
+  await showGlobalSearch(page);
   await captureAnnotatedManualScreenshot(page, "global-search", []);
 });
 

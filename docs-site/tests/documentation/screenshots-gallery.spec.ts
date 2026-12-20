@@ -17,15 +17,9 @@ const verticalViewerPath = '/videos?q=Night%20Courier&page=1&perPage=infinite&so
 let authenticationCookies: Cookie[] | undefined;
 
 async function openGalleryPage(page: Page, pagePath: string, ready: Locator) {
-  if (authenticationCookies) {
-    await page.context().addCookies(authenticationCookies);
-    await page.goto(pagePath);
-    await expect(ready).toBeVisible();
-    return;
-  }
-
+  if (authenticationCookies) await page.context().addCookies(authenticationCookies);
   await openAuthenticatedPage(page, pagePath, ready);
-  authenticationCookies = await page.context().cookies();
+  authenticationCookies ??= await page.context().cookies();
 }
 
 async function pauseVideoAt(page: Page, seconds: number) {
@@ -76,7 +70,9 @@ test('capture the video search and filter controls screenshot', async ({ page })
   await expect(dialog.getByRole('heading', { level: 3, name: 'Choose a filter' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Apply' })).toBeVisible();
 
+  await expect(dialog.getByRole('status')).toHaveText(/\d+ match(?:es)?$/);
   await captureScreenshotPair(page, 'search-and-filters');
+  await dialog.screenshot({ path: "../docs/feature-guides/assets/search-and-filters.png", animations: "disabled" });
 });
 
 test('capture the performer occurrence tagging controls screenshot', async ({ page }) => {

@@ -14,11 +14,15 @@
       "title": "What to use first",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "If you remember a performer’s name but not a film title, select Search in the navigation bar. Enter the name. Under Performers, open the matching profile. Select its Videos tab to see the films. On the Videos page, you can also enter the name in Search list."
+        },
+        {
           "type": "list",
           "items": [
-            "Use Search all… when you do not know which page holds the result.",
+            "Select Search in the navigation bar when you do not know which page holds the result.",
             "Use Search list when you know the record type and remember a word or relationship.",
-            "Use Filter when you need a rule such as missing metadata, a rating range, a technical property, or several conditions together.",
+            "Use Filters when you need a rule such as missing metadata, a rating range, a technical property, or several conditions together.",
             "Use Saved filters when that rule describes a view you will revisit."
           ]
         },
@@ -61,7 +65,15 @@
         },
         {
           "type": "paragraph",
-          "text": "Use global search when you are not sure where something lives. Results are grouped by content type."
+          "text": "To search the library from any page, press G then /. Enter a name or title. Cove can show an exact match first under Best match. Choose All to see related items across categories."
+        },
+        {
+          "type": "paragraph",
+          "text": "Press Down to move into the results. Use the arrow keys to browse, Enter to open a result and Esc to close search. Alt+Left and Alt+Right switch categories."
+        },
+        {
+          "type": "paragraph",
+          "text": "Browsers that support OpenSearch can discover Cove automatically. For manual setup, open Settings → My Settings → Interface → Browser search. Select Copy URL. Paste the URL into your browser’s site search settings. Searches from the address bar can appear in browser history."
         },
         {
           "type": "image",
@@ -77,7 +89,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Filters narrow a list to a defined slice, for example one orientation, items missing metadata, a specific rating or state, or a recurring review workflow."
+          "text": "Use Filters to find items that meet a rule. For example, filter Videos by resolution to find 1080p videos. Add a studio to limit the results to releases from that studio."
         },
         {
           "type": "image",
@@ -105,7 +117,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Date and timestamp filters accept a date relative to today, typed into the normal date box. Start with - for the past or + for the future, then a number and d for days, w for weeks, m for months or y for years. Timestamp filters also take h for hours, min for minutes and s for seconds. Use 0d for today in a date filter, or now in a timestamp filter."
+          "text": "Use a relative date to keep a search current. For example, enter -7d for seven days ago. Use - for the past and + for the future. Follow the number with d for days, w for weeks, m for months or y for years. Timestamps also accept h for hours, min for minutes and s for seconds. Use 0d for today or now for the current time."
         },
         {
           "type": "paragraph",
@@ -159,7 +171,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Sorting changes the order of the current result set without changing which records it contains."
+          "text": "To see the latest releases first, sort by Date in descending order. The same videos stay in the list."
         },
         {
           "type": "recipes",

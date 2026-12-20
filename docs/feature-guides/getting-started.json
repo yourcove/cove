@@ -20,7 +20,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A new Cove opens a setup wizard in your browser. Select Get Started, then pick one answer at How would you like to start?"
+          "text": "When you first open Cove, the setup wizard appears in your browser. Select Get Started. Use the table below to choose how to start."
         },
         {
           "type": "table",
@@ -82,18 +82,28 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Start Fresh asks for folders. Begin with one small folder, because path and permission problems are easier to spot there. Cove reads files where they are and does not move them."
-        },
-        {
-          "type": "paragraph",
-          "text": "After setup, folders are under Settings → Library → Paths & Storage:"
+          "text": "If you chose Start Fresh, use a small folder with one familiar video. In Docker, enter the path inside the container, such as /media. You can check the first scan before you add the rest of your library."
         },
         {
           "type": "steps",
           "items": [
-            "Select Add path and enter a directory Cove can read.",
-            "To skip a media type in that folder, tick its exclusion.",
-            "Settings save themselves a moment after you edit. There is no Save button."
+            "On Library Paths, enter the path to your test folder.",
+            "Select Next.",
+            "On Confirm Configuration, check the folder path.",
+            "Select Save & Continue.",
+            "Complete the remaining setup steps."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "To add another folder after setup, open Settings → Library → Paths & Storage. Cove saves your changes automatically."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Select Add path.",
+            "Enter the path to a folder that Cove can read.",
+            "To skip a media type in that folder, select its exclusion."
           ]
         },
         {
@@ -114,11 +124,12 @@
         {
           "type": "steps",
           "items": [
-            "Open Settings → Operations → Scan & Generate and expand Scan.",
-            "Tick the assets to make during the scan, such as video covers, previews, sprite sheets and hashes.",
-            "Under Selective scan, select the folder you added. Leave every folder unselected only when you mean to scan the whole library.",
+            "Open Settings → Operations → Scan & Generate.",
+            "Expand Scan.",
+            "Choose what to create during the scan. Options include video covers, previews, sprite sheets and hashes.",
+            "Under Selective scan, select your test folder. If you leave all folders unselected, Cove scans the entire library.",
             "Leave Force rescan (ignore mtime) off.",
-            "Select Run on the Scan card."
+            "On the Scan card, select Run."
           ]
         },
         {
@@ -144,9 +155,11 @@
         {
           "type": "steps",
           "items": [
-            "When the scan has finished, open Videos, Images, Audios or Texts and look for files from the folder.",
-            "Open one. Check that it plays and that the path shown is right.",
-            "Go back to Jobs and check that nothing failed."
+            "When the scan finishes, open Videos. For other file types, open Images, Audios or Texts.",
+            "Open a file from your test folder.",
+            "Check the file path.",
+            "For a video or audio file, start playback.",
+            "Check Jobs for failed tasks."
           ]
         },
         {

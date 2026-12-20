@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings → Operations → Duplicates and select Open. Pick what counts as a duplicate:"
+          "text": "If the same video appears twice, open Settings → Operations → Duplicates. Select Open. Choose how Cove should compare the videos."
         },
         {
           "type": "table",
@@ -51,20 +51,26 @@
         },
         {
           "type": "paragraph",
-          "text": "Start with Identical files. Looks the same has an accuracy setting that starts on High. Lower it and you get more groups, some of them not duplicates."
+          "text": "Start with Identical files. To find two different encodes of a video, try Looks the same. Keep the accuracy at High for the first search. Lower settings can include unrelated videos."
         },
         {
           "type": "steps",
           "items": [
             "Select Find duplicates.",
-            "In each group, check which copy is marked to keep. Keep this instead moves the choice, and Compare shows the copies side by side.",
-            "Select the group's resolve button. Its label says what will happen, such as Merge & remove 1.",
-            "If a group is not a duplicate at all, select Not duplicates. It moves to the Not duplicates tab."
+            "In each group, select Compare to see the videos side by side.",
+            "If the videos are different, select Not duplicates. Cove moves the group to the Not duplicates tab.",
+            "For duplicates, check which video Cove proposes to keep.",
+            "To keep a different video, select Keep this instead.",
+            "Read the action on the group button before you select it. For example, Merge & remove 1 opens the options for that action."
           ]
         },
         {
           "type": "paragraph",
-          "text": "The resolve dialog asks how. The recommended choice merges the metadata into the kept copy and removes the others. Delete the files from disk is off unless you tick it, so by default the extra files stay on disk and only the library records go."
+          "text": "The recommended option combines the metadata and removes the extra records from Cove. Leave Delete the files from disk off to keep the files. If you enable it, Cove also deletes the extra files from disk."
+        },
+        {
+          "type": "paragraph",
+          "text": "To keep alternate cuts or encodes together, choose Merge into one video and keep every file when resolving a group. The chosen video keeps its primary file and gains the other files, metadata, markers and watch history. This saves no disk space. The same choice is available in Resolve all and under Files in the merge review."
         },
         {
           "type": "paragraph",
@@ -82,7 +88,7 @@
         },
         {
           "type": "paragraph",
-          "text": "You choose which one to keep. Its values win where both have one, empty fields are filled from the other, and lists such as tags, performers, groups, ratings and play history are combined. For videos, the merged video's files are attached to the kept one unless you choose to remove them."
+          "text": "Choose the record to keep. Cove keeps its values and fills empty fields from the other record. It combines tags, performers, groups, ratings and play history. For videos, Cove attaches the other files to the record you keep unless you remove them."
         }
       ]
     },
@@ -96,7 +102,11 @@
         },
         {
           "type": "paragraph",
-          "text": "The original stays unless you tick Replace the originals. With that on, each new file is decoded in full and compared with the original footage first, and if either check fails the original is kept."
+          "text": "Select Convert even when the result would be larger to allow a bigger file. The quality target still applies. If Cove cannot reach that target within the bitrate limit, it keeps the original. The job reports that no quality setting reached the target."
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove keeps the original unless you select Replace the originals. Before replacing a file, Cove decodes the entire new file and compares it with the original. If either check fails, Cove keeps the original."
         }
       ]
     },
@@ -106,18 +116,21 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "If you deleted or moved files outside Cove, the library still lists them. Open Settings → Operations → Maintenance and expand Clean."
+          "text": "If you moved or deleted files outside Cove, their entries can remain in the library. First check that all drives and network shares are available. Open Settings → Operations → Maintenance. Expand Clean."
         },
         {
           "type": "steps",
           "items": [
-            "Leave Dry run (report only, don't delete) ticked and select Run. The job reports what it would remove.",
-            "If the list is what you expect, untick Dry run and run it again."
+            "Leave Dry run (report only, don't delete) selected.",
+            "Select Run.",
+            "Check the list of entries that Cove would remove.",
+            "If the list is correct, clear Dry run.",
+            "Select Run again."
           ]
         },
         {
           "type": "note",
-          "text": "If a drive is unplugged or a network share is down, every file on it looks missing. Check the dry run before the real one."
+          "text": "If the report lists every file on a drive, stop. Reconnect the drive and repeat the dry run."
         },
         {
           "type": "paragraph",

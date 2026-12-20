@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { expect, test, type Page } from "@playwright/test";
 import { blockEngagementWrites } from "./capture-helpers";
 import {
@@ -64,7 +65,7 @@ async function openVideoDetails(page: Page) {
       })),
     )
     .toMatchObject({ paused: true, currentTime: 4 });
-  await expect(page.getByText("0:04 / 0:15", { exact: true })).toBeVisible();
+  await expect(page.getByText("0:04 / 1:20", { exact: true })).toBeVisible();
 }
 
 test("captures the anatomy of the current demo video page", async ({
@@ -135,7 +136,9 @@ test("captures the current demo video edit form", async ({ page }) => {
   await expect(
     page.getByRole("combobox", { name: "Search tags..." }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toBeVisible();
 
   await captureAnnotatedManualScreenshot(page, "video-edit", []);
 });
@@ -181,13 +184,20 @@ test("captures metadata suggestions in the tagger", async ({ page }) => {
     ];
     await route.fulfill({ response, json: config });
   });
-  await page.route(
-    "**/api/videos/*/metadata-server/search**",
-    async (route) => {
-      await route.fulfill({
-        contentType: "application/json",
-        json: [
+  await page.route("**/api/videos/*/research**", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      json: {
+        threshold: 0.95,
+        sourceErrors: [],
+        candidates: [
           {
+            confidence: 0.98,
+            signals: [
+              { key: "title", label: "Same title", weight: 3 },
+              { key: "date", label: "Same release date", weight: 2 },
+              { key: "duration", label: "Same duration", weight: 1 },
+            ],
             endpoint: "https://metadata.example.test/graphql",
             serverName: "Cove Demo Catalog",
             id: "a-favor-between-professionals",
@@ -198,7 +208,7 @@ test("captures metadata suggestions in the tagger", async ({ page }) => {
             details:
               "A courier, an escort, and a retired handler disagree about one overdue delivery.",
             studioName: "Barely Dressed Pictures",
-            duration: 15,
+            duration: 80,
             performerNames: ["Lucia Ferrer", "Darius King", "Elias Grant"],
             tagNames: ["2020s", "Mystery", "Thriller"],
             urls: [],
@@ -238,9 +248,9 @@ test("captures metadata suggestions in the tagger", async ({ page }) => {
             ],
           },
         ],
-      });
-    },
-  );
+      },
+    });
+  });
 
   await openManualCapturePage(
     page,
@@ -256,11 +266,20 @@ test("captures metadata suggestions in the tagger", async ({ page }) => {
   const query = page.getByPlaceholder("Search query...");
   await expect(query).toBeVisible();
   await query.locator("..").getByRole("button").first().click();
-  const save = page.getByRole("button", { name: "Save", exact: true });
-  await expect(save).toBeVisible();
+  const confidence = page.getByRole("button", { name: /98% sure/ });
+  await confidence.click();
   await expect(
-    page.getByText("Mara Voss", { exact: true }).first(),
+    page.getByRole("list", { name: "Evidence" }).getByText(/Same release date/),
   ).toBeVisible();
+  const apply = page.getByRole("button", { name: /^Apply \d+ changes?$/ });
+  await expect(apply).toBeVisible();
+  const evidence = await page.screenshot({
+    animations: "disabled",
+    clip: { x: 0, y: 0, width: 1700, height: 900 },
+  });
+  await sharp(evidence)
+    .webp({ lossless: true })
+    .toFile("../docs/feature-guides/assets/research-tagger-evidence.webp");
 
   await captureAnnotatedManualScreenshot(page, "tagger-view", [
     {
@@ -268,14 +287,14 @@ test("captures metadata suggestions in the tagger", async ({ page }) => {
       tone: "green",
       targets: [
         page.getByTitle("Open video A Favor Between Professionals"),
-        save.locator(".."),
+        confidence,
       ],
       padding: 5,
     },
     {
       label: "Review and apply",
       tone: "blue",
-      targets: save,
+      targets: apply,
       padding: 5,
       labelPlacement: "below",
       labelAlign: "right",
@@ -287,7 +306,7 @@ test("captures field provenance on the current demo video", async ({
   page,
 }) => {
   await openVideoDetails(page);
-  const tag = page.getByRole("button", { name: "2020s", exact: true });
+  const tag = page.getByRole("link", { name: "2020s", exact: true });
   await tag.hover();
   const popup = page
     .locator("body > div.fixed.z-\\[200\\]")
@@ -302,4 +321,51 @@ test("captures field provenance on the current demo video", async ({
       padding: 5,
     },
   ]);
+});
+
+test("captures an SRT caption during playback", async ({ page }) => {
+  // The catalog ships both VTT and SRT. Show a library with only the SRT sidecar.
+  await page.route("**/api/videos/25", async (route) => {
+    const response = await route.fetch();
+    const video = await response.json();
+    for (const file of video.files) {
+      file.captions = file.captions.filter(
+        (track: { captionType: string }) =>
+          track.captionType.toLowerCase() === "srt",
+      );
+    }
+    await route.fulfill({ response, json: video });
+  });
+  await openVideoDetails(page);
+  await page.setViewportSize({ width: 1700, height: 1000 });
+  await expect(page.locator("video track")).toHaveCount(1);
+  const video = page.locator("video");
+  await video.hover();
+  await page.getByRole("button", { name: "Show captions" }).click();
+  await expect(
+    page.getByRole("button", { name: "Hide captions" }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      video.evaluate((element: HTMLVideoElement) =>
+        Array.from(element.textTracks).some(
+          (track) =>
+            track.mode === "showing" && (track.activeCues?.length ?? 0) > 0,
+        ),
+      ),
+    )
+    .toBe(true);
+  await video.evaluate((element: HTMLVideoElement) => element.play());
+  await page.mouse.move(0, 0);
+  await expect(
+    page
+      .getByRole("button", { name: "Hide captions" })
+      .locator(
+        "xpath=ancestor::div[contains(@class, 'transition-opacity')][1]",
+      ),
+  ).toHaveCSS("opacity", "0");
+  await video.screenshot({
+    path: "../docs/feature-guides/assets/player-captions.png",
+    animations: "disabled",
+  });
 });

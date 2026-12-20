@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Every media list has the same toolbar: search, sort, filters, view, page size and card size."
+          "text": "To see your newest videos first, open Videos. Choose Date as the primary sort. Set the direction to descending. Use the toolbar to change the view, page size or card size."
         },
         {
           "type": "image",
@@ -31,7 +31,7 @@
         {
           "type": "list",
           "items": [
-            "Search looks only in the current list. To search everything, use the search field in the navigation bar.",
+            "Search list looks only in the current list. To search everything, select Search in the navigation bar.",
             "Sort picks the field. The button next to it flips the direction.",
             "Filters narrow the list. You can combine several and save them.",
             "Page size is how many items show per page. Infinite drops pages and keeps loading as you scroll.",
@@ -53,12 +53,12 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Each card has a menu with actions such as Save for Later and Quick View. The performer, tag, studio and group chips on a card are links, so you can go straight to them."
+          "text": "Select Save for Later on a card to return to the item another day. Select a performer, tag, studio or group on the card to open its page."
         },
         {
           "type": "image",
           "src": "assets/card-options.webp",
-          "alt": "Media card with its actions menu and linked metadata chips identified"
+          "alt": "Media card with Save for Later, Quick View and linked metadata identified"
         },
         {
           "type": "note",

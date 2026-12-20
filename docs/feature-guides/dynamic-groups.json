@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A group is a library item in its own right: it has its own name and metadata and is listed on Groups. A saved filter is only a way back to a list."
+          "text": "Suppose you want a list of mystery films. Choose how you want the list to change when you add a video. This example uses the Mystery tag. You can use any tag that already exists in your library."
         },
         {
           "type": "list",
@@ -60,10 +60,20 @@
         {
           "type": "steps",
           "items": [
-            "Open Groups, select + New, and name the collection.",
-            "Choose Dynamic, then select the source and the entity types the group may contain.",
-            "Set the search, sort order, and filters that define the result.",
-            "Add any group metadata or parent groups, then save."
+            "Open Groups.",
+            "Select + New.",
+            "Enter a name such as Mystery films.",
+            "Under Kind, select dynamic.",
+            "Set Source to Filtered Entities.",
+            "Under Entity types, leave only Videos selected.",
+            "Under Videos, select Filters.",
+            "Choose Tags.",
+            "Enter Mystery in Search tags.",
+            "Select Include Mystery.",
+            "Select Apply. The Filters button now shows one filter.",
+            "Choose the sort order.",
+            "If necessary, add details or a parent group.",
+            "Select Save."
           ]
         },
         {
@@ -84,7 +94,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove works out a dynamic group's members again as the library changes, so new matches join and items that stop matching leave. Editing the group's source, search or filters changes its members too."
+          "text": "Open Mystery films to check the list. Add the Mystery tag to another video. The next time you open the group, that video appears too. Remove the tag and the video leaves the group. The video stays in your library."
         },
         {
           "type": "note",
@@ -113,6 +123,20 @@
               "topicId": "segments-and-compilations"
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "group-membership",
+      "title": "Filter by membership and edit groups",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Include a dynamic group in a list filter to see items matching its current rules. Exclude it to see the remaining items. On Performers, a person matches when one of their videos belongs to the group. Audio and Texts support only the built-in dynamic groups."
+        },
+        {
+          "type": "paragraph",
+          "text": "To update several groups, select them on the Groups page and open bulk edit. Choose the fields to change, such as Studio, Director or Date. This edits the groups themselves, leaving the items inside them unchanged."
         }
       ]
     }

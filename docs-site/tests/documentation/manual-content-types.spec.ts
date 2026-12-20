@@ -74,6 +74,7 @@ test('captures the full-size image viewer', async ({ page }) => {
 
 test('captures a gallery image grid', async ({ page }) => {
   await openManualCapturePage(page, '/gallery/7', page.getByRole('heading', { name: 'Three Working Lives', level: 1 }));
+  await page.getByRole('tab', { name: 'Images' }).click();
   const galleryImages = [
     'Cressida Maraschino: Return to the Set',
     'Darius King: Location Arrival',

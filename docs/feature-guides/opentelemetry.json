@@ -19,7 +19,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove can export logs, traces, and metrics over OTLP to an OpenTelemetry collector or any backend that accepts OTLP for those signals, such as Grafana, Honeycomb, or SigNoz. Export is off by default. You enable each signal separately, and nothing is registered for a disabled signal."
+          "text": "If a scan takes longer than usual, use traces to check which operations take the most time. Send them only to a service you trust. Traces can include database statements and request paths."
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove uses the OpenTelemetry Protocol (OTLP) to send logs, traces and metrics. Use an OpenTelemetry collector or a service that accepts OTLP, such as Grafana, Honeycomb or SigNoz. Export is off by default. Enable only the signals you need. Cove does not register disabled signals."
         },
         {
           "type": "table",

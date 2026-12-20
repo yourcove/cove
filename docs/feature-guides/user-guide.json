@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The walkthroughs follow the jobs most people do first, in order. After that there is a page per feature."
+          "text": "If you just installed Cove, start with Set up your first library. If you already have files in Cove, choose a task below. For example, use Clean up a library to find duplicate videos."
         },
         {
           "type": "image",
@@ -59,9 +59,14 @@
               "topicId": "clean-up-a-library"
             },
             {
-              "label": "Mark moments and build compilations",
-              "href": "/docs/user/walkthroughs/mark-moments-and-build-compilations/",
-              "topicId": "mark-moments-and-build-compilations"
+              "label": "Mark and discover moments with segments",
+              "href": "/docs/user/walkthroughs/mark-and-discover-moments-with-segments/",
+              "topicId": "mark-and-discover-moments-with-segments"
+            },
+            {
+              "label": "Build and play compilations",
+              "href": "/docs/user/walkthroughs/build-and-play-compilations/",
+              "topicId": "build-and-play-compilations"
             },
             {
               "label": "Share with other people",

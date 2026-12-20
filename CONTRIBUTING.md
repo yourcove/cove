@@ -15,6 +15,12 @@ By participating, you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md
 - **Spread the word**: star the repo, join the [Discord](https://discord.gg/MECDFRkzgG), and
   consider supporting the project on [Open Collective](https://opencollective.com/yourcove).
 
+## Writing documentation
+
+Follow the [Cove documentation style guide](docs-site/src/content/docs/docs/developer/contributing/website.mdx). Apply ASD-STE100 Simplified Technical English principles. Use short, active sentences and consistent terms. Give one action per step. Keep UI labels, commands, identifiers and technical constraints exact.
+
+For Get Started and User Guide pages, lead with a task. Show a practical example with fictional data, then tell the reader how to check the result. Prefer examples from the demo library that readers can adapt. Keep definitions and implementation details in Reference or Developer pages when possible. Edit shared topics in `docs/feature-guides/` so the website and the in-app guide stay in sync.
+
 ## Development setup
 
 You'll need:

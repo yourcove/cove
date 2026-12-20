@@ -57,17 +57,17 @@ test('captures segment display profiles and rules', async ({ page }) => {
 
 test('captures the security and access map', async ({ page }) => {
   await openManualCapturePage(page, '/settings/security-access/users', page.getByRole('heading', { name: 'Users', level: 2 }));
-  const securityPages = ['Authentication', 'Users', 'Roles', 'Content rules', 'API tokens', 'Share links', 'Audit log']
+  const securityPages = ['Authentication', 'Users', 'Roles', 'Content rules', 'Audit log']
     .map((name) => page.getByRole('button', { name, exact: true }));
   for (const link of securityPages) await expect(link).toBeVisible();
   const usersTable = page.getByRole('table');
   await expect(usersTable).toBeVisible();
 
   await captureAnnotatedManualScreenshot(page, 'security-overview', [
-    { label: 'Users, roles, rules and sharing live together', tone: 'green', targets: securityPages, padding: 7 },
+    { label: 'Users, roles, rules and audit history', tone: 'green', targets: securityPages, padding: 7 },
     { label: 'Each page controls a layer of access', tone: 'blue', targets: usersTable, padding: 7 },
   ], {
-    textValues: [{ target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(4), value: 'Recently' }],
+    textValues: [{ target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(0), value: 'alex' }, { target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(1), value: 'Alex' }, { target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(4), value: 'Recently' }],
   });
 });
 
@@ -82,7 +82,7 @@ test('captures user accounts and their assigned roles', async ({ page }) => {
     targets: usersTable,
     padding: 7,
   }], {
-    textValues: [{ target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(4), value: 'Recently' }],
+    textValues: [{ target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(0), value: 'alex' }, { target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(1), value: 'Alex' }, { target: usersTable.getByRole('row').nth(1).getByRole('cell').nth(4), value: 'Recently' }],
   });
 });
 

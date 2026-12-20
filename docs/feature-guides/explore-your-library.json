@@ -15,7 +15,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "You need at least a few scanned or imported items. Select the Cove wordmark in the upper-left corner to return home from anywhere."
+          "text": "Start with a library that contains a few items. Select the Cove logo in the upper left to return to Home."
+        },
+        {
+          "type": "paragraph",
+          "text": "Open Stats to see totals for the library. On large libraries, ≈ marks a rounded estimate for counts such as detections or segments. Durations use days, hours and minutes."
         },
         {
           "type": "list",
@@ -26,13 +30,13 @@
         },
         {
           "type": "paragraph",
-          "text": "The home page shows both. Its rows can include recently released media, recently added performers or studios, groups, and personal rows such as Continue Watching. Select View All beside a row for its complete list."
+          "text": "On Home, look for Recently Released Videos. Select View All to see the full list. Other rows can show studios, groups or videos you started watching."
         },
         {
           "type": "image",
           "src": "assets/tutorial-library-home.webp",
-          "alt": "Cove home page showing rows of sample videos, studios, groups, and performers",
-          "caption": "The sample home page mixes media with the people, studios, and groups that organize it."
+          "alt": "Cove home page showing rows of recently released videos and recently added studios",
+          "caption": "Select View All beside a row to open the full list."
         },
         {
           "type": "links",
@@ -52,13 +56,13 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Select Videos in the navigation bar and open a card. The detail page has the player, the item's tags, performers, groups and studio, your rating and favorite, and tabs for segments, file information, history and editing."
+          "text": "Open Videos. Select a card for a video that lists a performer or studio. The player appears beside the details. Look for the performer or studio name so you can follow the link in the next section."
         },
         {
           "type": "image",
           "src": "assets/tutorial-video-detail.webp",
           "alt": "Sample video detail page with metadata and relationships beside the video player",
-          "caption": "The sample item connects one video to a studio, three tags, and a group."
+          "caption": "Follow the links beside the player to explore the studio, performers and tags."
         },
         {
           "type": "paragraph",

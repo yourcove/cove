@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The timeline has a lane for each kind of mark, such as segments, faces and detections, with a bar wherever it appears. Select a bar to jump there. When there are too many lanes, collapse or filter them."
+          "text": "To replay an interview answer, find its bar in the segment lane under the player. Select the bar to jump to the start. Faces and detections have separate lanes. Collapse or filter lanes to find the marks you need."
         },
         {
           "type": "image",
@@ -42,6 +42,31 @@
             { "label": "Segments and compilations", "href": "/docs/user/library/segments-and-compilations/", "topicId": "segments-and-compilations" },
             { "label": "Keyboard shortcuts", "href": "/docs/user/interface/keyboard-shortcuts/", "topicId": "keyboard-shortcuts" }
           ]
+        }
+      ]
+    },
+    {
+      "id": "sidecar-captions",
+      "title": "Watch with captions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Place an SRT subtitle file beside the video with the same base name, then scan the folder. Choose Show captions in the player. Cove converts SRT to WebVTT for playback and keeps the original available for download."
+        },
+        {
+          "type": "image",
+          "src": "assets/player-captions.png",
+          "alt": "A video playing with a caption from an SRT sidecar"
+        }
+      ]
+    },
+    {
+      "id": "queue-deletion",
+      "title": "Continue through a queue",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "If you delete the current video while watching a queue, Cove opens the next video. To skip a video without deleting it, use the queue controls."
         }
       ]
     }

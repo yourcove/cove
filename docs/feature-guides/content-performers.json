@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A performer page lists the media and groups linked to one person. The counts on the tabs show what exists before you switch. Ratings, descriptive fields, tags, and the biography help you tell apart people with similar names."
+          "text": "Select a performer on a video to find their other work. Check the photograph and biography if two people have similar names. The counts on the tabs show where you can find more items."
         },
         {
           "type": "image",
@@ -58,6 +58,47 @@
             "Duos only counts just the videos with the two of them. The gender and Favorites filters narrow the list. Sort orders it by videos together, the most recent or first video together, the longest partnership, or name.",
             "Tick co-stars to build a lineup. It counts the videos with all of them and with any of them, and opens either list."
           ]
+        }
+      ]
+    },
+    {
+      "id": "review-faces",
+      "title": "Review face matches",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "On Faces, use Related Performers to filter by a performer’s tags, favorites or other details. Cove checks the linked performer or, for an unlinked face, the top suggestion if that person is in your library. Add Linked to limit the results to confirmed links."
+        },
+        {
+          "type": "image",
+          "src": "assets/face-cards.webp",
+          "alt": "Three linked faces with their performer names, detection counts and image counts"
+        },
+        {
+          "type": "paragraph",
+          "text": "Open Review Faces and start with Suggested. Check the examples against the proposed performer before selecting unlinked faces individually or as a group. Link the matches and mark anyone else as a different person. Group selection skips rejected faces. Use View rejected to reconsider a decision."
+        },
+        {
+          "type": "paragraph",
+          "text": "Open Potential Issues to investigate competing suggestions, questionable assignments or faces kept apart. Similar Performers shows the closest face for each other performer. You can also start from a performer’s Similar tab."
+        }
+      ]
+    },
+    {
+      "id": "correct-appearances",
+      "title": "Correct an appearance or undo a merge",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Suppose an interview shows two guests and Cove assigns both guests to one face. Move only the appearances of the second guest. You can keep the correct matches for the first guest."
+        },
+        {
+          "type": "paragraph",
+          "text": "If a face mixes two people, open Appears In and check the individual appearances. Open a timestamp to verify the person in the video. Select the mistaken appearances and use This is… to move them together. Switch to the card grid for Separate and Not present."
+        },
+        {
+          "type": "paragraph",
+          "text": "To reverse a merge, open the face you kept. Under Merged Faces, choose Undo merge beside the relevant entry. The original face regains its appearances except those moved elsewhere since the merge. Cove can undo merges recorded from version 1.9.0 onward."
         }
       ]
     }

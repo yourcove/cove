@@ -35,7 +35,9 @@ export async function openAuthenticatedPage(
 ) {
   await page.goto(pagePath);
   const username = page.getByRole("textbox", { name: "Username" });
-  await expect(username.or(ready)).toBeVisible();
+  const setup = page.getByRole("button", { name: "Skip setup for now" });
+  await expect(username.or(ready).or(setup)).toBeVisible({ timeout: 15_000 });
+  if (await setup.isVisible()) await setup.click();
   if (await username.isVisible()) {
     await username.fill(requiredEnvironment("COVE_DEV_APP_USERNAME"));
     await page
@@ -43,12 +45,11 @@ export async function openAuthenticatedPage(
       .fill(requiredEnvironment("COVE_DEV_APP_PASSWORD"));
     await page.getByRole("button", { name: "Sign in" }).click();
     const settingsLink = page.getByRole("link", { name: "Settings" });
-    const skipSetup = page.getByRole("button", { name: "Skip setup for now" });
-    await expect(settingsLink.or(skipSetup)).toBeVisible({
+    await expect(settingsLink.or(setup)).toBeVisible({
       timeout: 15_000,
     });
-    if (await skipSetup.isVisible()) {
-      await skipSetup.click();
+    if (await setup.isVisible()) {
+      await setup.click();
       await expect(settingsLink).toBeVisible();
     }
     await page.goto(pagePath);
@@ -169,4 +170,18 @@ export async function captureScreenshotPair(page: Page, name: string) {
   await expect
     .poll(async () => sharp(thumbnailPath).metadata())
     .toMatchObject({ width: 850, height: 650, format: "webp" });
+}
+
+export async function showGlobalSearch(page: Page) {
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Global search" });
+  await dialog.getByRole("searchbox", { name: "Search all..." }).fill("Lucia");
+  const results = dialog.getByRole("tabpanel");
+  await expect(
+    results.getByText("Lucia Ferrer", { exact: true }).first(),
+  ).toBeVisible();
+  for (const name of ["Performers", "Galleries", "Images"]) {
+    await expect(dialog.getByRole("tab", { name, exact: true })).toBeVisible();
+  }
+  await page.mouse.move(0, 0);
 }

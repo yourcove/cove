@@ -15,10 +15,15 @@
         {
           "type": "steps",
           "items": [
-            "Expand a recipe under the list you want to search. Copy the entire JSON block.",
-            "Open the matching list in Cove. Choose Saved filters (the bookmark icon) → Import / Export → Import.",
-            "Paste the code into Paste exported JSON. Change the name under Save as if you already use it.",
-            "Choose Import filter. Open Saved filters again and select the new filter to run it."
+            "Expand a recipe for the list you want to search.",
+            "Copy the entire JSON block.",
+            "Open the matching list in Cove.",
+            "Choose Saved filters (the bookmark icon) → Import / Export → Import.",
+            "Paste the code into Paste exported JSON.",
+            "If the name is already in use, enter a different name under Save as.",
+            "Choose Import filter.",
+            "Open Saved filters.",
+            "Select the new filter to see the results."
           ]
         },
         {

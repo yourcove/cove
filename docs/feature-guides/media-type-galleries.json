@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A gallery is one library item made of several images, with its own title, tags, performers and studio. The images in it are still separate images. A gallery is not the same thing as the folder the files are in."
+          "text": "Use a gallery to keep the photographs from one event together. Give the gallery a title, tags, performers and a studio. Each photograph also keeps its own record. A gallery can differ from the folder that holds the files."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The Images tab shows the gallery as a grid. Open any image and keep paging through the gallery from there. Tag the gallery with what is true of the whole set, and an image with what is true of that one picture."
+          "text": "Open the Images tab to see the grid. Select one photograph to browse the set. For example, tag the gallery with Festival and tag only the backstage photographs with Backstage."
         },
         {
           "type": "links",

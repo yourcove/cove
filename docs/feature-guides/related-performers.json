@@ -14,11 +14,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Related Performers lets a video search use details stored on performer records. Every nested condition in one Related Performers block must match the same performer. Country Spain and Gender Female together mean a Spanish female performer, not one Spanish performer and a different female performer."
+          "text": "To find videos with a female performer from Spain, add one Related Performers condition. Set Country to Spain and Gender to Female. With Match all conditions, the same person must meet both requirements."
         },
         {
           "type": "paragraph",
-          "text": "Add another Related Performers condition for each additional performer role. Separate conditions can reuse the same performer when their criteria overlap. If each role must belong to a distinct performer, choose Use a different performer for each in Combine Filters. Mutually exclusive values, such as Female and Male, already force different performers."
+          "text": "To find two people in the same video, add a second Related Performers condition. One person can match both conditions if they overlap. For example, a 25-year-old matches both 20–25 and 25–30. To require two people, choose Use a different performer for each in Combine Filters."
         },
         {
           "type": "note",
@@ -42,7 +42,7 @@
         },
         {
           "type": "paragraph",
-          "text": "When a block has several nested conditions, Match all conditions joins them with AND for the same performer. Match any condition uses OR inside that performer block. These controls are separate from the surrounding Combine Filters group, which joins whole Related Performers conditions."
+          "text": "Use Match all conditions when one performer must meet every requirement in the block. Use Match any condition when one is enough. In Combine Filters, choose how the complete blocks work together."
         },
         {
           "type": "links",

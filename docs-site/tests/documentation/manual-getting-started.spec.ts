@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('captures the manual navigation overview with its content-page callout', async ({ page }) => {
-  const ready = page.getByRole('heading', { name: 'Continue Watching' });
+  const ready = page.getByRole('heading', { name: 'Recently Released Videos' });
   await openManualCapturePage(page, '/', ready);
   for (const imageName of [
     'Dangerously Overdressed',
@@ -24,8 +24,8 @@ test('captures the manual navigation overview with its content-page callout', as
     label: 'Content pages',
     tone: 'green',
     targets: [
-      page.getByRole('link', { name: 'Videos' }),
-      page.getByRole('link', { name: 'Studios' }),
+      page.getByRole('link', { name: 'Videos', exact: true }),
+      page.getByRole('link', { name: 'Studios', exact: true }),
     ],
     padding: 5,
   }], { screenshotHeight: 1683 });

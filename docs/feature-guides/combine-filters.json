@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Select a group's operator to change how its conditions relate. The operator applies only to the direct conditions and subgroups inside that group."
+          "text": "Suppose you want interviews or concerts from one studio. Group the two tags together with Any. Use All to combine that group with the studio. Both types of video can now match, but every result must come from that studio."
         },
         {
           "type": "list",
@@ -24,6 +24,10 @@
             "Just One requires exactly one direct condition or group to match.",
             "None requires every direct condition or group not to match."
           ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Select an AND or OR connector to change the rule for its group. Check the match count before you apply the filter. Changing a group leaves the rules inside its subgroups intact."
         }
       ]
     },
@@ -71,9 +75,10 @@
         {
           "type": "steps",
           "items": [
-            "Open the group menu and choose Create subgroup.",
-            "Select the sibling conditions that belong together.",
-            "Choose All, Any, Just One, or None for the new group."
+            "Open the group menu.",
+            "Choose Create subgroup.",
+            "Select the conditions at the same level that belong together.",
+            "Choose All, Any, Just One or None for the new group."
           ]
         },
         {
