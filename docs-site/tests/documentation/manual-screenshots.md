@@ -18,6 +18,8 @@ npm --prefix docs-site run capture:manual-video-metadata
 npm --prefix docs-site run capture:manual-troubleshooting
 ```
 
-The filter dialog, tagger evidence and SRT player tests write directly to the shared assets folder. For mapped images, run `node docs-site/scripts/refresh-guide-images.mjs` after the focused capture. This reads all mapped source files. Review the resulting diff before publishing.
+The filter dialog, tagged video timeline, tagger evidence and SRT player tests write directly to the shared assets folder. For mapped images, run `node docs-site/scripts/refresh-guide-images.mjs` after the focused capture. This reads all mapped source files. Review the resulting diff before publishing.
 
 Use role or label locators, check the intended state before capture and block engagement writes. The manual helpers draw colored callouts from the live element bounds. Check their positions, the visible data and the guide captions together. Keep examples fictional and use capture-only overrides for private values. The captions example exposes only the SRT track from a demo video that also has a WebVTT sidecar.
+
+The tagged timeline capture imports `fixtures/last-waltz.mp4` into the demo library. This 72-second sequence uses generated stills. A two-second cutaway separates the two Kissing ranges. The test captures the Raw profile and checks the joined range in Default.
