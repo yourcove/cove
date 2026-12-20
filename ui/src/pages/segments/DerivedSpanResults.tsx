@@ -1,3 +1,4 @@
+import { createNestedRouteLinkProps } from "../../components/cardNavigation";
 import { useMemo } from "react";
 import { ExternalLink, Fingerprint, FolderOpen } from "lucide-react";
 import { VirtualizedEntityGrid } from "../../components/VirtualizedEntityLayouts";
@@ -257,46 +258,36 @@ function DerivedSpanListRow({
               View raw segments ({item.span.segmentIds.length})
             </button>
             {primaryRawSegmentId != null ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onNavigate({ page: "segment", id: primaryRawSegmentId });
-                }}
+              <a
+                {...createNestedRouteLinkProps<HTMLAnchorElement>({ page: "segment", id: primaryRawSegmentId }, () =>
+                  onNavigate({ page: "segment", id: primaryRawSegmentId }),
+                )}
                 className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Open raw
-              </button>
+              </a>
             ) : null}
             {canReadVideos ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onNavigate({ page: "video", id: item.videoId, seekTo: item.span.startSec });
-                }}
+              <a
+                {...createNestedRouteLinkProps<HTMLAnchorElement>(
+                  { page: "video", id: item.videoId, seekTo: item.span.startSec },
+                  () => onNavigate({ page: "video", id: item.videoId, seekTo: item.span.startSec }),
+                )}
                 className="relative z-10 mt-1 inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
                 Open video
-              </button>
+              </a>
             ) : null}
             {faceRoute ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onNavigate(faceRoute);
-                }}
+              <a
+                {...createNestedRouteLinkProps<HTMLAnchorElement>(faceRoute, () => onNavigate(faceRoute))}
                 className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <Fingerprint className="h-3.5 w-3.5" />
                 Open face
-              </button>
+              </a>
             ) : null}
           </div>
         </div>
