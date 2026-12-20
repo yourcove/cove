@@ -223,6 +223,10 @@ public sealed class ExtensionAuthenticationSmokeTests
         using var second = await client.PostAsJsonAsync("/api/auth/external/redeem", new { code = completion.Code }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var written = Assert.Single(
+            first.Headers.GetValues("Set-Cookie"),
+            header => header.StartsWith("cove_access_token", StringComparison.Ordinal));
+        Assert.StartsWith($"{AuthCookieNames.Access(server)}=integration-test-access", written, StringComparison.Ordinal);
         Assert.True(first.Headers.CacheControl?.NoStore);
         Assert.Contains("integration-test-access", await first.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, second.StatusCode);

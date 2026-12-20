@@ -15,12 +15,18 @@ public class AuthCookieNamesTests
         var firstRequest = RequestFor(first);
         var secondRequest = RequestFor(second);
 
+        // The jar, like a browser, sends a cookie set for one port to every port of the host, so a
+        // shared name would let the second port overwrite and delete the first port's cookie.
+        jar.SetCookies(first, "shared=first; Path=/");
+        Assert.Equal("first", jar.GetCookies(second)["shared"]?.Value);
+
         foreach (var (firstName, secondName) in new[]
         {
             (AuthCookieNames.Access(firstRequest), AuthCookieNames.Access(secondRequest)),
             (AuthCookieNames.BrowserBinding(firstRequest), AuthCookieNames.BrowserBinding(secondRequest)),
         })
         {
+            Assert.NotEqual(firstName, secondName);
             jar.SetCookies(first, $"{firstName}=first; Path=/");
             jar.SetCookies(second, $"{secondName}=second; Path=/");
             Assert.Equal("first", jar.GetCookies(first)[firstName]?.Value);
@@ -30,6 +36,18 @@ public class AuthCookieNamesTests
             Assert.Null(jar.GetCookies(second)[secondName]);
             Assert.Equal("first", jar.GetCookies(first)[firstName]?.Value);
         }
+    }
+
+    [Theory]
+    [InlineData("http://localhost:5073", "cove_access_token_5073", "cove_external_login_binding_5073")]
+    [InlineData("https://cove.example:8443", "cove_access_token_8443", "cove_external_login_binding_8443")]
+    [InlineData("http://[::1]:5074", "cove_access_token_5074", "cove_external_login_binding_5074")]
+    public void Names_carry_the_host_port(string address, string access, string browserBinding)
+    {
+        var request = RequestFor(new Uri(address));
+
+        Assert.Equal(access, AuthCookieNames.Access(request));
+        Assert.Equal(browserBinding, AuthCookieNames.BrowserBinding(request));
     }
 
     [Theory]
