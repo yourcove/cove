@@ -368,8 +368,8 @@ async function tryRefresh(rejectedAccessToken: string): Promise<boolean> {
   }
 }
 
-// Media, images and extension bundles authenticate through the `cove_access_token` cookie, which
-// lapses when the token expires. The server keeps accepting the same token in the Authorization
+// Media, images and extension bundles authenticate through the `cove_access_token_<port>` cookie,
+// which lapses when the token expires. The server keeps accepting the same token in the Authorization
 // header for a short clock skew after that, so refreshing only on a 401 leaves a window where API
 // calls succeed while every cookie-authenticated request is rejected — a page loaded then cannot
 // import any extension bundle. Refreshing ahead of expiry closes that window.
@@ -606,7 +606,7 @@ function buildMediaUrl(
 
   const shareToken = authStore.getShareToken();
   const sharePassword = authStore.getSharePassword();
-  // Bearer users authenticate media requests via the same-origin, httpOnly `cove_access_token`
+  // Bearer users authenticate media requests via the same-origin, httpOnly `cove_access_token_<port>`
   // cookie (set on login and refreshed on every /auth/refresh). We deliberately do NOT embed the
   // access token in media URLs:
   //   1. The token lives ~15 min. Because the auth middleware prefers a query `access_token` over the

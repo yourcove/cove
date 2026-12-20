@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Cove.Api.Http;
 using Cove.Api.Middleware;
 using Cove.Core.Auth;
 using Cove.Core.Interfaces;
@@ -20,7 +21,6 @@ public sealed class ExtensionLoginSessionService(
     ExtensionLoginTicketStore tickets,
     ILogger<ExtensionLoginSessionService> logger) : IExtensionLoginSessionService
 {
-    public const string BrowserBindingCookieName = "cove_external_login_binding";
     private static readonly TimeSpan BrowserBindingTtl = TimeSpan.FromMinutes(10);
 
     public string BeginBrowserSession(HttpContext context)
@@ -29,7 +29,7 @@ public sealed class ExtensionLoginSessionService(
 
         var binding = ExtensionLoginTicketStore.RandomToken();
         context.Response.Cookies.Append(
-            BrowserBindingCookieName,
+            AuthCookieNames.BrowserBinding(context.Request),
             binding,
             BrowserCookieOptions(context, BrowserBindingTtl));
         return binding;
@@ -40,7 +40,7 @@ public sealed class ExtensionLoginSessionService(
         ArgumentNullException.ThrowIfNull(context);
 
         return IsBoundValue(browserBinding)
-            && context.Request.Cookies.TryGetValue(BrowserBindingCookieName, out var cookie)
+            && context.Request.Cookies.TryGetValue(AuthCookieNames.BrowserBinding(context.Request), out var cookie)
             && IsBoundValue(cookie)
             && FixedTimeEquals(cookie, browserBinding);
     }
@@ -139,7 +139,7 @@ public sealed class ExtensionLoginSessionService(
 
         if (string.IsNullOrWhiteSpace(code)
             || code.Length > 256
-            || !context.Request.Cookies.TryGetValue(BrowserBindingCookieName, out var browserBinding)
+            || !context.Request.Cookies.TryGetValue(AuthCookieNames.BrowserBinding(context.Request), out var browserBinding)
             || !IsBoundValue(browserBinding))
         {
             return null;
@@ -150,7 +150,7 @@ public sealed class ExtensionLoginSessionService(
             return null;
 
         context.Response.Cookies.Delete(
-            BrowserBindingCookieName,
+            AuthCookieNames.BrowserBinding(context.Request),
             BrowserCookieOptions(context, TimeSpan.Zero));
 
         var ip = AuthDisabledRequestGuard

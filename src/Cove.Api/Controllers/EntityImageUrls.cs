@@ -7,7 +7,6 @@ namespace Cove.Api.Controllers;
 
 internal static class EntityImageUrls
 {
-    private const string AccessCookieName = "cove_access_token";
     public const int DefaultEntityImageMaxDimension = 640;
     public const int DefaultGalleryCoverMaxDimension = 640;
 
@@ -210,8 +209,7 @@ internal static class EntityImageUrls
             return queryToken;
         }
 
-        if (context.Request.Cookies.TryGetValue(AccessCookieName, out var cookieToken)
-            && !string.IsNullOrWhiteSpace(cookieToken))
+        if (AuthCookieNames.TryGetAccessToken(context.Request, out var cookieToken))
         {
             return cookieToken;
         }

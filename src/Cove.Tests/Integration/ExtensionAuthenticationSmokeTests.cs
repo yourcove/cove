@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Cove.Api.Http;
 using Cove.Core.Auth;
 using Cove.Core.Entities;
 using Cove.Core.Entities.Auth;
@@ -72,7 +73,7 @@ public sealed class ExtensionAuthenticationSmokeTests
                 "integration-subject-two",
                 authoritative: true), "integration-test");
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token=integration-test-token");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AuthCookieNames.Access(CoveWebApplicationFactory.RequestTo(client))}=integration-test-token");
 
         using var response = await client.GetAsync("/api/auth/me", TestContext.Current.CancellationToken);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -95,7 +96,7 @@ public sealed class ExtensionAuthenticationSmokeTests
                 "unlinked-subject",
                 authoritative: true), "integration-test");
         using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", "cove_access_token=integration-test-token");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AuthCookieNames.Access(CoveWebApplicationFactory.RequestTo(client))}=integration-test-token");
 
         using var response = await client.GetAsync("/api/auth/me", TestContext.Current.CancellationToken);
 
@@ -200,26 +201,32 @@ public sealed class ExtensionAuthenticationSmokeTests
     {
         using var factory = new CoveWebApplicationFactory();
         await factory.ResetDatabaseAsync();
+        using var client = factory.CreateClient();
+        var server = CoveWebApplicationFactory.RequestTo(client);
         string binding;
         ExtensionLoginCompletion completion;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var sessions = scope.ServiceProvider.GetRequiredService<IExtensionLoginSessionService>();
             var callback = new DefaultHttpContext();
-            callback.Request.Scheme = "http";
+            callback.Request.Scheme = server.Scheme;
+            callback.Request.Host = server.Host;
             callback.Connection.RemoteIpAddress = IPAddress.Loopback;
             binding = sessions.BeginBrowserSession(callback);
-            callback.Request.Headers.Cookie = $"cove_external_login_binding={binding}";
+            callback.Request.Headers.Cookie = $"{AuthCookieNames.BrowserBinding(callback.Request)}={binding}";
             completion = await sessions.CompleteAsync(callback, binding, Identity(), TestContext.Current.CancellationToken);
         }
         Assert.Equal(ExtensionLoginCompletionFailure.None, completion.Failure);
 
-        using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("Cookie", $"cove_external_login_binding={binding}");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AuthCookieNames.BrowserBinding(server)}={binding}");
         using var first = await client.PostAsJsonAsync("/api/auth/external/redeem", new { code = completion.Code }, cancellationToken: TestContext.Current.CancellationToken);
         using var second = await client.PostAsJsonAsync("/api/auth/external/redeem", new { code = completion.Code }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var written = Assert.Single(
+            first.Headers.GetValues("Set-Cookie"),
+            header => header.StartsWith("cove_access_token", StringComparison.Ordinal));
+        Assert.StartsWith($"{AuthCookieNames.Access(server)}=integration-test-access", written, StringComparison.Ordinal);
         Assert.True(first.Headers.CacheControl?.NoStore);
         Assert.Contains("integration-test-access", await first.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, second.StatusCode);
