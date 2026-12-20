@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.Extensions.FileProviders;
 
 namespace Cove.Api;
@@ -55,6 +56,25 @@ public static partial class FrontendAssets
 
     public static void UseSpa(WebApplication app, IFileProvider files)
     {
+        app.MapGet("/opensearch.xml", (HttpContext context) =>
+        {
+            var request = context.Request;
+            // A TLS terminator may forward the public host over HTTP. Never downgrade HTTPS.
+            var forwarded = request.Headers.GetCommaSeparatedValues("X-Forwarded-Proto").FirstOrDefault();
+            var scheme = request.IsHttps || string.Equals(forwarded, "https", StringComparison.OrdinalIgnoreCase)
+                ? "https" : "http";
+            var origin = $"{scheme}://{request.Host.ToUriComponent()}";
+            XNamespace ns = "http://a9.com/-/spec/opensearch/1.1/";
+            var description = new XElement(ns + "OpenSearchDescription",
+                new XElement(ns + "ShortName", "Cove"),
+                new XElement(ns + "Description", "Search your Cove library"),
+                new XElement(ns + "InputEncoding", "UTF-8"),
+                new XElement(ns + "Url", new XAttribute("type", "text/html"),
+                    new XAttribute("template", origin + "/?search={searchTerms}")));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Text(description.ToString(), "application/opensearchdescription+xml");
+        }).AllowAnonymous().ExcludeFromDescription();
+
         var options = new StaticFileOptions
         {
             FileProvider = files,

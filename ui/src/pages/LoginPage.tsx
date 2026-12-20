@@ -9,7 +9,10 @@ import { useAuth } from "../auth/AuthContext";
 const unsafeLocalUrlCharacters = /[\\\u0000-\u001f\u007f]/;
 
 function getSafePostLoginRedirect(): string | null {
-  const redirect = new URLSearchParams(window.location.search).get("redirect");
+  const query = new URLSearchParams(window.location.search);
+  const search = query.get("search");
+  if (window.location.pathname === "/" && search !== null) return "/?" + new URLSearchParams({ search }).toString();
+  const redirect = query.get("redirect");
   if (!redirect || !redirect.startsWith("/") || redirect.startsWith("//") || unsafeLocalUrlCharacters.test(redirect)) {
     return null;
   }

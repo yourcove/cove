@@ -92,6 +92,13 @@ describe("LoginPage external authentication", () => {
     expect(screen.queryByRole("link", { name: "Trusted proxy" })).not.toBeInTheDocument();
   });
 
+  it("passes the search link through external sign-in", async () => {
+    history.replaceState(null, "", "/?search=A%2BB&unrelated=1");
+    mocks.externalProviders.mockResolvedValue([{ id: "sso", label: "SSO", startUrl: "/api/plugins/example/start" }]);
+    renderPage();
+    const link = await screen.findByRole("link", { name: "SSO" });
+    expect(new URL((link as HTMLAnchorElement).href).searchParams.get("returnUrl")).toBe("/?search=A%2BB");
+  });
   it("redeems a fragment-carried external login code once and removes it without losing redirect", async () => {
     window.history.replaceState({}, "", "/login?redirect=%2Fsettings#external_login_code=one-time-code");
 

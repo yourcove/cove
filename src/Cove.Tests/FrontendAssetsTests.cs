@@ -11,6 +11,31 @@ namespace Cove.Tests;
 public sealed class FrontendAssetsTests
 {
     [Theory]
+    [InlineData("https", null, "https")]
+    [InlineData("http", null, "http")]
+    [InlineData("http", "HTTPS, http", "https")]
+    [InlineData("https", "http", "https")]
+    public async Task OpenSearchUsesPublicSchemeAndHost(string scheme, string? forwarded, string expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        await using var app = builder.Build();
+        FrontendAssets.UseSpa(app, new NullFileProvider());
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+        if (forwarded != null)
+            client.DefaultRequestHeaders.Add("X-Forwarded-Proto", forwarded);
+        var search = await client.GetAsync($"{scheme}://library.example:8443/opensearch.xml", ct);
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+        Assert.Equal("application/opensearchdescription+xml", search.Content.Headers.ContentType?.MediaType);
+        var description = System.Xml.Linq.XElement.Parse(await search.Content.ReadAsStringAsync(ct));
+        System.Xml.Linq.XNamespace ns = "http://a9.com/-/spec/opensearch/1.1/";
+        Assert.Equal(ns + "OpenSearchDescription", description.Name);
+        Assert.Equal(expected + "://library.example:8443/?search={searchTerms}", description.Element(ns + "Url")?.Attribute("template")?.Value);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ServesMatchingManifestAndRevalidatesEntryRoutes(bool embedded)

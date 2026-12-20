@@ -1,3 +1,4 @@
+import { LOCATION_CHANGE_EVENT, navigateToUrl } from "../router/location";
 import { useKeySequence } from "../hooks/useKeySequence";
 import { pushOverlay } from "../utils/overlayState";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -108,9 +109,30 @@ function rankGroups(groups: SearchGroup[], term: string) {
     .sort((a, b) => weight(b) - weight(a));
 }
 
+function subscribeToLocation(notify: () => void) {
+  window.addEventListener("popstate", notify);
+  window.addEventListener(LOCATION_CHANGE_EVENT, notify);
+  return () => {
+    window.removeEventListener("popstate", notify);
+    window.removeEventListener(LOCATION_CHANGE_EVENT, notify);
+  };
+}
+
+function browserSearch() {
+  return window.location.pathname === "/" ? new URLSearchParams(window.location.search).get("search") : null;
+}
+
 export function GlobalSearch({ navigate }: Props) {
   const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const linkedTerm = useSyncExternalStore(subscribeToLocation, browserSearch);
+  function dismiss() {
+    setOpen(false);
+    if (linkedTerm === null) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("search");
+    navigateToUrl(url.pathname + url.search + url.hash, { replace: true, state: window.history.state });
+  }
   const bindings = useMemo(
     () => [{ id: "global.search", keys: "g /", surface: "global" as const, action: () => setOpen(true) }],
     [],
@@ -129,9 +151,15 @@ export function GlobalSearch({ navigate }: Props) {
       >
         <Search className="size-5" />
       </button>
-      {open &&
+      {(open || linkedTerm !== null) &&
         createPortal(
-          <SearchDialog navigate={navigate} launcher={launcher} dismiss={() => setOpen(false)} />,
+          <SearchDialog
+            key={linkedTerm}
+            initialTerm={linkedTerm ?? ""}
+            navigate={navigate}
+            launcher={launcher}
+            dismiss={dismiss}
+          />,
           document.body,
         )}
     </>
@@ -139,10 +167,11 @@ export function GlobalSearch({ navigate }: Props) {
 }
 
 function SearchDialog({
+  initialTerm,
   navigate,
   dismiss,
   launcher,
-}: Props & { launcher: React.RefObject<HTMLButtonElement | null>; dismiss: () => void }) {
+}: Props & { initialTerm: string; launcher: React.RefObject<HTMLButtonElement | null>; dismiss: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [scope, setScope] = useState<GlobalSearchEntityType | null>(null);
@@ -166,7 +195,7 @@ function SearchDialog({
         previous.focus({ preventScroll: true });
     };
   }, [launcher]);
-  const [term, setTerm] = useState("");
+  const [term, setTerm] = useState(initialTerm);
   const [committedTerm, setCommittedTerm] = useState("");
   const normalizedTerm = term.trim();
   const lastTrackedSearchKey = useRef("");
