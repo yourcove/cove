@@ -393,7 +393,12 @@ export function VideoPlayer({
   const pendingAutostartRef = useRef(false);
   const navigationSeekKeyRef = useRef<string | null>(null);
   const navigationSeekIntentRef = useRef<{ key: string; play: boolean } | null>(null);
-  const pendingImperativeSeekRef = useRef<{ time: number; mediaIdentity: string } | null>(null);
+  const pendingImperativeSeekRef = useRef<{ time: number; mediaIdentity: string; play: boolean } | null>(null);
+  // An explicit pause also withdraws a play that a seek left waiting for the source to load.
+  const cancelDeferredPlay = useCallback(() => {
+    const pending = pendingImperativeSeekRef.current;
+    if (pending?.play) pendingImperativeSeekRef.current = { ...pending, play: false };
+  }, []);
   const navigationAutostartSuppressedRef = useRef(false);
   // Resume-seek bookkeeping: which source we last applied the resume/initial seek for, and whether a real
   // resume target has been applied for it. Lets us ignore later resumeTime changes for the SAME source (the
@@ -498,7 +503,10 @@ export function VideoPlayer({
       if (hideTimer.current) clearTimeout(hideTimer.current);
       setShowControls(true);
       setShowCursor(true);
-      if (options.pausePlayback === true) videoRef.current?.pause();
+      if (options.pausePlayback === true) {
+        cancelDeferredPlay();
+        videoRef.current?.pause();
+      }
       applyInteractionSnapshot(true);
 
       let released = false;
@@ -509,7 +517,7 @@ export function VideoPlayer({
         applyInteractionSnapshot(true);
       };
     },
-    [applyInteractionSnapshot],
+    [applyInteractionSnapshot, cancelDeferredPlay],
   );
 
   const resetInteractionModes = useCallback(
@@ -820,12 +828,18 @@ export function VideoPlayer({
         const metadataPending =
           metadataHandledGenerationRef.current !== sourceGenerationRef.current ||
           (video?.readyState ?? 0) < HTMLMediaElement.HAVE_METADATA;
+        // While a load is still to come (the element was emptied for a compatibility lookup or a
+        // suspension), playing would report playback as started and then be aborted by that load, so the
+        // request waits for the metadata with the seek. Once the load is issued, play() is safe to call.
+        const loadPending = lastLoadedSourceRef.current === null;
         if (metadataPending) {
-          pendingImperativeSeekRef.current = { time: target, mediaIdentity };
+          const pending = pendingImperativeSeekRef.current;
+          const playDeferred = (loadPending && forcePlay) || (pending?.mediaIdentity === mediaIdentity && pending.play);
+          pendingImperativeSeekRef.current = { time: target, mediaIdentity, play: playDeferred };
         }
         if (video) {
           video.currentTime = target;
-          if (forcePlay) video.play().catch(() => {});
+          if (forcePlay && !loadPending) video.play().catch(() => {});
         }
         setCurTime(rounded);
         onTimeUpdateProp?.(rounded);
@@ -1399,6 +1413,9 @@ export function VideoPlayer({
     }
 
     const handleClipBoundary = () => {
+      // Until the current source's metadata is handled, the element's position belongs to the previous
+      // source (or to none), and reading it against this source's transcode offset misplaces the clip.
+      if (metadataHandledGenerationRef.current !== sourceGenerationRef.current) return;
       const absoluteTime = toAbsoluteTime(video.currentTime);
       if (absoluteTime < clipStart - CLIP_BOUNDARY_TOLERANCE_SEC) {
         seekToAbsoluteTime(clipStart, false);
@@ -1708,8 +1725,9 @@ export function VideoPlayer({
 
   const pauseForExtension = useCallback(() => {
     recordMediaUserPause();
+    cancelDeferredPlay();
     videoRef.current?.pause();
-  }, [recordMediaUserPause]);
+  }, [cancelDeferredPlay, recordMediaUserPause]);
 
   const seekForExtension = useCallback(
     (seconds: number) => {
@@ -2147,7 +2165,7 @@ export function VideoPlayer({
         navigationSeekIntentRef.current = null;
       }
 
-      if (shouldAutoplayAfterLoad) {
+      if (shouldAutoplayAfterLoad || pendingImperativeSeek?.play) {
         pendingAutostartRef.current = false;
         video.play().catch(() => {});
       } else if (pendingNavigationSeek) {

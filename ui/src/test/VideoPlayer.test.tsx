@@ -1337,6 +1337,25 @@ describe("VideoPlayer source lifecycle", () => {
     expect(playMock).toHaveBeenCalledOnce();
   });
 
+  it("plays a seek at once when the source load has already been issued", () => {
+    let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+    render(
+      <VideoPlayer
+        streamUrl="/api/stream/video/82"
+        format="mp4"
+        duration={120}
+        videoId={82}
+        detections={[]}
+        trackingEnabled={false}
+        onSeekRegister={(registered) => (seek = registered)}
+      />,
+    );
+
+    act(() => seek?.(20));
+
+    expect(playMock).toHaveBeenCalledOnce();
+  });
+
   it("registers playback controls for keyboard-driven extension editors", async () => {
     let controls: VideoPlayerPlaybackControls | undefined;
     const unregister = vi.fn();
@@ -1616,6 +1635,7 @@ describe("VideoPlayer source lifecycle", () => {
       />,
     );
     const video = container.querySelector("video") as HTMLVideoElement;
+    act(() => video.dispatchEvent(new Event("loadedmetadata")));
     let currentTime = 5;
     const currentTimeSet = vi.fn((nextTime: number) => {
       currentTime = nextTime;
@@ -1779,6 +1799,7 @@ describe("VideoPlayer source lifecycle", () => {
       />,
     );
     const video = container.querySelector("video") as HTMLVideoElement;
+    act(() => video.dispatchEvent(new Event("loadedmetadata")));
     let currentTime = 260.279999;
     const currentTimeSet = vi.fn((nextTime: number) => {
       currentTime = nextTime;
@@ -2428,6 +2449,240 @@ describe("VideoPlayer source lifecycle", () => {
       const { container } = render(player(72, "mp4", "h264"));
 
       await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/72"));
+    });
+
+    it("plays a seek requested while the browser is still asked once the source has loaded", async () => {
+      let answer: (verdict: { supported: boolean }) => void = () => {};
+      decodingInfo.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      // A browser reports a play() as started even when there is no source yet to play.
+      playMock.mockImplementation(function (this: HTMLMediaElement) {
+        this.dispatchEvent(new Event("play"));
+        return Promise.resolve();
+      });
+      const onPlay = vi.fn();
+      let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+      const { container } = render(
+        <VideoPlayer
+          streamUrl="/api/stream/video/74"
+          format="mp4"
+          videoCodec="h264"
+          audioCodec="aac"
+          duration={120}
+          videoId={74}
+          detections={[]}
+          trackingEnabled={false}
+          onPlay={onPlay}
+          onSeekRegister={(registeredSeek) => {
+            seek = registeredSeek;
+          }}
+          clip={{ start: 5, end: 25, loop: false }}
+        />,
+      );
+      const video = container.querySelector("video") as HTMLVideoElement;
+
+      act(() => seek?.(20));
+
+      expect(container.querySelector("source")).not.toHaveAttribute("src");
+      expect(playMock).not.toHaveBeenCalled();
+      expect(onPlay).not.toHaveBeenCalled();
+
+      await act(async () => answer({ supported: true }));
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/74"));
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+
+      expect(video.currentTime).toBe(20);
+      expect(playMock).toHaveBeenCalledOnce();
+      expect(onPlay).toHaveBeenCalledOnce();
+    });
+
+    // A browser reports a play() as started even when there is no source yet to play.
+    const playReportsStarted = () =>
+      playMock.mockImplementation(function (this: HTMLMediaElement) {
+        this.dispatchEvent(new Event("play"));
+        return Promise.resolve();
+      });
+    const pendingAnswer = () => {
+      let answer: (verdict: { supported: boolean }) => void = () => {};
+      decodingInfo.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      return (verdict: { supported: boolean }) => act(async () => answer(verdict));
+    };
+
+    it("plays the next compilation item that waits on the browser once its source has loaded", async () => {
+      playReportsStarted();
+      const answer = pendingAnswer();
+      const items = [
+        { videoId: 80, videoCodec: undefined, start: 5, end: 10 },
+        { videoId: 81, videoCodec: "h264", start: 40, end: 50 },
+      ];
+      // A stand-in for the compilation player's wiring: a started play ends its autostart, an ended item
+      // starts the next one, and the next item is sought to its start while autostart is on.
+      function Compilation() {
+        const [index, setIndex] = React.useState(0);
+        const [autostart, setAutostart] = React.useState(true);
+        const [autostartToken, setAutostartToken] = React.useState(0);
+        const seekRef = React.useRef<((time: number) => void) | null>(null);
+        const item = items[index];
+        React.useEffect(() => {
+          if (autostart) seekRef.current?.(item.start);
+        }, [autostart, autostartToken, item]);
+        return (
+          <VideoPlayer
+            streamUrl={`/api/stream/video/${item.videoId}`}
+            format="mp4"
+            videoCodec={item.videoCodec}
+            duration={120}
+            videoId={item.videoId}
+            detections={[]}
+            trackingEnabled={false}
+            autostart={autostart}
+            autostartToken={autostartToken}
+            onPlay={() => setAutostart(false)}
+            onSeekRegister={(fn) => {
+              seekRef.current = fn;
+              if (autostart) fn(item.start);
+            }}
+            onEnded={() => {
+              setAutostart(true);
+              setAutostartToken((token) => token + 1);
+              setIndex((current) => current + 1);
+            }}
+            clip={{ start: item.start, end: item.end, loop: false }}
+          />
+        );
+      }
+      const { container } = render(<Compilation />);
+      const video = container.querySelector("video") as HTMLVideoElement;
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+      video.currentTime = 10;
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      playMock.mockClear();
+
+      await answer({ supported: true });
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/81"));
+      expect(playMock).not.toHaveBeenCalled();
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+
+      expect(video.currentTime).toBe(40);
+      expect(playMock).toHaveBeenCalled();
+    });
+
+    const lookupPlayer = (videoId: number, props: Partial<React.ComponentProps<typeof VideoPlayer>> = {}) => (
+      <VideoPlayer
+        streamUrl={`/api/stream/video/${videoId}`}
+        format="mp4"
+        videoCodec="h264"
+        audioCodec="aac"
+        duration={120}
+        videoId={videoId}
+        detections={[]}
+        trackingEnabled={false}
+        {...props}
+      />
+    );
+
+    it("keeps a waiting play through a later seek that does not ask to play", async () => {
+      const answer = pendingAnswer();
+      let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+      const { container } = render(lookupPlayer(76, { onSeekRegister: (registered) => (seek = registered) }));
+      const video = container.querySelector("video") as HTMLVideoElement;
+
+      act(() => seek?.(20));
+      act(() => seek?.(30, false));
+      await answer({ supported: true });
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/76"));
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+
+      expect(video.currentTime).toBe(30);
+      expect(playMock).toHaveBeenCalledOnce();
+    });
+
+    it("drops a waiting play when the video changes before its source loads", async () => {
+      const answer = pendingAnswer();
+      let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+      const onSeekRegister = (registered: (time: number, forcePlay?: boolean) => void) => (seek = registered);
+      const { container, rerender } = render(lookupPlayer(77, { onSeekRegister }));
+      const video = container.querySelector("video") as HTMLVideoElement;
+
+      act(() => seek?.(20));
+      rerender(lookupPlayer(78, { onSeekRegister }));
+      await answer({ supported: true });
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/78"));
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+
+      expect(playMock).not.toHaveBeenCalled();
+    });
+
+    it("drops a waiting play when playback is paused before the source loads", async () => {
+      const answer = pendingAnswer();
+      let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+      let controls: VideoPlayerPlaybackControls | undefined;
+      const { container } = render(
+        lookupPlayer(79, {
+          onSeekRegister: (registered) => (seek = registered),
+          onPlaybackControlRegister: (registered) => {
+            controls = registered;
+            return () => {};
+          },
+        }),
+      );
+      const video = container.querySelector("video") as HTMLVideoElement;
+      await waitFor(() => expect(controls).toBeDefined());
+
+      act(() => seek?.(20));
+      act(() => controls?.pause());
+      await answer({ supported: true });
+      await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/79"));
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+
+      expect(video.currentTime).toBe(20);
+      expect(playMock).not.toHaveBeenCalled();
+    });
+
+    it("does not end a clip from the previous source's position while it switches to a transcode", async () => {
+      let answer: (verdict: { supported: boolean }) => void = () => {};
+      decodingInfo.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const onEnded = vi.fn();
+      let seek: ((time: number, forcePlay?: boolean) => void) | undefined;
+      const { container } = render(
+        <VideoPlayer
+          streamUrl="/api/stream/video/75"
+          format="mp4"
+          videoCodec="hevc"
+          audioCodec="aac"
+          duration={120}
+          videoId={75}
+          detections={[]}
+          trackingEnabled={false}
+          onEnded={onEnded}
+          onSeekRegister={(registeredSeek) => {
+            seek = registeredSeek;
+          }}
+          clip={{ start: 20, end: 30, loop: false }}
+        />,
+      );
+      const video = container.querySelector("video") as HTMLVideoElement;
+      act(() => seek?.(20));
+
+      await act(async () => answer({ supported: false }));
+      await waitFor(() =>
+        expect(container.querySelector("source")).toHaveAttribute(
+          "src",
+          "/api/stream/video/75/transcode?resolution=720p&start=20",
+        ),
+      );
+      // The element still reports the position the seek gave it, not one in the transcode.
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(onEnded).not.toHaveBeenCalled();
+
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+      expect(video.currentTime).toBe(0);
+      expect(playMock).toHaveBeenCalledOnce();
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(onEnded).not.toHaveBeenCalled();
+
+      video.currentTime = 10;
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(onEnded).toHaveBeenCalledOnce();
     });
 
     it("lets the viewer pick Direct after a capability transcode", async () => {
