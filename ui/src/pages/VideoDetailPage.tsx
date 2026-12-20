@@ -932,13 +932,14 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         <div className="flex flex-wrap items-center gap-2">
           {video.studioName && video.studioId ? (
             <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="studio">
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: "studio", id: video.studioId })}
+              <a
+                {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: video.studioId }, () =>
+                  onNavigate({ page: "studio", id: video.studioId }),
+                )}
                 className="font-medium text-accent hover:underline"
               >
                 {video.studioName}
-              </button>
+              </a>
             </FieldProvenanceHover>
           ) : null}
           {file && file.frameRate > 0 ? <span>{file.frameRate.toFixed(0)} fps</span> : null}

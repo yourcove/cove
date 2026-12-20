@@ -1305,13 +1305,14 @@ export function MediaStudioSubtitle({
       {hasStudio ? (
         canReadStudio ? (
           <FieldProvenanceHover fieldProvenance={fieldProvenance} fieldKey="studio">
-            <button
-              type="button"
-              onClick={() => onNavigate?.({ page: "studio", id: studioId! })}
+            <a
+              {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: studioId! }, () =>
+                onNavigate?.({ page: "studio", id: studioId! }),
+              )}
               className="font-medium text-accent hover:underline"
             >
               {studioName}
-            </button>
+            </a>
           </FieldProvenanceHover>
         ) : (
           <FieldProvenanceHover fieldProvenance={fieldProvenance} fieldKey="studio">

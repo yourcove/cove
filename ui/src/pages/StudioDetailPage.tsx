@@ -1,3 +1,4 @@
+import { createRouteLinkProps } from "../components/cardNavigation";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { audios, galleries, groups, images, performers, videos, studios, texts, entityImages } from "../api/client";
@@ -369,12 +370,14 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
           studio.parentName && studio.parentId ? (
             canReadEntity("studio", hasPermission) ? (
               <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="parent">
-                <button
-                  onClick={() => onNavigate({ page: "studio", id: studio.parentId })}
+                <a
+                  {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: studio.parentId }, () =>
+                    onNavigate({ page: "studio", id: studio.parentId }),
+                  )}
                   className="text-accent hover:underline"
                 >
                   Part of {studio.parentName}
-                </button>
+                </a>
               </FieldProvenanceHover>
             ) : (
               <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="parent">

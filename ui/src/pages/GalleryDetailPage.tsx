@@ -1,3 +1,4 @@
+import { createRouteLinkProps } from "../components/cardNavigation";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { galleries, images, videos, fileOps } from "../api/client";
@@ -457,12 +458,14 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
             {gallery.studioName && gallery.studioId ? (
               canReadStudios ? (
                 <FieldProvenanceHover fieldProvenance={gallery.fieldProvenance} fieldKey="studio">
-                  <button
-                    onClick={() => onNavigate({ page: "studio", id: gallery.studioId })}
+                  <a
+                    {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: gallery.studioId }, () =>
+                      onNavigate({ page: "studio", id: gallery.studioId }),
+                    )}
                     className="text-accent hover:underline"
                   >
                     {gallery.studioName}
-                  </button>
+                  </a>
                 </FieldProvenanceHover>
               ) : (
                 <FieldProvenanceHover fieldProvenance={gallery.fieldProvenance} fieldKey="studio">

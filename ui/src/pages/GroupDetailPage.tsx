@@ -1,3 +1,4 @@
+import { createRouteLinkProps } from "../components/cardNavigation";
 import { useConfirmation } from "../components/useConfirmation";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -526,12 +527,14 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
             {group.studioName && group.studioId ? (
               canReadStudios ? (
                 <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="studio">
-                  <button
-                    onClick={() => onNavigate({ page: "studio", id: group.studioId })}
+                  <a
+                    {...createRouteLinkProps<HTMLAnchorElement>({ page: "studio", id: group.studioId }, () =>
+                      onNavigate({ page: "studio", id: group.studioId }),
+                    )}
                     className="text-accent hover:underline"
                   >
                     {group.studioName}
-                  </button>
+                  </a>
                 </FieldProvenanceHover>
               ) : (
                 <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="studio">
