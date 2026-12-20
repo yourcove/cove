@@ -13,6 +13,47 @@ namespace Cove.Tests;
 public sealed class TagMergeServiceTests
 {
     [Fact]
+    public async Task MergeAsync_SkipsUnrelatedSegmentNumbersAndRewritesNestedTagReferences()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        var target = new Tag { Name = "Target" };
+        var source = new Tag { Name = "Source" };
+        var other = new Tag { Name = "Other source" };
+        var video = new Video { Title = "Segment merge fixture" };
+        db.AddRange(target, source, other, video);
+        await db.SaveChangesAsync(ct);
+
+        Segment WithPayload(object payload) => new()
+        {
+            HostType = SegmentHostType.Video,
+            HostId = video.Id,
+            Payload = JsonSerializer.SerializeToDocument(payload),
+        };
+
+        var unrelated = WithPayload(new { sceneId = source.Id, spanId = other.Id });
+        var filter = WithPayload(new
+        {
+            objectFilters = new { Tags = new { parentsCriterion = new { value = new[] { source.Id } } } },
+        });
+        var custom = WithPayload(new { custom = new { type = "TAG", value = other.Id } });
+        db.Segments.AddRange(unrelated, filter, custom);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        await new TagMergeService(db).MergeAsync(target.Id, [source.Id, other.Id], ct);
+
+        Assert.DoesNotContain(db.ChangeTracker.Entries<Segment>(), entry => entry.Entity.Id == unrelated.Id);
+        db.ChangeTracker.Clear();
+        var rewrittenFilter = await db.Segments.SingleAsync(segment => segment.Id == filter.Id, ct);
+        Assert.Equal(target.Id, rewrittenFilter.Payload!.RootElement.GetProperty("objectFilters")
+            .GetProperty("Tags").GetProperty("parentsCriterion").GetProperty("value")[0].GetInt32());
+        var rewrittenCustom = await db.Segments.SingleAsync(segment => segment.Id == custom.Id, ct);
+        Assert.Equal(target.Id, rewrittenCustom.Payload!.RootElement.GetProperty("custom").GetProperty("value").GetInt32());
+    }
+
+    [Fact]
     public async Task MergeAsync_StopsBeforeMutationWhenExtensionReferencesCannotBeTransferred()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
