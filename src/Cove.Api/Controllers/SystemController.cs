@@ -161,8 +161,10 @@ public class SystemController(
     }
 
     /// <summary>
-    /// PostgreSQL's row estimate for the entity's table (<c>pg_class.reltuples</c>, refreshed by VACUUM and
-    /// ANALYZE), or -1 when the table has never been analysed or is not a plain table.
+    /// PostgreSQL's row estimate for the entity's table, or -1 when the table has never been analysed, is
+    /// empty, or is not a plain table. Like the planner, it scales the row density of the last VACUUM or
+    /// ANALYZE (<c>reltuples / relpages</c>) by the table's current size, so it follows rows added since
+    /// then. Autovacuum re-analyses a large table only after about 10 % of it has changed.
     /// </summary>
     internal static async Task<long> EstimateRowCountAsync<TEntity>(CoveContext db, CancellationToken ct)
         where TEntity : class
@@ -174,7 +176,11 @@ public class SystemController(
 
         var schema = entityType!.GetSchema();
         var estimates = await db.Database.SqlQuery<long>($"""
-            SELECT relation.reltuples::bigint AS "Value"
+            SELECT CASE
+                       WHEN relation.reltuples < 0 OR relation.relpages <= 0 THEN -1
+                       ELSE (relation.reltuples / relation.relpages
+                             * (pg_catalog.pg_relation_size(relation.oid) / pg_catalog.current_setting('block_size')::bigint))::bigint
+                   END AS "Value"
             FROM pg_catalog.pg_class relation
             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
             WHERE relation.relname = {table}
