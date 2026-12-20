@@ -1,3 +1,4 @@
+import { LoadedImage } from "./LoadedImage";
 import { LOCATION_CHANGE_EVENT, navigateToUrl } from "../router/location";
 import { useKeySequence } from "../hooks/useKeySequence";
 import { pushOverlay } from "../utils/overlayState";
@@ -470,16 +471,13 @@ function SearchDialog({
         <span
           className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/20 text-muted ${group.key === "tag" ? "size-6" : featured ? (group.key === "performer" ? shape + " h-24 md:h-36" : "size-24 md:size-32") : shape + " w-full"}`}
         >
-          <Icon className="size-5" />
-          {src && (
-            <img
-              alt=""
-              loading="lazy"
-              src={src}
-              onError={(e) => (e.currentTarget.hidden = true)}
-              className={`absolute inset-0 size-full bg-input ${group.key === "studio" ? "object-contain p-2" : "object-cover"}`}
-            />
-          )}
+          <LoadedImage
+            alt=""
+            loading="lazy"
+            src={src}
+            fallback={<Icon className="size-5" />}
+            className={`absolute inset-0 size-full bg-input ${group.key === "studio" ? "object-contain p-2" : "object-cover"}`}
+          />
         </span>
         <span className="min-w-0 max-w-full flex-1">
           {!featured && <span className="sr-only">{group.key} </span>}
