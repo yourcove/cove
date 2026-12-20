@@ -79,6 +79,8 @@ const FACE_CRITERIA: CriterionDefinition[] = [
     type: "multiId",
     entityType: "performers",
     filterKey: "performersCriterion",
+    // A face links to at most one performer, so "includes all" of several can never match.
+    modifiers: ["INCLUDES", "EXCLUDES", "IS_NULL", "NOT_NULL"],
   },
   {
     id: "topSuggestionPerformers",
@@ -86,6 +88,8 @@ const FACE_CRITERIA: CriterionDefinition[] = [
     type: "multiId",
     entityType: "performers",
     filterKey: "topSuggestionPerformersCriterion",
+    // A face has one top suggestion. Whether it has one at all is the Has Suggestion filter.
+    modifiers: ["INCLUDES", "EXCLUDES"],
   },
   FACE_PERFORMER_FILTER_CRITERION,
   { id: "detectionCount", label: "Detection Count", type: "number", filterKey: "detectionCountCriterion" },
@@ -265,12 +269,17 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   if (performerFilterCriterion) next.performerFilterCriterion = performerFilterCriterion;
   if (customFieldCriteria.length > 0) next.customFieldCriteria = customFieldCriteria;
 
-  if (readFacePerformerCriterion(filter.performersCriterion)) {
-    next.performersCriterion = filter.performersCriterion;
+  const performersCriterion = readFacePerformerCriterion(filter.performersCriterion);
+  if (performersCriterion) {
+    next.performersCriterion = { ...(filter.performersCriterion as object), modifier: performersCriterion.modifier };
   }
 
-  if (readFacePerformerCriterion(filter.topSuggestionPerformersCriterion)) {
-    next.topSuggestionPerformersCriterion = filter.topSuggestionPerformersCriterion;
+  const topSuggestionPerformersCriterion = readFacePerformerCriterion(filter.topSuggestionPerformersCriterion);
+  if (topSuggestionPerformersCriterion) {
+    next.topSuggestionPerformersCriterion = {
+      ...(filter.topSuggestionPerformersCriterion as object),
+      modifier: topSuggestionPerformersCriterion.modifier,
+    };
   }
 
   return next;

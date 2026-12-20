@@ -2,18 +2,24 @@ import type { CriterionModifier, MultiIdCriterion } from "../api/types";
 
 export type FacePerformerCriterion = { ids: number[]; excludes: number[]; modifier: CriterionModifier };
 
-const FACE_PERFORMER_MODIFIERS = new Set<unknown>([
-  "INCLUDES",
-  "INCLUDES_ALL",
-  "EXCLUDES",
-  "EXCLUDES_ALL",
-  "IS_NULL",
-  "NOT_NULL",
+// A face has a single linked performer and a single top suggestion, so "all of" several ids reads as "any of"
+// them. The filter editor used to default to INCLUDES_ALL, which saved filters and links may still hold.
+const FACE_PERFORMER_MODIFIERS = new Map<unknown, CriterionModifier>([
+  ["INCLUDES", "INCLUDES"],
+  ["INCLUDES_ALL", "INCLUDES"],
+  ["EXCLUDES", "EXCLUDES"],
+  ["EXCLUDES_ALL", "EXCLUDES"],
+  ["IS_NULL", "IS_NULL"],
+  ["NOT_NULL", "NOT_NULL"],
 ]);
 
 function readIdList(value: unknown) {
   return Array.isArray(value)
-    ? value.filter((item): item is number => typeof item === "number" && Number.isFinite(item) && item > 0)
+    ? [
+        ...new Set(
+          value.filter((item): item is number => typeof item === "number" && Number.isFinite(item) && item > 0),
+        ),
+      ]
     : [];
 }
 
@@ -25,7 +31,7 @@ export function readFacePerformerCriterion(value: unknown): FacePerformerCriteri
   }
 
   const criterion = value as Partial<MultiIdCriterion>;
-  const modifier = FACE_PERFORMER_MODIFIERS.has(criterion.modifier) ? criterion.modifier! : "INCLUDES";
+  const modifier = FACE_PERFORMER_MODIFIERS.get(criterion.modifier) ?? "INCLUDES";
   if (modifier === "IS_NULL" || modifier === "NOT_NULL") {
     return { ids: [], excludes: [], modifier };
   }
@@ -44,16 +50,7 @@ export function matchesFacePerformerCriterion(id: number | null | undefined, cri
   if (criterion.ids.length === 0) return true;
 
   const contains = hasId && criterion.ids.includes(id);
-  switch (criterion.modifier) {
-    case "EXCLUDES":
-      return !contains;
-    case "INCLUDES_ALL":
-      return criterion.ids.length === 1 && contains;
-    case "EXCLUDES_ALL":
-      return criterion.ids.length !== 1 || !contains;
-    default:
-      return contains;
-  }
+  return criterion.modifier === "EXCLUDES" ? !contains : contains;
 }
 
 export function facePerformerQuery(criterion: FacePerformerCriterion | undefined) {

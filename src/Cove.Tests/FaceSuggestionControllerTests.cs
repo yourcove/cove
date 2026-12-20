@@ -1112,6 +1112,14 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(["Linked second", "Suggests an external performer", "Suggests first", "Suggests second"], await ListLabelsAsync(performerExcludes: $"{first.Id}"));
         Assert.Equal(["Linked first", "Linked second"], await ListLabelsAsync(performersModifier: "NOT_NULL"));
         Assert.Equal(["Linked first"], await ListLabelsAsync(performerIds: $"{first.Id}"));
+        Assert.Equal(["Suggests an external performer", "Suggests first", "Suggests second"], await ListLabelsAsync(performersModifier: "IS_NULL"));
+        Assert.Equal(["Linked first"], await ListLabelsAsync(performerIds: $"{first.Id}", performersModifier: "SOMETHING_ELSE"));
+
+        // A match mode with no performers is no filter at all; in particular it must not narrow the list to faces
+        // that have a top suggestion.
+        string[] everyFace = ["Linked first", "Linked second", "Suggests an external performer", "Suggests first", "Suggests second"];
+        Assert.Equal(everyFace, await ListLabelsAsync(topSuggestionPerformersModifier: "EXCLUDES"));
+        Assert.Equal(everyFace, await ListLabelsAsync(performersModifier: "INCLUDES"));
     }
 
     [Fact]
