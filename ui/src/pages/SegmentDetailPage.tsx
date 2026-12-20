@@ -1091,15 +1091,12 @@ export function SegmentDetailPage({ id, onNavigate }: Props) {
             ) : null}
             <SegmentHeaderLinks
               videoTitle={segment.hostTitle}
-              onOpenVideo={
-                segment.hostType === "video" && canReadVideos
-                  ? () => onNavigate(buildVideoRouteForSegment(segment))
-                  : undefined
+              videoRoute={
+                segment.hostType === "video" && canReadVideos ? buildVideoRouteForSegment(segment) : undefined
               }
               tagName={segment.tagName}
-              onOpenTag={
-                segment.tagId != null && canReadTags ? () => onNavigate({ page: "tag", id: segment.tagId }) : undefined
-              }
+              tagRoute={segment.tagId != null && canReadTags ? { page: "tag", id: segment.tagId } : undefined}
+              onNavigate={onNavigate}
             />
             {canSetSegmentCover || canCreateSubVideo || canDeleteSegments ? (
               <div className="relative" ref={opsMenuRef}>

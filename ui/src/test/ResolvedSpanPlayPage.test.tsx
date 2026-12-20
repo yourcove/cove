@@ -247,8 +247,8 @@ describe("ResolvedSpanPlayPage", () => {
     expect(screen.getByRole("button", { name: /^0:20 - 0:25/ })).toBeInTheDocument();
     expect(screen.getByText("Segment · 2 raw segments")).toBeInTheDocument();
     // The header leaves for the video at this segment and for its tag, each named in full.
-    expect(screen.getByRole("button", { name: "Open video Video Fourteen at this segment" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open tag Action Sequence" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open video Video Fourteen at this segment" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open tag Action Sequence" })).toBeInTheDocument();
   });
 
   it("seeks within one continuous clip when an interval is selected", async () => {
@@ -427,8 +427,8 @@ describe("ResolvedSpanPlayPage", () => {
       expect(await screen.findByRole("heading", { name: "Suggested Person (suggested)" })).toBeInTheDocument();
       expect(screen.getByText("Segment · 2 raw segments")).toBeInTheDocument();
       // An untagged span's stored title is not offered as a tag.
-      expect(screen.getByRole("button", { name: "face-0031" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Open tag" })).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "face-0031" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open tag" })).not.toBeInTheDocument();
       expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
     });
 

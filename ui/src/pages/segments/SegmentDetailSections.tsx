@@ -2,6 +2,8 @@ import { Fragment, type ReactNode } from "react";
 import { Film, Tag as TagIcon } from "lucide-react";
 import type { EntityEngagement, Video } from "../../api/types";
 import { SuggestedNameMarker, VideoCard } from "../../components/EntityCards";
+import { createRouteLinkProps } from "../../components/cardNavigation";
+import type { Route } from "../../router/location";
 
 // The building blocks the raw segment page and the segment (span) page share, so both read the same way: a summary
 // line under the title, the video, the face for a face segment, how the page relates to the other view, what is
@@ -26,18 +28,21 @@ export function DetailRow({ label, children }: { label: string; children: ReactN
   );
 }
 
+/** A link to another entity, or its plain name when there is no route to it. */
 export function EntityLink({
   label,
   ariaLabel,
   icon,
-  onClick,
+  route,
+  onNavigate,
 }: {
   label: string;
   ariaLabel?: string;
   icon?: ReactNode;
-  onClick?: () => void;
+  route?: Route;
+  onNavigate: (route: Route) => void;
 }) {
-  if (!onClick) {
+  if (!route) {
     return (
       <span className="inline-flex min-w-0 items-center gap-1.5">
         {icon}
@@ -46,15 +51,14 @@ export function EntityLink({
     );
   }
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <a
+      {...createRouteLinkProps<HTMLAnchorElement>(route, () => onNavigate(route))}
       aria-label={ariaLabel}
       className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-left text-accent hover:underline"
     >
       {icon}
       <span className="truncate">{label}</span>
-    </button>
+    </a>
   );
 }
 
@@ -86,7 +90,7 @@ export function VideoSection({
   videoTitle,
   engagement,
   position,
-  onOpen,
+  route,
   onNavigate,
 }: {
   video?: Video;
@@ -94,17 +98,23 @@ export function VideoSection({
   engagement?: EntityEngagement;
   /** Where the segment sits among the video's segments, e.g. "13 of 14 raw segments in this video". */
   position?: string;
-  onOpen?: () => void;
+  /** Where the video opens, at the segment; without it the video is shown but does not open. */
+  route?: Route;
   onNavigate: (route: any) => void;
 }) {
   return (
     <DetailSection title="Video">
       {video ? (
         <div className="max-w-sm">
-          <VideoCard video={video} engagement={engagement} onClick={onOpen ?? (() => {})} onNavigate={onNavigate} />
+          <VideoCard
+            video={video}
+            engagement={engagement}
+            onClick={route ? () => onNavigate(route) : () => {}}
+            onNavigate={onNavigate}
+          />
         </div>
       ) : (
-        <EntityLink label={videoTitle} onClick={onOpen} />
+        <EntityLink label={videoTitle} route={route} onNavigate={onNavigate} />
       )}
       {position ? <p className="text-sm text-secondary">{position}</p> : null}
     </DetailSection>
@@ -240,43 +250,43 @@ export function LoadingNextMarker({ loading }: { loading: boolean }) {
   );
 }
 
-/** Header buttons that leave the segment for its video, at the segment's start, and for its tag. */
+/** Header links that leave the segment for its video, at the segment's start, and for its tag. */
 export function SegmentHeaderLinks({
   videoTitle,
-  onOpenVideo,
+  videoRoute,
   tagName,
-  onOpenTag,
+  tagRoute,
+  onNavigate,
 }: {
   videoTitle?: string;
-  onOpenVideo?: () => void;
+  videoRoute?: Route;
   tagName?: string;
-  onOpenTag?: () => void;
+  tagRoute?: Route;
+  onNavigate: (route: Route) => void;
 }) {
   const videoLabel = videoTitle ? `Open video ${videoTitle} at this segment` : "Open video at this segment";
   const tagLabel = tagName ? `Open tag ${tagName}` : "Open tag";
   return (
     <>
-      {onOpenVideo ? (
-        <button
-          type="button"
-          onClick={onOpenVideo}
+      {videoRoute ? (
+        <a
+          {...createRouteLinkProps<HTMLAnchorElement>(videoRoute, () => onNavigate(videoRoute))}
           className={headerLinkClassName}
           title={videoLabel}
           aria-label={videoLabel}
         >
           <Film className="h-4 w-4" />
-        </button>
+        </a>
       ) : null}
-      {onOpenTag ? (
-        <button
-          type="button"
-          onClick={onOpenTag}
+      {tagRoute ? (
+        <a
+          {...createRouteLinkProps<HTMLAnchorElement>(tagRoute, () => onNavigate(tagRoute))}
           className={headerLinkClassName}
           title={tagLabel}
           aria-label={tagLabel}
         >
           <TagIcon className="h-4 w-4" />
-        </button>
+        </a>
       ) : null}
     </>
   );

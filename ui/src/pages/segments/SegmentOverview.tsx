@@ -25,6 +25,8 @@ import {
   readSegmentPayloadString,
 } from "./segmentDisplayUtils";
 import { LoadedImage } from "../../components/LoadedImage";
+import { createRouteLinkProps } from "../../components/cardNavigation";
+import type { Route } from "../../router/location";
 
 /** How the Segments view shows a raw segment under the current display profile. */
 export type SegmentMembership =
@@ -67,8 +69,8 @@ interface Props extends SegmentFaceProps {
 /** The raw segment page: what the segment is, its video, how the Segments view shows it, and what is nearby. */
 export function SegmentOverview(props: Props) {
   const { segment, video, videoEngagement, position, canReadVideos, onNavigate } = props;
-  const openVideo = canReadVideos
-    ? () => onNavigate({ page: "video", id: segment.hostId, seekTo: segment.startSec })
+  const videoRoute: Route | undefined = canReadVideos
+    ? { page: "video", id: segment.hostId, seekTo: segment.startSec }
     : undefined;
 
   return (
@@ -86,7 +88,7 @@ export function SegmentOverview(props: Props) {
               ? `${position.index + 1} of ${position.total} raw segments in this video`
               : undefined
           }
-          onOpen={openVideo}
+          route={videoRoute}
           onNavigate={onNavigate}
         />
       ) : null}
@@ -137,26 +139,28 @@ function referenceLink({
   // The header's tag button opens the tag; the line names it only when the heading shows something else.
   if (segment.tagName && segment.tagName.trim().toLowerCase() === heading.trim().toLowerCase()) return null;
   if (segment.tagName) {
-    const openTag = canReadTags && tagId != null ? () => onNavigate({ page: "tag", id: tagId }) : undefined;
+    const tagRoute: Route | undefined = canReadTags && tagId != null ? { page: "tag", id: tagId } : undefined;
     return (
       <EntityLink
         key="tag"
-        label={linkLabel(segment.tagName, heading, "tag", !!openTag)}
+        label={linkLabel(segment.tagName, heading, "tag", !!tagRoute)}
         icon={<TagIcon className="h-3.5 w-3.5" />}
-        onClick={openTag}
+        route={tagRoute}
+        onNavigate={onNavigate}
       />
     );
   }
   const performerId = segment.performerId;
   if (segment.performerName) {
-    const openPerformer =
-      canReadPerformers && performerId != null ? () => onNavigate({ page: "performer", id: performerId }) : undefined;
+    const performerRoute: Route | undefined =
+      canReadPerformers && performerId != null ? { page: "performer", id: performerId } : undefined;
     return (
       <EntityLink
         key="performer"
-        label={linkLabel(segment.performerName, heading, "performer", !!openPerformer)}
+        label={linkLabel(segment.performerName, heading, "performer", !!performerRoute)}
         icon={<User className="h-3.5 w-3.5" />}
-        onClick={openPerformer}
+        route={performerRoute}
+        onNavigate={onNavigate}
       />
     );
   }
@@ -199,9 +203,9 @@ export function FaceSection({
   const performerName = face?.performerName ?? faceSegment.performerName;
   const faceLabel = face?.label?.trim() || faceSegment.refLabel?.trim() || `Face #${faceId}`;
   const topSuggestion = performerId == null && face && !face.ignored ? suggestions[0] : undefined;
-  const openFace = canReadFaces ? () => onNavigate({ page: "face", id: faceId }) : undefined;
-  const openPerformer =
-    canReadPerformers && performerId != null ? () => onNavigate({ page: "performer", id: performerId }) : undefined;
+  const faceRoute: Route | undefined = canReadFaces ? { page: "face", id: faceId } : undefined;
+  const performerRoute: Route | undefined =
+    canReadPerformers && performerId != null ? { page: "performer", id: performerId } : undefined;
   const mergedIntoFaceId = face?.mergedIntoFaceId;
   const bestTimeText = readSegmentPayloadString(faceSegment.payload, "bestTimeSec");
   const bestTime = Number(bestTimeText);
@@ -209,15 +213,14 @@ export function FaceSection({
   return (
     <DetailSection title="Face">
       <div className="flex items-start gap-3">
-        {openFace ? (
-          <button
-            type="button"
-            onClick={openFace}
+        {faceRoute ? (
+          <a
+            {...createRouteLinkProps<HTMLAnchorElement>(faceRoute, () => onNavigate(faceRoute))}
             aria-label={`Open face ${faceLabel}`}
-            className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-border bg-surface hover:border-accent"
+            className="block h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-border bg-surface hover:border-accent"
           >
             <FaceCrop face={face} />
-          </button>
+          </a>
         ) : (
           <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-border bg-surface">
             <FaceCrop face={face} />
@@ -225,13 +228,18 @@ export function FaceSection({
         )}
         <dl className="min-w-0 flex-1 space-y-1.5 text-sm">
           <DetailRow label="Face">
-            <EntityLink label={linkLabel(faceLabel, heading, "face", !!openFace)} onClick={openFace} />
+            <EntityLink
+              label={linkLabel(faceLabel, heading, "face", !!faceRoute)}
+              route={faceRoute}
+              onNavigate={onNavigate}
+            />
           </DetailRow>
           <DetailRow label="Performer">
             {performerName ? (
               <EntityLink
-                label={linkLabel(performerName, heading, "performer", !!openPerformer)}
-                onClick={openPerformer}
+                label={linkLabel(performerName, heading, "performer", !!performerRoute)}
+                route={performerRoute}
+                onNavigate={onNavigate}
               />
             ) : (
               <span className="text-secondary">{faceLoading ? "Loading..." : "Not linked"}</span>
@@ -261,7 +269,8 @@ export function FaceSection({
           This face was merged into{" "}
           <EntityLink
             label="another face"
-            onClick={canReadFaces ? () => onNavigate({ page: "face", id: mergedIntoFaceId }) : undefined}
+            route={canReadFaces ? { page: "face", id: mergedIntoFaceId } : undefined}
+            onNavigate={onNavigate}
           />
           .
         </DetailNotice>
@@ -280,12 +289,13 @@ export function FaceSection({
           error={decisionError}
           onAccept={() => onAcceptSuggestion(topSuggestion)}
           onReject={() => onRejectSuggestion(topSuggestion)}
-          onOpenPerformer={
+          performerRoute={
             canReadPerformers && topSuggestion.performerId > 0
-              ? () => onNavigate({ page: "performer", id: topSuggestion.performerId })
+              ? { page: "performer", id: topSuggestion.performerId }
               : undefined
           }
-          onReview={openFace}
+          onNavigate={onNavigate}
+          onReview={faceRoute ? () => onNavigate(faceRoute) : undefined}
         />
       ) : null}
     </DetailSection>
@@ -312,7 +322,8 @@ function MembershipSection({ segment, membership, onNavigate }: Props) {
           label={range}
           ariaLabel={`Open segment ${range}`}
           icon={<SegmentIcon className="h-3.5 w-3.5" />}
-          onClick={() => onNavigate({ page: "video-span", id: segment.hostId, spanKey: span.spanKey, profileId })}
+          route={{ page: "video-span", id: segment.hostId, spanKey: span.spanKey, profileId }}
+          onNavigate={onNavigate}
         />
         <span className="text-secondary">
           {joined ? `joins ${span.segmentIds.length} raw segments` : "shown on its own"}
@@ -330,7 +341,8 @@ function SuggestionCard({
   error,
   onAccept,
   onReject,
-  onOpenPerformer,
+  performerRoute,
+  onNavigate,
   onReview,
 }: {
   suggestion: FaceSuggestion;
@@ -340,7 +352,8 @@ function SuggestionCard({
   error?: Error | null;
   onAccept: () => void;
   onReject: () => void;
-  onOpenPerformer?: () => void;
+  performerRoute?: Route;
+  onNavigate: (route: Route) => void;
   onReview?: () => void;
 }) {
   return (
@@ -362,7 +375,7 @@ function SuggestionCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 text-sm">
-            <EntityLink label={suggestion.performerName} onClick={onOpenPerformer} />
+            <EntityLink label={suggestion.performerName} route={performerRoute} onNavigate={onNavigate} />
             <SuggestedNameMarker />
             <span className="text-xs text-secondary">{formatSuggestionConfidence(suggestion.confidence)}</span>
           </div>
