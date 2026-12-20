@@ -6,6 +6,21 @@ export const DISABLED_KEYBOARD_PRESET_ID = "cove:disabled";
 
 export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
   { id: "global.shortcuts", group: "Global", label: "Keyboard shortcuts", defaultBindings: ["?"] },
+  { id: "global.search", group: "Global", label: "Search library", defaultBindings: ["g /"] },
+  {
+    id: "search.previousCategory",
+    group: "Global Search",
+    label: "Previous category",
+    defaultBindings: ["Alt+ArrowLeft"],
+    allowInEditable: true,
+  },
+  {
+    id: "search.nextCategory",
+    group: "Global Search",
+    label: "Next category",
+    defaultBindings: ["Alt+ArrowRight"],
+    allowInEditable: true,
+  },
   { id: "global.help", group: "Global", label: "Help and tutorials", defaultBindings: [] },
   { id: "global.home", group: "Global Navigation", label: "Home", defaultBindings: ["g h"] },
   { id: "global.videos", group: "Global Navigation", label: "Videos", defaultBindings: ["g s"] },
