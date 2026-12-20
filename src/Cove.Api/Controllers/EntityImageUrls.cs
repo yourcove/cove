@@ -209,8 +209,7 @@ internal static class EntityImageUrls
             return queryToken;
         }
 
-        if (context.Request.Cookies.TryGetValue(AuthCookieNames.Access(context.Request), out var cookieToken)
-            && !string.IsNullOrWhiteSpace(cookieToken))
+        if (AuthCookieNames.TryGetAccessToken(context.Request, out var cookieToken))
         {
             return cookieToken;
         }

@@ -1,12 +1,37 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Cove.Api.Http;
 
 internal static class AuthCookieNames
 {
-    public static string Access(HttpRequest request) => ForPort("cove_access_token", request);
+    /// <summary>
+    /// The access cookie name Cove used before cookie names carried the port. Cove no longer writes it,
+    /// but reads it when the port-scoped cookie is absent, so a browser that signed in before an upgrade
+    /// keeps loading media until its next token refresh writes the port-scoped cookie. The legacy cookie
+    /// expires with the access token it carries, and signing out deletes it.
+    /// </summary>
+    public const string LegacyAccess = "cove_access_token";
+
+    public static string Access(HttpRequest request) => ForPort(LegacyAccess, request);
 
     public static string BrowserBinding(HttpRequest request) => ForPort("cove_external_login_binding", request);
+
+    /// <summary>
+    /// Reads the access token from this port's cookie, falling back to the legacy unscoped cookie.
+    /// </summary>
+    public static bool TryGetAccessToken(HttpRequest request, [NotNullWhen(true)] out string? token) =>
+        TryGetNonBlank(request, Access(request), out token)
+        || TryGetNonBlank(request, LegacyAccess, out token);
+
+    private static bool TryGetNonBlank(HttpRequest request, string name, [NotNullWhen(true)] out string? value)
+    {
+        if (request.Cookies.TryGetValue(name, out value) && !string.IsNullOrWhiteSpace(value))
+            return true;
+
+        value = null;
+        return false;
+    }
 
     // Cookies are shared across ports on a hostname. Use the public Host port so login,
     // refresh, logout and cookie-authenticated requests agree even behind a reverse proxy.

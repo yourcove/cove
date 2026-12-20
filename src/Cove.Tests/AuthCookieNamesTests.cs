@@ -44,6 +44,28 @@ public class AuthCookieNamesTests
         Assert.Equal(implicitName, AuthCookieNames.Access(request));
     }
 
+    [Fact]
+    public void Access_token_prefers_this_ports_cookie_over_the_legacy_one()
+    {
+        var request = RequestFor(new Uri("http://localhost:5073"));
+        request.Headers.Cookie = $"{AuthCookieNames.LegacyAccess}=legacy; {AuthCookieNames.Access(request)}=scoped";
+
+        Assert.True(AuthCookieNames.TryGetAccessToken(request, out var token));
+        Assert.Equal("scoped", token);
+    }
+
+    [Fact]
+    public void Access_token_falls_back_to_the_legacy_cookie_but_not_to_another_port()
+    {
+        var request = RequestFor(new Uri("http://localhost:5073"));
+        request.Headers.Cookie = "cove_access_token_5074=other-port";
+        Assert.False(AuthCookieNames.TryGetAccessToken(request, out _));
+
+        request.Headers.Cookie = $"cove_access_token_5074=other-port; {AuthCookieNames.LegacyAccess}=legacy";
+        Assert.True(AuthCookieNames.TryGetAccessToken(request, out var token));
+        Assert.Equal("legacy", token);
+    }
+
     private static HttpRequest RequestFor(Uri uri)
     {
         var request = new DefaultHttpContext().Request;

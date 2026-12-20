@@ -103,8 +103,7 @@ public sealed class CurrentPrincipalMiddleware
         }
 
         if (string.IsNullOrEmpty(authHeader)
-            && context.Request.Cookies.TryGetValue(AuthCookieNames.Access(context.Request), out var cookieToken)
-            && !string.IsNullOrEmpty(cookieToken))
+            && AuthCookieNames.TryGetAccessToken(context.Request, out var cookieToken))
         {
             authHeader = "Bearer " + cookieToken;
         }

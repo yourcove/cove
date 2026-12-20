@@ -540,16 +540,22 @@ public class AuthController : ControllerBase
         };
     }
 
+    /// <summary>
+    /// Deletes this port's access cookie and the legacy unscoped one, which a browser that signed in
+    /// before cookie names carried the port may still hold and which reads fall back to.
+    /// </summary>
     private void ClearAccessCookie()
     {
-        Response.Cookies.Delete(AuthCookieNames.Access(Request), new CookieOptions
+        var options = new CookieOptions
         {
             HttpOnly = true,
             IsEssential = true,
             SameSite = SameSiteMode.Strict,
             Secure = Request.IsHttps,
             Path = "/",
-        });
+        };
+        Response.Cookies.Delete(AuthCookieNames.Access(Request), options);
+        Response.Cookies.Delete(AuthCookieNames.LegacyAccess, options);
     }
 
     private string? GetRequestIp()
