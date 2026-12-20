@@ -640,9 +640,8 @@ public partial class FacesController(
             _ => null,
         };
 
-    // The confidence params are percents (or a 0..1 fraction from older clients, which the repository
-    // normalizes). A modifier without a value has nothing to compare against and is ignored, as the
-    // list always did; without a modifier the value is a lower bound.
+    // The confidence params are percents. A modifier without a value has nothing to compare against and
+    // is ignored, as the list always did; without a modifier the value is a lower bound.
     private static DoubleCriterion? BuildConfidenceCriterion(float? value, float? value2, string? modifier)
         => value.HasValue
             ? new DoubleCriterion { Value = value.Value, Value2 = value2, Modifier = ParseCriterionModifier(modifier) ?? CriterionModifier.GreaterThan }

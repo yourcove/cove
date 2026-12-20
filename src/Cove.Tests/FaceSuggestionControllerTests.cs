@@ -1123,6 +1123,60 @@ public sealed class FaceSuggestionControllerTests
     }
 
     [Fact]
+    public async Task List_FiltersSuggestionConfidenceAsTheWholePercentTheCardsShow()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Suggested" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        Face Suggested(string label, float confidence) => new()
+        {
+            Label = label,
+            TopSuggestionPerformerId = performer.Id,
+            TopSuggestionLocalPerformerId = performer.Id,
+            TopSuggestionPerformerName = performer.Name,
+            TopSuggestionConfidence = confidence,
+            TopSuggestionComputedAt = DateTime.UtcNow,
+        };
+        context.Faces.AddRange(
+            Suggested("a 0.6", 0.6f),
+            Suggested("b 1", 1f),
+            Suggested("c 40", 40f),
+            Suggested("d 90", 90f),
+            Suggested("e 90.4", 90.4f),
+            Suggested("f 92.4", 92.4f),
+            Suggested("g 92.5", 92.5f));
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor);
+
+        async Task<string[]> ListLabelsAsync(string modifier, float value, float? value2 = null, float? minSuggestionConfidence = null)
+        {
+            var result = await controller.List(
+                suggestionConfidence: value,
+                suggestionConfidence2: value2,
+                suggestionConfidenceModifier: modifier,
+                minSuggestionConfidence: minSuggestionConfidence,
+                sort: "label",
+                cancellationToken: ct);
+            var page = Assert.IsType<PaginatedResponse<FaceDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            return page.Items.Select(face => face.Label!).ToArray();
+        }
+
+        // The criterion is entered in percent, so 1 means one percent rather than a 0..1 fraction of a hundred.
+        Assert.Equal(["b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.8f));
+        Assert.Equal(["a 0.6"], await ListLabelsAsync("LESS_THAN", 1));
+        Assert.Equal(["a 0.6", "b 1", "c 40", "d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0.5f));
+        // The older minSuggestionConfidence parameter still reads a value of at most 1 as a fraction.
+        Assert.Equal(["d 90", "e 90.4", "f 92.4", "g 92.5"], await ListLabelsAsync("GREATER_THAN", 0, minSuggestionConfidence: 0.9f));
+    }
+
+    [Fact]
     public async Task GetSimilar_MarksFacesTheUserRejectedForTheSourcePerformer()
     {
         await using var scope = await CreateContextAsync();

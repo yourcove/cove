@@ -73,8 +73,8 @@ public sealed class FaceFilter
     /// </summary>
     public double? MinSuggestionConfidence { get; init; }
     /// <summary>
-    /// The materialized top-suggestion confidence (unlinked faces only). Percent (0..100); values of at
-    /// most 1 are read as 0..1 fractions.
+    /// The materialized top-suggestion confidence (unlinked faces only). Percent (0..100), even at most 1:
+    /// unlike <see cref="MinSuggestionConfidence"/>, a small value is not read as a 0..1 fraction.
     /// </summary>
     public DoubleCriterion? SuggestionConfidenceCriterion { get; init; }
     public List<CustomFieldCriterion>? CustomFieldCriteria { get; init; }

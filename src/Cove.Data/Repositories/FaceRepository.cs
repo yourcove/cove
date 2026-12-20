@@ -211,20 +211,21 @@ public class FaceRepository : IFaceRepository
     private static bool IsSuggestionConfidenceSort(string? sort)
         => string.Equals(sort?.Trim(), "suggestion_confidence", StringComparison.OrdinalIgnoreCase);
 
-    // Confidence inputs are percents; a value of at most 1 is a 0..1 fraction from older clients.
+    // The older minSuggestionConfidence parameter is a percent, or a 0..1 fraction from older clients.
     private static float NormalizeConfidenceThreshold(float confidence)
         => confidence <= 1f ? confidence * 100f : confidence;
 
     // Translates the suggestion-confidence criterion onto the stored Face.TopSuggestionConfidence column
     // so filtering happens in SQL. Equality carries a small tolerance because the stored confidence is a
-    // float. Values are normalized to the 0..100 scale here.
+    // float. The criterion is always a percent: unlike minSuggestionConfidence, a value of at most 1 is
+    // not a fraction, so that "greater than 1" means one percent.
     private static IQueryable<Face> ApplyStoredConfidenceCriterion(IQueryable<Face> query, DoubleCriterion? criterion)
     {
         if (criterion is null)
             return query;
 
-        var value = NormalizeConfidenceThreshold((float)criterion.Value);
-        var value2 = criterion.Value2.HasValue ? NormalizeConfidenceThreshold((float)criterion.Value2.Value) : (float?)null;
+        var value = (float)criterion.Value;
+        var value2 = criterion.Value2.HasValue ? (float)criterion.Value2.Value : (float?)null;
 
         switch (criterion.Modifier)
         {
