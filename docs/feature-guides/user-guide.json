@@ -12,7 +12,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The walkthroughs follow the jobs most people do first, in order. After that there is a page per feature."
+          "text": "If you just installed Cove, start with Set up your first library. If you already have files in Cove, choose a task below. For example, use Clean up a library to find duplicate videos."
         },
         {
           "type": "image",

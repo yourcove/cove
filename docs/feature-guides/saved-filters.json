@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A saved filter belongs to one type of list and runs against the current library each time you apply it. Relative date offsets such as -1y3m stay relative, so the result window moves forward with time."
+          "text": "Save a search you use often. For example, filter Videos by the Interview tag. Save the filter as Interviews. When you use it again, the results include new videos with that tag. Relative dates such as -1y3m also move with time."
         },
         {
           "type": "image",
@@ -25,9 +25,11 @@
         {
           "type": "steps",
           "items": [
-            "Set the search, filters, sort, display mode, and supported view options you want to keep.",
-            "Open Saved filters and choose Save current filter.",
-            "Enter a unique name and save it."
+            "Set up the list with the search, filters, sort order and view options you want to keep.",
+            "Open Saved filters.",
+            "Choose Save current filter.",
+            "Enter a unique name.",
+            "Save the filter."
           ]
         }
       ]
@@ -56,11 +58,11 @@
         },
         {
           "type": "paragraph",
-          "text": "To group saved filters, name them Group / Name, with a space on each side of the slash. Filters that share a group name are listed together under a header you can collapse, and groups appear above the filters without one. A slash without spaces, as in 1080p/4K, does not start a group. Use the pencil beside a name to rename a filter in place. Renaming does not change what it filters."
+          "text": "To group filters, enter a name such as Festivals / Interviews. Use a space on each side of the slash. Festivals / Concerts appears under the same heading. Select the heading to collapse the group. Groups appear above individual filters. A name such as 1080p/4K stays in one piece. Use the pencil to rename a filter without changing its rules."
         },
         {
           "type": "note",
-          "text": "The group is part of the name, so other places that list saved filters, such as dashboard widgets and the command-line interface, show the full name. Which groups are collapsed is remembered in this browser."
+          "text": "Dashboard widgets and the command line show the full name, including the group. Your browser remembers which groups you collapse."
         }
       ]
     },

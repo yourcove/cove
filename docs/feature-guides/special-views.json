@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Feed puts items in one column that plays as you scroll. Set page size to Infinite so it does not stop at the end of a page."
+          "text": "Choose Feed to browse videos in a single column. Videos play as you scroll. Set the page size to Infinite to continue past the first page."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Vertical shows one item at a time, filling the screen, and moves to the next one as you scroll. It suits short clips."
+          "text": "Choose Vertical Viewer to watch one short clip at a time. Scroll to move to the next clip."
         },
         {
           "type": "image",
@@ -44,7 +44,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The tag graph draws your tag hierarchy, with a line from each parent tag to its children. Use it to spot tags that overlap or sit under the wrong parent. Select a tag to open it."
+          "text": "Use the tag graph to check how you grouped your tags. For example, follow the lines from Music to check that Jazz and Folk both appear under it. Select a tag to highlight it. Double-click the tag to open its page."
         },
         {
           "type": "image",

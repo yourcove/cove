@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings, expand My Settings, and choose Theme. Theme settings are per account, so other users keep their own."
+          "text": "To change the colors for your account, open Settings → My Settings → Theme. Choose a palette. Other users keep their own colors."
         }
       ]
     },
@@ -44,11 +44,25 @@
         {
           "type": "image",
           "src": "assets/style-layout-options.webp",
-          "alt": "Theme settings showing style, layout, and visual effect controls"
+          "alt": "Theme settings showing style and layout controls"
         },
         {
           "type": "note",
           "text": "Changes apply straight away. Look at a list page and an item page before you settle on one, since some combinations are hard to read."
+        }
+      ]
+    },
+    {
+      "id": "sfw-mode",
+      "title": "Hide adult performer fields",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open Settings → My Settings → Interface and enable SFW mode. You can also choose it when confirming a new setup. Despite its location in My Settings, this setting affects everyone on the instance."
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove hides measurements, breast augmentation, penis length, circumcision, tattoos and piercings from performer pages, forms, filters and sort options. Existing filters and sorts that use those fields stay visible and active. Turning the mode off shows the stored values again. It does not restrict access to media."
         }
       ]
     }

@@ -3,7 +3,7 @@ title: Choose an installation
 description: Choose the supported Cove installation that fits your computer or server.
 ---
 
-Cove runs as a native app on Windows, macOS and Linux, or in Docker. Pick one, follow its page, then [set up your first library](../../walkthroughs/first-library/).
+Choose the computer that will run Cove. For example, to keep your videos on a Windows PC, use the [Windows archive](../install-windows/). For a Linux ARM64 server, use [Docker](../install-docker/). After installation, [set up your first library](../../walkthroughs/first-library/).
 
 ## Choose by where Cove will run
 
@@ -25,7 +25,7 @@ If native Linux cannot use Cove's managed PostgreSQL, the [Linux installation pa
 - Back up your source media separately. A Cove database backup does not contain the source files.
 - Keep the machine online for the first native start. Cove may need to download its managed PostgreSQL and FFmpeg.
 
-For Docker, decide which host directories will hold Cove's data and your media before you start the deployment. The setup wizard takes container paths, not host paths.
+For Docker, choose separate folders for application data and media. For example, if you mount `/srv/videos` as `/media`, enter `/media` in the setup wizard.
 
 ## Keeping Cove up to date
 

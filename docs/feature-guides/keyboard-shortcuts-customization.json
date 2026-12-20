@@ -18,7 +18,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Settings, choose My Settings, then Keyboard Shortcuts."
+          "text": "To check which key opens search, go to Settings → My Settings → Keyboard Shortcuts. Look for Search library in the active preset."
         },
         {
           "type": "image",
@@ -59,9 +59,12 @@
         {
           "type": "steps",
           "items": [
-            "Find the action and remove any binding you no longer want.",
-            "Choose Add binding, press up to three keys or modifier chords, then press Enter to save.",
-            "Turn on Show chord hints to see the valid next keys while a multi-key shortcut is in progress."
+            "Find the action.",
+            "Remove any shortcut you no longer want.",
+            "Choose Add binding.",
+            "Press up to three keys or key combinations in sequence.",
+            "Press Enter to save.",
+            "To see possible next keys during a sequence, turn on Show chord hints."
           ]
         },
         {
@@ -81,9 +84,11 @@
         {
           "type": "steps",
           "items": [
-            "Choose Export to download the preset you currently use.",
-            "On another account, choose Import and select the exported JSON file. The preset is added to that account.",
-            "Select the imported preset and check its bindings in the shortcut reference."
+            "Choose Export to download the active preset.",
+            "On the other account, choose Import.",
+            "Select the exported JSON file.",
+            "Choose the imported preset.",
+            "Check the keys in the shortcut reference."
           ]
         }
       ]

@@ -14,9 +14,19 @@ The Windows release is for 64-bit x86 (`x64`) systems. Cove and Cove Instance Ma
 ## Download and extract Cove
 
 1. Open the [latest Cove release](https://github.com/yourcove/cove/releases/latest).
-2. Download `cove-win-x64.zip`. Download its `.sha256` file too if you want to check the archive against the published checksum.
-3. Extract the archive to a directory that will stay where it is. Keep `Cove.exe` and `Cove.InstanceManager.exe` together. The manager uses the Cove executable beside it.
-4. Run `Cove.InstanceManager.exe` from that directory.
+2. Download `cove-win-x64.zip`.
+3. Download the matching `.sha256` file to the same folder.
+4. Open PowerShell in the download folder.
+5. Calculate the checksum.
+
+   ```powershell
+   (Get-FileHash .\cove-win-x64.zip -Algorithm SHA256).Hash
+   ```
+
+6. Compare the result with the first value in the `.sha256` file. Ignore differences in letter case. If the values differ, stop.
+7. Extract the archive to a permanent folder, such as `C:\Cove`.
+8. Keep `Cove.exe` and `Cove.InstanceManager.exe` together. The manager starts the copy of Cove in the same folder.
+9. Run `Cove.InstanceManager.exe` from that directory.
 
 On the first start, Cove may download managed PostgreSQL and FFmpeg components. Stay online and expect startup to take longer.
 

@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Extensions add features that are not built into Cove, such as downloaders, scrapers, face recognition, and new pages, panels and settings. Some add their own pages to this User Guide."
+          "text": "To download videos from a website, look for a downloader that supports that site. Other extensions can supply metadata, recognize faces or add pages, panels and settings. Some include their own User Guide topics."
         }
       ]
     },
@@ -23,23 +23,23 @@
       "title": "Find and install an extension",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "An extension runs code on your Cove server and in your browser. Install only extensions you trust."
+        },
+        {
           "type": "steps",
           "items": [
-            "Open Settings and expand Extensions.",
-            "Choose Discover.",
-            "Search the registry or narrow it by type and category.",
-            "Read the extension's description and capabilities, then choose Install.",
-            "Open Installed Extensions to configure, update, disable, or remove it."
+            "Open Settings → Extensions → Discover.",
+            "Search the registry by name, type or category.",
+            "Check the description for the access that the extension needs.",
+            "If you trust the extension, select Install.",
+            "Open Installed Extensions to configure, update, disable or remove it."
           ]
         },
         {
           "type": "image",
           "src": "assets/extensions-discover.webp",
           "alt": "Cove Discover settings with extension search, filters, and install buttons"
-        },
-        {
-          "type": "note",
-          "text": "An extension runs code on your Cove server and in your browser. Install only extensions you trust."
         }
       ]
     },

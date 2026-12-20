@@ -9,7 +9,7 @@ next:
   label: Set up your first library
 ---
 
-Docker works on any system that can run Linux containers: Docker Engine on Linux, or Docker Desktop on Windows or macOS. Cove publishes Linux `amd64` and `arm64` images for stable releases, and two Compose files:
+Use Docker Engine on Linux or Docker Desktop on Windows or macOS. Cove provides Linux images for `amd64` and `arm64` on stable releases. Choose one of the two Compose files.
 
 - **All in one** runs Cove, PostgreSQL, pgvector, and FFmpeg in one application container. Pick it for the fewest services to operate.
 - **App and database** runs Cove and PostgreSQL as separate services. Pick it if you want to manage the database container separately.
@@ -22,8 +22,11 @@ The provided Compose files publish port `5073` on all host interfaces. Until you
 
 1. Download [`docker-compose.allinone.yml`](https://github.com/yourcove/cove/blob/main/docker/docker-compose.allinone.yml) or [`docker-compose.yml`](https://github.com/yourcove/cove/blob/main/docker/docker-compose.yml) from Cove's `docker` directory.
 2. Work from the directory containing that file.
-3. Choose a host directory for Cove's persistent data. The default is `./cove-data`. To keep it elsewhere, create a `.env` file beside the Compose file and add `COVE_DATA_DIR=your-path`, using a path Docker can access.
-4. Edit the commented media-volume example so its host path points to your library:
+3. Choose a folder for Cove’s data. To use the default folder `./cove-data`, go to step 6.
+4. To use a different folder, create a `.env` file beside the Compose file.
+5. In that file, set `COVE_DATA_DIR=your-path` to a folder that Docker can access.
+6. Under the Cove service’s existing `volumes` key, uncomment the media line.
+7. Replace the example host path with the path to your library.
 
    ```yaml
    volumes:
@@ -33,7 +36,7 @@ The provided Compose files publish port `5073` on all host interfaces. Until you
      # - C:/Media:/media                  # Windows
    ```
 
-Use only one media line. The value before the colon is a path on the host. `/media` is the path Cove sees, and the one you enter during first-run setup. On Windows or macOS, Docker Desktop must be allowed to share the directory.
+Use one media line. For example, `/srv/media:/media` makes the Linux folder `/srv/media` available to Cove as `/media`. Enter `/media` in the setup wizard. On Windows or macOS, allow Docker Desktop to share the host folder.
 
 The media mount is read-write so Cove can delete source files and installed extensions can rename them. Append `:ro` only if you want to prevent those changes. Scanning still works with a read-only mount.
 

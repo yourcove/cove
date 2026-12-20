@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A video in Cove holds the title, description, performers, tags and other metadata. The files attached to it hold the technical details: path, resolution, codecs, duration and fingerprints. A video usually has one file, but it can have several, such as the original and a converted copy, or none."
+          "text": "Keep an original video and a smaller copy on the same video page. Both files share the title, description, performers and tags. Each file has its own path, resolution, codecs, duration and fingerprints. You can also create a video record before you have the file."
         },
         {
           "type": "image",
@@ -30,6 +30,10 @@
         {
           "type": "paragraph",
           "text": "Grid and Wall show covers, List shows more fields per row, and Tagger is for matching metadata. Feed and Vertical Viewer play one video after another as you scroll."
+        },
+        {
+          "type": "paragraph",
+          "text": "Choose Play random to open one video from the current results. To change the order of videos already in a queue, use Shuffle queue."
         },
         {
           "type": "paragraph",

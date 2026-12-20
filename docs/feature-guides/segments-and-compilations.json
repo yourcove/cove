@@ -21,7 +21,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove has four ways to work with part of a video. None of them makes a new video file."
+          "text": "Suppose you want to replay three answers from a long interview. Mark each answer as a segment. Add the three segments to a compilation to play them in order. Cove uses the original file for all four options below."
         },
         {
           "type": "heading",
@@ -30,7 +30,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A mark exactly as it was added, by you, a metadata provider or an analysis extension. It keeps its original start and end, where it came from, the analyzer's confidence when there is one, and any extra data its source attached."
+          "text": "A raw segment preserves the original mark. It keeps the times, source and any extra details, such as an analysis tool’s confidence score."
         },
         {
           "type": "heading",
@@ -39,7 +39,7 @@
         },
         {
           "type": "paragraph",
-          "text": "What you see on the Segments page and the player timeline. Cove builds segments from raw segments: a performer marked as five short pieces a few seconds apart becomes one segment. A display profile decides which raw segments to use and how to merge them. The raw segments never change."
+          "text": "The Segments page and timeline show the results of your display profile. For example, a profile can join five short appearances of one performer into one segment. The five original marks stay separate."
         },
         {
           "type": "heading",
@@ -113,11 +113,21 @@
         },
         {
           "type": "paragraph",
-          "text": "A display profile is a saved set of rules: which marks to show, the shortest segment to keep, when to merge nearby marks, and which source wins when they overlap. Switching profiles changes what you see, not the raw segments."
+          "text": "A display profile controls which marks you see. It sets the minimum segment length and when to join nearby marks. It also decides which source takes priority when marks overlap. Switching profiles leaves the original marks intact."
         },
         {
           "type": "paragraph",
-          "text": "Cove prepares the segments each profile shows ahead of time, so the Segments page stays fast on a large library. Rule changes in Settings are kept on the page until you press Save changes. Cove then updates the profile's segments in the background. On a large library this can take a few minutes, and the Segments page shows how many videos are left. Each profile in use takes disk space for its prepared segments, which is freed when the profile is deleted."
+          "text": "Select Save changes in Settings to apply new rules. Cove updates the segments in the background. On Segments, check how many videos remain. A large library can take a few minutes. Cove stores the results for each profile to speed up browsing. Deleting a profile frees the space for its results."
+        }
+      ]
+    },
+    {
+      "id": "segment-covers",
+      "title": "Show the start of each segment",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open Overview on a segment or raw segment to check its boundaries. To make cards show the exact opening frame, select the videos and choose Generate → Segment Covers. Cove preserves covers you chose by hand. Until generation finishes, cards can show a nearby preview frame or the video cover."
         }
       ]
     }

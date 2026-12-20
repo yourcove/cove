@@ -519,7 +519,7 @@ describe("TutorialStoryboardDialog", () => {
     expect(screen.getByRole("heading", { name: "Follow a relationship" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Save one for later" })).toBeInTheDocument();
     expect(
-      screen.getByAltText("Cove home page showing rows of sample videos, studios, groups, and performers"),
+      screen.getByAltText("Cove home page showing rows of recently released videos and recently added studios"),
     ).toBeInTheDocument();
     expect(
       screen.getByAltText("Sample video detail page with metadata and relationships beside the video player"),

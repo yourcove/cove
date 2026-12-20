@@ -16,7 +16,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "You do not need to classify everything at the start. Add the ones that make things easier to find:"
+          "text": "Start with one item you want to find again. For example, add the Interview tag to a video. Add the same tag to the audio recording if you want to find both in a search."
         },
         {
           "type": "list",
@@ -125,18 +125,25 @@
         {
           "type": "steps",
           "items": [
-            "Open Groups and select + New.",
-            "Enter a name and leave Kind set to static.",
+            "Open Groups.",
+            "Select + New.",
+            "Enter a name such as Festival highlights.",
+            "Leave Kind set to static.",
             "Select Save.",
-            "Open an item and select its Edit tab. Under Groups, search for the group and select it. For a video where order matters, set Video #.",
-            "Select Save, then open the group to see the item."
+            "Open an item to add to the group.",
+            "Choose Edit.",
+            "Under Groups, search for your group.",
+            "Select the group.",
+            "To set the position of a video, enter its Video #.",
+            "Select Save.",
+            "Open the group to check that it contains the item."
           ]
         },
         {
           "type": "image",
           "src": "assets/tutorial-group-detail.webp",
-          "alt": "Sample static group detail page showing its description, media counts, and one video item",
-          "caption": "The group page shows its purpose, kind, item count, and member."
+          "alt": "Sample static group detail page showing its description, media counts, and member videos",
+          "caption": "The group page shows its purpose, kind, item count, and members."
         },
         {
           "type": "paragraph",

@@ -19,7 +19,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Keep at least one copy off the machine or storage pool that runs Cove."
+          "text": "Before you upgrade Cove, save a copy of the database and configuration on another device. If the disk that holds Cove fails, you can still use those copies."
         },
         {
           "type": "table",
@@ -71,11 +71,15 @@
         {
           "type": "steps",
           "items": [
-            "Let write-heavy scans, imports, downloads, and extension jobs finish.",
+            "Wait for scans, imports, downloads and extension jobs that write data to finish.",
             "Open Settings → Operations → Backup & Restore.",
-            "Select Run on Backup Database. Record the returned cove_backup_<timestamp>_manual.sql path and confirm the file is non-empty.",
-            "Select Run on Backup Config. Record the returned cove_config_<timestamp>_manual.json path.",
-            "Copy both files off the Cove host. If you want extensions and generated assets usable straight after a restore, also make a consistent copy or storage snapshot of the instance config/home and generated directories."
+            "On Backup Database, select Run.",
+            "Record the path to cove_backup_<timestamp>_manual.sql.",
+            "Check that the file contains data.",
+            "On Backup Config, select Run.",
+            "Record the path to cove_config_<timestamp>_manual.json.",
+            "Copy both files to another device.",
+            "To restore extensions and generated assets immediately, also take a consistent snapshot or copy of the instance config/home and generated directories."
           ]
         },
         {
@@ -99,16 +103,21 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Keep the compose file and the same COVE_DATA_DIR value you used to create the deployment."
+          "text": "Use your original Compose file and data folder. The commands below assume that your data folder is /srv/cove. Replace /srv/cove with your existing COVE_DATA_DIR in every command. A different folder can make your library appear empty."
         },
         {
           "type": "steps",
           "items": [
-            "Read the release notes and check for version-specific instructions.",
-            "Create the database and config backups above and copy them off the host.",
-            "Pull the new image, recreate the service, confirm its status, and review recent logs with the commands below. Use docker-compose.yml instead when that is your deployment's compose file.",
-            "If Cove shows Database Update Required, review the pending migrations and select Run Migration once. Cove creates one pre-migration database backup and applies the complete pending sequence before opening the library.",
-            "Keep the old backups until the upgraded instance passes verification."
+            "Check the release notes for instructions for your version.",
+            "Create the database and configuration backups described above.",
+            "Copy the backups to another device.",
+            "Use the commands below to pull the new image. If your installation uses docker-compose.yml, use that filename in each command.",
+            "Recreate the service.",
+            "Check its status.",
+            "Review the recent logs.",
+            "If Cove shows Database Update Required, review the pending migrations.",
+            "To apply the pending migrations, select Run Migration once. Cove backs up the database before it applies all pending migrations.",
+            "Keep the old backups until you verify the upgrade."
           ]
         },
         {
@@ -143,11 +152,14 @@
         {
           "type": "steps",
           "items": [
-            "Read the release notes and create both built-in backups.",
-            "Stop the instance with Cove Instance Manager.",
+            "Read the release notes.",
+            "Create both backups described above.",
+            "Stop the instance in Cove Instance Manager.",
             "Install the new package from the latest release.",
-            "Start the same instance. If Cove shows Database Update Required, review the pending migrations and select Run Migration once. Cove backs up the database and applies the complete pending sequence before opening the library.",
-            "Verify the instance before deleting the previous installer or backup."
+            "Start the same instance.",
+            "If Cove shows Database Update Required, review the pending migrations.",
+            "To apply the pending migrations, select Run Migration once. Cove backs up the database before it applies all pending migrations.",
+            "Verify the instance before you delete the previous installer or backup."
           ]
         },
         {
@@ -172,12 +184,13 @@
         {
           "type": "steps",
           "items": [
-            "Put the backup files where the Cove server can read them. With the provided Docker setup, copy them into ${COVE_DATA_DIR}/backups on the host and refer to them as /backups/<filename> in Cove.",
+            "Copy the backups to a folder that the Cove server can read. With the supplied Docker setup, use ${COVE_DATA_DIR}/backups on the host.",
             "Open Settings → Operations → Backup & Restore.",
-            "Under Restore Backup, enter the database backup path, acknowledge that the current database will be replaced, and select Run.",
-            "Cove creates a pre-restore database backup, replaces the database, and reloads.",
-            "If needed, restore the config snapshot under Restore Config. Cove makes a pre-restore config snapshot before replacing cove-config.json, then reloads.",
-            "If your recovery plan included config/home and generated-directory files, restore them too. Preserve ownership and permissions the Cove process can use."
+            "Under Restore Backup, enter the database backup path. In Docker, use /backups/<filename>.",
+            "Confirm that you want to replace the current database.",
+            "Select Run. Cove backs up the current database, replaces it and reloads.",
+            "If necessary, restore the configuration under Restore Config. Cove saves a snapshot before it replaces cove-config.json and reloads.",
+            "If you backed up the config/home and generated directories, restore them with the original ownership and permissions."
           ]
         },
         {
@@ -197,11 +210,17 @@
         {
           "type": "steps",
           "items": [
-            "On the source Cove, open Settings → Operations → Backup & Restore and expand Full Export.",
-            "Tick Tags, Studios, Performers and Groups, clear Videos and Galleries, and run it.",
-            "When the job finishes, the file is under the generated path at export/cove-export-<timestamp>.json. Copy it somewhere the target Cove can read.",
-            "On the target Cove, open the same page, expand Import and enter the file's path.",
-            "Leave Overwrite existing entries off unless you want matching records updated, then select Run."
+            "On the source instance, open Settings → Operations → Backup & Restore.",
+            "Expand Full Export.",
+            "Select Tags, Studios, Performers and Groups.",
+            "Clear Videos and Galleries.",
+            "Select Run.",
+            "When the job finishes, copy export/cove-export-<timestamp>.json from the generated directory to a folder the target instance can read.",
+            "On the target instance, open Settings → Operations → Backup & Restore.",
+            "Expand Import.",
+            "Enter the path to the exported file.",
+            "Leave Overwrite existing entries off unless you want to update matching records.",
+            "Select Run."
           ]
         },
         {
@@ -217,12 +236,19 @@
         {
           "type": "steps",
           "items": [
-            "Log in and check user roles and access rules.",
-            "Open a few library items and play media.",
-            "Run a small selective scan and confirm it completes.",
-            "Test search, saved filters, and metadata relationships.",
-            "Check generated covers or previews and one important extension.",
-            "Open Settings → Operations → Jobs and Settings → System Info → Logs for failures."
+            "Sign in with a regular user account.",
+            "Check that the account can see only the items its roles and access rules permit.",
+            "Play a familiar video.",
+            "Search for the video by title.",
+            "Open a saved filter that includes the video.",
+            "Follow a link to a performer or studio on the video.",
+            "Check a cover or preview.",
+            "Sign back in as the owner.",
+            "Run a selective scan on a small folder.",
+            "Check that the scan finishes without errors.",
+            "Test an extension you use often.",
+            "Check Settings → Operations → Jobs for failures.",
+            "Check Settings → System Info → Logs for errors."
           ]
         },
         {

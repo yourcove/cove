@@ -14,7 +14,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "An audio item is sound with no picture. Its page has a player with play, pause, seek and volume, and the same rating, tags, performers, studio and groups as a video."
+          "text": "Open a recorded interview in Audios. Use the player to pause, skip to a question or change the volume. You can rate the recording and add tags, performers, a studio or groups."
         },
         {
           "type": "image",
@@ -29,7 +29,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Tracks split one audio item into named parts in order, like the songs on an album. A track is part of its audio item, not an item of its own. Raw segments can also mark points or ranges on it, added by you, a metadata provider or an analysis extension."
+          "text": "For a concert recording, use one track for each song. The tracks stay in order inside the same audio item. To mark a single moment, use a raw segment. You, a metadata provider or an analysis extension can mark a point or a range."
         },
         {
           "type": "links",

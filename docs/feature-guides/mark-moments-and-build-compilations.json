@@ -11,13 +11,21 @@
       "title": "Mark a segment",
       "blocks": [
         {
+          "type": "paragraph",
+          "text": "For example, mark the first answer in an interview. Use the Interview tag and give the segment a title that identifies the question."
+        },
+        {
           "type": "steps",
           "items": [
-            "Open a video and play to where the moment starts.",
-            "Press n, or open the Segments tab and select Add. Start is already set to where the player is.",
-            "Choose Tag or Performer in the dropdown and pick one. A segment is filed under exactly one tag or one performer.",
-            "Play on to where it ends and select the clock button beside End, which reads Use current time. End is optional.",
-            "Give it a title if you want one and select Save."
+            "Open a video.",
+            "Play it to the start of the part you want to mark.",
+            "Press n. You can also use Add on the Segments tab. Start shows the current playback time.",
+            "Choose Tag or Performer.",
+            "Select one tag or one performer for this segment.",
+            "To mark a range, play to the end of the range.",
+            "Select Use current time beside End. For a single point, leave End empty.",
+            "If necessary, enter a title.",
+            "Select Save."
           ]
         },
         {
@@ -73,10 +81,13 @@
         {
           "type": "steps",
           "items": [
-            "On the Segments page, filter to the moments you want and select them.",
-            "Select Add to group in the selection bar.",
-            "Pick an existing group, or type a name under Or create a new group.",
-            "Open the group and select Play."
+            "On Segments, filter the list to find the parts you want.",
+            "Select the segments.",
+            "Choose Add to group in the selection bar.",
+            "Choose an existing group or enter a name under Or create a new group.",
+            "Select Add to group to confirm the selection.",
+            "Open the group.",
+            "Select Play to check the order."
           ]
         },
         {
