@@ -161,6 +161,7 @@ describe("GroupItemFeed", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "Mixed group" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open group" })).toHaveAttribute("href", "/group/4");
     expect(await screen.findByText("Video entry")).toBeInTheDocument();
     expect(await screen.findByText("Image entry")).toBeInTheDocument();
     expect(mocks.pageItems).toHaveBeenCalledWith(4, { page: 1, perPage: 10, sort: "order", direction: "asc" });
