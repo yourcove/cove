@@ -17,11 +17,17 @@
   "sections": [
     {
       "id": "choose-the-right-representation",
-      "title": "Choose the right representation",
+      "title": "Choose what to play",
       "blocks": [
         {
+          "type": "image",
+          "src": "assets/tagged-segments.png",
+          "alt": "A couple dances in the player. The Segments tab groups four ranges by tag. The timeline shows Dancing, two Kissing ranges and Embracing.",
+          "caption": "Select Raw under Profile to see all four raw segments. The two pink bars show the same kiss before and after a camera cut."
+        },
+        {
           "type": "paragraph",
-          "text": "Suppose you want to replay three answers from a long interview. Mark each answer as a segment. Add the three segments to a compilation to play them in order. Cove uses the original file for all four options below."
+          "text": "To watch the kissing scenes in your library, filter Segments by the Kissing tag. To check exactly what an AI model detected, switch to Raw segments."
         },
         {
           "type": "heading",
@@ -30,7 +36,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A raw segment preserves the original mark. It keeps the times, source and any extra details, such as an analysis tool’s confidence score."
+          "text": "If you use an AI extension, the model may create most of the raw segments in your library. Each detection has a source and a start time. A range also has an end time. The model can include a confidence score. Cove also saves segments you add by hand or import from a metadata provider as raw segments."
         },
         {
           "type": "heading",
@@ -39,7 +45,7 @@
         },
         {
           "type": "paragraph",
-          "text": "The Segments page and timeline show the results of your display profile. For example, a profile can join five short appearances of one performer into one segment. The five original marks stay separate."
+          "text": "Cove automatically applies your display profile to the raw segments. The interface calls each result a segment. A derived segment can keep the original times or combine several nearby ranges into one scene. The profile can also hide short ranges without deleting them."
         },
         {
           "type": "heading",
@@ -48,7 +54,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A stretch of a video made into a video of its own, with its own title, tags and performers. It plays from the parent video's file."
+          "text": "To give a scene its own video page, create a sub-video. You can give it a title, tags and performers. It plays from the original file."
         },
         {
           "type": "heading",
@@ -57,7 +63,7 @@
         },
         {
           "type": "paragraph",
-          "text": "A group that plays whole videos, or stretches of them, in the order you set. The members stay ordinary videos and segments."
+          "text": "To play several scenes in a specific order, add them to a group. You can mix whole videos and selected ranges without copying the files."
         },
         {
           "type": "links",
@@ -94,26 +100,45 @@
     },
     {
       "id": "raw-derived-and-display-profiles",
-      "title": "Raw segments, segments and display profiles",
+      "title": "How a display profile joins AI detections",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Cove calculates segments from raw segments, tags, performers, faces and the display profile. Look at raw segments when you want to know exactly what a source added. To browse, play, filter or build compilations, use segments."
+          "text": "An AI model can lose sight of a kiss when the camera cuts away. Suppose the same model saves two ranges with the Kissing tag."
+        },
+        {
+          "type": "list",
+          "items": [
+            "0:30 to 0:36 — The model detects the first six seconds of the kiss.",
+            "0:38 to 0:44 — The model detects another six seconds after the camera returns."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The built-in Default profile joins compatible ranges with gaps of up to 8 seconds. Here the gap is 2 seconds. Cove joins the ranges first, then checks the 10-second minimum duration. You get one 14-second segment from 0:30 to 0:44. Both original detections remain available."
+        },
+        {
+          "type": "paragraph",
+          "text": "If you save the whole kiss from 0:30 to 0:44 yourself, one raw segment is enough. The Default profile keeps those times. You do not need to run AI analysis."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Check what the profile shows"
+        },
+        {
+          "type": "paragraph",
+          "text": "On Segments, open View settings to check the active display profile. Switch to Raw segments to compare the original times. For example, an isolated six-second kiss falls below the Default profile’s minimum duration. You can still find it in Raw segments."
+        },
+        {
+          "type": "paragraph",
+          "text": "Open Settings → Library → Display Profiles to review the rules. Select a preview video to see how a rule changes the results. Rules can also filter detections by confidence or give one source priority. A shorter merge gap keeps more scenes separate. A lower minimum duration lets you see shorter scenes."
         },
         {
           "type": "image",
           "src": "assets/segments-and-compilations.png",
           "alt": "Display Profiles settings with built-in profiles and a resolution rule",
-          "caption": "Profile rules can control visibility, minimum duration, merging, and precedence."
-        },
-        {
-          "type": "heading",
-          "level": 3,
-          "text": "Display profiles"
-        },
-        {
-          "type": "paragraph",
-          "text": "A display profile controls which marks you see. It sets the minimum segment length and when to join nearby marks. It also decides which source takes priority when marks overlap. Switching profiles leaves the original marks intact."
+          "caption": "The built-in Default profile shows a merge gap of 8 seconds and a minimum duration of 10 seconds for videos."
         },
         {
           "type": "paragraph",

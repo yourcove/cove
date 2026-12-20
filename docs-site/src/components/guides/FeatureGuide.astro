@@ -35,14 +35,17 @@ interface Props {
 }
 
 const { guide } = Astro.props;
+const firstBlock = guide.sections[0]?.blocks[0];
+const leadImage = firstBlock?.type === "image" ? firstBlock : undefined;
 ---
 
+{leadImage && <FeatureGuideBlock block={leadImage} />}
 <p class="guide-introduction">{guide.description}</p>
 
 {guide.sections.map((section) => (
   <section aria-labelledby={section.id}>
     <h2 id={section.id}>{section.title}</h2>
-    {section.blocks.map((block) => <FeatureGuideBlock block={block} />)}
+    {section.blocks.map((block) => block !== leadImage && <FeatureGuideBlock block={block} />)}
   </section>
 ))}
 

@@ -8,45 +8,61 @@
   "sections": [
     {
       "id": "mark-a-segment",
-      "title": "Mark a segment",
+      "title": "Add a segment",
       "blocks": [
         {
+          "type": "image",
+          "src": "assets/tagged-segments.png",
+          "alt": "A couple dances in the player. The Segments tab groups four ranges by tag. The timeline shows Dancing, two Kissing ranges and Embracing.",
+          "caption": "The two pink bars show two raw segments with the Kissing tag. Select Default under Profile to play them as one scene."
+        },
+        {
           "type": "paragraph",
-          "text": "For example, mark the first answer in an interview. Use the Interview tag and give the segment a title that identifies the question."
+          "text": "An AI model can detect kissing scenes across your library. If the model misses a kiss or you do not use AI, add the segment yourself."
         },
         {
           "type": "steps",
           "items": [
-            "Open a video.",
-            "Play it to the start of the part you want to mark.",
-            "Press n. You can also use Add on the Segments tab. Start shows the current playback time.",
-            "Choose Tag or Performer.",
-            "Select one tag or one performer for this segment.",
-            "To mark a range, play to the end of the range.",
-            "Select Use current time beside End. For a single point, leave End empty.",
-            "If necessary, enter a title.",
+            "Pause the video where the kiss starts.",
+            "Press n to add a segment. Cove sets Start to the current playback time.",
+            "Leave Tag selected.",
+            "Enter Kissing in the Tag field.",
+            "Select Kissing from the list. If the tag does not exist, select Create “Kissing”.",
+            "Resume playback.",
+            "Pause the video where the kiss ends.",
+            "Select the clock button beside End (Use current time).",
             "Select Save."
           ]
         },
         {
           "type": "paragraph",
-          "text": "The segment shows up as a bar under the player's timeline and as a row in the Segments tab. Press s on a video to jump to that tab."
+          "text": "Press s to open the Segments tab. Choose Raw under Profile to check the times you saved for Kissing. You do not need to create a second segment."
+        },
+        {
+          "type": "note",
+          "text": "You can also select Add on the Segments tab. To mark a single moment, leave End empty. To identify a person instead of an action, choose Performer. You can give the segment a title such as First kiss."
         }
       ]
     },
     {
       "id": "segments-and-raw-segments",
-      "title": "Segments and raw segments",
+      "title": "Why one scene can have several raw segments",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "What you just saved is a raw segment. The Segments page lists segments, and one segment can be made of several raw segments. View settings on that page decides how raw segments combine. The toggle at the top switches between Segments and Raw segments when you want to see the pieces."
+          "text": "When you save the whole kiss, Cove creates one raw segment. An AI model can detect the same kiss in two parts."
         },
         {
-          "type": "image",
-          "src": "assets/segments-and-compilations.png",
-          "alt": "Segments page listing segments from several videos",
-          "caption": "The Segments page lists moments from every video."
+          "type": "paragraph",
+          "text": "In the example above, the camera cuts away for two seconds. The model detects Kissing from 0:30 to 0:36 and again from 0:38 to 0:44."
+        },
+        {
+          "type": "paragraph",
+          "text": "The Default display profile joins the two ranges. You can play the whole kiss from 0:30 to 0:44, including the cutaway."
+        },
+        {
+          "type": "paragraph",
+          "text": "On the Segments page, choose Raw segments to check the original times. Choose Segments to see the result. If a short kiss is missing, check the minimum duration in the profile."
         },
         {
           "type": "links",
@@ -66,7 +82,22 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Segments in the top navigation, or press g then m. It filters like any other list page, with filters of its own such as Tags, Performers, Duration and Video Tags. The Play button plays whatever the current filter matches, in order."
+          "text": "To find kissing scenes across your library, filter by the tag on the segment. Video Tags checks the tags on the whole video."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open Segments in the navigation bar or press g then m.",
+            "Open Filters.",
+            "Choose Tags.",
+            "Include Kissing.",
+            "Select Apply.",
+            "Select Play to watch the matching segments in order."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Use Performers or Duration to narrow the results. If a short scene is missing, check Raw segments."
         }
       ]
     },
@@ -76,7 +107,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "A compilation is a group whose items are parts of videos. Nothing is cut or copied on disk."
+          "text": "To play your favorite kissing scenes together, add them to a group. Cove plays the selected parts from the original videos without copying the files."
         },
         {
           "type": "steps",

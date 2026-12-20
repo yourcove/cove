@@ -281,9 +281,11 @@ describe("TutorialStoryboardDialog", () => {
     );
 
     expect(screen.getByRole("heading", { level: 3, name: "Segments and compilations" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose the right representation" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Choose what to play" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Raw segment" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Display profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How a display profile joins AI detections" })).toBeInTheDocument();
+    expect(screen.getByText(/one 14-second segment from 0:30 to 0:44/)).toBeInTheDocument();
+    expect(screen.getByAltText(/The Segments tab groups four ranges by tag/)).toBeInTheDocument();
     expect(
       screen.getByAltText("Display Profiles settings with built-in profiles and a resolution rule"),
     ).toBeInTheDocument();
