@@ -2314,8 +2314,16 @@ export interface Stats {
   totalDerivedLikes: number;
   totalFavorites: number;
   /** The names of the counts above that are PostgreSQL row estimates rather than exact counts. */
-  estimatedCounts?: string[];
+  estimatedCounts?: StatsEstimableCount[];
 }
+
+/** The Stats counts the API may report as a PostgreSQL row estimate. */
+export type StatsEstimableCount =
+  | "segmentCount"
+  | "embeddingCount"
+  | "detectionCount"
+  | "tagApplicationCount"
+  | "faceAppearanceCount";
 
 export interface SystemStatus {
   version: string;

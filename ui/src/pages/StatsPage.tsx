@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { system } from "../api/client";
-import type { Stats } from "../api/types";
+import type { Stats, StatsEstimableCount } from "../api/types";
 import { formatAggregateDuration } from "../components/MediaAggregateMetadata";
 import { formatFileSize } from "../components/shared";
 import type { Route } from "../router/location";
@@ -39,8 +39,6 @@ interface MetricCardProps {
   icon: LucideIcon;
   tone?: MetricTone;
 }
-
-type CountKey = { [K in keyof Stats]-?: Stats[K] extends number ? K : never }[keyof Stats];
 
 const estimateExplanation =
   "PostgreSQL's row estimate, rounded. Counting this table exactly takes seconds on large libraries; " +
@@ -278,12 +276,12 @@ function formatCount(value: number) {
   return Math.round(value || 0).toLocaleString();
 }
 
-function isEstimated(stats: Stats, key: CountKey) {
+function isEstimated(stats: Stats, key: StatsEstimableCount) {
   return stats.estimatedCounts?.includes(key) ?? false;
 }
 
 /** A count card's value, rounded and marked as an estimate when the API reports PostgreSQL's row estimate. */
-function countMetric(stats: Stats, key: CountKey): Pick<MetricCardProps, "value" | "detail" | "title"> {
+function countMetric(stats: Stats, key: StatsEstimableCount): Pick<MetricCardProps, "value" | "detail" | "title"> {
   if (!isEstimated(stats, key)) return { value: formatCount(stats[key]) };
   return { value: formatEstimate(stats[key]), detail: "Estimated", title: estimateExplanation };
 }
