@@ -67,6 +67,22 @@ function renderStats(response: Stats) {
   );
 }
 
+// Numbers are formatted in the runtime's locale, as on the page, so the expected text is built the same
+// way. Testing Library collapses whitespace in the page's text, including no-break spaces.
+function text(value: string) {
+  return value.replace(/\s+/g, " ");
+}
+
+function exact(value: number) {
+  return text(value.toLocaleString());
+}
+
+function estimate(value: number) {
+  return text(
+    `≈${new Intl.NumberFormat(undefined, { notation: "compact", maximumSignificantDigits: 3 }).format(value)}`,
+  );
+}
+
 function card(label: string) {
   return screen.getByText(label).closest(".rounded-lg") as HTMLElement;
 }
@@ -89,8 +105,8 @@ describe("StatsPage", () => {
   it("shows every count exactly when none is an estimate", async () => {
     renderStats({ ...stats, segmentCount: 1_234_567, videoCount: 10, estimatedCounts: [] });
 
-    expect(await screen.findByText("1,234,567")).toBeTruthy();
-    expect(screen.getByText("1,234,577 total entities")).toBeTruthy();
+    expect(await screen.findByText(exact(1_234_567))).toBeTruthy();
+    expect(screen.getByText(`${exact(1_234_577)} total entities`)).toBeTruthy();
     expect(screen.queryByText("Estimated")).toBeNull();
     expect(screen.queryByText(/≈/)).toBeNull();
   });
@@ -105,10 +121,10 @@ describe("StatsPage", () => {
       estimatedCounts: ["segmentCount", "tagApplicationCount"],
     });
 
-    expect(await screen.findByText("≈54.1M")).toBeTruthy();
-    expect(screen.getByText("≈1.47M")).toBeTruthy();
-    expect(screen.getByText("355,752")).toBeTruthy();
-    expect(screen.getByText("34,881")).toBeTruthy();
+    expect(await screen.findByText(estimate(54_115_532))).toBeTruthy();
+    expect(screen.getByText(estimate(1_473_896))).toBeTruthy();
+    expect(screen.getByText(exact(355_752))).toBeTruthy();
+    expect(screen.getByText(exact(34_881))).toBeTruthy();
     expect(screen.getAllByText("Estimated")).toHaveLength(2);
 
     const segments = card("Segments");
@@ -117,7 +133,7 @@ describe("StatsPage", () => {
     expect(within(card("Detections")).queryByText("Estimated")).toBeNull();
 
     // Segments are part of the total, so it is an estimate too.
-    const total = screen.getByText("≈54.2M total entities");
+    const total = screen.getByText(`${estimate(34_881 + 54_115_532)} total entities`);
     expect(total.getAttribute("title")).toMatch(/estimate/i);
   });
 });
