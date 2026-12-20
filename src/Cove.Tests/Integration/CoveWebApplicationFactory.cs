@@ -7,6 +7,7 @@ using Cove.Data;
 using Cove.Data.Auth;
 using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -93,6 +94,19 @@ public sealed class CoveWebApplicationFactory : WebApplicationFactory<Program>
         var client = CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "integration-test-token");
         return client;
+    }
+
+    /// <summary>
+    /// A request addressed to the server <paramref name="client"/> talks to. Auth cookie names carry the
+    /// request port and the server listens on a dynamic port, so name test cookies from this request.
+    /// </summary>
+    public static HttpRequest RequestTo(HttpClient client)
+    {
+        var address = client.BaseAddress ?? throw new InvalidOperationException("The client has no base address.");
+        var request = new DefaultHttpContext().Request;
+        request.Scheme = address.Scheme;
+        request.Host = new HostString(address.Authority);
+        return request;
     }
 
     /// <summary>
