@@ -79,10 +79,10 @@ async function showRawSegments(page: Page) {
   await profile.selectOption({ label: "Raw" });
   await expect(profile.locator("option:checked")).toHaveText("Raw");
   await expect(
-    page.getByRole("button", { name: /The handoff 1×/ }),
+    page.getByRole("button", { name: "The handoff", expanded: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /The briefing 1×/ }),
+    page.getByRole("button", { name: "The briefing", expanded: true }),
   ).toBeVisible();
   await expect(page.getByText("Timeline overlays")).toBeVisible();
 }
@@ -146,12 +146,12 @@ test("captures a scraper result without creating a backend scrape attempt", asyn
   const query = dialog.getByRole("textbox", { name: "Title or name..." });
   await expect(query).toBeVisible();
   await query.press("Enter");
-  await expect(dialog.getByRole("button", { name: "Save" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Apply 1 change" })).toBeVisible();
   await expect(
     dialog.locator("select").first().locator("option:checked"),
   ).toHaveText("Demo catalog (Scraper)");
   await expect(
-    dialog.getByText("Lucia Ferrer", { exact: true }).last(),
+    dialog.getByText(/Details replaced from Demo catalog/),
   ).toBeVisible();
   await pinVideo(page, 4);
 
@@ -170,7 +170,7 @@ test("captures a scraper result without creating a backend scrape attempt", asyn
       tone: "blue",
       targets: [
         dialog.getByText(featuredVideoTitle, { exact: true }).last(),
-        dialog.getByRole("button", { name: "Save" }),
+        dialog.getByRole("button", { name: "Apply 1 change" }),
       ],
       padding: 7,
       labelAlign: "right",
@@ -300,8 +300,8 @@ test("captures raw segments and their display profile", async ({ page }) => {
       label: "Source segment ranges",
       tone: "green",
       targets: [
-        page.getByRole("button", { name: /The handoff 1×/ }),
-        page.getByRole("button", { name: /The briefing 1×/ }),
+        page.getByRole("button", { name: "The handoff", expanded: true }),
+        page.getByRole("button", { name: "The briefing", expanded: true }),
       ],
       padding: 7,
     },
@@ -447,6 +447,7 @@ test("captures the scrubber swimlanes and playback controls", async ({
   await expect(
     page.getByRole("button", { name: /object \(98%\) at 0:08/ }),
   ).toBeVisible();
+  await page.locator("video").hover();
   const speed = page.getByRole("button", { name: "1x" });
   const loopStart = page.getByRole("button", { name: "Set loop start (A)" });
   const loopVideo = page.getByRole("button", { name: "Loop video" });

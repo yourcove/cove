@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
+    "capture:all": "playwright test --config playwright.documentation.config.ts && node scripts/refresh-guide-images.mjs",
+    "capture:manual-troubleshooting": "playwright test --config playwright.documentation.config.ts tests/documentation/manual-troubleshooting.spec.ts",
     "capture:frontpage": "playwright test --config playwright.documentation.config.ts tests/documentation/frontpage-*.spec.ts",
     "capture:frontpage-video-detail": "playwright test --config playwright.documentation.config.ts tests/documentation/frontpage-video-detail.spec.ts",
     "capture:manual-getting-started": "playwright test --config playwright.documentation.config.ts tests/documentation/manual-getting-started.spec.ts",

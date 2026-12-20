@@ -24,6 +24,21 @@ to index them, and do not publish a sitemap. Production deployments must opt in:
 COVE_DOCS_DEPLOYMENT=production npm --prefix docs-site run build
 ```
 
+## Refresh all documentation screenshots
+
+Use a disposable Cove instance loaded with the canonical fictional demo dataset. The capture suites create and update demo records, including a vertical video, segment profiles and face detections. Close other capture runs first because the theme reel temporarily changes the account palette.
+
+From the repository root, run the complete suite and verify the site.
+
+```sh
+source gitignored/dev/agent.env
+(cd docs-site && npx playwright install chromium --only-shell)
+npm --prefix docs-site run capture:all
+npm --prefix docs-site run build
+```
+
+The full run refreshes the public gallery, theme reel and manual examples, then converts selected captures for the shared User Guide. See [manual screenshots](tests/documentation/manual-screenshots.md) for individual runs and the mapping between source files and guide images.
+
 ## Refresh the theme carousel
 
 The theme carousel is generated from the codebay's demo library. From the repository root, load the codebay environment, install Playwright's Chromium runtime once, and run the capture:
@@ -59,9 +74,9 @@ The in-app manual's organization and playback examples can be refreshed separate
 npm --prefix docs-site run capture:manual-organization-playback
 ```
 
-This suite regenerates the annotated scraper, tagging, segments, compilation, groups, and player images under `ui/public/manual/screenshots/`. It uses the canonical demo library and idempotently prepares documentation-only occurrence-tag, segment-profile, detection, face, and dynamic-group fixtures so individual captures also work against a fresh sidecar. The capture helpers normalize engagement reads and generated audit timestamps, block engagement writes, never save an edit, and pin every player to a fixed paused timestamp. The illustrative scraper result is intercepted inside Playwright so no scrape attempt is created.
+This suite regenerates the annotated scraper, tagging, segments, compilation, groups, and player images under `ui/public/manual/screenshots/`. It uses the canonical demo library and idempotently prepares documentation-only occurrence-tag, segment-profile, detection, face, and dynamic-group fixtures so individual captures also work against a fresh sidecar. The capture helpers normalize engagement reads and generated audit timestamps, block engagement writes, never save an edit, and pin the annotated player examples to fixed timestamps. The illustrative scraper result is intercepted inside Playwright so no scrape attempt is created.
 
-The video-detail, URL creation, metadata-suggestion, and provenance examples have their own capture suite:
+The video-detail, URL creation, metadata-suggestion, and provenance examples, along with a live SRT caption, have their own capture suite:
 
 ```sh
 npm --prefix docs-site run capture:manual-video-metadata
