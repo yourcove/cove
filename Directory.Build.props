@@ -16,7 +16,7 @@
     Bump CoveExtensionAbiBaselineVersion after each stable release has been published.
   -->
   <PropertyGroup Condition=" '$(MSBuildProjectName)' == 'Cove.Core' or '$(MSBuildProjectName)' == 'Cove.Plugins' or '$(MSBuildProjectName)' == 'Cove.Sdk' ">
-    <CoveExtensionAbiBaselineVersion>1.4.1</CoveExtensionAbiBaselineVersion>
+    <CoveExtensionAbiBaselineVersion>1.8.0</CoveExtensionAbiBaselineVersion>
     <!-- Must be set before NuGet imports the ApiCompat package's build targets. -->
     <ApiCompatValidateAssemblies>true</ApiCompatValidateAssemblies>
     <!--
