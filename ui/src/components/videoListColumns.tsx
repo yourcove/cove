@@ -6,6 +6,8 @@ import type { EntityEngagement, SavedFilterUIOptions, Video, VideoFile } from ".
 import { formatDate, formatDateTime } from "../utils/dateFormat";
 import { formatDuration, formatFileSize, getResolutionLabel, RatingBadge, TagBadge } from "./shared";
 import { LoadedImage } from "./LoadedImage";
+import { createNestedRouteLinkProps } from "./cardNavigation";
+import type { Route } from "../router/location";
 
 export const VIDEO_LIST_COLUMNS_UI_OPTION_KEY = "listColumns";
 
@@ -105,18 +107,25 @@ function stopRowClick(event: { stopPropagation: () => void }) {
   event.stopPropagation();
 }
 
-function InlineLinkButton({ label, onClick, className }: { label: string; onClick: () => void; className?: string }) {
+/** A link inside a clickable row: it opens its route without also opening the row's video. */
+function InlineRouteLink({
+  label,
+  route,
+  onNavigate,
+  className,
+}: {
+  label: string;
+  route: Route;
+  onNavigate: (route: Route) => void;
+  className?: string;
+}) {
   return (
-    <button
-      type="button"
-      onClick={(event) => {
-        stopRowClick(event);
-        onClick();
-      }}
-      className={`truncate text-left text-secondary transition-colors hover:text-accent ${className ?? ""}`}
+    <a
+      {...createNestedRouteLinkProps<HTMLAnchorElement>(route, () => onNavigate(route))}
+      className={`inline-block max-w-full truncate align-bottom text-left text-secondary transition-colors hover:text-accent ${className ?? ""}`}
     >
       {label}
-    </button>
+    </a>
   );
 }
 
@@ -190,9 +199,10 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
       if (video.studioId == null) return <span className="truncate">{video.studioName}</span>;
       const studioId = video.studioId;
       return (
-        <InlineLinkButton
+        <InlineRouteLink
           label={video.studioName}
-          onClick={() => context.onNavigate({ page: "studio", id: studioId })}
+          route={{ page: "studio", id: studioId }}
+          onNavigate={context.onNavigate}
           className="max-w-full"
         />
       );
@@ -286,9 +296,10 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           {shown.map((performer, index) => (
             <span key={performer.id} className="inline-flex max-w-full items-center">
-              <InlineLinkButton
+              <InlineRouteLink
                 label={performer.name}
-                onClick={() => context.onNavigate({ page: "performer", id: performer.id })}
+                route={{ page: "performer", id: performer.id }}
+                onNavigate={context.onNavigate}
               />
               {index < shown.length - 1 ? <span className="text-muted">,</span> : null}
             </span>
