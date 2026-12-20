@@ -33,8 +33,9 @@ internal static class AuthCookieNames
         return false;
     }
 
-    // Cookies are shared across ports on a hostname. Use the public Host port so login,
-    // refresh, logout and cookie-authenticated requests agree even behind a reverse proxy.
+    // Browsers send a hostname's cookies to every port on it, so instances on different ports would
+    // overwrite and delete each other's cookies. The port comes from the Host header, so instances
+    // behind a reverse proxy stay apart only when the proxy forwards the Host header with its port.
     private static string ForPort(string name, HttpRequest request)
     {
         var port = request.Host.Port ?? (request.IsHttps ? 443 : 80);
