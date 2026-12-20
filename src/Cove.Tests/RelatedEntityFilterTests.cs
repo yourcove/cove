@@ -735,6 +735,72 @@ public class RelatedEntityFilterTests
         Assert.Equal([DominantPerformerId], result.Items.Select(performer => performer.Id).ToArray());
     }
 
+    [Fact]
+    public async Task DistinctRelatedVideosHonorPerformerOccurrenceTags()
+    {
+        await using var fixture = await EntityListSortBehaviorHarnessTests.SortHarnessFixture.CreateAsync();
+        fixture.ActivatePrincipal();
+        await SeedPerformerAppearancesAsync(fixture);
+        // Carries both tags on one video and has a second, untagged video: two videos, but not two matching ones.
+        var bothOnOneVideo = new Performer { Id = 315, Name = "Both on one video" };
+        fixture.Context.Videos.AddRange(
+            new Video { Id = 1823, Title = "Both tags video", VideoPerformers = [new VideoPerformer { Performer = bothOnOneVideo }] },
+            new Video { Id = 1824, Title = "Untagged video", VideoPerformers = [new VideoPerformer { Performer = bothOnOneVideo }] });
+        fixture.Context.TagApplications.AddRange(
+            new TagApplication { HostType = AffinityHostType.Video, HostId = 1823, ContextType = "performer", ContextId = 315, TagId = DominantTagId, SourceKey = "test" },
+            new TagApplication { HostType = AffinityHostType.Video, HostId = 1823, ContextType = "performer", ContextId = 315, TagId = SubmissiveTagId, SourceKey = "test" });
+        await fixture.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static FilterExpressionNode<PerformerFilter> Appearance(int tagId) => new()
+        {
+            Filter = new PerformerFilter
+            {
+                VideoFilterCriterion = new RelatedFilterCriterion<VideoFilter> { PerformerOccurrenceTagsCriterion = Includes(tagId) },
+            },
+        };
+
+        var result = await new PerformerRepository(fixture.Context).FindAsync(
+            null,
+            DefaultFindFilter(),
+            TestContext.Current.CancellationToken,
+            new FilterExpression<PerformerFilter>
+            {
+                Operator = FilterExpressionOperator.And,
+                RelatedScope = new() { FilterKey = "videoFilterCriterion", MatchMode = RelatedScopeMatchMode.Distinct },
+                Children = [Appearance(DominantTagId), Appearance(SubmissiveTagId)],
+            });
+
+        // Only the second performer carries the two tags in separate videos.
+        Assert.Equal([SubmissivePerformerId], result.Items.Select(performer => performer.Id).ToArray());
+    }
+
+    [Fact]
+    public async Task DistinctRelatedVideosRequireDifferentMatchingTitlesOnSeparateVideos()
+    {
+        await using var fixture = await EntityListSortBehaviorHarnessTests.SortHarnessFixture.CreateAsync();
+        fixture.ActivatePrincipal();
+        await SeedPerformerAppearancesAsync(fixture);
+
+        static FilterExpressionNode<PerformerFilter> WithTitle(string text) => new()
+        {
+            Filter = new PerformerFilter
+            {
+                VideoFilterCriterion = new() { ObjectFilter = new VideoFilter { TitleCriterion = TitleIncludes(text) } },
+            },
+        };
+
+        var result = await new PerformerRepository(fixture.Context).FindAsync(
+            null, DefaultFindFilter(), TestContext.Current.CancellationToken,
+            new FilterExpression<PerformerFilter>
+            {
+                Operator = FilterExpressionOperator.And,
+                RelatedScope = new() { FilterKey = "videoFilterCriterion", MatchMode = RelatedScopeMatchMode.Distinct },
+                Children = [WithTitle("appearance"), WithTitle("appearance video")],
+            });
+
+        Assert.Equal([DominantPerformerId, SubmissivePerformerId], result.Items.Select(performer => performer.Id).Order().ToArray());
+    }
+
     private const int DominantTagId = 211;
     private const int SubmissiveTagId = 212;
     private const int DominantPerformerId = 311;

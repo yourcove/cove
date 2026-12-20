@@ -25,7 +25,7 @@ import {
   getFilterExpressionPresentationOperator,
   sortFilterExpressionChildrenForDisplay,
 } from "../utils/filterExpressionPresentation";
-import { repairRelatedScopes } from "../utils/filterExpressionTree";
+import { isFilterEligibleForRelatedScope, repairRelatedScopes } from "../utils/filterExpressionTree";
 import {
   describeRelativeDate,
   parseRelativeDateExpression,
@@ -601,6 +601,7 @@ interface ActiveObjectFilterChipsProps {
   hideRootAndOperator?: boolean;
   expressionPathOffset?: number;
   primaryEditAriaLabel?: string;
+  compactRelatedMode?: boolean;
   removable?: boolean;
 }
 
@@ -912,7 +913,10 @@ function getLogicalFilterEntries(
       const expression = value as ChipFilterExpression;
       const expressionChildren = expression.children ?? [];
       const flatAnd =
-        expression.operator === "AND" && expressionChildren.every((child) => child.filter && !child.group);
+        !hasLegacyAssignment(expression) &&
+        !expression.relatedScope &&
+        expression.operator === "AND" &&
+        expressionChildren.every((child) => child.filter && !child.group);
       if (flatAnd) {
         expressionChildren.forEach((child, index) => {
           const filter = child.filter as Record<string, unknown>;
@@ -970,9 +974,19 @@ function countFilterExpressionLeaves(value: unknown): number {
 
 type ChipFilterExpression = {
   operator?: string;
+  distinctRelatedMatches?: boolean;
   relatedScope?: { filterKey?: string; matchMode?: "reuse" | "distinct" };
   children?: Array<{ filter?: Record<string, unknown>; group?: ChipFilterExpression }>;
 };
+
+function hasLegacyAssignment(expression: ChipFilterExpression) {
+  return (
+    expression.distinctRelatedMatches &&
+    expression.operator === "AND" &&
+    (expression.children?.filter((child) => isFilterEligibleForRelatedScope(child.filter, "performerFilterCriterion"))
+      .length ?? 0) >= 2
+  );
+}
 
 function isIncompleteExpressionDraft(filter: Record<string, unknown>): boolean {
   const keys = Object.keys(filter);
@@ -1171,7 +1185,8 @@ function FilterExpressionChipDisplay({
   const presentationChildren = getFilterExpressionPresentationChildren(expression);
   const presentationPath = presentationChildren === expression.children ? path : [...path, 0];
   const hasNestedGroup = presentationChildren.some((child) => Boolean(child.group));
-  const showOperator = nested || operator !== "AND" || !hideRootAndOperator || hasNestedGroup;
+  const showOperator =
+    nested || operator !== "AND" || !hideRootAndOperator || hasNestedGroup || Boolean(expression.relatedScope);
   const operatorText =
     operator === "NOT" ? presentation.label : `${presentation.label} of ${presentationChildren.length}`;
   const relatedScopeCriterion = expression.relatedScope
@@ -1205,110 +1220,129 @@ function FilterExpressionChipDisplay({
           </span>
         ) : null}
         {relatedScopeCriterion ? (
-          <span className="inline-block rounded bg-card px-1.5 py-0.5 text-xs text-muted">
-            {expression.relatedScope?.matchMode === "distinct" ? "Separate matches" : "Matches may overlap"}
+          <span className="ml-1 inline-block rounded bg-card px-1.5 py-0.5 text-xs text-secondary">
+            {expression.relatedScope?.matchMode === "distinct" ? "Must be different" : "May be the same"}
           </span>
         ) : null}
+        {hasLegacyAssignment(expression) && !relatedScopeCriterion && (
+          <span className="ml-1 text-xs text-secondary">Different performers</span>
+        )}
         <div className="flex min-w-0 flex-wrap items-start gap-1 max-sm:flex-col">
-          {sortFilterExpressionChildrenForDisplay(presentationChildren, operator).map(({ child, index }) => {
-            if (child.group)
-              return (
-                <div key={index} className="w-full pl-1 sm:pl-2">
-                  <FilterExpressionChipDisplay
-                    expression={child.group}
-                    criteriaDefinitions={criteriaDefinitions}
-                    entityNameMaps={entityNameMaps}
-                    metadataServers={metadataServers}
-                    ratingOptions={ratingOptions}
-                    nested
-                    path={[...presentationPath, index]}
-                    onEdit={onEdit}
-                    onRemove={onRemove}
-                    expressionReturnFocusKeys={expressionReturnFocusKeys}
-                    hideRootAndOperator={hideRootAndOperator}
-                  />
-                </div>
-              );
-            if (!child.filter || isIncompleteExpressionDraft(child.filter)) return null;
-            if (!onEdit)
-              return (
-                <ExpressionLeafSummary
-                  key={index}
-                  filter={child.filter}
-                  criteriaDefinitions={criteriaDefinitions}
-                  entityNameMaps={entityNameMaps}
-                  metadataServers={metadataServers}
-                  ratingOptions={ratingOptions}
-                />
-              );
-
-            const childPath = [...presentationPath, index];
-            const label = filterExpressionLeafAccessibleSummary(
-              child.filter,
-              criteriaDefinitions,
-              entityNameMaps,
-              metadataServers,
-              ratingOptions,
-            );
-            const entries = getLogicalFilterEntries(criteriaDefinitions, child.filter);
-            const relatedEntry = entries.length === 1 && entries[0].def?.type === "related" ? entries[0] : undefined;
-            return (
-              <span
-                key={index}
-                className="inline-flex min-w-0 items-stretch overflow-hidden rounded-md border border-border/80 bg-surface max-sm:w-full"
-              >
-                {relatedEntry?.def ? (
-                  <RelatedExpressionLeafDisplay
-                    contained
-                    path={childPath}
-                    def={relatedEntry.def}
-                    value={child.filter}
-                    entityNameMaps={entityNameMaps}
-                    metadataServers={metadataServers}
-                    ratingOptions={ratingOptions}
-                    onEdit={onEdit}
-                    expressionReturnFocusKeys={expressionReturnFocusKeys}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onEdit({ kind: "expression", parentKey: "_filterExpression", path: childPath })}
-                    data-simple-return-focus={
-                      expressionReturnFocusKeys ? `expression-${childPath.join(".")}` : undefined
-                    }
-                    className="relative min-w-0 text-left hover:bg-background/40 focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent focus-visible:after:content-['']"
-                    aria-label={`Edit filter: ${label}`}
-                  >
-                    <ExpressionLeafSummary
-                      contained
-                      filter={child.filter}
+          {sortFilterExpressionChildrenForDisplay(presentationChildren, operator)
+            .filter(({ child }) => child.group || (child.filter && !isIncompleteExpressionDraft(child.filter)))
+            .map(({ child, index }, position) => {
+              if (child.group)
+                return (
+                  <div key={index} className="w-full pl-1 sm:pl-2">
+                    <FilterExpressionChipDisplay
+                      expression={child.group}
                       criteriaDefinitions={criteriaDefinitions}
                       entityNameMaps={entityNameMaps}
                       metadataServers={metadataServers}
                       ratingOptions={ratingOptions}
+                      nested
+                      path={[...presentationPath, index]}
+                      onEdit={onEdit}
+                      onRemove={onRemove}
+                      expressionReturnFocusKeys={expressionReturnFocusKeys}
+                      hideRootAndOperator={hideRootAndOperator}
                     />
-                  </button>
-                )}
-                {onRemove ? (
-                  <button
-                    type="button"
-                    onClick={(event) =>
-                      onRemove(
-                        { kind: "expression", parentKey: "_filterExpression", path: childPath },
-                        label,
-                        event.currentTarget,
-                      )
-                    }
-                    className="flex w-7 shrink-0 items-center justify-center border-l border-border text-muted hover:bg-red-500/10 hover:text-red-300"
-                    title={`Remove filter: ${label}`}
-                    aria-label={`Remove filter: ${label}`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                ) : null}
-              </span>
-            );
-          })}
+                  </div>
+                );
+              if (!child.filter || isIncompleteExpressionDraft(child.filter)) return null;
+              if (!onEdit)
+                return (
+                  <ExpressionLeafSummary
+                    key={index}
+                    filter={child.filter}
+                    criteriaDefinitions={criteriaDefinitions}
+                    entityNameMaps={entityNameMaps}
+                    metadataServers={metadataServers}
+                    ratingOptions={ratingOptions}
+                  />
+                );
+
+              const childPath = [...presentationPath, index];
+              const label = filterExpressionLeafAccessibleSummary(
+                child.filter,
+                criteriaDefinitions,
+                entityNameMaps,
+                metadataServers,
+                ratingOptions,
+              );
+              const entries = getLogicalFilterEntries(criteriaDefinitions, child.filter);
+              const relatedEntry = entries.length === 1 && entries[0].def?.type === "related" ? entries[0] : undefined;
+              return (
+                <span
+                  key={index}
+                  className="inline-flex min-w-0 items-stretch overflow-hidden rounded-md border border-border/80 bg-surface max-sm:w-full"
+                >
+                  {relatedEntry?.def ? (
+                    <RelatedExpressionLeafDisplay
+                      cardNumber={relatedScopeCriterion ? position + 1 : undefined}
+                      contained
+                      path={childPath}
+                      def={relatedEntry.def}
+                      value={child.filter}
+                      entityNameMaps={entityNameMaps}
+                      metadataServers={metadataServers}
+                      ratingOptions={ratingOptions}
+                      onEdit={onEdit}
+                      expressionReturnFocusKeys={expressionReturnFocusKeys}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onEdit({ kind: "expression", parentKey: "_filterExpression", path: childPath })}
+                      data-simple-return-focus={
+                        expressionReturnFocusKeys ? `expression-${childPath.join(".")}` : undefined
+                      }
+                      className="relative min-w-0 text-left hover:bg-background/40 focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent focus-visible:after:content-['']"
+                      aria-label={`Edit filter: ${label}`}
+                    >
+                      <ExpressionLeafSummary
+                        contained
+                        filter={child.filter}
+                        criteriaDefinitions={criteriaDefinitions}
+                        entityNameMaps={entityNameMaps}
+                        metadataServers={metadataServers}
+                        ratingOptions={ratingOptions}
+                      />
+                    </button>
+                  )}
+                  {onRemove ? (
+                    <button
+                      type="button"
+                      onClick={(event) =>
+                        onRemove(
+                          { kind: "expression", parentKey: "_filterExpression", path: childPath },
+                          label,
+                          event.currentTarget,
+                        )
+                      }
+                      className="flex w-7 shrink-0 items-center justify-center border-l border-border text-muted hover:bg-red-500/10 hover:text-red-300"
+                      title={`Remove filter: ${label}`}
+                      aria-label={`Remove filter: ${label}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  ) : null}
+                </span>
+              );
+            })
+            .flatMap((element, i) =>
+              i > 0 && (operator === "AND" || operator === "OR")
+                ? [
+                    <span
+                      key={"join-" + i}
+                      className={`self-center rounded px-1.5 py-0.5 text-[11px] font-semibold max-sm:self-start ${presentation.labelClassName}`}
+                    >
+                      {operator}
+                    </span>,
+                    element,
+                  ]
+                : [element],
+            )}
         </div>
       </div>
     </div>
@@ -1411,6 +1445,7 @@ function RelatedFilterChipGroup({
   removeGroup,
   onGroupRemoved,
   primaryEditAriaLabel,
+  compactRelatedMode,
   removable,
 }: {
   parentKey: string;
@@ -1429,6 +1464,7 @@ function RelatedFilterChipGroup({
   removeGroup: () => void;
   onGroupRemoved: () => void;
   primaryEditAriaLabel?: string;
+  compactRelatedMode?: boolean;
   removable: boolean;
 }) {
   const related =
@@ -1560,7 +1596,7 @@ function RelatedFilterChipGroup({
           className="flex min-w-0 items-center gap-1.5 px-2 text-left font-medium hover:bg-accent/10"
           aria-label={primaryEditAriaLabel ?? `Edit filter: ${def.label}`}
         >
-          <span>{modeLabel}</span>
+          <span>{compactRelatedMode && relationshipMode === "atLeastOne" ? `Match ${conditionWord}` : modeLabel}</span>
           {related._savedFilterName?.trim() ? (
             <span className="truncate font-normal text-muted">· Saved: {related._savedFilterName.trim()}</span>
           ) : null}
@@ -1633,6 +1669,7 @@ function RelatedFilterChipGroup({
 }
 
 function RelatedExpressionLeafDisplay({
+  cardNumber,
   path,
   def,
   value,
@@ -1643,6 +1680,7 @@ function RelatedExpressionLeafDisplay({
   expressionReturnFocusKeys,
   contained = false,
 }: {
+  cardNumber?: number;
   path: number[];
   def: CriterionDefinition;
   value: unknown;
@@ -1685,7 +1723,9 @@ function RelatedExpressionLeafDisplay({
       ? `Every ${singular}`
       : related.mode === "none" || related.exclude
         ? `No ${singular}`
-        : def.label;
+        : cardNumber
+          ? singular.charAt(0).toUpperCase() + singular.slice(1) + " " + cardNumber
+          : def.label;
   return (
     <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1 px-2">
       <button
@@ -1816,6 +1856,7 @@ function ActiveObjectFilterChipsContent({
   expressionPathOffset = 0,
   metadataServers,
   primaryEditAriaLabel,
+  compactRelatedMode,
   removable = true,
 }: ActiveObjectFilterChipsProps & {
   entityNameMaps: Record<string, Map<number, string>>;
@@ -2035,6 +2076,7 @@ function ActiveObjectFilterChipsContent({
                 }
               }}
               primaryEditAriaLabel={primaryEditAriaLabel}
+              compactRelatedMode={compactRelatedMode}
               removable={removable}
             />
           );

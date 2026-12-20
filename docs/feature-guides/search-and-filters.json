@@ -130,6 +130,11 @@
               "topicId": "saved-filters"
             },
             {
+              "label": "Search recipes",
+              "href": "/docs/user/library/search-and-filters/recipes/",
+              "topicId": "search-recipes"
+            },
+            {
               "label": "Combine filters",
               "href": "/docs/user/library/search-and-filters/combine/",
               "topicId": "combine-filters"

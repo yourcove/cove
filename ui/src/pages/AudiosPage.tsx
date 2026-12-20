@@ -182,6 +182,19 @@ export function AudiosPage({ onNavigate }: Props) {
         onNew={canWriteAudio ? () => setShowCreate(true) : undefined}
         criteriaDefinitions={AUDIO_CRITERIA}
         supportsFilterExpressions
+        previewCount={async (draft, signal) => {
+          const { [FILTER_EXPRESSION_STATE_KEY]: expression, ...objectFilter } = draft;
+
+          const result = await audios.findFiltered(
+            {
+              findFilter: { page: 1, perPage: 1, q: filter.q },
+              objectFilter,
+              filterExpression: expression as typeof filterExpression,
+            },
+            signal,
+          );
+          return result.totalCount;
+        }}
         objectFilter={objectFilter}
         onObjectFilterChange={setObjectFilter}
         selectedIds={selectedIds}

@@ -102,6 +102,7 @@ interface FilterDialogProps {
   initialExpressionPath?: number[];
   subjectLabel?: string;
   openAtRoot?: boolean;
+  previewCount?: (draft: Record<string, unknown>, signal: AbortSignal) => Promise<number | null>;
 }
 
 type FilterDialogView = "simple" | "expression";
@@ -132,6 +133,7 @@ export function FilterDialog({
   initialExpressionPath,
   subjectLabel = "items",
   openAtRoot = false,
+  previewCount,
 }: FilterDialogProps) {
   const supportsExpressions = supportsFilterExpressions;
   const [editFilter, setEditFilter] = useState<Record<string, unknown>>({ ...activeFilter });
@@ -767,6 +769,8 @@ export function FilterDialog({
     inlineAddedConditionRef.current = null;
     setDialogView("expression");
     setConditionDraft(null);
+    setRelatedWorkspaceSelection(null);
+    setExpandedCriterion(null);
     setInlineStackReturnsToExpression(false);
     window.setTimeout(
       () =>
@@ -1046,20 +1050,21 @@ export function FilterDialog({
     [conditionDraft, criteria, handleRemoveChip, relatedExpressionInstances, relatedWorkspaceCriterion],
   );
 
-  const handleApply = () => {
-    const hasExpression = Boolean(editFilter[FILTER_EXPRESSION_STATE_KEY]);
-    const expressionDraft = hasExpression ? mergeFilterExpressionWithSimpleCriteria(editFilter, criteria) : undefined;
+  const appliedFilter = (draft: Record<string, unknown>) => {
+    const hasExpression = Boolean(draft[FILTER_EXPRESSION_STATE_KEY]);
+    const expressionDraft = hasExpression ? mergeFilterExpressionWithSimpleCriteria(draft, criteria) : undefined;
     const mergedExpression = expressionDraft
       ? sanitizeFilterExpression(toEditableFilterExpression(expressionDraft, criteria), criteria)
       : undefined;
-    onApply(
-      hasExpression
-        ? {
-            ...expressionPassthroughFilter(editFilter, criteria),
-            ...(mergedExpression ? { [FILTER_EXPRESSION_STATE_KEY]: mergedExpression } : {}),
-          }
-        : activeEditFilter,
-    );
+    return hasExpression
+      ? {
+          ...expressionPassthroughFilter(draft, criteria),
+          ...(mergedExpression ? { [FILTER_EXPRESSION_STATE_KEY]: mergedExpression } : {}),
+        }
+      : activeEditFilter;
+  };
+  const handleApply = () => {
+    onApply(appliedFilter(editFilter));
     onClose();
   };
 
@@ -1197,53 +1202,54 @@ export function FilterDialog({
     else focusFirstEditorControl();
   };
 
-  function saveExpressionCondition() {
-    if (!conditionDraft) return;
+  function withCondition(current: Record<string, unknown>, conditionDraft: ExpressionConditionDraft) {
     const sanitized = sanitizeFilterCriteria(conditionDraft.filter, criteria);
-    if (Object.keys(sanitized).length === 0) return;
-    setEditFilter((current) => {
-      const base = mergeFilterExpressionWithSimpleCriteria(current, criteria) ?? {
-        operator: "AND" as const,
-        children: [],
-      };
-      if (conditionDraft.isNew && countFilterExpressionConditions(base) >= MAX_FILTER_EXPRESSION_CONDITIONS)
-        return current;
-      const targetGroup =
-        conditionDraft.isNew && !conditionDraft.implicitRootAnd
-          ? getExpressionGroup(base, conditionDraft.parentPath)
-          : undefined;
-      if (targetGroup?.operator === "NOT") return current;
-      if (
-        targetGroup?.relatedScope?.matchMode === "distinct" &&
-        isFilterEligibleForRelatedScope(sanitized, targetGroup.relatedScope.filterKey) &&
-        targetGroup.children.length >= 8
-      )
-        return current;
-      const canAppendToRoot =
-        base.operator === "AND" &&
-        (!base.relatedScope || isFilterEligibleForRelatedScope(sanitized, base.relatedScope.filterKey));
-      if (
-        conditionDraft.isNew &&
-        base.relatedScope?.matchMode === "distinct" &&
-        canAppendToRoot &&
-        base.children.length >= 8
-      )
-        return current;
-      const next =
-        conditionDraft.isNew && conditionDraft.implicitRootAnd
-          ? canAppendToRoot
-            ? { ...base, children: [...base.children, { filter: sanitized }] }
-            : { operator: "AND" as const, children: [{ group: base }, { filter: sanitized }] }
-          : conditionDraft.isNew
-            ? repairRelatedScopes(
-                replaceExpressionGroup(base, conditionDraft.parentPath, (group) => ({
-                  ...group,
-                  children: [...group.children, { filter: sanitized }],
-                })),
-              )
-            : updateExpressionLeaf(base, conditionDraft.path ?? [], sanitized);
-      return { ...expressionPassthroughFilter(current, criteria), [FILTER_EXPRESSION_STATE_KEY]: next };
-    });
+    if (Object.keys(sanitized).length === 0) return current;
+    const base = mergeFilterExpressionWithSimpleCriteria(current, criteria) ?? {
+      operator: "AND" as const,
+      children: [],
+    };
+    if (conditionDraft.isNew && countFilterExpressionConditions(base) >= MAX_FILTER_EXPRESSION_CONDITIONS)
+      return current;
+    const targetGroup =
+      conditionDraft.isNew && !conditionDraft.implicitRootAnd
+        ? getExpressionGroup(base, conditionDraft.parentPath)
+        : undefined;
+    if (targetGroup?.operator === "NOT") return current;
+    if (
+      targetGroup?.relatedScope?.matchMode === "distinct" &&
+      isFilterEligibleForRelatedScope(sanitized, targetGroup.relatedScope.filterKey) &&
+      targetGroup.children.length >= 8
+    )
+      return current;
+    const canAppendToRoot =
+      base.operator === "AND" &&
+      (!base.relatedScope || isFilterEligibleForRelatedScope(sanitized, base.relatedScope.filterKey));
+    if (
+      conditionDraft.isNew &&
+      base.relatedScope?.matchMode === "distinct" &&
+      canAppendToRoot &&
+      base.children.length >= 8
+    )
+      return current;
+    const next =
+      conditionDraft.isNew && conditionDraft.implicitRootAnd
+        ? canAppendToRoot
+          ? { ...base, children: [...base.children, { filter: sanitized }] }
+          : { operator: "AND" as const, children: [{ group: base }, { filter: sanitized }] }
+        : conditionDraft.isNew
+          ? repairRelatedScopes(
+              replaceExpressionGroup(base, conditionDraft.parentPath, (group) => ({
+                ...group,
+                children: [...group.children, { filter: sanitized }],
+              })),
+            )
+          : updateExpressionLeaf(base, conditionDraft.path ?? [], sanitized);
+    return { ...expressionPassthroughFilter(current, criteria), [FILTER_EXPRESSION_STATE_KEY]: next };
+  }
+  function saveExpressionCondition() {
+    if (!conditionDraft || !conditionCanSave) return;
+    setEditFilter((current) => withCondition(current, conditionDraft));
     if (conditionDraft.returnView === "simple") {
       if (getExpressionConditionCriterion(conditionDraft.filter, criteria)?.type === "related") {
         setExpandedCriterion(null);
@@ -1522,6 +1528,10 @@ export function FilterDialog({
   });
 
   if (!open) return null;
+  const previewDraft =
+    previewCount && (!conditionDraft || conditionCanSave)
+      ? appliedFilter(conditionDraft ? withCondition(editFilter, conditionDraft) : editFilter)
+      : null;
 
   return (
     <div
@@ -2362,6 +2372,13 @@ export function FilterDialog({
             <span />
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {previewCount && previewDraft && (
+              <FilterMatchCount
+                key={JSON.stringify([subjectLabel, previewDraft])}
+                count={previewCount}
+                draft={previewDraft}
+              />
+            )}
             {conditionDraft ? (
               <>
                 {conditionDraft.isNew && conditionCriterion?.type === "related" ? (
@@ -2427,5 +2444,37 @@ export function FilterDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+function FilterMatchCount({
+  count,
+  draft,
+}: {
+  count: NonNullable<FilterDialogProps["previewCount"]>;
+  draft: Record<string, unknown>;
+}) {
+  const [label, setLabel] = useState("Counting…");
+  const load = useEffectEvent(async (signal: AbortSignal) => {
+    try {
+      const total = await count(draft, signal);
+      if (!signal.aborted)
+        setLabel(total === null ? "" : total.toLocaleString() + (total === 1 ? " match" : " matches"));
+    } catch {
+      if (!signal.aborted) setLabel("Count unavailable");
+    }
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void load(controller.signal), 500);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+  return (
+    <span role="status" className="text-xs tabular-nums text-secondary">
+      {label}
+    </span>
   );
 }

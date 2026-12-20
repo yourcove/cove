@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
+import recipes from "../../../docs/feature-guides/search-recipes.json";
+import { AUDIO_CRITERIA, PERFORMER_CRITERIA, VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { extensionFilterKey } from "../extensions/extensionListFilters";
 import {
@@ -458,5 +459,27 @@ describe("portable saved filters: conditions without a portable form", () => {
     );
     expect(objectFilter).toEqual({});
     expect(omitted).toEqual(["Malformed condition group", "Tags", "Studios"]);
+  });
+});
+
+describe("documented search recipes", () => {
+  it.each([
+    ["videos", VIDEO_CRITERIA],
+    ["audios", AUDIO_CRITERIA],
+    ["performers", PERFORMER_CRITERIA],
+  ] as const)("imports every %s recipe without losing conditions", (mode, definitions) => {
+    const section = recipes.sections.find((section) => section.id === mode);
+    const examples = section?.blocks.find((block) => block.type === "recipes")?.items;
+    expect(examples?.length).toBeGreaterThan(0);
+    for (const recipe of examples ?? []) {
+      if (typeof recipe === "string" || !("blocks" in recipe)) throw new Error("Missing recipe content");
+      const filter = parsePortableSavedFilter(recipe.blocks[0].lines.join("\n"));
+      expect(filter.mode).toBe(mode);
+      expect(filter.name).toBe(recipe.title);
+      expect(filter.objectFilter?._filterExpression).toBeDefined();
+      expect(resolvePortableObjectFilter(filter.objectFilter, definitions, mode, () => null)).toEqual(
+        filter.objectFilter,
+      );
+    }
   });
 });

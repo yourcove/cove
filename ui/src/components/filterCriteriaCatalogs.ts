@@ -266,6 +266,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
     entityType: "videos",
     filterKey: "videoFilterCriterion",
     category: "related",
+    supportsDistinctSiblingMatches: true,
     relatedCriteria: () => getRelatedCriteria("videos"),
     // Conditions on the listed performer's own appearance in the related video. The video catalog's
     // "Performer Occurrence Tags" and "Performer Age" match any performer in that video instead.

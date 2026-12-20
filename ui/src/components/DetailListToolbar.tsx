@@ -48,14 +48,14 @@ import { useOptionalAppConfig } from "../state/AppConfigContext";
 export type DetailListDisplayMode = "grid" | "list" | "wall" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
 
 const DISPLAY_MODE_BUTTONS: Array<{ mode: DetailListDisplayMode; title: string; icon: React.ReactNode }> = [
-  { mode: "grid", title: "Grid", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
-  { mode: "list", title: "List", icon: <List className="h-3.5 w-3.5" /> },
-  { mode: "wall", title: "Wall", icon: <Grid3X3 className="h-3.5 w-3.5" /> },
-  { mode: "tagger", title: "Tagger", icon: <Tags className="h-3.5 w-3.5" /> },
-  { mode: "graph", title: "Graph/Tree", icon: <Share2 className="h-3.5 w-3.5" /> },
-  { mode: "byGroup", title: "By Group", icon: <FolderTree className="h-3.5 w-3.5" /> },
-  { mode: "feed", title: "Feed", icon: <Rows3 className="h-3.5 w-3.5" /> },
-  { mode: "vertical", title: "Vertical Viewer", icon: <MonitorPlay className="h-3.5 w-3.5" /> },
+  { mode: "grid", title: "Grid", icon: <LayoutGrid className="size-4" /> },
+  { mode: "list", title: "List", icon: <List className="size-4" /> },
+  { mode: "wall", title: "Wall", icon: <Grid3X3 className="size-4" /> },
+  { mode: "tagger", title: "Tagger", icon: <Tags className="size-4" /> },
+  { mode: "graph", title: "Graph/Tree", icon: <Share2 className="size-4" /> },
+  { mode: "byGroup", title: "By Group", icon: <FolderTree className="size-4" /> },
+  { mode: "feed", title: "Feed", icon: <Rows3 className="size-4" /> },
+  { mode: "vertical", title: "Vertical Viewer", icon: <MonitorPlay className="size-4" /> },
 ];
 
 export interface DetailListToolbarProps {
@@ -418,7 +418,7 @@ export function DetailListToolbar({
                   title="Shuffle"
                   aria-label="Shuffle"
                 >
-                  <Shuffle className="w-3.5 h-3.5" />
+                  <Shuffle className="size-4" />
                 </button>
               ) : null}
               {sortingByRelevance ? null : (
@@ -436,11 +436,7 @@ export function DetailListToolbar({
                   className={toolbarIconButtonClass}
                   title={filter.direction === "asc" ? "Ascending" : "Descending"}
                 >
-                  {filter.direction === "desc" ? (
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  )}
+                  {filter.direction === "desc" ? <ArrowDown className="size-4" /> : <ArrowUp className="size-4" />}
                 </button>
               )}
             </div>
@@ -470,7 +466,7 @@ export function DetailListToolbar({
           ) : null}
 
           {displayMode && onDisplayModeChange ? (
-            <div className={`${toolbarSegmentClass} gap-0.5`}>
+            <div className={toolbarSegmentClass}>
               {DISPLAY_MODE_BUTTONS.filter((button) => displayModes.includes(button.mode)).map((button) => (
                 <button
                   key={button.mode}
@@ -499,7 +495,7 @@ export function DetailListToolbar({
               onZoomChange &&
               (displayMode === "grid" || displayMode === "list" || displayMode == null) && (
                 <div className="hidden items-center gap-1 pl-1 md:flex">
-                  <ZoomOut className="w-3 h-3 text-muted" />
+                  <ZoomOut className="size-4 text-muted" />
                   <input
                     type="range"
                     min={0}
@@ -515,7 +511,7 @@ export function DetailListToolbar({
                     className="themed-range-input h-1 w-16 cursor-pointer sm:w-20"
                     title={`Card size: ${getEntityCardMinWidthPx(inferredCardSizeEntityType, effectiveZoomLevel)}px`}
                   />
-                  <ZoomIn className="w-3 h-3 text-muted" />
+                  <ZoomIn className="size-4 text-muted" />
                 </div>
               )}
 

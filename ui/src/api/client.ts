@@ -633,9 +633,10 @@ export const videos = {
     request<PaginatedResponse<Video>>(`/videos${buildQuery(filter, extra)}`),
   findWithCompilations: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<VideoListEntry>>(`/videos/with-compilations${buildQuery(filter, extra)}`),
-  findFiltered: (req: VideoFilteredQueryRequest) =>
+  findFiltered: (req: VideoFilteredQueryRequest, signal?: AbortSignal) =>
     request<PaginatedResponse<Video>>("/videos/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   /** The ids of every video a /find request matches, in its order. */
@@ -1470,9 +1471,10 @@ export const performers = {
   ...entityResearch<MetadataServerPerformerMatch, MetadataServerPerformerBatchTagRequest>("performers"),
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Performer>>(`/performers${buildQuery(filter, extra)}`),
-  findFiltered: (req: PerformerFilteredQueryRequest) =>
+  findFiltered: (req: PerformerFilteredQueryRequest, signal?: AbortSignal) =>
     request<PaginatedResponse<Performer>>("/performers/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   get: (id: number) => request<Performer>(`/performers/${id}`),
@@ -1905,9 +1907,10 @@ export const images = {
 export const audios = {
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Audio>>(`/audios${buildQuery(filter, extra)}`),
-  findFiltered: (req: AudioFilteredQueryRequest) =>
+  findFiltered: (req: AudioFilteredQueryRequest, signal?: AbortSignal) =>
     request<PaginatedResponse<Audio>>("/audios/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   aggregate: (req: AudioFilteredQueryRequest) =>

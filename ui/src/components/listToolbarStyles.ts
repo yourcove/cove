@@ -1,7 +1,10 @@
 export const LIST_PER_PAGE_OPTIONS = [20, 40, 60, 120, 250, 500, 1000];
-export const toolbarSegmentClass =
-  "flex min-h-10 items-center gap-1 rounded-lg border border-border bg-card/70 px-1.5 py-1 shadow-sm sm:min-h-0";
-export const toolbarSelectClass =
-  "min-h-10 rounded-md border border-border/60 bg-input px-2.5 py-2 text-sm text-foreground shadow-inner focus:outline-none focus:border-accent sm:min-h-[30px] sm:px-2 sm:py-1 sm:text-xs";
-export const toolbarIconButtonClass =
-  "inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-transparent p-2 text-secondary hover:bg-card/80 hover:text-foreground focus:outline-none focus:border-accent sm:min-h-0 sm:min-w-0 sm:p-1.5";
+
+export const toolbarControlClass = "min-h-11 rounded-lg sm:min-h-9";
+export const toolbarActionClass = `${toolbarControlClass} inline-flex items-center justify-center gap-1 border border-border bg-card/70 min-w-11 sm:min-w-9 px-2 text-sm text-secondary transition-colors hover:border-accent/50 hover:text-accent sm:text-xs`;
+
+// Leave room for the segment's 1px border and 2px padding on both sides.
+export const toolbarInsetClass = "min-h-[2.375rem] sm:min-h-[1.875rem]";
+export const toolbarSegmentClass = `${toolbarControlClass} flex items-center gap-1 border border-border bg-card/70 p-0.5 shadow-sm`;
+export const toolbarSelectClass = `${toolbarInsetClass} rounded-md border border-border/60 bg-input px-2.5 py-1 text-sm text-foreground focus:outline-none focus:border-accent sm:px-2 sm:text-xs`;
+export const toolbarIconButtonClass = `${toolbarInsetClass} inline-flex min-w-[2.375rem] items-center justify-center rounded-md border border-transparent p-1.5 text-secondary hover:bg-card hover:text-foreground focus:outline-none focus:border-accent sm:min-w-[1.875rem]`;

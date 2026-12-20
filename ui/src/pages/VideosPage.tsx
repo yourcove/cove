@@ -1,3 +1,4 @@
+import { toolbarActionClass } from "../components/listToolbarStyles";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useMemo, useState, useCallback, useEffect, useRef, useSyncExternalStore, lazy, Suspense } from "react";
@@ -374,17 +375,6 @@ export function VideosPage({ onNavigate }: Props) {
     [normalizedObjectFilter],
   );
   const hasObjectFilter = Object.keys(backendObjectFilter).length > 0 || Boolean(filterExpression?.children.length);
-  const compilationBlockingObjectFilter = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(backendObjectFilter).filter(
-          ([key, value]) => key !== IS_VR_FILTER_KEY || getBoolCriterionValue(value) !== false,
-        ),
-      ),
-    [backendObjectFilter],
-  );
-  const hasCompilationBlockingObjectFilter =
-    Object.keys(compilationBlockingObjectFilter).length > 0 || Boolean(filterExpression?.children.length);
   const videoVrFilterValue = getBoolCriterionValue(backendObjectFilter[IS_VR_FILTER_KEY]);
   const compilationQueryExtra = useMemo(
     () => (videoVrFilterValue === false ? { isVr: false } : undefined),
@@ -519,12 +509,20 @@ export function VideosPage({ onNavigate }: Props) {
   const includeCompilationGroups = isIncludeCompilationGroupsEnabled(
     normalizedObjectFilter[INCLUDE_COMPILATIONS_FILTER_KEY],
   );
-  const canShowCompilationGroups =
+  const showsCompilations = (
+    enabled: boolean,
+    criteria: Record<string, unknown>,
+    expression: typeof filterExpression,
+  ) =>
     !infinitePageSize &&
-    includeCompilationGroups &&
+    enabled &&
     searchMode === "text" &&
-    !hasCompilationBlockingObjectFilter &&
-    (displayMode === "grid" || displayMode === "list");
+    (displayMode === "grid" || displayMode === "list") &&
+    !expression?.children.length &&
+    Object.entries(criteria).every(
+      ([key, value]) => key === IS_VR_FILTER_KEY && getBoolCriterionValue(value) === false,
+    );
+  const canShowCompilationGroups = showsCompilations(includeCompilationGroups, backendObjectFilter, filterExpression);
 
   // The aggregate request counts the matches once per filter. The page and infinite-scroll lists then
   // skip their own count, which on a broad search reads every match again for each page. If the
@@ -974,6 +972,34 @@ export function VideosPage({ onNavigate }: Props) {
         infinitePageSizeOnly={infiniteOnlyDisplayMode}
         criteriaDefinitions={VIDEO_FILTER_CRITERIA}
         supportsFilterExpressions
+        previewCount={
+          visualSearchActive
+            ? undefined
+            : async (draft, signal) => {
+                const {
+                  [FILTER_EXPRESSION_STATE_KEY]: expression,
+                  includeCompilationGroups: compilations,
+                  ...objectFilter
+                } = draft;
+                if (
+                  showsCompilations(
+                    isIncludeCompilationGroupsEnabled(compilations),
+                    objectFilter,
+                    expression as typeof filterExpression,
+                  )
+                )
+                  return null;
+                const result = await videos.findFiltered(
+                  {
+                    findFilter: { page: 1, perPage: 0, q: filter.q },
+                    objectFilter,
+                    filterExpression: expression as typeof filterExpression,
+                  },
+                  signal,
+                );
+                return result.totalCount;
+              }
+        }
         objectFilter={normalizedObjectFilter}
         onObjectFilterChange={setObjectFilter}
         wallColumnCount={wallColumnCount}
@@ -1014,14 +1040,14 @@ export function VideosPage({ onNavigate }: Props) {
               type="button"
               onClick={() => playRandomMutation.mutate()}
               disabled={playRandomMutation.isPending || loading || (totalCount ?? items.length) === 0}
-              className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-border bg-card/70 px-2.5 py-2 text-sm text-secondary transition-colors hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 sm:py-1 sm:text-xs"
+              className={`${toolbarActionClass} disabled:cursor-not-allowed disabled:opacity-60`}
               title="Play random"
               aria-label="Play random"
             >
               {playRandomMutation.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="size-4 animate-spin" />
               ) : (
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <Play className="size-4" aria-hidden="true" />
               )}
             </button>
           </>

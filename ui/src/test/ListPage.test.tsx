@@ -620,6 +620,8 @@ describe("ListPage active filter chips", () => {
     expect(controls).toContainElement(screen.getByRole("textbox", { name: "Search list" }));
     expect(operations).toHaveClass("list-page-operations", "justify-end", "lg:flex-1", "lg:basis-0", "lg:min-w-fit");
     expect(operations).toContainElement(screen.getByRole("button", { name: "+ New" }));
+    expect(screen.getByRole("textbox", { name: "Search list" })).toHaveClass("min-h-11", "sm:min-h-9");
+    expect(screen.getByRole("button", { name: "+ New" })).toHaveClass("min-h-11", "sm:min-h-9");
     expect(toolbar?.children).toHaveLength(3);
   });
 

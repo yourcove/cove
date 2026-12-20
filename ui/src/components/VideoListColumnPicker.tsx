@@ -1,3 +1,4 @@
+import { toolbarActionClass } from "./listToolbarStyles";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Columns3, X } from "lucide-react";
 import {
@@ -18,8 +19,6 @@ interface Props {
   onColumnWidthsChange?: (next: VideoListColumnWidths) => void;
 }
 
-const triggerClass =
-  "inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-border bg-card/70 px-2.5 py-2 text-sm text-secondary transition-colors hover:border-accent/50 hover:text-accent sm:min-h-0 sm:py-1 sm:text-xs";
 const reorderButtonClass =
   "inline-flex min-h-6 min-w-6 items-center justify-center text-muted hover:text-foreground disabled:opacity-30";
 
@@ -59,13 +58,13 @@ export function VideoListColumnPicker({ columnIds, onChange, columnWidths, onCol
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className={`${triggerClass} ${open ? "border-accent/50 text-accent" : ""}`}
+        className={`${toolbarActionClass} ${open ? "border-accent/50 text-accent" : ""}`}
         title="Columns"
         aria-label="Columns"
         aria-haspopup="dialog"
         aria-expanded={open}
       >
-        <Columns3 className="h-3.5 w-3.5" />
+        <Columns3 className="size-4" />
       </button>
 
       {open && (

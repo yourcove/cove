@@ -217,7 +217,7 @@ public static class FilterExpressionQuery
                 || typeof(TFilter) == typeof(AudioFilter)
                     && relatedProperty.Name == nameof(AudioFilter.PerformerFilterCriterion)
                 || typeof(TFilter) == typeof(PerformerFilter)
-                    && relatedProperty.Name == nameof(PerformerFilter.AudioFilterCriterion);
+                    && relatedProperty.Name is nameof(PerformerFilter.AudioFilterCriterion) or nameof(PerformerFilter.VideoFilterCriterion);
             if (group.RelatedScope.MatchMode == RelatedScopeMatchMode.Distinct
                 && !supportsDistinctAssignment)
             {

@@ -1,3 +1,4 @@
+import { toolbarActionClass } from "./listToolbarStyles";
 import {
   useEffect,
   useEffectEvent,
@@ -675,10 +676,10 @@ export function SavedFilterMenu({
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="flex items-center gap-1 rounded-lg border border-border bg-card/70 px-2 py-1 text-xs text-secondary hover:border-accent hover:text-foreground"
+        className={toolbarActionClass}
         title="Saved filters"
       >
-        <Bookmark className="w-3.5 h-3.5" />
+        <Bookmark className="size-4" />
         <ChevronDown className="w-3 h-3" />
       </button>
 

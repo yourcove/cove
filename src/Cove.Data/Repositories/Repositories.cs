@@ -740,6 +740,9 @@ public class PerformerRepository : IPerformerRepository
             },
             async (input, scope, leaves) =>
             {
+                if (string.Equals(scope.FilterKey, nameof(PerformerFilter.VideoFilterCriterion), StringComparison.OrdinalIgnoreCase))
+                    return await RelatedFilterQuery.ApplyDistinctVideosToPerformersAsync(
+                        _db, input, leaves.Select(leaf => leaf.VideoFilterCriterion!).ToArray(), ct);
                 if (!string.Equals(scope.FilterKey, nameof(PerformerFilter.AudioFilterCriterion), StringComparison.OrdinalIgnoreCase))
                     throw new NotSupportedException($"Distinct assignment is not supported for related scope '{scope.FilterKey}' by this repository.");
                 return await RelatedFilterQuery.ApplyDistinctAudiosToPerformersAsync(

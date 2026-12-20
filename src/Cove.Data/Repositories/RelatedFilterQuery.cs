@@ -112,27 +112,61 @@ public static class RelatedFilterQuery
                 matches.Add(link => matchingIds.Contains(link.AudioId));
             }
         }
+        return RequireDistinctMedia(query, matches, nameof(Performer.AudioPerformers), nameof(AudioPerformer.AudioId));
+    }
+
+    public static async Task<IQueryable<Performer>> ApplyDistinctVideosToPerformersAsync(
+        CoveContext db,
+        IQueryable<Performer> query,
+        IReadOnlyList<RelatedFilterCriterion<VideoFilter>> criteria,
+        CancellationToken ct = default)
+    {
+        if (criteria.Count < 2) return query;
+        var matches = new List<Expression<Func<VideoPerformer, bool>>>(criteria.Count);
+        IQueryable<VideoPerformer>? visible = null;
+        foreach (var criterion in criteria)
+        {
+            if (!HasVideoAppearanceCondition(criterion))
+            {
+                var matchingIds = await MatchingVideoIdsAsync(db, criterion, false, ct);
+                matches.Add(link => matchingIds.Contains(link.VideoId));
+                continue;
+            }
+            visible ??= VisibleVideoAppearances(db, await VisibleVideoIdsAsync(db, ct));
+            var appearances = await BuildMatchingPerformerVideoAppearancesAsync(db, criterion, visible, ct);
+            matches.Add(link => appearances.Any(match => match.VideoId == link.VideoId && match.PerformerId == link.PerformerId));
+        }
+        return RequireDistinctMedia(query, matches, nameof(Performer.VideoPerformers), nameof(VideoPerformer.VideoId));
+    }
+
+    private static IQueryable<Performer> RequireDistinctMedia<TLink>(
+        IQueryable<Performer> query,
+        IReadOnlyList<Expression<Func<TLink, bool>>> matches,
+        string navigation,
+        string mediaId)
+    {
         var performer = Expression.Parameter(typeof(Performer), "performer");
-        var predicate = BuildDistinctPerformerAudioPredicate(performer, matches, 0, []);
+        var predicate = BuildDistinctMediaPredicate(Expression.Property(performer, navigation), mediaId, matches, 0, []);
         return query.Where(Expression.Lambda<Func<Performer, bool>>(predicate, performer));
     }
 
-    private static Expression BuildDistinctPerformerAudioPredicate(
-        ParameterExpression performer,
-        IReadOnlyList<Expression<Func<AudioPerformer, bool>>> matches,
+    private static Expression BuildDistinctMediaPredicate<TLink>(
+        Expression links,
+        string mediaId,
+        IReadOnlyList<Expression<Func<TLink, bool>>> matches,
         int index,
         IReadOnlyList<ParameterExpression> previousLinks)
     {
-        var link = Expression.Parameter(typeof(AudioPerformer), $"link{index}");
+        var link = Expression.Parameter(typeof(TLink), $"link{index}");
         var condition = new ParameterReplacer(matches[index].Parameters[0], link).Visit(matches[index].Body)!;
         foreach (var previous in previousLinks)
             condition = Expression.AndAlso(condition,
-                Expression.NotEqual(Expression.Property(link, nameof(AudioPerformer.AudioId)), Expression.Property(previous, nameof(AudioPerformer.AudioId))));
+                Expression.NotEqual(Expression.Property(link, mediaId), Expression.Property(previous, mediaId)));
         if (index + 1 < matches.Count)
-            condition = Expression.AndAlso(condition, BuildDistinctPerformerAudioPredicate(performer, matches, index + 1, [.. previousLinks, link]));
-        return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(AudioPerformer)],
-            Expression.Property(performer, nameof(Performer.AudioPerformers)),
-            Expression.Lambda<Func<AudioPerformer, bool>>(condition, link));
+            condition = Expression.AndAlso(condition, BuildDistinctMediaPredicate(links, mediaId, matches, index + 1, [.. previousLinks, link]));
+        return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(TLink)],
+            links,
+            Expression.Lambda<Func<TLink, bool>>(condition, link));
     }
 
     private static Expression BuildDistinctVideoPerformerPredicate(

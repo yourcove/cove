@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Minus, Plus, X } from "lucide-react";
+import { CircleMinus, CirclePlus, X } from "lucide-react";
 import {
   audios as audiosApi,
   faces as facesApi,
@@ -324,6 +324,63 @@ export function MultiIdEditor({
     }
   };
 
+  const renderResult = (entity: any) => {
+    const isIncluded = includedIds.includes(entity.id);
+    const isExcluded = excludedIds.includes(entity.id);
+    return (
+      <div
+        key={entity.id}
+        id={`multi-id-result-${entityType}-${entity.id}`}
+        role="option"
+        aria-label={getName(entity)}
+        aria-selected={isIncluded || isExcluded}
+        aria-disabled={isPlaceholderData || undefined}
+        onClick={() => {
+          if (isPlaceholderData) return;
+          if (isIncluded) removeId(entity.id);
+          else addInclude(entity.id);
+        }}
+        className={`flex min-h-11 w-full items-center gap-1 px-1 text-sm ${isPlaceholderData ? "cursor-wait" : "cursor-pointer"} ${activeResultIndex >= 0 && navigableEntities[activeResultIndex]?.id === entity.id ? "bg-accent/15 ring-1 ring-inset ring-accent" : ""} ${isIncluded ? "text-green-300" : isExcluded ? "text-red-300" : "text-foreground"}`}
+      >
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (isIncluded) removeId(entity.id);
+            else addInclude(entity.id);
+          }}
+          className="filter-result-action filter-result-include inline-flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-green-500/10 disabled:cursor-wait"
+          aria-pressed={isIncluded}
+          title="Include"
+          aria-label={`Include ${getName(entity)}`}
+          disabled={isPlaceholderData}
+        >
+          <CirclePlus className="size-5" aria-hidden="true" />
+        </button>
+        <span className="min-w-0 flex-1 truncate">{getName(entity)}</span>
+        {supportsExclude && (
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (isExcluded) removeId(entity.id);
+              else addExclude(entity.id);
+            }}
+            className="filter-result-action filter-result-exclude inline-flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-red-500/10 disabled:cursor-wait"
+            aria-pressed={isExcluded}
+            title="Exclude"
+            aria-label={`Exclude ${getName(entity)}`}
+            disabled={isPlaceholderData}
+          >
+            <CircleMinus className="size-5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="flex min-h-full flex-1 flex-col gap-2">
       <div className="space-y-2">
@@ -441,115 +498,10 @@ export function MultiIdEditor({
                 preserveOrder={Boolean(searchText.trim())}
                 groupToggleTabIndex={-1}
                 groupHeadersInteractive={false}
-                renderTag={(entity: any) => {
-                  const isIncluded = includedIds.includes(entity.id);
-                  const isExcluded = excludedIds.includes(entity.id);
-                  return (
-                    <div
-                      id={`multi-id-result-${entityType}-${entity.id}`}
-                      role="option"
-                      aria-label={getName(entity)}
-                      aria-selected={isIncluded || isExcluded}
-                      aria-disabled={isPlaceholderData || undefined}
-                      onClick={() => {
-                        if (isPlaceholderData) return;
-                        if (isIncluded) removeId(entity.id);
-                        else addInclude(entity.id);
-                      }}
-                      className={`flex min-h-11 w-full items-center gap-1 px-1 text-sm ${isPlaceholderData ? "cursor-wait" : "cursor-pointer"} ${activeResultIndex >= 0 && navigableEntities[activeResultIndex]?.id === entity.id ? "bg-accent/15 ring-1 ring-inset ring-accent" : ""} ${isIncluded ? "text-green-300" : isExcluded ? "text-red-300" : "text-foreground"}`}
-                    >
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          if (isIncluded) removeId(entity.id);
-                          else addInclude(entity.id);
-                        }}
-                        className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-green-500/10 hover:text-green-400 disabled:cursor-wait ${isIncluded ? "text-green-400" : "text-muted"}`}
-                        title="Include"
-                        aria-label={`Include ${getName(entity)}`}
-                        disabled={isPlaceholderData}
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      <span className="min-w-0 flex-1 truncate">{getName(entity)}</span>
-                      {supportsExclude && (
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (isExcluded) removeId(entity.id);
-                            else addExclude(entity.id);
-                          }}
-                          className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-red-500/10 hover:text-red-400 disabled:cursor-wait ${isExcluded ? "text-red-400" : "text-muted"}`}
-                          title="Exclude"
-                          aria-label={`Exclude ${getName(entity)}`}
-                          disabled={isPlaceholderData}
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                }}
+                renderTag={renderResult}
               />
             ) : (
-              navigableEntities.map((entity: any) => {
-                const isIncluded = includedIds.includes(entity.id);
-                const isExcluded = excludedIds.includes(entity.id);
-                return (
-                  <div
-                    key={entity.id}
-                    id={`multi-id-result-${entityType}-${entity.id}`}
-                    role="option"
-                    aria-label={getName(entity)}
-                    aria-selected={isIncluded || isExcluded}
-                    aria-disabled={isPlaceholderData || undefined}
-                    onClick={() => {
-                      if (isPlaceholderData) return;
-                      if (isIncluded) removeId(entity.id);
-                      else addInclude(entity.id);
-                    }}
-                    className={`flex min-h-11 w-full items-center gap-1 px-1 text-sm ${isPlaceholderData ? "cursor-wait" : "cursor-pointer"} ${activeResultIndex >= 0 && navigableEntities[activeResultIndex]?.id === entity.id ? "bg-accent/15 ring-1 ring-inset ring-accent" : ""} ${isIncluded ? "text-green-300" : isExcluded ? "text-red-300" : "text-foreground"}`}
-                  >
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (isIncluded) removeId(entity.id);
-                        else addInclude(entity.id);
-                      }}
-                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-green-500/10 hover:text-green-400 disabled:cursor-wait ${isIncluded ? "text-green-400" : "text-muted"}`}
-                      title="Include"
-                      aria-label={`Include ${getName(entity)}`}
-                      disabled={isPlaceholderData}
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                    <span className="min-w-0 flex-1 truncate">{getName(entity)}</span>
-                    {supportsExclude && (
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          if (isExcluded) removeId(entity.id);
-                          else addExclude(entity.id);
-                        }}
-                        className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-red-500/10 hover:text-red-400 disabled:cursor-wait ${isExcluded ? "text-red-400" : "text-muted"}`}
-                        title="Exclude"
-                        aria-label={`Exclude ${getName(entity)}`}
-                        disabled={isPlaceholderData}
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })
+              navigableEntities.map(renderResult)
             )}
             {entities && filteredEntities.length === 0 && (
               <div className="px-2 py-2 text-xs text-muted text-center">No results</div>
