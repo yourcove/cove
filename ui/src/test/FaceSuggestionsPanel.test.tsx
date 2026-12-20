@@ -75,8 +75,37 @@ describe("FaceSuggestionsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     expect(onReject).toHaveBeenCalledWith(suggestions[0]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open evidence face 51" }));
+    const evidenceLink = screen.getByRole("link", { name: "Open evidence face 51" });
+    expect(evidenceLink).toHaveAttribute("href", "/face/51");
+    expect(screen.getByRole("link", { name: "Open performer Jane Doe" })).toHaveAttribute("href", "/performer/12");
+    expect(screen.getByRole("link", { name: "Jane Doe" })).toHaveAttribute("href", "/performer/12");
+
+    // A modified click opens the face in a new tab instead.
+    expect(fireEvent.click(evidenceLink, { ctrlKey: true })).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(evidenceLink);
     expect(onNavigate).toHaveBeenCalledWith({ page: "face", id: 51 });
+  });
+
+  it("names the performer without links for a user who cannot read performers", () => {
+    render(
+      <FaceSuggestionsPanel
+        face={testFace}
+        suggestions={[{ performerId: 12, performerName: "Jane Doe", confidence: 0.92, why: "Similar.", evidence: [] }]}
+        isLoading={false}
+        disabled={false}
+        canReadPerformers={false}
+        onAccept={vi.fn()}
+        onReject={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Jane Doe")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    // Not disabled buttons either: there is nothing to open.
+    expect(screen.queryByRole("button", { name: /Jane Doe/ })).not.toBeInTheDocument();
   });
 
   it("renders reference-only suggestions with import and dismiss actions", () => {
@@ -105,6 +134,8 @@ describe("FaceSuggestionsPanel", () => {
     );
 
     expect(screen.getByText("Reference DB")).toBeInTheDocument();
+    // A reference-only match has no local performer to link to.
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(
       screen.getByText("External reference match. Import it to create a local performer link."),
     ).toBeInTheDocument();
