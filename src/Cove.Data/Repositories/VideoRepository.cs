@@ -829,7 +829,7 @@ public class VideoRepository : IVideoRepository
             // Not under stays on FileSearchText: excluding an id list needs NOT IN, which Postgres cannot turn into an
             // anti-join and runs once for every video when the list outgrows work_mem.
             CriterionModifier.NotUnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(s => s.FileSearchText == null
-                || (!s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) && !s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
+                || (!s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLowerInvariant()) && !s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLowerInvariant()))),
             CriterionModifier.NotUnderPath => query.Where(s => s.FileSearchText == null
                 || (!s.FileSearchText.Contains(folderExactNeedle) && !s.FileSearchText.Contains(folderDescendantNeedle))),
             CriterionModifier.IsNull => query.Where(s => s.FileCount == 0 || s.FileSearchText == null || s.FileSearchText == ""),
@@ -841,9 +841,9 @@ public class VideoRepository : IVideoRepository
     /// <summary>
     /// Ids of the videos with a file in one of <paramref name="folders"/> or below it, and of the clips cut from
     /// them, whose FileSearchText comes from their source video's files. The match follows the rules of
-    /// FileSearchText, which joins each file's path with its separators turned to "/", but reads the files table,
-    /// whose (VideoId, Path) index is far narrower than the videos table: on a library of millions of videos,
-    /// scanning every video row for its FileSearchText takes several seconds for each folder.
+    /// FileSearchText, which joins each file's path with its separators turned to "/", and like it ignores a clip's own
+    /// files. It reads the files table, whose rows are far narrower than the videos table: on a library of millions
+    /// of videos, reading every video row for its FileSearchText takes several seconds for each folder.
     /// </summary>
     private IQueryable<int> VideoIdsUnderFolders(IReadOnlyCollection<string> folders)
     {
@@ -861,11 +861,13 @@ public class VideoRepository : IVideoRepository
         var owners = _db.VideoFiles
             .Where(file => file.VideoId != null)
             .Where(underAny ?? (file => false))
+            .Where(file => !_db.Videos.Any(clip => clip.Id == file.VideoId && clip.ParentVideoId != null))
             .Select(file => file.VideoId!.Value);
         var clips = _db.Videos
             .Where(clip => clip.ParentVideoId != null && owners.Contains(clip.ParentVideoId.Value))
             .Select(clip => clip.Id);
-        return owners.Union(clips);
+        // Every caller tests membership, so duplicates are harmless and UNION ALL skips a pass over the ids.
+        return owners.Concat(clips);
     }
 
     private static Expression<Func<VideoFile, bool>> FileUnderFolder(string folder)
@@ -887,7 +889,10 @@ public class VideoRepository : IVideoRepository
     /// <summary>The folder of a condition that is "path under a folder" and nothing else; otherwise null.</summary>
     private static string? OnlyUnderFolder(VideoFilter leaf)
     {
-        if (leaf.PathCriterion is not { Modifier: CriterionModifier.UnderPath } path)
+        // Extension and custom-field criteria can hold JSON values that do not serialize; they are never empty anyway.
+        if (leaf.PathCriterion is not { Modifier: CriterionModifier.UnderPath } path
+            || leaf.ExtensionCriteria is { Count: > 0 }
+            || leaf.CustomFieldCriteria is { Count: > 0 })
             return null;
         var rest = JsonSerializer.Deserialize<VideoFilter>(JsonSerializer.Serialize(leaf))!;
         rest.PathCriterion = null;

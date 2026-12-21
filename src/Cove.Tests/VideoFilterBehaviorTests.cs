@@ -681,6 +681,63 @@ public class VideoFilterBehaviorTests
         });
         Assert.Equal(3, narrowed.Count);
         Assert.Equal(["keep-b", "keep-c-nested", "keep-d-linked"], narrowed.Titles);
+
+        // A branch holding a folder and another condition keeps both; it is not read as a folder alone.
+        var folderAndTitle = await Find(new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new()
+                {
+                    Filter = new VideoFilter
+                    {
+                        PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = "C:/" },
+                        TitleCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "skip" },
+                    },
+                },
+                Under("B:/"),
+            ],
+        });
+        Assert.Equal(["keep-b", "skip-c"], folderAndTitle.Titles);
+
+        // Just one still judges each folder on its own: the nested video is under both folders.
+        var justOne = await Find(new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.JustOne, Children = [Under("C:/"), Under("C:/clips/deep")] });
+        Assert.Equal(["skip-c"], justOne.Titles);
+
+        // None of the folders.
+        var none = await Find(new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Not,
+            Children = [new() { Group = new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [Under("B:/"), Under("C:/")] } }],
+        });
+        Assert.Equal(["keep-bc-prefix", "keep-d", "keep-d-linked"], none.Titles);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task PathCriterion_UnderPath_TakesWildcardCharactersLiterally()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        context.Videos.AddRange(
+            CreateVideoWithFile("underscore", folderPath: @"C:\a_b", basename: "u.mp4"),
+            CreateVideoWithFile("any-letter", folderPath: @"C:\aXb", basename: "x.mp4"),
+            CreateVideoWithFile("percent", folderPath: @"C:\50%", basename: "p.mp4"),
+            CreateVideoWithFile("fifty-more", folderPath: @"C:\50 and more", basename: "m.mp4"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new VideoRepository(context);
+        async Task<string[]> Under(string folder)
+        {
+            var (items, _) = await repository.FindAsync(
+                new VideoFilter { PathCriterion = new StringCriterion { Value = folder, Modifier = CriterionModifier.UnderPath } },
+                new FindFilter { Page = 1, PerPage = 50 },
+                TestContext.Current.CancellationToken);
+            return items.Select(video => video.Title ?? string.Empty).ToArray();
+        }
+
+        Assert.Equal(["underscore"], await Under("C:/a_b"));
+        Assert.Equal(["percent"], await Under("C:/50%"));
     }
 
     [Fact]
@@ -693,9 +750,14 @@ public class VideoFilterBehaviorTests
         var outside = CreateVideoWithFile("outside", folderPath: @"C:\library\other", basename: "outside.mp4");
         context.Videos.AddRange(inside, outside, new Video { Title = "no-files" });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // A clip can be given a file of its own; like FileSearchText, the filter still follows its source.
+        var clipWithOwnFile = CreateVideoWithFile("clip-outside-own-file", folderPath: @"C:\library\matching", basename: "own.mp4");
+        clipWithOwnFile.ParentVideoId = outside.Id;
+        clipWithOwnFile.ClipStartSec = 10;
         context.Videos.AddRange(
             new Video { Title = "clip-inside", ParentVideoId = inside.Id, ClipStartSec = 10 },
-            new Video { Title = "clip-outside", ParentVideoId = outside.Id, ClipStartSec = 10 });
+            new Video { Title = "clip-outside", ParentVideoId = outside.Id, ClipStartSec = 10 },
+            clipWithOwnFile);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         // The API copies the source's file summary onto a new clip; here, saving an edit refreshes it from the source.
         foreach (var clip in context.Videos.Where(video => video.ParentVideoId != null))
@@ -712,7 +774,7 @@ public class VideoFilterBehaviorTests
         }
 
         Assert.Equal(["clip-inside", "inside"], await Titles(CriterionModifier.UnderPath));
-        Assert.Equal(["clip-outside", "no-files", "outside"], await Titles(CriterionModifier.NotUnderPath));
+        Assert.Equal(["clip-outside", "clip-outside-own-file", "no-files", "outside"], await Titles(CriterionModifier.NotUnderPath));
     }
 
     [Fact]
