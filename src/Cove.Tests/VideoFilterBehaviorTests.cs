@@ -2909,6 +2909,113 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task SegmentFilterCriterion_MatchesVideosBySegmentTags()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var parentTag = new Tag { Name = "Outdoor" };
+        var subTag = new Tag { Name = "Beach" };
+        var other = new Tag { Name = "Other" };
+        context.Tags.AddRange(parentTag, subTag, other);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.Set<TagParent>().Add(new TagParent { ParentId = parentTag.Id, ChildId = subTag.Id });
+
+        Video TaggedVideo(string title)
+        {
+            var video = CreateVideoWithFile(title);
+            video.VideoTags.Add(new VideoTag { TagId = parentTag.Id });
+            return video;
+        }
+        var withParentSegment = TaggedVideo("with-parent-segment");
+        var withSubTagSegment = TaggedVideo("with-sub-tag-segment");
+        var withOtherSegment = TaggedVideo("with-other-segment");
+        var withoutSegments = TaggedVideo("without-segments");
+        var untaggedVideo = CreateVideoWithFile("untagged-video");
+        context.Videos.AddRange(withParentSegment, withSubTagSegment, withOtherSegment, withoutSegments, untaggedVideo);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        Segment VideoSegment(Video video, int? tagId) => new()
+        {
+            HostType = SegmentHostType.Video,
+            HostId = video.Id,
+            StartSec = 1,
+            EndSec = 2,
+            SourceKey = "user",
+            TagId = tagId,
+        };
+        context.Segments.AddRange(
+            VideoSegment(withParentSegment, parentTag.Id),
+            VideoSegment(withSubTagSegment, subTag.Id),
+            VideoSegment(withOtherSegment, other.Id),
+            VideoSegment(withOtherSegment, null),
+            VideoSegment(untaggedVideo, parentTag.Id));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static VideoFilter SegmentTags(MultiIdCriterion tags, RelatedFilterMode mode = RelatedFilterMode.AtLeastOne)
+            => new() { SegmentFilterCriterion = new RelatedFilterCriterion<SegmentFilter> { ObjectFilter = new SegmentFilter { TagsCriterion = tags }, Mode = mode } };
+        var parentOnly = new MultiIdCriterion { Value = [parentTag.Id], Modifier = CriterionModifier.Includes };
+        var parentAndSubTags = new MultiIdCriterion { Value = [parentTag.Id], Modifier = CriterionModifier.Includes, Depth = -1 };
+        var videoTaggedParent = new VideoFilter { TagsCriterion = new MultiIdCriterion { Value = [parentTag.Id], Modifier = CriterionModifier.Includes } };
+
+        var repository = new VideoRepository(context);
+        async Task<string[]> TitlesAsync(VideoFilter? filter, FilterExpression<VideoFilter>? expression = null)
+        {
+            var (items, _) = await repository.FindAsync(filter, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, expression);
+            return items.Select(video => video.Title!).ToArray();
+        }
+
+        Assert.Equal(["untagged-video", "with-parent-segment"], await TitlesAsync(SegmentTags(parentOnly)));
+        Assert.Equal(["untagged-video", "with-parent-segment", "with-sub-tag-segment"], await TitlesAsync(SegmentTags(parentAndSubTags)));
+        Assert.Equal(["untagged-video", "with-other-segment", "with-parent-segment", "with-sub-tag-segment"], await TitlesAsync(SegmentTags(new MultiIdCriterion { Modifier = CriterionModifier.NotNull })));
+        Assert.Equal(["with-other-segment"], await TitlesAsync(SegmentTags(new MultiIdCriterion { Modifier = CriterionModifier.IsNull })));
+
+        // Tagged with the parent tag on the video, but no segment tagged with the parent tag or a sub-tag: a NOT group keeps videos without segments.
+        Assert.Equal(["with-other-segment", "without-segments"], await TitlesAsync(null, new FilterExpression<VideoFilter>
+        {
+            Children =
+            [
+                new() { Filter = videoTaggedParent },
+                new() { Group = new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Not, Children = [new() { Filter = SegmentTags(parentAndSubTags) }] } },
+            ],
+        }));
+        // "No segment matches" asks for at least one segment, so the video without segments drops out.
+        Assert.Equal(["with-other-segment"], await TitlesAsync(null, new FilterExpression<VideoFilter>
+        {
+            Children = [new() { Filter = videoTaggedParent }, new() { Filter = SegmentTags(parentAndSubTags, RelatedFilterMode.None) }],
+        }));
+
+        // OR across conditions: a parent-tagged segment or a "user" segment of any tag.
+        Assert.Equal(["untagged-video", "with-other-segment", "with-parent-segment", "with-sub-tag-segment"], await TitlesAsync(new VideoFilter
+        {
+            SegmentFilterCriterion = new RelatedFilterCriterion<SegmentFilter>
+            {
+                ObjectFilter = new SegmentFilter { TagsCriterion = parentOnly, SourceKeyCriterion = new StringCriterion { Modifier = CriterionModifier.Equals, Value = "user" } },
+                ConditionOperator = RelatedFilterConditionOperator.Or,
+            },
+        }));
+
+        // With sub-tags on both sides: a video tagged only with a sub-tag counts, and so does a segment tagged with one.
+        var subTaggedWithoutMatch = CreateVideoWithFile("sub-tagged-without-match");
+        subTaggedWithoutMatch.VideoTags.Add(new VideoTag { TagId = subTag.Id });
+        var subTaggedWithMatch = CreateVideoWithFile("sub-tagged-with-match");
+        subTaggedWithMatch.VideoTags.Add(new VideoTag { TagId = subTag.Id });
+        context.Videos.AddRange(subTaggedWithoutMatch, subTaggedWithMatch);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.Segments.AddRange(VideoSegment(subTaggedWithoutMatch, other.Id), VideoSegment(subTaggedWithMatch, subTag.Id));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var videoTaggedParentOrSubTag = new VideoFilter { TagsCriterion = new MultiIdCriterion { Value = [parentTag.Id], Modifier = CriterionModifier.Includes, Depth = -1 } };
+        Assert.Equal(["sub-tagged-without-match", "with-other-segment", "without-segments"], await TitlesAsync(null, new FilterExpression<VideoFilter>
+        {
+            Children =
+            [
+                new() { Filter = videoTaggedParentOrSubTag },
+                new() { Group = new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Not, Children = [new() { Filter = SegmentTags(parentAndSubTags) }] } },
+            ],
+        }));
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task DuplicatedPhashCriterion_True_FindsVideosSharingAPhashAcrossVideos()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

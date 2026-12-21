@@ -130,6 +130,7 @@ public class VideoRepository : IVideoRepository
 
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
             query = await GroupMembershipQuery.ApplyAsync(_db, query, leaf.GroupsCriterion, GroupMembershipQuery.Videos, ct);
+            query = await RelatedFilterQuery.ApplySegmentsToVideosAsync(_db, query, leaf.SegmentFilterCriterion, ct);
             return includeRelatedFilters && applyPerformerCriterion
                 ? await RelatedFilterQuery.ApplyToVideosAsync(_db, query, leaf.PerformerFilterCriterion, ct)
                 : query;
@@ -402,8 +403,6 @@ public class VideoRepository : IVideoRepository
                     : query.Where(video => !_db.Segments.Any(segment =>
                         segment.HostType == SegmentHostType.Video && segment.HostId == video.Id));
             }
-
-            query = RelatedFilterQuery.ApplySegmentsToVideos(_db, query, filter.SegmentFilterCriterion);
 
             query = ApplyFingerprintCriterion(query, filter.FingerprintCriterion);
             query = ApplyFingerprintCriterion(query, filter.HashCriterion, "oshash");

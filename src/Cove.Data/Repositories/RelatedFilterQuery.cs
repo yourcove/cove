@@ -27,17 +27,18 @@ public static class RelatedFilterQuery
     }
 
     /// <summary>
-    /// Matches videos by the segments they host. Only source and kind conditions apply; a criterion
-    /// without either matches every segment, so "at least one" means the video has segments.
+    /// Matches videos by the segments they host. Only source, kind and tag conditions apply; a criterion
+    /// without any of them matches every segment, so "at least one" means the video has segments.
     /// </summary>
-    public static IQueryable<Video> ApplySegmentsToVideos(
+    public static async Task<IQueryable<Video>> ApplySegmentsToVideosAsync(
         CoveContext db,
         IQueryable<Video> query,
-        RelatedFilterCriterion<SegmentFilter>? criterion)
+        RelatedFilterCriterion<SegmentFilter>? criterion,
+        CancellationToken ct = default)
     {
         if (criterion == null) return query;
         var videoSegments = db.Segments.Where(segment => segment.HostType == SegmentHostType.Video);
-        var matching = BuildMatchingSegments(videoSegments, criterion);
+        var matching = await BuildMatchingSegmentsAsync(db, videoSegments, criterion, ct);
 
         return Mode(criterion) switch
         {
@@ -50,7 +51,11 @@ public static class RelatedFilterQuery
         };
     }
 
-    private static IQueryable<Segment> BuildMatchingSegments(IQueryable<Segment> segments, RelatedFilterCriterion<SegmentFilter> criterion)
+    private static async Task<IQueryable<Segment>> BuildMatchingSegmentsAsync(
+        CoveContext db,
+        IQueryable<Segment> segments,
+        RelatedFilterCriterion<SegmentFilter> criterion,
+        CancellationToken ct)
     {
         var filter = criterion.ObjectFilter;
         var conditions = new List<Func<IQueryable<Segment>, IQueryable<Segment>>>();
@@ -58,6 +63,20 @@ public static class RelatedFilterQuery
             conditions.Add(input => FilterHelpers.ApplyString(input, sourceKeyCriterion, segment => segment.SourceKey));
         if (filter?.KindCriterion is { } kindCriterion)
             conditions.Add(input => FilterHelpers.ApplyString(input, kindCriterion, segment => segment.Kind));
+        if (HasMultiIdCondition(filter?.TagsCriterion))
+        {
+            // A segment carries at most one tag, so the single-id helper studios use applies.
+            var tagsCriterion = filter!.TagsCriterion!;
+            var expandedTags = HierarchicalCriterionExpander.RequiresExpansion(tagsCriterion)
+                ? await HierarchicalCriterionExpander.ExpandTagsAsync(db, tagsCriterion, ct)
+                : null;
+            conditions.Add(input => FilterHelpers.ApplyStudioCriterion(
+                input,
+                expandedTags?.Criterion ?? tagsCriterion,
+                segment => segment.TagId,
+                expandedTags?.ValueGroups,
+                expandedTags?.RequiredIdGroups));
+        }
 
         if (conditions.Count == 0) return segments;
         if (criterion.ConditionOperator == RelatedFilterConditionOperator.Or)
