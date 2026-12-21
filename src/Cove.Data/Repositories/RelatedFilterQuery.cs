@@ -27,8 +27,9 @@ public static class RelatedFilterQuery
     }
 
     /// <summary>
-    /// Matches videos by the segments they host. Only source, kind and tag conditions apply; a criterion
-    /// without any of them matches every segment, so "at least one" means the video has segments.
+    /// Matches videos by the segments they host, reading the segment filter as the segment library does.
+    /// A filter without conditions matches every segment, so "at least one" means the video has segments.
+    /// Fields that choose the host, the video title and text search are refused.
     /// </summary>
     public static async Task<IQueryable<Video>> ApplySegmentsToVideosAsync(
         CoveContext db,
@@ -57,27 +58,13 @@ public static class RelatedFilterQuery
         RelatedFilterCriterion<SegmentFilter> criterion,
         CancellationToken ct)
     {
-        var filter = criterion.ObjectFilter;
-        var conditions = new List<Func<IQueryable<Segment>, IQueryable<Segment>>>();
-        if (filter?.SourceKeyCriterion is { } sourceKeyCriterion)
-            conditions.Add(input => FilterHelpers.ApplyString(input, sourceKeyCriterion, segment => segment.SourceKey));
-        if (filter?.KindCriterion is { } kindCriterion)
-            conditions.Add(input => FilterHelpers.ApplyString(input, kindCriterion, segment => segment.Kind));
-        if (HasMultiIdCondition(filter?.TagsCriterion))
-        {
-            // A segment carries at most one tag, so the single-id helper studios use applies.
-            var tagsCriterion = filter!.TagsCriterion!;
-            var expandedTags = HierarchicalCriterionExpander.RequiresExpansion(tagsCriterion)
-                ? await HierarchicalCriterionExpander.ExpandTagsAsync(db, tagsCriterion, ct)
-                : null;
-            conditions.Add(input => FilterHelpers.ApplyStudioCriterion(
-                input,
-                expandedTags?.Criterion ?? tagsCriterion,
-                segment => segment.TagId,
-                expandedTags?.ValueGroups,
-                expandedTags?.RequiredIdGroups));
-        }
+        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
+            throw new FilterCriterionException("Related segments can't be matched by text search.");
+        var filter = criterion.ObjectFilter ?? new SegmentFilter();
+        if (SegmentFilterQuery.UnsupportedRelatedFields(filter, SegmentHostType.Video) is { Count: > 0 } unsupported)
+            throw new FilterCriterionException($"Related segments can't be matched by {string.Join(", ", unsupported)}: the video they belong to already decides those.");
 
+        var conditions = await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct);
         if (conditions.Count == 0) return segments;
         if (criterion.ConditionOperator == RelatedFilterConditionOperator.Or)
         {

@@ -3016,6 +3016,73 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task SegmentFilterCriterion_ReadsSegmentFieldsAsTheSegmentLibraryDoes()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var performer = new Performer { Name = "Listed performer" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var face = new Face { Label = "Known face", PerformerId = performer.Id };
+        context.Faces.Add(face);
+        var faceOfPerformer = CreateVideoWithFile("face-of-performer");
+        var performerSegment = CreateVideoWithFile("performer-segment");
+        var longConfident = CreateVideoWithFile("long-confident");
+        var shortUnsure = CreateVideoWithFile("short-unsure");
+        context.Videos.AddRange(faceOfPerformer, performerSegment, longConfident, shortUnsure);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        Segment VideoSegment(Video video, double endSec, float? confidence = null, string? kind = null, long? refId = null) => new()
+        {
+            HostType = SegmentHostType.Video,
+            HostId = video.Id,
+            StartSec = 0,
+            EndSec = endSec,
+            SourceKey = "user",
+            Confidence = confidence,
+            Kind = kind,
+            RefId = refId,
+        };
+        context.Segments.AddRange(
+            VideoSegment(faceOfPerformer, 1, kind: "face", refId: face.Id),
+            VideoSegment(performerSegment, 1, kind: "performer", refId: performer.Id),
+            VideoSegment(longConfident, 30, confidence: 0.9f),
+            VideoSegment(shortUnsure, 1, confidence: 0.2f));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var repository = new VideoRepository(context);
+        async Task<string[]> TitlesAsync(SegmentFilter segmentFilter, FindFilter? relatedFindFilter = null)
+        {
+            var (items, _) = await repository.FindAsync(
+                new VideoFilter { SegmentFilterCriterion = new RelatedFilterCriterion<SegmentFilter> { ObjectFilter = segmentFilter, FindFilter = relatedFindFilter } },
+                new FindFilter { Page = 1, PerPage = 50, Sort = "title" },
+                TestContext.Current.CancellationToken);
+            return items.Select(video => video.Title!).ToArray();
+        }
+
+        // A performer's segments are face segments of their faces and their own performer segments.
+        Assert.Equal(["face-of-performer", "performer-segment"], await TitlesAsync(new SegmentFilter
+        {
+            PerformersCriterion = new MultiIdCriterion { Value = [performer.Id], Modifier = CriterionModifier.Includes },
+        }));
+        Assert.Equal(["long-confident"], await TitlesAsync(new SegmentFilter
+        {
+            ConfidenceCriterion = new DoubleCriterion { Value = 0.8, Modifier = CriterionModifier.GreaterThan },
+        }));
+        Assert.Equal(["long-confident"], await TitlesAsync(new SegmentFilter
+        {
+            DurationCriterion = new DoubleCriterion { Value = 10, Modifier = CriterionModifier.GreaterThan },
+        }));
+
+        // Fields that choose the host, and text search, are refused instead of ignored.
+        var hostError = await Assert.ThrowsAsync<FilterCriterionException>(() => TitlesAsync(new SegmentFilter { VideoIds = [longConfident.Id] }));
+        Assert.Contains(nameof(SegmentFilter.VideoIds), hostError.Message);
+        await Assert.ThrowsAsync<FilterCriterionException>(() => TitlesAsync(new SegmentFilter { VideoTitleCriterion = new StringCriterion { Value = "long", Modifier = CriterionModifier.Includes } }));
+        await Assert.ThrowsAsync<FilterCriterionException>(() => TitlesAsync(new SegmentFilter(), new FindFilter { Q = "long" }));
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task DuplicatedPhashCriterion_True_FindsVideosSharingAPhashAcrossVideos()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

@@ -101,122 +101,10 @@ public class SegmentRepository : ISegmentRepository
         // The library lists video-hosted segments unless a caller asks for another host type.
         var hostType = filter.HostType ?? SegmentHostType.Video;
         var segmentQuery = db.Segments.AsNoTracking().Where(segment => segment.HostType == hostType);
-
-        if (filter.Ids is { Count: > 0 } ids)
-            segmentQuery = segmentQuery.Where(segment => ids.Contains(segment.Id));
-        if (filter.ExcludeIds is { Count: > 0 } excludeIds)
-            segmentQuery = segmentQuery.Where(segment => !excludeIds.Contains(segment.Id));
-
-        if (filter.HostId.HasValue)
-            segmentQuery = segmentQuery.Where(segment => segment.HostId == filter.HostId.Value);
-        else if (filter.VideoIds is { Count: > 0 } videoIds)
-            segmentQuery = segmentQuery.Where(segment => videoIds.Contains(segment.HostId));
-        if (filter.ExcludeVideoIds is { Count: > 0 } excludeVideoIds)
-            segmentQuery = segmentQuery.Where(segment => !excludeVideoIds.Contains(segment.HostId));
-        if (filter.VideosCriterion?.Value is { Count: > 0 } criterionVideoIds)
-            segmentQuery = segmentQuery.Where(segment => criterionVideoIds.Contains(segment.HostId));
-        if (filter.VideosCriterion?.Excludes is { Count: > 0 } criterionExcludedVideoIds)
-            segmentQuery = segmentQuery.Where(segment => !criterionExcludedVideoIds.Contains(segment.HostId));
-
-        var videoTagIds = await ExpandTagIdsAsync(filter.VideoTagIds, filter.VideoTagDepth, ct);
-        if (filter.VideoTagsCriterion is { } videoTagsCriterion)
-            videoTagIds = [.. videoTagIds, .. await ExpandTagIdsAsync(videoTagsCriterion.Value, videoTagsCriterion.Depth, ct)];
-        if (videoTagIds.Count > 0)
-        {
-            var effectiveVideoTags = EffectiveHostTagQuery.ForHostType(db, AffinityHostType.Video);
-            segmentQuery = segmentQuery.Where(segment => effectiveVideoTags.Any(tag => tag.HostId == segment.HostId && videoTagIds.Contains(tag.TagId)));
-        }
-
-        var tagIds = await ExpandTagIdsAsync(filter.TagIds, filter.TagDepth, ct);
-        if (tagIds.Count > 0)
-            segmentQuery = segmentQuery.Where(segment => segment.TagId.HasValue && tagIds.Contains(segment.TagId.Value));
-        if (filter.TagsCriterion is { } tagsCriterion)
-        {
-            // A segment carries one tag, so the tags criterion is the single-id case the studio helper covers.
-            var expandedTags = HierarchicalCriterionExpander.RequiresExpansion(tagsCriterion)
-                ? await HierarchicalCriterionExpander.ExpandTagsAsync(db, tagsCriterion, ct)
-                : null;
-            segmentQuery = FilterHelpers.ApplyStudioCriterion(segmentQuery, expandedTags?.Criterion ?? tagsCriterion, segment => segment.TagId, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups);
-        }
-
-        if (filter.SourceKey != null)
-            segmentQuery = segmentQuery.Where(segment => segment.SourceKey == filter.SourceKey);
-        segmentQuery = FilterHelpers.ApplyString(segmentQuery, filter.SourceKeyCriterion, segment => segment.SourceKey);
-        segmentQuery = FilterHelpers.ApplyString(segmentQuery, filter.KindCriterion, segment => segment.Kind);
-
-        if (!string.IsNullOrWhiteSpace(filter.SourceCategory))
-        {
-            segmentQuery = filter.SourceCategory.Trim().ToLowerInvariant() switch
-            {
-                "extensions" => segmentQuery.Where(segment => segment.SourceKey.StartsWith("ext:")),
-                "user" => segmentQuery.Where(segment => segment.SourceKey == "user"),
-                _ => segmentQuery,
-            };
-        }
-
-        if (filter.RefIds is { Count: > 0 } refIds)
-            segmentQuery = segmentQuery.Where(segment => segment.RefId.HasValue
-                && refIds.Contains(segment.RefId.Value)
-                && segment.Kind != null
-                && segment.Kind.ToLower() == "face");
-        if (filter.FacesCriterion?.Value is { Count: > 0 } faceIds)
-        {
-            var faceRefIds = faceIds.Select(id => (long)id).ToList();
-            segmentQuery = segmentQuery.Where(segment => segment.RefId.HasValue
-                && faceRefIds.Contains(segment.RefId.Value)
-                && segment.Kind != null
-                && segment.Kind.ToLower() == "face");
-        }
-        if (filter.FacesCriterion?.Excludes is { Count: > 0 } excludedFaceIds)
-        {
-            var excludedFaceRefIds = excludedFaceIds.Select(id => (long)id).ToList();
-            segmentQuery = segmentQuery.Where(segment => !(segment.RefId.HasValue
-                && excludedFaceRefIds.Contains(segment.RefId.Value)
-                && segment.Kind != null
-                && segment.Kind.ToLower() == "face"));
-        }
-
-        if (filter.Tagged.HasValue)
-            segmentQuery = filter.Tagged.Value
-                ? segmentQuery.Where(segment => segment.TagId != null)
-                : segmentQuery.Where(segment => segment.TagId == null);
-
-        if (filter.MinConfidence.HasValue)
-            segmentQuery = segmentQuery.Where(segment => segment.Confidence.HasValue && segment.Confidence.Value >= filter.MinConfidence.Value);
-        segmentQuery = FilterHelpers.ApplyNullableDouble(segmentQuery, filter.ConfidenceCriterion, segment => (double?)segment.Confidence);
-
-        if (filter.MinDurationSec.HasValue)
-            segmentQuery = segmentQuery.Where(segment => ((segment.EndSec ?? segment.StartSec) - segment.StartSec) >= filter.MinDurationSec.Value);
-        segmentQuery = FilterHelpers.ApplyDouble(segmentQuery, filter.DurationCriterion, segment => (segment.EndSec ?? segment.StartSec) - segment.StartSec);
-
-        segmentQuery = FilterHelpers.ApplyString(segmentQuery, filter.TitleCriterion, segment => segment.Title);
-        segmentQuery = FilterHelpers.ApplyString(segmentQuery, filter.SourceRunIdCriterion, segment => segment.SourceRunId);
-        segmentQuery = FilterHelpers.ApplyString(segmentQuery, filter.ColorHintCriterion, segment => segment.ColorHint);
-        segmentQuery = FilterHelpers.ApplyBool(segmentQuery, filter.HasImageCriterion, segment => segment.ImageBlobId != null && segment.ImageBlobId != string.Empty);
-        segmentQuery = FilterHelpers.ApplyBool(segmentQuery, filter.HasPayloadCriterion, segment => segment.Payload != null);
-        segmentQuery = FilterHelpers.ApplyDouble(segmentQuery, filter.StartSecCriterion, segment => segment.StartSec);
-        segmentQuery = FilterHelpers.ApplyDouble(segmentQuery, filter.EndSecCriterion, segment => segment.EndSec ?? segment.StartSec);
-        segmentQuery = FilterHelpers.ApplyTimestamp(segmentQuery, filter.CreatedAtCriterion, segment => segment.CreatedAt);
-        segmentQuery = FilterHelpers.ApplyTimestamp(segmentQuery, filter.UpdatedAtCriterion, segment => segment.UpdatedAt);
-
-        // A segment belongs to a performer through its face (RefId is a face of theirs) or directly (a
-        // "performer" segment whose RefId is the performer) — the joins' FacePerformerId and
-        // DirectPerformerId. Resolving those ref ids first keeps the filter on the bare segments.
-        var performerIds = (filter.PerformerIds ?? []).Concat(filter.PerformersCriterion?.Value ?? []).Where(id => id > 0).Distinct().ToList();
-        if (performerIds.Count > 0)
-        {
-            var (faceRefIds, performerRefIds) = await LoadPerformerRefIdsAsync(performerIds, ct);
-            segmentQuery = segmentQuery.Where(segment => segment.RefId.HasValue
-                && (faceRefIds.Contains(segment.RefId.Value)
-                    || (performerRefIds.Contains(segment.RefId.Value) && segment.Kind != null && segment.Kind.ToLower() == "performer")));
-        }
-        if (filter.PerformersCriterion?.Excludes is { Count: > 0 } excludedPerformerIds)
-        {
-            var (faceRefIds, performerRefIds) = await LoadPerformerRefIdsAsync(excludedPerformerIds, ct);
-            segmentQuery = segmentQuery.Where(segment => !(segment.RefId.HasValue
-                && (faceRefIds.Contains(segment.RefId.Value)
-                    || (performerRefIds.Contains(segment.RefId.Value) && segment.Kind != null && segment.Kind.ToLower() == "performer"))));
-        }
+        foreach (var condition in await SegmentFilterQuery.BuildHostConditionsAsync(db, filter, ct))
+            segmentQuery = condition(segmentQuery);
+        foreach (var condition in await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct))
+            segmentQuery = condition(segmentQuery);
 
         // Now add the display joins. Every join key is the target table's primary key, so none of them
         // can fan out a segment into multiple rows — the row count of `query` equals the row count of
@@ -273,37 +161,6 @@ public class SegmentRepository : ISegmentRepository
         }
 
         return new LibraryQuery(query, segmentQuery, requiresJoinedCount, db);
-    }
-
-    /// <summary>
-    /// The segment ref ids that resolve to these performers through the library joins: the readable faces
-    /// assigned to a readable one of them, and the readable performers themselves.
-    /// </summary>
-    private async Task<(List<long> FaceRefIds, List<long> PerformerRefIds)> LoadPerformerRefIdsAsync(IReadOnlyCollection<int> performerIds, CancellationToken ct)
-    {
-        var performerRefIds = await _db.Performers.AsNoTracking()
-            .Where(performer => performerIds.Contains(performer.Id))
-            .Select(performer => (long)performer.Id)
-            .ToListAsync(ct);
-        var faceRefIds = await _db.Faces.AsNoTracking()
-            .Where(face => face.PerformerId.HasValue
-                && performerIds.Contains(face.PerformerId.Value)
-                && _db.Performers.Any(performer => performer.Id == face.PerformerId))
-            .Select(face => (long)face.Id)
-            .ToListAsync(ct);
-        return (faceRefIds, performerRefIds);
-    }
-
-    /// <summary>Flat tag ids, with the descendants of each tag added when the depth asks for them.</summary>
-    private async Task<List<int>> ExpandTagIdsAsync(IReadOnlyList<int>? tagIds, int? depth, CancellationToken ct)
-    {
-        var ids = (tagIds ?? []).Where(id => id > 0).Distinct().ToList();
-        if (ids.Count == 0 || depth != -1)
-            return ids;
-
-        var expanded = await HierarchicalCriterionExpander.ExpandTagsAsync(_db,
-            new MultiIdCriterion { Value = ids, Modifier = CriterionModifier.Includes, Depth = -1 }, ct);
-        return expanded.Criterion.Value.ToList();
     }
 
     private static string NormalizeSort(string? sort)

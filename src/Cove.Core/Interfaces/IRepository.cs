@@ -425,7 +425,7 @@ public class VideoFilter
     public MultiIdCriterion? PerformerTagsCriterion { get; set; }
     public IntCriterion? PerformerAgeCriterion { get; set; }
     public RelatedFilterCriterion<PerformerFilter>? PerformerFilterCriterion { get; set; }
-    /// <summary>Matches videos by the segments they host. Only the segment filter's <see cref="SegmentFilter.SourceKeyCriterion"/>, <see cref="SegmentFilter.KindCriterion"/> and <see cref="SegmentFilter.TagsCriterion"/> are applied.</summary>
+    /// <summary>Matches videos by the segments they host. The segment filter applies as on the segment library, except its host fields (<see cref="SegmentFilter.HostId"/>, the video ids, criteria and tags, <see cref="SegmentFilter.VideoTitleCriterion"/>) and text search, which are refused.</summary>
     public RelatedFilterCriterion<SegmentFilter>? SegmentFilterCriterion { get; set; }
     public StringCriterion? CaptionsCriterion { get; set; }
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
