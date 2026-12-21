@@ -1361,6 +1361,18 @@ export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
     // A face or performer segment resolves to one performer, so only "any of" applies.
     modifiers: ["INCLUDES"],
   },
+  {
+    id: "confidence",
+    label: "Confidence",
+    type: "number",
+    filterKey: "confidenceCriterion",
+    modifiers: ["GREATER_THAN", "LESS_THAN", "BETWEEN"],
+    defaultModifier: "GREATER_THAN",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    hint: "From 0 to 1. Segments without a confidence never match.",
+  },
 ];
 
 export function getRelatedCriteria(entityType: RelatedEntityType | undefined): CriterionDefinition[] {
