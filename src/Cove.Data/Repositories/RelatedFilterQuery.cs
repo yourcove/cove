@@ -26,6 +26,54 @@ public static class RelatedFilterQuery
         return ApplyVideoPerformerLinkMatch(query, visiblePerformerIds, matchingLinks, Mode(criterion), UsesLegacyNone(criterion));
     }
 
+    /// <summary>
+    /// Matches videos by the segments they host. Only source and kind conditions apply; a criterion
+    /// without either matches every segment, so "at least one" means the video has segments.
+    /// </summary>
+    public static IQueryable<Video> ApplySegmentsToVideos(
+        CoveContext db,
+        IQueryable<Video> query,
+        RelatedFilterCriterion<SegmentFilter>? criterion)
+    {
+        if (criterion == null) return query;
+        var videoSegments = db.Segments.Where(segment => segment.HostType == SegmentHostType.Video);
+        var matching = BuildMatchingSegments(videoSegments, criterion);
+
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.Every => query.Where(video => videoSegments.Any(segment => segment.HostId == video.Id)
+                && !videoSegments.Any(segment => segment.HostId == video.Id && !matching.Any(match => match.Id == segment.Id))),
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(video => videoSegments.Any(segment => segment.HostId == video.Id)
+                && !matching.Any(match => match.HostId == video.Id)),
+            RelatedFilterMode.None => query.Where(video => !matching.Any(match => match.HostId == video.Id)),
+            _ => query.Where(video => matching.Any(match => match.HostId == video.Id)),
+        };
+    }
+
+    private static IQueryable<Segment> BuildMatchingSegments(IQueryable<Segment> segments, RelatedFilterCriterion<SegmentFilter> criterion)
+    {
+        var filter = criterion.ObjectFilter;
+        var conditions = new List<Func<IQueryable<Segment>, IQueryable<Segment>>>();
+        if (filter?.SourceKeyCriterion is { } sourceKeyCriterion)
+            conditions.Add(input => FilterHelpers.ApplyString(input, sourceKeyCriterion, segment => segment.SourceKey));
+        if (filter?.KindCriterion is { } kindCriterion)
+            conditions.Add(input => FilterHelpers.ApplyString(input, kindCriterion, segment => segment.Kind));
+
+        if (conditions.Count == 0) return segments;
+        if (criterion.ConditionOperator == RelatedFilterConditionOperator.Or)
+        {
+            IQueryable<Segment>? union = null;
+            foreach (var condition in conditions)
+                union = Union(union, condition(segments));
+            return union!;
+        }
+
+        var matching = segments;
+        foreach (var condition in conditions)
+            matching = condition(matching);
+        return matching;
+    }
+
     public static async Task<IQueryable<Video>> ApplyDistinctVideoPerformersAsync(
         CoveContext db,
         IQueryable<Video> query,

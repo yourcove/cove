@@ -403,6 +403,8 @@ public class VideoRepository : IVideoRepository
                         segment.HostType == SegmentHostType.Video && segment.HostId == video.Id));
             }
 
+            query = RelatedFilterQuery.ApplySegmentsToVideos(_db, query, filter.SegmentFilterCriterion);
+
             query = ApplyFingerprintCriterion(query, filter.FingerprintCriterion);
             query = ApplyFingerprintCriterion(query, filter.HashCriterion, "oshash");
             query = ApplyFingerprintCriterion(query, filter.ChecksumCriterion, "md5");

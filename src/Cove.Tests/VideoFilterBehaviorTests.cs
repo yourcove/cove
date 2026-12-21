@@ -2842,6 +2842,73 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task SegmentFilterCriterion_MatchesVideosByTheirSegmentSourcesAndKinds()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var facesOnly = CreateVideoWithFile("faces-only");
+        var clipperOnly = CreateVideoWithFile("clipper-only");
+        var both = CreateVideoWithFile("both");
+        var none = CreateVideoWithFile("none");
+        var imageHosted = CreateVideoWithFile("image-hosted");
+        context.Videos.AddRange(facesOnly, clipperOnly, both, none, imageHosted);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        Segment VideoSegment(Video video, string source, string? kind = null) => new()
+        {
+            HostType = SegmentHostType.Video,
+            HostId = video.Id,
+            StartSec = 1,
+            EndSec = 2,
+            SourceKey = source,
+            Kind = kind,
+        };
+        context.Segments.AddRange(
+            VideoSegment(facesOnly, "ext:faces", "face"),
+            VideoSegment(facesOnly, "ext:faces", "face"),
+            VideoSegment(clipperOnly, "ext:clipper", "clip"),
+            VideoSegment(both, "ext:faces", "face"),
+            VideoSegment(both, "ext:clipper", "clip"),
+            // A segment on another host type with the same id never counts for a video.
+            new Segment { HostType = SegmentHostType.Image, HostId = imageHosted.Id, StartSec = 1, EndSec = 2, SourceKey = "ext:faces" });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static StringCriterion EqualsValue(string value) => new() { Modifier = CriterionModifier.Equals, Value = value };
+        static VideoFilter Related(SegmentFilter? segmentFilter, RelatedFilterMode mode = RelatedFilterMode.AtLeastOne, RelatedFilterConditionOperator conditionOperator = RelatedFilterConditionOperator.And)
+            => new() { SegmentFilterCriterion = new RelatedFilterCriterion<SegmentFilter> { ObjectFilter = segmentFilter, Mode = mode, ConditionOperator = conditionOperator } };
+        static VideoFilter Source(string source, RelatedFilterMode mode = RelatedFilterMode.AtLeastOne)
+            => Related(new SegmentFilter { SourceKeyCriterion = EqualsValue(source) }, mode);
+
+        var repository = new VideoRepository(context);
+        async Task<string[]> TitlesAsync(VideoFilter? filter, FilterExpression<VideoFilter>? expression = null)
+        {
+            var (items, _) = await repository.FindAsync(filter, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, expression);
+            return items.Select(video => video.Title!).ToArray();
+        }
+
+        Assert.Equal(["both", "faces-only"], await TitlesAsync(Source("ext:faces")));
+        Assert.Equal(["both"], await TitlesAsync(null, new FilterExpression<VideoFilter>
+        {
+            Children = [new() { Filter = Source("ext:faces") }, new() { Filter = Source("ext:clipper") }],
+        }));
+        Assert.Equal(["faces-only"], await TitlesAsync(Source("ext:faces", RelatedFilterMode.Every)));
+        Assert.Equal(["clipper-only"], await TitlesAsync(Source("ext:faces", RelatedFilterMode.None)));
+        // The legacy negative form also keeps videos with no segments at all.
+        Assert.Equal(["clipper-only", "image-hosted", "none"], await TitlesAsync(new VideoFilter
+        {
+            SegmentFilterCriterion = new RelatedFilterCriterion<SegmentFilter> { ObjectFilter = new SegmentFilter { SourceKeyCriterion = EqualsValue("ext:faces") }, Exclude = true },
+        }));
+        Assert.Equal(["both", "clipper-only", "faces-only"], await TitlesAsync(Related(null)));
+        // AND needs one segment that meets both conditions; no faces segment is a clip.
+        Assert.Equal(["both", "clipper-only"], await TitlesAsync(Related(new SegmentFilter { SourceKeyCriterion = EqualsValue("ext:clipper"), KindCriterion = EqualsValue("clip") })));
+        Assert.Empty(await TitlesAsync(Related(new SegmentFilter { SourceKeyCriterion = EqualsValue("ext:faces"), KindCriterion = EqualsValue("clip") })));
+        Assert.Equal(["both", "clipper-only", "faces-only"], await TitlesAsync(Related(
+            new SegmentFilter { SourceKeyCriterion = EqualsValue("ext:faces"), KindCriterion = EqualsValue("clip") },
+            conditionOperator: RelatedFilterConditionOperator.Or)));
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task DuplicatedPhashCriterion_True_FindsVideosSharingAPhashAcrossVideos()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

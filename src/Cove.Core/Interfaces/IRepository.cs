@@ -425,6 +425,8 @@ public class VideoFilter
     public MultiIdCriterion? PerformerTagsCriterion { get; set; }
     public IntCriterion? PerformerAgeCriterion { get; set; }
     public RelatedFilterCriterion<PerformerFilter>? PerformerFilterCriterion { get; set; }
+    /// <summary>Matches videos by the segments they host. Only the segment filter's <see cref="SegmentFilter.SourceKeyCriterion"/> and <see cref="SegmentFilter.KindCriterion"/> are applied.</summary>
+    public RelatedFilterCriterion<SegmentFilter>? SegmentFilterCriterion { get; set; }
     public StringCriterion? CaptionsCriterion { get; set; }
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
