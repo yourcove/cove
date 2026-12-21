@@ -685,6 +685,60 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task FilterExpression_AnyOfGroupsOfRowConditions_KeepEveryConditionOfEachGroup()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        context.Videos.AddRange(
+            CreateVideoWithFile("keep-organized"),
+            CreateVideoWithFile("keep-unorganized"),
+            CreateVideoWithFile("other-unorganized"),
+            CreateVideoWithFile("neither"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        foreach (var video in context.Videos.Where(video => video.Title == "keep-organized"))
+            video.Organized = true;
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static FilterExpressionNode<VideoFilter> Title(string value)
+            => new() { Filter = new VideoFilter { TitleCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = value } } };
+        // Any of (title "keep" and organized) or title "other": each group's conditions must all still hold
+        // after the groups are joined into one OR, and an empty condition still matches everything.
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new()
+                {
+                    Group = new FilterExpression<VideoFilter>
+                    {
+                        Children = [Title("keep"), new() { Filter = new VideoFilter { OrganizedCriterion = new BoolCriterion { Value = true } } }],
+                    },
+                },
+                Title("other"),
+            ],
+        };
+        var repository = new VideoRepository(context);
+
+        var (items, count) = await repository.FindAsync(
+            null, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, expression);
+        Assert.Equal(2, count);
+        Assert.Equal(["keep-organized", "other-unorganized"], items.Select(video => video.Title ?? string.Empty).ToArray());
+
+        var (everything, everythingCount) = await repository.FindAsync(
+            null,
+            new FindFilter { Page = 1, PerPage = 50, Sort = "title" },
+            TestContext.Current.CancellationToken,
+            new FilterExpression<VideoFilter>
+            {
+                Children = [Title("keep"), new() { Group = new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [new() { Filter = new VideoFilter() }, Title("other")] } }],
+            });
+        Assert.Equal(2, everythingCount);
+        Assert.Equal(["keep-organized", "keep-unorganized"], everything.Select(video => video.Title ?? string.Empty).ToArray());
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task FilterExpression_NotNegatesOneConditionOrNestedGroup()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
