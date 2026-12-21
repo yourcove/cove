@@ -1373,6 +1373,14 @@ export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
     step: 0.05,
     hint: "From 0 to 1. Segments without a confidence never match.",
   },
+  {
+    id: "duration",
+    label: "Duration",
+    type: "duration",
+    filterKey: "durationCriterion",
+    modifiers: ["GREATER_THAN", "LESS_THAN", "BETWEEN"],
+    defaultModifier: "GREATER_THAN",
+  },
 ];
 
 export function getRelatedCriteria(entityType: RelatedEntityType | undefined): CriterionDefinition[] {

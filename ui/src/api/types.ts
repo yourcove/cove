@@ -3649,7 +3649,12 @@ export interface VideoFilterCriteria {
   segmentFilterCriterion?: RelatedFilterCriterion<
     Pick<
       SegmentFilterCriteria,
-      "sourceKeyCriterion" | "kindCriterion" | "tagsCriterion" | "performersCriterion" | "confidenceCriterion"
+      | "sourceKeyCriterion"
+      | "kindCriterion"
+      | "tagsCriterion"
+      | "performersCriterion"
+      | "confidenceCriterion"
+      | "durationCriterion"
     >
   >;
   captionsCriterion?: StringCriterion;
