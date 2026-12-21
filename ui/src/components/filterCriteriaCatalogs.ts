@@ -1317,7 +1317,7 @@ function formatSegmentKindLabel(kind: string) {
 const distinctSegmentValues = async (load: () => Promise<{ value: string }[]>, format: (value: string) => string) =>
   (await load()).map(({ value }) => ({ value, label: format(value) }));
 
-// What a "Related Segments" condition can test. The server applies only these conditions.
+// What a "Related Segments" condition can test in the dialog. The server reads any segment-level field.
 export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
   {
     id: "source",
@@ -1351,6 +1351,15 @@ export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
     filterKey: "tagsCriterion",
     // A segment carries at most one tag, so "all of" and "none of" have no use here.
     modifiers: ["INCLUDES", "NOT_NULL", "IS_NULL"],
+  },
+  {
+    id: "performers",
+    label: "Performers",
+    type: "multiId",
+    entityType: "performers",
+    filterKey: "performersCriterion",
+    // A face or performer segment resolves to one performer, so only "any of" applies.
+    modifiers: ["INCLUDES"],
   },
 ];
 
