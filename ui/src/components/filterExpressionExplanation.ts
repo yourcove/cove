@@ -1,6 +1,7 @@
 import type { MetadataServer, RatingSystemOptions, RelatedFilterCriterion, StringCriterion } from "../api/types";
 import { formatFilterChipValue, formatRemoteIdFilterChipValue } from "./ActiveObjectFilterChips";
 import { getRelatedCriteria } from "./filterCriteriaCatalogs";
+import { relatedEntityNoun } from "./relatedEntityDisplay";
 import {
   getCriterionFilterValue,
   getExpressionConditionCriterion,
@@ -139,8 +140,7 @@ function explainExpressionLeaf(
   });
   const query = related.findFilter?.q?.trim();
   if (query) children.unshift({ text: `Text search contains “${query}”` });
-  const singular =
-    selected.entityType === "performers" ? "performer" : selected.entityType === "videos" ? "video" : "related item";
+  const singular = relatedEntityNoun(selected.entityType) ?? "related item";
   const mode = related.mode ?? (related.exclude ? "none" : "atLeastOne");
   if (children.length === 0) {
     if (mode === "none") return { text: `No ${singular} matches` };

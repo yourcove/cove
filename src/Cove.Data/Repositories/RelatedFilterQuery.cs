@@ -26,6 +26,60 @@ public static class RelatedFilterQuery
         return ApplyVideoPerformerLinkMatch(query, visiblePerformerIds, matchingLinks, Mode(criterion), UsesLegacyNone(criterion));
     }
 
+    /// <summary>
+    /// Matches videos by the segments they host, reading the segment filter as the segment library does.
+    /// A filter without conditions matches every segment, so "at least one" means the video has segments.
+    /// Fields that choose the host, the video title and text search are refused.
+    /// </summary>
+    public static async Task<IQueryable<Video>> ApplySegmentsToVideosAsync(
+        CoveContext db,
+        IQueryable<Video> query,
+        RelatedFilterCriterion<SegmentFilter>? criterion,
+        CancellationToken ct = default)
+    {
+        if (criterion == null) return query;
+        var videoSegments = db.Segments.Where(segment => segment.HostType == SegmentHostType.Video);
+        var matching = await BuildMatchingSegmentsAsync(db, videoSegments, criterion, ct);
+
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.Every => query.Where(video => videoSegments.Any(segment => segment.HostId == video.Id)
+                && !videoSegments.Any(segment => segment.HostId == video.Id && !matching.Any(match => match.Id == segment.Id))),
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(video => videoSegments.Any(segment => segment.HostId == video.Id)
+                && !matching.Any(match => match.HostId == video.Id)),
+            RelatedFilterMode.None => query.Where(video => !matching.Any(match => match.HostId == video.Id)),
+            _ => query.Where(video => matching.Any(match => match.HostId == video.Id)),
+        };
+    }
+
+    private static async Task<IQueryable<Segment>> BuildMatchingSegmentsAsync(
+        CoveContext db,
+        IQueryable<Segment> segments,
+        RelatedFilterCriterion<SegmentFilter> criterion,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
+            throw new FilterCriterionException("Related segments can't be matched by text search.");
+        var filter = criterion.ObjectFilter ?? new SegmentFilter();
+        if (SegmentFilterQuery.UnsupportedRelatedFields(filter, SegmentHostType.Video) is { Count: > 0 } unsupported)
+            throw new FilterCriterionException($"Related segments can't be matched by {string.Join(", ", unsupported)}: the video they belong to already decides those.");
+
+        var conditions = await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct);
+        if (conditions.Count == 0) return segments;
+        if (criterion.ConditionOperator == RelatedFilterConditionOperator.Or)
+        {
+            IQueryable<Segment>? union = null;
+            foreach (var condition in conditions)
+                union = Union(union, condition(segments));
+            return union!;
+        }
+
+        var matching = segments;
+        foreach (var condition in conditions)
+            matching = condition(matching);
+        return matching;
+    }
+
     public static async Task<IQueryable<Video>> ApplyDistinctVideoPerformersAsync(
         CoveContext db,
         IQueryable<Video> query,

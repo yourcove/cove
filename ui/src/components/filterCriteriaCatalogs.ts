@@ -10,7 +10,9 @@ import type {
   TextFilterCriteria,
   GroupFilterCriteria,
 } from "../api/types";
-import type { CriteriaDefinitionList, CriterionDefinition, EntityType } from "./filterCriteriaTypes";
+import { segmentLibrary } from "../api/client";
+import { formatSourceKeyLabel } from "../utils/sourceKeyLabel";
+import type { CriteriaDefinitionList, CriterionDefinition, RelatedEntityType } from "./filterCriteriaTypes";
 
 const NON_NULL_NUMBER_MODIFIERS: CriterionModifier[] = [
   "EQUALS",
@@ -205,6 +207,16 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
         filterKey: "performerOccurrenceTagsCriterion",
       },
     ],
+  },
+  {
+    id: "relatedSegments",
+    label: "Related Segments",
+    type: "related",
+    entityType: "segments",
+    filterKey: "segmentFilterCriterion",
+    category: "related",
+    relatedCriteria: () => getRelatedCriteria("segments"),
+    relatedResultLabel: "videos",
   },
   { id: "resumeTime", label: "Resume Time", type: "number", filterKey: "resumeTimeCriterion" },
   { id: "playDuration", label: "Play Duration", type: "duration", filterKey: "playDurationCriterion" },
@@ -1292,7 +1304,86 @@ export const GROUP_CRITERIA: CriteriaDefinitionList<GroupFilterCriteria> = [
   { id: "updatedAt", label: "Updated At", type: "timestamp", filterKey: "updatedAtCriterion" },
 ];
 
-export function getRelatedCriteria(entityType: EntityType | undefined): CriterionDefinition[] {
+function formatSegmentKindLabel(kind: string) {
+  return (
+    kind
+      .split(/[._-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ") || kind
+  );
+}
+
+const distinctSegmentValues = async (load: () => Promise<{ value: string }[]>, format: (value: string) => string) =>
+  (await load()).map(({ value }) => ({ value, label: format(value) }));
+
+// What a "Related Segments" condition can test in the dialog. The server reads any segment-level field.
+export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
+  {
+    id: "source",
+    label: "Source",
+    type: "enum",
+    filterKey: "sourceKeyCriterion",
+    modifiers: ["EQUALS", "NOT_EQUALS"],
+    formatOptionValue: formatSourceKeyLabel,
+    loadOptions: {
+      queryKey: ["filter-options", "segment-source-keys"],
+      load: () => distinctSegmentValues(segmentLibrary.distinctSourceKeys, formatSourceKeyLabel),
+    },
+  },
+  {
+    id: "kind",
+    label: "Kind",
+    type: "enum",
+    filterKey: "kindCriterion",
+    modifiers: ["EQUALS", "NOT_EQUALS"],
+    formatOptionValue: formatSegmentKindLabel,
+    loadOptions: {
+      queryKey: ["filter-options", "segment-kinds"],
+      load: () => distinctSegmentValues(segmentLibrary.distinctKinds, formatSegmentKindLabel),
+    },
+  },
+  {
+    id: "tags",
+    label: "Tags",
+    type: "multiId",
+    entityType: "tags",
+    filterKey: "tagsCriterion",
+    // A segment carries at most one tag, so "all of" and "none of" have no use here.
+    modifiers: ["INCLUDES", "NOT_NULL", "IS_NULL"],
+  },
+  {
+    id: "performers",
+    label: "Performers",
+    type: "multiId",
+    entityType: "performers",
+    filterKey: "performersCriterion",
+    // A face or performer segment resolves to one performer, so only "any of" applies.
+    modifiers: ["INCLUDES"],
+  },
+  {
+    id: "confidence",
+    label: "Confidence",
+    type: "number",
+    filterKey: "confidenceCriterion",
+    modifiers: ["GREATER_THAN", "LESS_THAN", "BETWEEN"],
+    defaultModifier: "GREATER_THAN",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    hint: "From 0 to 1. Segments without a confidence never match.",
+  },
+  {
+    id: "duration",
+    label: "Duration",
+    type: "duration",
+    filterKey: "durationCriterion",
+    modifiers: ["GREATER_THAN", "LESS_THAN", "BETWEEN"],
+    defaultModifier: "GREATER_THAN",
+  },
+];
+
+export function getRelatedCriteria(entityType: RelatedEntityType | undefined): CriterionDefinition[] {
   const criteria =
     entityType === "performers"
       ? PERFORMER_CRITERIA
@@ -1300,6 +1391,8 @@ export function getRelatedCriteria(entityType: EntityType | undefined): Criterio
         ? VIDEO_CRITERIA
         : entityType === "audios"
           ? AUDIO_CRITERIA
-          : [];
+          : entityType === "segments"
+            ? SEGMENT_RELATED_CRITERIA
+            : [];
   return criteria.filter((criterion) => criterion.type !== "related");
 }

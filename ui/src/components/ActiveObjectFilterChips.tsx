@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Film, Headphones, Users, X } from "lucide-react";
+import { X } from "lucide-react";
+import { relatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { groups, performers, studios, tagGroups, tags } from "../api/client";
 import { formatHumanDuration } from "../utils/durationFormat";
@@ -292,14 +293,7 @@ export function formatFilterChipValue(
     return `${modifier} ${criterion.values.join(", ")}`.trim();
 
   if (def?.type === "related") {
-    const singular =
-      def.entityType === "performers"
-        ? "performer"
-        : def.entityType === "videos"
-          ? "video"
-          : def.entityType === "audios"
-            ? "audio"
-            : "item";
+    const singular = relatedEntityNoun(def.entityType) ?? "item";
     const q = criterion.findFilter?.q?.trim();
     const conditionCount = criterion.objectFilter ? Object.keys(criterion.objectFilter).length : 0;
     const details =
@@ -1061,7 +1055,7 @@ function ExpressionLeafSummary({
     >
       {entries.map(({ key, value, endpointValue, def }, entryIndex) => {
         if (def?.type === "related") {
-          const RelatedIcon = def.entityType === "performers" ? Users : def.entityType === "audios" ? Headphones : Film;
+          const RelatedIcon = relatedEntityIcon(def.entityType);
           const related = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
           const nestedCriteria = [...(def.relatedContextCriteria ?? []), ...(def.relatedCriteria?.() ?? [])];
           const nestedObject =
@@ -1111,8 +1105,7 @@ function ExpressionLeafSummary({
               )}
               {related._matchAll === true && !q && nestedEntries.length === 0 ? (
                 <span className="rounded bg-card px-1.5 py-0.5">
-                  Any related{" "}
-                  {def.entityType === "performers" ? "performer" : def.entityType === "audios" ? "audio" : "video"}
+                  Any related {relatedEntityNoun(def.entityType) ?? "video"}
                 </span>
               ) : null}
             </span>
@@ -1489,15 +1482,8 @@ function RelatedFilterChipGroup({
     ),
   );
   const nestedEntries = getLogicalFilterEntries(nestedCriteria, { ...contextFilter, ...related.objectFilter });
-  const singular =
-    def.entityType === "performers"
-      ? "performer"
-      : def.entityType === "videos"
-        ? "video"
-        : def.entityType === "audios"
-          ? "audio"
-          : "item";
-  const EntityIcon = def.entityType === "performers" ? Users : def.entityType === "audios" ? Headphones : Film;
+  const singular = relatedEntityNoun(def.entityType) ?? "item";
+  const EntityIcon = relatedEntityIcon(def.entityType);
   const relationshipMode = related.mode ?? (related.exclude ? "none" : "atLeastOne");
   const conditionWord = related.conditionOperator === "or" ? "any" : "all";
   const modeLabel =
@@ -1706,14 +1692,7 @@ function RelatedExpressionLeafDisplay({
     ),
   );
   const nestedEntries = getLogicalFilterEntries(nestedCriteria, { ...contextObject, ...nestedObject });
-  const singular =
-    def.entityType === "performers"
-      ? "performer"
-      : def.entityType === "videos"
-        ? "video"
-        : def.entityType === "audios"
-          ? "audio"
-          : "item";
+  const singular = relatedEntityNoun(def.entityType) ?? "item";
   const q =
     typeof (related.findFilter as { q?: unknown } | undefined)?.q === "string"
       ? (related.findFilter as { q: string }).q.trim()
