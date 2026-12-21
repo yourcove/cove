@@ -3645,6 +3645,8 @@ export interface VideoFilterCriteria {
   performerTagsCriterion?: MultiIdCriterion;
   performerAgeCriterion?: IntCriterion;
   performerFilterCriterion?: RelatedFilterCriterion<PerformerFilterCriteria>;
+  /** Matches by the video's segments; only `sourceKeyCriterion` and `kindCriterion` apply. */
+  segmentFilterCriterion?: RelatedFilterCriterion<Pick<SegmentFilterCriteria, "sourceKeyCriterion" | "kindCriterion">>;
   captionsCriterion?: StringCriterion;
   orientationCriterion?: StringCriterion;
   customFieldCriterion?: CustomFieldCriterion;

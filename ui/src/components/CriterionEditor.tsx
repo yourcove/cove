@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type {
   AiAnalysisCriterion,
   BoolCriterion,
@@ -163,6 +165,17 @@ export function CriterionEditor({
         />
       );
     case "enum":
+      if (criterion.loadOptions && !criterion.multiSelectOptions) {
+        return (
+          <LoadedEnumEditor
+            criterion={criterion}
+            loadOptions={criterion.loadOptions}
+            value={value as StringCriterion | undefined}
+            onChange={onChange}
+            modifiers={modifiers}
+          />
+        );
+      }
       return criterion.multiSelectOptions ? (
         <MultiEnumEditor
           value={value as StringCriterion | undefined}
@@ -196,6 +209,8 @@ export function CriterionEditor({
         />
       );
     case "multiId":
+      // Segments are only a related-criterion target and have no ID picker.
+      if (entityType === "segments") return null;
       return (
         <MultiIdEditor
           value={value as MultiIdCriterion | undefined}
@@ -209,4 +224,35 @@ export function CriterionEditor({
     default:
       return null;
   }
+}
+
+// An enum criterion whose options come from the library, such as segment sources. A stored value
+// that is not among the loaded options stays selectable under its formatted name.
+function LoadedEnumEditor({
+  criterion,
+  loadOptions,
+  value,
+  onChange,
+  modifiers,
+}: {
+  criterion: CriterionDefinition;
+  loadOptions: NonNullable<CriterionDefinition["loadOptions"]>;
+  value?: StringCriterion;
+  onChange: (v: unknown) => void;
+  modifiers: CriterionModifier[];
+}) {
+  const { data: loaded = [] } = useQuery({
+    queryKey: loadOptions.queryKey,
+    queryFn: loadOptions.load,
+    staleTime: 60_000,
+  });
+  const options = useMemo(() => {
+    const merged = [...(criterion.options ?? []), ...loaded];
+    const current = value?.value;
+    if (current && !merged.some((option) => option.value === current)) {
+      merged.push({ value: current, label: criterion.formatOptionValue?.(current) ?? current });
+    }
+    return merged;
+  }, [criterion, loaded, value?.value]);
+  return <EnumEditor value={value} onChange={onChange} options={options} modifiers={modifiers} />;
 }

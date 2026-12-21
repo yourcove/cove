@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Film, Headphones, Search, Users } from "lucide-react";
+import { ArrowLeft, Search } from "lucide-react";
 import { savedFilters as savedFiltersApi } from "../api/client";
 import type { RelatedFilterCriterion } from "../api/types";
 import type { RelatedFilterChipFacet } from "./ActiveObjectFilterChips";
 import { getRelatedCriteria } from "./filterCriteriaCatalogs";
+import { RelatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
 import { useSfwMode } from "../state/AppConfigContext";
 import {
   getCriterionFilterValue,
@@ -41,11 +42,12 @@ export function RelatedFilterWorkspace({
   onSelectionChange: (selection: { facet: RelatedFilterChipFacet; nestedCriterionId?: string } | null) => void;
 }) {
   const entityType = criterion.entityType!;
-  const singular = entityType === "performers" ? "performer" : entityType === "audios" ? "audio" : "video";
-  const plural = entityType === "performers" ? "performers" : entityType === "audios" ? "audios" : "videos";
+  const singular = relatedEntityNoun(entityType) ?? "video";
+  const plural = `${singular}s`;
   const resultPlural = criterion.relatedResultLabel ?? (entityType === "performers" ? "videos" : "performers");
   const relativePronoun = entityType === "performers" ? "who" : "that";
-  const EntityIcon = entityType === "performers" ? Users : entityType === "audios" ? Headphones : Film;
+  // A related segment matches only by its own conditions: it has no saved filters in this shape and no text search.
+  const supportsSavedFiltersAndSearch = entityType !== "segments";
   const sfwMode = useSfwMode();
   const nestedCriteria = useMemo(
     () => [
@@ -83,6 +85,7 @@ export function RelatedFilterWorkspace({
   } = useQuery({
     queryKey: ["saved-filters", entityType],
     queryFn: () => savedFiltersApi.list(entityType),
+    enabled: supportsSavedFiltersAndSearch,
   });
   const selectedSavedFilterId =
     savedFilters.find((savedFilter) => savedFilter.name === related._savedFilterName)?.id ?? "";
@@ -189,7 +192,9 @@ export function RelatedFilterWorkspace({
   const activeConditionCount =
     nestedCriteria.filter((candidate) => isCriterionValueValid(getNestedValue(candidate), candidate)).length +
     (related.findFilter?.q?.trim() ? 1 : 0);
-  const showTextSearch = !criteriaSearch.trim() || "text search".includes(criteriaSearch.trim().toLowerCase());
+  const showTextSearch =
+    supportsSavedFiltersAndSearch &&
+    (!criteriaSearch.trim() || "text search".includes(criteriaSearch.trim().toLowerCase()));
   const visibleNavigatorKeys = [
     ...(showTextSearch ? ["search"] : []),
     ...activeCriteria.map((candidate) => candidate.id),
@@ -290,27 +295,31 @@ export function RelatedFilterWorkspace({
           aria-label={`${criterion.label} criteria`}
         >
           <div className="space-y-3 border-b border-border p-3 md:p-4">
-            <LabeledControl label={`Saved ${singular} filter`}>
-              <select
-                data-filter-primary-control
-                aria-label={`Saved ${singular} filter`}
-                value={selectedSavedFilterId}
-                onChange={(event) => chooseSavedFilter(event.target.value)}
-                className="min-h-11 w-full rounded-lg border border-border bg-input px-3 py-2 text-base text-foreground focus:border-accent focus:outline-none md:text-sm"
-              >
-                <option value="">Choose a saved filter…</option>
-                {savedFilters.map((savedFilter) => (
-                  <option key={savedFilter.id} value={savedFilter.id}>
-                    {savedFilter.name}
-                  </option>
-                ))}
-              </select>
-            </LabeledControl>
-            {savedFiltersPending ? <p className="text-xs text-muted">Loading saved filters…</p> : null}
-            {savedFiltersError ? (
-              <p className="text-xs text-red-300">
-                Saved filters are unavailable. You can still build the filter here.
-              </p>
+            {supportsSavedFiltersAndSearch ? (
+              <>
+                <LabeledControl label={`Saved ${singular} filter`}>
+                  <select
+                    data-filter-primary-control
+                    aria-label={`Saved ${singular} filter`}
+                    value={selectedSavedFilterId}
+                    onChange={(event) => chooseSavedFilter(event.target.value)}
+                    className="min-h-11 w-full rounded-lg border border-border bg-input px-3 py-2 text-base text-foreground focus:border-accent focus:outline-none md:text-sm"
+                  >
+                    <option value="">Choose a saved filter…</option>
+                    {savedFilters.map((savedFilter) => (
+                      <option key={savedFilter.id} value={savedFilter.id}>
+                        {savedFilter.name}
+                      </option>
+                    ))}
+                  </select>
+                </LabeledControl>
+                {savedFiltersPending ? <p className="text-xs text-muted">Loading saved filters…</p> : null}
+                {savedFiltersError ? (
+                  <p className="text-xs text-red-300">
+                    Saved filters are unavailable. You can still build the filter here.
+                  </p>
+                ) : null}
+              </>
             ) : null}
             <label className="relative block">
               <span className="sr-only">Search {singular} filter criteria</span>
@@ -490,7 +499,7 @@ export function RelatedFilterWorkspace({
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
               <div className="max-w-sm">
-                <EntityIcon className="mx-auto mb-3 h-8 w-8 text-muted" />
+                <RelatedEntityIcon entityType={entityType} className="mx-auto mb-3 h-8 w-8 text-muted" />
                 <h4 className="text-lg font-semibold text-foreground">
                   {relationshipMode === "every"
                     ? `Find ${resultPlural} where every ${singular} matches`
@@ -503,7 +512,9 @@ export function RelatedFilterWorkspace({
                     ? `Show ${resultPlural} with at least one ${singular}, where every related ${singular} matches all filters.`
                     : relationshipMode === "none"
                       ? `Show ${resultPlural} with at least one ${singular}, where no related ${singular} matches all filters.`
-                      : `Show ${resultPlural} with a ${singular} ${relativePronoun} matches a saved filter, the filters you add here, or both. All filters must match the same ${singular}.`}
+                      : supportsSavedFiltersAndSearch
+                        ? `Show ${resultPlural} with a ${singular} ${relativePronoun} matches a saved filter, the filters you add here, or both. All filters must match the same ${singular}.`
+                        : `Show ${resultPlural} with a ${singular} ${relativePronoun} matches the filters you add here. All filters must match the same ${singular}.`}
                 </p>
                 {value ? (
                   <button

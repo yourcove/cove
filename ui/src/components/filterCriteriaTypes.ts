@@ -31,13 +31,15 @@ export type EntityType =
   | "videos"
   | "audios"
   | "faces";
+/** What a related criterion can point at: a listed entity type, or segments, which have no picker of their own. */
+export type RelatedEntityType = EntityType | "segments";
 export const MAX_DISTINCT_RELATED_CONDITIONS = 8;
 
 export interface CriterionDefinition<TFilterKey extends string = string> {
   id: string;
   label: string;
   type: CriterionType;
-  entityType?: EntityType;
+  entityType?: RelatedEntityType;
   filterKey: TFilterKey;
   category?: "related";
   /** Lazily resolves the criteria available inside a related-entity workspace. */
@@ -62,6 +64,8 @@ export interface CriterionDefinition<TFilterKey extends string = string> {
   options?: { value: string; label: string }[];
   /** Names an option value that is not in options yet, such as a filter applied before its options load. */
   formatOptionValue?: (value: string) => string;
+  /** Loads the options of an "enum" criterion when the editor opens, for values only the library knows. */
+  loadOptions?: { queryKey: readonly unknown[]; load: () => Promise<{ value: string; label: string }[]> };
   multiSelectOptions?: boolean;
   hierarchyToggleLabel?: string;
   /** For a Groups criterion: which items the list matches, so the picker offers only the dynamic groups it can filter by. */

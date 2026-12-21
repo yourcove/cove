@@ -1,19 +1,7 @@
 import { useState, useMemo, useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
-import {
-  X,
-  Search,
-  Pin,
-  PinOff,
-  Plus,
-  ArrowLeft,
-  Film,
-  Headphones,
-  Users,
-  Workflow,
-  ChevronDown,
-  ChevronUp,
-} from "lucide-react";
+import { X, Search, Pin, PinOff, Plus, ArrowLeft, Workflow, ChevronDown, ChevronUp } from "lucide-react";
 import type { RelatedFilterCriterion, FilterExpression } from "../api/types";
+import { RelatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
 import {
   ActiveObjectFilterChips,
   getFilterChipTargetKey,
@@ -379,6 +367,8 @@ export function FilterDialog({
     selectedItem?.kind === "criterion" && selectedItem.criterion.type === "related"
       ? selectedItem.criterion
       : undefined;
+  const relatedWorkspaceNoun = relatedEntityNoun(relatedWorkspaceCriterion?.entityType) ?? "video";
+  const relatedWorkspaceTitle = `${relatedWorkspaceNoun.charAt(0).toUpperCase()}${relatedWorkspaceNoun.slice(1)}s`;
   const relatedExpressionInstances = useMemo(
     () =>
       relatedWorkspaceCriterion
@@ -1632,22 +1622,10 @@ export function FilterDialog({
             ) : null}
             {relatedWorkspaceCriterion ? (
               <span
-                aria-label={
-                  relatedWorkspaceCriterion.entityType === "performers"
-                    ? "Performers"
-                    : relatedWorkspaceCriterion.entityType === "audios"
-                      ? "Audios"
-                      : "Videos"
-                }
+                aria-label={relatedWorkspaceTitle}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent"
               >
-                {relatedWorkspaceCriterion.entityType === "performers" ? (
-                  <Users className="h-4 w-4" />
-                ) : relatedWorkspaceCriterion.entityType === "audios" ? (
-                  <Headphones className="h-4 w-4" />
-                ) : (
-                  <Film className="h-4 w-4" />
-                )}
+                <RelatedEntityIcon entityType={relatedWorkspaceCriterion.entityType} className="h-4 w-4" />
               </span>
             ) : null}
             <h2 id="filter-dialog-title" className="truncate text-lg font-semibold text-foreground">
@@ -1961,12 +1939,7 @@ export function FilterDialog({
                   onRemove={handleRemoveRelatedWorkspaceChip}
                   rovingKeyboardAccess
                   onFocusFallback={() => {
-                    const searchLabel =
-                      relatedWorkspaceCriterion.entityType === "performers"
-                        ? "Search performer filter criteria"
-                        : relatedWorkspaceCriterion.entityType === "audios"
-                          ? "Search audio filter criteria"
-                          : "Search video filter criteria";
+                    const searchLabel = `Search ${relatedWorkspaceNoun} filter criteria`;
                     window.setTimeout(
                       () => dialogRef.current?.querySelector<HTMLElement>(`[aria-label="${searchLabel}"]`)?.focus(),
                       0,
@@ -2345,8 +2318,8 @@ export function FilterDialog({
                   disabled={relatedConditionLimitReached}
                   data-simple-return-focus={`repeat-${relatedWorkspaceCriterion.id}`}
                   className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-secondary hover:bg-card hover:text-foreground disabled:opacity-40"
-                  title={`Add another ${relatedWorkspaceCriterion.entityType === "performers" ? "performer" : relatedWorkspaceCriterion.entityType === "audios" ? "audio" : "video"} condition`}
-                  aria-label={`Add another ${relatedWorkspaceCriterion.entityType === "performers" ? "performer" : relatedWorkspaceCriterion.entityType === "audios" ? "audio" : "video"} condition`}
+                  title={`Add another ${relatedWorkspaceNoun} condition`}
+                  aria-label={`Add another ${relatedWorkspaceNoun} condition`}
                 >
                   <Plus className="h-4 w-4" />
                 </button>
