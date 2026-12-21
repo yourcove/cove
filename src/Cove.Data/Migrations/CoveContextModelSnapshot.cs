@@ -5342,6 +5342,11 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("HasSquareFiles");
 
+                    b.HasIndex("Id")
+                        .HasDatabaseName("IX_videos_Id_totals");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "MaxDuration", "MaxFileSize" });
+
                     b.HasIndex("IsVr");
 
                     b.HasIndex("MaxBitRate");

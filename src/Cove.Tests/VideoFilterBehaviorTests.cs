@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Cove.Api.Controllers;
 using Cove.Api.Helpers;
 using Cove.Api.Services;
@@ -15,8 +16,10 @@ using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
 
 namespace Cove.Tests;
 
@@ -3003,6 +3006,78 @@ public class VideoFilterBehaviorTests
     }
 
     [Fact]
+    public void Videos_HaveCoveringIndexForListTotals()
+    {
+        using var context = CreateModelContext();
+
+        var entityType = context.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(Video));
+        var index = Assert.Single(entityType!.GetIndexes(), candidate => candidate.GetDatabaseName() == "IX_videos_Id_totals");
+
+        Assert.Equal([nameof(Video.Id)], index.Properties.Select(property => property.Name));
+        Assert.Equal(
+            [nameof(Video.MaxDuration), nameof(Video.MaxFileSize)],
+            Assert.IsType<string[]>(index.FindAnnotation("Npgsql:IndexInclude")!.Value));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AggregateAsync_ReadsTheTotalsFromTheCoveringIndexAlone()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var explainer = new TotalsPlanInterceptor();
+        await using var context = await CreateContextAsync(database, options => options.AddInterceptors(explainer));
+        context.Videos.AddRange(CreateVideoWithFile("inside"), CreateVideoWithFile("outside", folderPath: @"D:\other"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await context.Database.ExecuteSqlRawAsync("VACUUM ANALYZE videos", TestContext.Current.CancellationToken);
+        var repository = new VideoRepository(context);
+
+        // With a table this small a sequential scan is cheapest, so rule it out to see which index can serve the sums.
+        await using var transaction = await context.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await context.Database.ExecuteSqlRawAsync("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off", TestContext.Current.CancellationToken);
+        var all = await repository.AggregateAsync(null, null, TestContext.Current.CancellationToken);
+        var underFolder = await repository.AggregateAsync(
+            new VideoFilter { PathCriterion = new StringCriterion { Value = @"C:\library", Modifier = CriterionModifier.UnderPath } },
+            null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(new VideoAggregate(2, 240, 2048), all);
+        Assert.Equal(new VideoAggregate(1, 120, 1024), underFolder);
+        Assert.Equal(2, explainer.Plans.Count);
+        Assert.All(explainer.Plans, plan => Assert.Contains("Index Only Scan using \"IX_videos_Id_totals\" on videos", plan, StringComparison.Ordinal));
+    }
+
+    // Explains each totals query on its own connection and transaction, with the same parameters, before it runs.
+    private sealed class TotalsPlanInterceptor : DbCommandInterceptor
+    {
+        public List<string> Plans { get; } = [];
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("sum(", StringComparison.OrdinalIgnoreCase))
+            {
+                await using var explain = command.Connection!.CreateCommand();
+                explain.Transaction = command.Transaction;
+                explain.CommandText = "EXPLAIN " + command.CommandText;
+                foreach (NpgsqlParameter parameter in command.Parameters)
+                    explain.Parameters.Add(parameter.Clone());
+                var lines = new List<string>();
+                await using (var reader = await explain.ExecuteReaderAsync(cancellationToken))
+                {
+                    while (await reader.ReadAsync(cancellationToken))
+                        lines.Add(reader.GetString(0));
+                }
+                Plans.Add(string.Join("\n", lines));
+            }
+
+            return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
     [RequiresPostgres]
     public async Task HasSegmentsCriterion_FiltersVideosByRawSegmentPresence()
     {
@@ -3790,7 +3865,7 @@ public class VideoFilterBehaviorTests
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
-    private static async Task<CoveContext> CreateContextAsync(CovePostgresDatabase database)
+    private static async Task<CoveContext> CreateContextAsync(CovePostgresDatabase database, Action<DbContextOptionsBuilder<CoveContext>>? configure = null)
     {
         // The signed-in user owns the favorites and play history some tests record, so its row has to exist.
         await using (var seed = database.CreateContext())
@@ -3810,7 +3885,7 @@ public class VideoFilterBehaviorTests
             Roles = new HashSet<string>(),
         });
 
-        return new CoveContext(database.CreateOptions(), principalAccessor);
+        return new CoveContext(database.CreateOptions(configure), principalAccessor);
     }
 
     private sealed class FixedPrincipalAccessor(CovePrincipal principal) : ICurrentPrincipalAccessor
