@@ -1317,7 +1317,7 @@ function formatSegmentKindLabel(kind: string) {
 const distinctSegmentValues = async (load: () => Promise<{ value: string }[]>, format: (value: string) => string) =>
   (await load()).map(({ value }) => ({ value, label: format(value) }));
 
-// What a "Related Segments" condition can test. The server applies only these two conditions.
+// What a "Related Segments" condition can test. The server applies only these conditions.
 export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
   {
     id: "source",
@@ -1342,6 +1342,15 @@ export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
       queryKey: ["filter-options", "segment-kinds"],
       load: () => distinctSegmentValues(segmentLibrary.distinctKinds, formatSegmentKindLabel),
     },
+  },
+  {
+    id: "tags",
+    label: "Tags",
+    type: "multiId",
+    entityType: "tags",
+    filterKey: "tagsCriterion",
+    // A segment carries at most one tag, so "all of" and "none of" have no use here.
+    modifiers: ["INCLUDES", "NOT_NULL", "IS_NULL"],
   },
 ];
 
