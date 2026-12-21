@@ -16,7 +16,7 @@ public sealed class FilterExpressionQueryShapeTests
         => new() { Filter = new VideoFilter { TitleCriterion = new StringCriterion { Modifier = modifier, Value = value } } };
 
     [Fact]
-    public async Task OrAndNotBranches_CompareIdsWithoutRepeatingTheConditionsBeforeThem()
+    public async Task OrAndNotBranches_DoNotRepeatTheConditionsBeforeThem()
     {
         await using var db = CreatePostgresContext();
         var expression = new FilterExpression<VideoFilter>
@@ -36,10 +36,57 @@ public sealed class FilterExpressionQueryShapeTests
         // Each condition appears once: the OR branches and the NOT start from the library, not from the prefix.
         foreach (var value in new[] { "prefix", "alpha", "beta", "gamma", "delta" })
             Assert.Equal(1, sql.Split(value).Length - 1);
-        Assert.Equal(2, sql.Split("UNION").Length - 1);
+        // Title branches test only the row, so they join one OR instead of a union.
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("EXCEPT", sql, StringComparison.Ordinal);
-        // The branches carry ids only, so the union never compares whole rows.
+        // The NOT branch carries ids only, so it never compares whole rows.
         Assert.DoesNotContain("\"Captions\"", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnyOfFolders_ReadsTheVideosTableOnce()
+    {
+        await using var db = CreatePostgresContext();
+        static FilterExpressionNode<VideoFilter> Under(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = folder } } };
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children = [Under("B:/"), Under("C:/"), Under("P:/"), Under("Q:/"), Under("W:/")],
+        };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        // One scan with the folders in one OR, not one scan for each folder joined back by id.
+        Assert.Equal(1, sql.Split("FROM videos").Length - 1);
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnyOfRowAndRelatedConditions_UnionsTheRowConditionsAsOneBranch()
+    {
+        await using var db = CreatePostgresContext();
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                Title("alpha"),
+                new() { Filter = new VideoFilter { UrlCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "beta" } } },
+                Title("gamma"),
+            ],
+        };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        // The URL condition reads another table, so it stays a branch of its own; both titles share the other.
+        Assert.Equal(1, sql.Split("UNION").Length - 1);
+        foreach (var value in new[] { "alpha", "beta", "gamma" })
+            Assert.Equal(1, sql.Split(value).Length - 1);
     }
 
     [Fact]

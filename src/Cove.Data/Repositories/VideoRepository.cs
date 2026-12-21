@@ -174,7 +174,7 @@ public class VideoRepository : IVideoRepository
                 branches.Add(await ApplyExpressionNodeAsync(expressionRoot, child));
             return group.Operator == FilterExpressionOperator.JustOne
                 ? FilterExpressionQuery.MatchingExactlyOne(input, branches)
-                : FilterExpressionQuery.MatchingAny(input, branches);
+                : FilterExpressionQuery.MatchingAny(expressionRoot, input, branches);
         }
 
         if (filter != null)

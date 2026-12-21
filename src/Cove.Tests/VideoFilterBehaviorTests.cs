@@ -629,6 +629,62 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task FilterExpression_AnyOfFolders_MatchesEachFolderWithinTheConditionsBeforeIt()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var linked = CreateVideoWithFile("keep-d-linked", folderPath: @"D:\movies", basename: "linked.mp4");
+        linked.Urls.Add(new VideoUrl { Url = "https://example.test/special" });
+        context.Videos.AddRange(
+            CreateVideoWithFile("keep-b", folderPath: @"B:\movies", basename: "b.mp4"),
+            CreateVideoWithFile("keep-c-nested", folderPath: @"C:\clips\deep", basename: "c.mp4"),
+            CreateVideoWithFile("skip-c", folderPath: @"C:\clips", basename: "skipped.mp4"),
+            CreateVideoWithFile("keep-d", folderPath: @"D:\movies", basename: "d.mp4"),
+            CreateVideoWithFile("keep-bc-prefix", folderPath: @"BC:\movies", basename: "bc.mp4"),
+            linked);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static FilterExpressionNode<VideoFilter> Under(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = folder } } };
+        var repository = new VideoRepository(context);
+        async Task<(string[] Titles, int Count)> Find(FilterExpression<VideoFilter> expression)
+        {
+            var (items, count) = await repository.FindAsync(
+                null, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, expression);
+            return (items.Select(video => video.Title ?? string.Empty).Order().ToArray(), count);
+        }
+
+        var folders = await Find(new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [Under(@"B:\"), Under("C:/")] });
+        Assert.Equal(3, folders.Count);
+        Assert.Equal(["keep-b", "keep-c-nested", "skip-c"], folders.Titles);
+
+        // A condition before the group still applies, and a branch that reads another table joins the folders.
+        var narrowed = await Find(new FilterExpression<VideoFilter>
+        {
+            Children =
+            [
+                new() { Filter = new VideoFilter { TitleCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "keep" } } },
+                new()
+                {
+                    Group = new FilterExpression<VideoFilter>
+                    {
+                        Operator = FilterExpressionOperator.Or,
+                        Children =
+                        [
+                            Under("B:/"),
+                            Under("C:/"),
+                            new() { Filter = new VideoFilter { UrlCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "special" } } },
+                        ],
+                    },
+                },
+            ],
+        });
+        Assert.Equal(3, narrowed.Count);
+        Assert.Equal(["keep-b", "keep-c-nested", "keep-d-linked"], narrowed.Titles);
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task FilterExpression_NotNegatesOneConditionOrNestedGroup()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

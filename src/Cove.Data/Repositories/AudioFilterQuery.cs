@@ -97,7 +97,7 @@ public static class AudioFilterQuery
             branches.Add(await ApplyNodeAsync(root, child));
         return group.Operator == FilterExpressionOperator.JustOne
             ? FilterExpressionQuery.MatchingExactlyOne(input, branches)
-            : FilterExpressionQuery.MatchingAny(input, branches);
+            : FilterExpressionQuery.MatchingAny(root, input, branches);
     }
 
     private static IQueryable<Audio> ApplyFilter(CoveContext db, IQueryable<Audio> query, AudioFilter? filter, IReadOnlyList<int[]>? tagGroups, IReadOnlyList<int[]>? requiredTagGroups, IReadOnlyList<int[]>? studioGroups, IReadOnlyList<int[]>? requiredStudioGroups, IReadOnlyList<int[]>? performerTagGroups)
