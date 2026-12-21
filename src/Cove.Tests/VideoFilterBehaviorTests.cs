@@ -685,6 +685,38 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task PathCriterion_UnderPath_MatchesClipsByTheirSourceVideosFiles()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var inside = CreateVideoWithFile("inside", folderPath: @"C:\library\matching", basename: "inside.mp4");
+        var outside = CreateVideoWithFile("outside", folderPath: @"C:\library\other", basename: "outside.mp4");
+        context.Videos.AddRange(inside, outside, new Video { Title = "no-files" });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.Videos.AddRange(
+            new Video { Title = "clip-inside", ParentVideoId = inside.Id, ClipStartSec = 10 },
+            new Video { Title = "clip-outside", ParentVideoId = outside.Id, ClipStartSec = 10 });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // The API copies the source's file summary onto a new clip; here, saving an edit refreshes it from the source.
+        foreach (var clip in context.Videos.Where(video => video.ParentVideoId != null))
+            clip.ClipEndSec = 20;
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new VideoRepository(context);
+        async Task<string[]> Titles(CriterionModifier modifier)
+        {
+            var (items, _) = await repository.FindAsync(
+                new VideoFilter { PathCriterion = new StringCriterion { Value = "C:/library/matching", Modifier = modifier } },
+                new FindFilter { Page = 1, PerPage = 50 },
+                TestContext.Current.CancellationToken);
+            return items.Select(video => video.Title ?? string.Empty).Order().ToArray();
+        }
+
+        Assert.Equal(["clip-inside", "inside"], await Titles(CriterionModifier.UnderPath));
+        Assert.Equal(["clip-outside", "no-files", "outside"], await Titles(CriterionModifier.NotUnderPath));
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task FilterExpression_AnyOfGroupsOfRowConditions_KeepEveryConditionOfEachGroup()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

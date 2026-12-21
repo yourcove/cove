@@ -44,7 +44,7 @@ public sealed class FilterExpressionQueryShapeTests
     }
 
     [Fact]
-    public async Task AnyOfFolders_ReadsTheVideosTableOnce()
+    public async Task AnyOfFolders_ReadsTheFilesOnceForEveryFolder()
     {
         await using var db = CreatePostgresContext();
         static FilterExpressionNode<VideoFilter> Under(string folder)
@@ -59,9 +59,11 @@ public sealed class FilterExpressionQueryShapeTests
             null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
         var sql = query.Select(video => video.Id).ToQueryString();
 
-        // One scan with the folders in one OR, not one scan for each folder joined back by id.
-        Assert.Equal(1, sql.Split("FROM videos").Length - 1);
-        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+        // The folders share one read of the files, and one more for the clips cut from their videos, rather than
+        // a read for each folder; no video row is read for its FileSearchText.
+        Assert.Equal(2, sql.Split("FROM files").Length - 1);
+        Assert.Equal(1, sql.Split("UNION").Length - 1);
+        Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
     }
 
     [Fact]
