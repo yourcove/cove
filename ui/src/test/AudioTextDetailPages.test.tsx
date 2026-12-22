@@ -407,6 +407,18 @@ describe("Audio and text detail pages", () => {
     expect(screen.getByDisplayValue("Unsaved draft")).toBeInTheDocument();
   });
 
+  it("shows the word and page counts of a text once, in its details", async () => {
+    mockTexts.get.mockResolvedValue(buildText());
+    mockTexts.content.mockResolvedValue({ format: "md", renderMode: "markdown", content: "Notes" });
+
+    renderWithQueryClient(<TextDetailPage id={22} onNavigate={vi.fn()} />);
+
+    expect(await screen.findByText("Words")).toBeInTheDocument();
+    expect(screen.getByText("Pages")).toBeInTheDocument();
+    expect(screen.getAllByText(Intl.NumberFormat().format(1200))).toHaveLength(1);
+    expect(screen.getAllByText("4")).toHaveLength(1);
+  });
+
   it("saves only the text fields the user changed", async () => {
     mockTexts.get.mockResolvedValue(buildText());
     mockTexts.content.mockResolvedValue("# Notes");

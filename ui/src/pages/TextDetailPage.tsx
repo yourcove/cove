@@ -8,7 +8,6 @@ import {
   Clapperboard,
   Download,
   ExternalLink,
-  Files,
   FolderOpen,
   Image,
   Layers,
@@ -629,12 +628,6 @@ export function TextDetailPage({ id, onNavigate }: Props) {
               onClick: canEngageText ? () => incrementLikeMut.mutate(text.id) : undefined,
               active: (textEngagement?.likeCount ?? 0) > 0,
             },
-            {
-              label: "Words",
-              value: text.maxWordCount ? Intl.NumberFormat().format(text.maxWordCount) : "-",
-              icon: <BookOpenText className="h-4 w-4" />,
-            },
-            { label: "Pages", value: text.maxPageCount ?? "-", icon: <Files className="h-4 w-4" /> },
           ],
         }}
         actions={
