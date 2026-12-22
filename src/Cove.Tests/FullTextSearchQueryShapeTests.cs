@@ -1,3 +1,6 @@
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Data.Common;
+using Cove.Core.Interfaces;
 using Cove.Core.Entities;
 using Cove.Data;
 using Cove.Data.Repositories;
@@ -99,23 +102,46 @@ public sealed class FullTextSearchQueryShapeTests
         Assert.Contains("ts_rank", sql, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public void RelationshipAwareRelevanceSort_UsesCandidateIdPredicatesAfterFullTextRank()
+    // A search with no sort chosen is ordered by relevance. Reading the links or files again to order the matches ran
+    // once for every match, and sorting without the subquery let PostgreSQL walk the sort's index past most images.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("path")]
+    [InlineData("updated_at")]
+    [RequiresPostgres]
+    public async Task SearchedImagePage_SortsOnlyTheMatchesFoundFirst(string? sort)
     {
-        using var db = CreatePostgresContext();
-        var repository = new ImageRepository(db);
-        var query = repository.ApplyImageRelevanceOrdering(db.Images, "needle");
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        var commands = new CommandTexts();
+        await using var db = database.CreateContext(options => options.AddInterceptors(commands));
+        db.Images.Add(new Image { Title = "Needle", ImageTags = { new ImageTag { Tag = new Tag { Name = "Needle" } } } });
+        await db.SaveChangesAsync(ct);
+        commands.Texts.Clear();
 
-        var sql = query.Select(image => image.Id).ToQueryString();
+        var (items, total) = await new ImageRepository(db).FindAsync(null, new FindFilter { Q = "needle", Page = 1, PerPage = 5, Sort = sort }, ct);
 
-        var rankIndex = sql.IndexOf("ts_rank", StringComparison.OrdinalIgnoreCase);
-        var relationshipIndex = sql.IndexOf("FROM image_performers AS", rankIndex, StringComparison.Ordinal);
-        var pathIndex = sql.IndexOf("FROM files AS", relationshipIndex, StringComparison.Ordinal);
-        Assert.True(rankIndex >= 0, "Expected full-text rank in generated SQL.");
-        Assert.True(relationshipIndex > rankIndex, "Expected relationship priority after full-text rank.");
-        Assert.True(pathIndex > relationshipIndex, "Expected path priority after relationship priority.");
-        Assert.Contains("CASE", sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("SELECT DISTINCT", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(items);
+        Assert.Equal(1, total);
+        var page = commands.Texts.First(sql => sql.Contains("= ANY", StringComparison.Ordinal) && sql.Contains("LIMIT", StringComparison.Ordinal)
+            && sql.Contains("OFFSET", StringComparison.Ordinal));
+        var subqueryEnd = page.IndexOf(") AS ", StringComparison.Ordinal);
+        Assert.InRange(page.IndexOf("OFFSET", StringComparison.Ordinal), 0, subqueryEnd);
+        Assert.True(page.LastIndexOf("ORDER BY", StringComparison.Ordinal) > subqueryEnd, page);
+        Assert.DoesNotContain("FROM image_tags", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM image_performers", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM files", page, StringComparison.Ordinal);
+    }
+
+    private sealed class CommandTexts : DbCommandInterceptor
+    {
+        public List<string> Texts { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Texts.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     [Theory]
@@ -175,7 +201,7 @@ public sealed class FullTextSearchQueryShapeTests
 
         var repository = new ImageRepository(db);
         var candidates = await repository.ApplyImageSearchAsync(db.Images.AsNoTracking(), "needle", TestContext.Current.CancellationToken);
-        var ordered = repository.ApplyImageRelevanceOrdering(candidates, "needle");
+        var ordered = await repository.ApplyImageRelevanceOrderingAsync(candidates, "needle", TestContext.Current.CancellationToken);
 
         var titles = await ordered.Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken);
 

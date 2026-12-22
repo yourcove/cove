@@ -2442,7 +2442,8 @@ public class ImageRepository : IImageRepository
     /// A search, or a date, title or path sort of a filtered list, with at most this many matches finds the matches
     /// first and sorts only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
     /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
-    /// library. Broader filters soon meet a match on that walk. Tests lower the limit to reach both paths.
+    /// library. Broader filters keep that walk: it usually meets a match soon, and finding all of their matches first
+    /// can mean reading every image. Tests lower the limit to reach both paths.
     /// </summary>
     internal int FilterFirstLimit { get; init; } = 20_000;
 
@@ -2546,76 +2547,77 @@ public class ImageRepository : IImageRepository
                 || performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower)))
             .Select(performer => performer.Id).ToArrayAsync(ct);
 
-        var matchingFiles = _db.ImageFiles.Where(file => file.ImageId != null);
         var tokens = FullTextSearchHelpers.TokenizeSearchTerms(normalized);
-        foreach (var token in tokens)
-            matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
         // Without a real order the read stops at the limit, instead of finding every path a common word matches. The
         // constant only tells EF Core that the missing order is intended.
-        var pathImageIds = await matchingFiles.OrderBy(_ => 1).Select(file => file.ImageId!.Value)
+        var pathImageIds = await FilesWithPathMatching(tokens).OrderBy(_ => 1).Select(file => file.ImageId!.Value)
             .Take(PathSubqueryThreshold + 1).ToArrayAsync(ct);
 
-        // Tokens hold only letters and digits, so they need no escaping. All of them must be in the path of one file;
-        // FileSearchText joins the paths of every file, so an image with several files has its files checked as well.
-        var patterns = tokens.Select(token => $"%{token}%").ToArray();
-        var oneToken = tokens.Count == 1;
-        return pathImageIds.Length <= PathSubqueryThreshold
-            ? query.Where(image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
+        return query.Where(FullTextSearchHelpers.Or<Image>(
+            image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
                 || image.TagIds.Any(id => tagIds.Contains(id))
-                || image.PerformerIds.Any(id => performerIds.Contains(id))
-                || pathImageIds.Contains(image.Id))
-            : query.Where(image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
-                || image.TagIds.Any(id => tagIds.Contains(id))
-                || image.PerformerIds.Any(id => performerIds.Contains(id))
-                || (image.FileSearchText != null
-                    && patterns.All(pattern => EF.Functions.Like(image.FileSearchText.ToLower(), pattern))
-                    && (oneToken || image.FileCount <= 1 || matchingFiles.Any(file => file.ImageId == image.Id))));
+                || image.PerformerIds.Any(id => performerIds.Contains(id)),
+            pathImageIds.Length <= PathSubqueryThreshold ? image => pathImageIds.Contains(image.Id) : PathOfOneFileMatches(tokens)));
     }
 
-    internal IQueryable<Image> ApplyImageRelevanceOrdering(IQueryable<Image> query, string? search)
+    internal async Task<IQueryable<Image>> ApplyImageRelevanceOrderingAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
         var normalized = search?.Trim();
         if (string.IsNullOrWhiteSpace(normalized))
             return query;
 
+        // Resolved to ids first, like the search itself: as subqueries PostgreSQL ran them again for every match.
         var lower = normalized.ToLowerInvariant();
-        var exactRelationshipIds = _db.Set<ImagePerformer>()
-            .Where(link => link.Performer != null && (
-                link.Performer.Name.ToLower() == lower
-                || link.Performer.Aliases.Any(alias => alias.Alias.ToLower() == lower)))
-            .Select(link => link.ImageId)
-            .Concat(_db.Set<ImageTag>()
-                .Where(link => link.Tag != null && (
-                    link.Tag.Name.ToLower() == lower
-                    || link.Tag.Aliases.Any(alias => alias.Alias.ToLower() == lower)))
-                .Select(link => link.ImageId));
-
-        var relationshipIds = _db.Set<ImagePerformer>()
-            .Where(link => link.Performer != null && (
-                link.Performer.Name.ToLower().Contains(lower)
-                || link.Performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower))))
-            .Select(link => link.ImageId)
-            .Concat(_db.Set<ImageTag>()
-                .Where(link => link.Tag != null && (
-                    (" " + link.Tag.Name.ToLower() + " ").Contains(" " + lower + " ")
-                    || link.Tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(" " + lower + " "))))
-                .Select(link => link.ImageId));
-
-        var tokens = FullTextSearchHelpers.TokenizeSearchTerms(normalized);
-        var matchingFiles = tokens.Count > 0
-            ? _db.ImageFiles.Where(file => file.ImageId != null)
-            : _db.ImageFiles.Where(_ => false);
-        foreach (var token in tokens)
-            matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
+        var wordTerm = $" {lower} ";
+        var tags = await _db.Tags
+            .Where(tag => (" " + tag.Name.ToLower() + " ").Contains(wordTerm)
+                || tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(wordTerm)))
+            .Select(tag => new { tag.Id, Exact = tag.Name.ToLower() == lower || tag.Aliases.Any(alias => alias.Alias.ToLower() == lower) })
+            .ToArrayAsync(ct);
+        var performers = await _db.Performers
+            .Where(performer => performer.Name.ToLower().Contains(lower)
+                || performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower)))
+            .Select(performer => new { performer.Id, Exact = performer.Name.ToLower() == lower || performer.Aliases.Any(alias => alias.Alias.ToLower() == lower) })
+            .ToArrayAsync(ct);
+        int[] tagIds = [.. tags.Select(tag => tag.Id)], exactTagIds = [.. tags.Where(tag => tag.Exact).Select(tag => tag.Id)];
+        int[] performerIds = [.. performers.Select(performer => performer.Id)], exactPerformerIds = [.. performers.Where(performer => performer.Exact).Select(performer => performer.Id)];
 
         return FullTextSearchHelpers.OrderByExactThenRelevance(
             _db,
             query,
             normalized,
             image => image.Title,
-            [exactRelationshipIds, relationshipIds, matchingFiles.Select(file => file.ImageId!.Value)],
-            [image => image.Title, image => image.Details, image => image.Code, image => image.Photographer]);
+            phraseSelectors: [image => image.Title, image => image.Details, image => image.Code, image => image.Photographer],
+            candidatePriorities:
+            [
+                image => image.TagIds.Any(id => exactTagIds.Contains(id)) || image.PerformerIds.Any(id => exactPerformerIds.Contains(id)),
+                image => image.TagIds.Any(id => tagIds.Contains(id)) || image.PerformerIds.Any(id => performerIds.Contains(id)),
+                PathOfOneFileMatches(FullTextSearchHelpers.TokenizeSearchTerms(normalized)),
+            ]);
     }
+
+    /// <summary>
+    /// Whether the path of one of an image's files holds every token, tested on the image row. FileSearchText joins the
+    /// paths of every file, so with several tokens an image with several files has its files checked as well.
+    /// </summary>
+    private Expression<Func<Image, bool>> PathOfOneFileMatches(IReadOnlyList<string> tokens)
+    {
+        if (tokens.Count == 0)
+            return _ => false;
+
+        // Tokens hold only letters and digits, so they need no escaping.
+        var patterns = tokens.Select(token => $"%{token}%").ToArray();
+        var oneToken = tokens.Count == 1;
+        var matchingFiles = FilesWithPathMatching(tokens);
+        return image => image.FileSearchText != null
+            && patterns.All(pattern => EF.Functions.Like(image.FileSearchText.ToLower(), pattern))
+            && (oneToken || image.FileCount <= 1 || matchingFiles.Any(file => file.ImageId == image.Id));
+    }
+
+    private IQueryable<ImageFile> FilesWithPathMatching(IReadOnlyList<string> tokens)
+        => tokens.Aggregate(
+            _db.ImageFiles.Where(file => file.ImageId != null),
+            (files, token) => files.Where(file => file.Path.ToLower().Contains(token)));
 
     private async Task<IQueryable<Image>> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct)
     {
@@ -2694,7 +2696,9 @@ public class ImageRepository : IImageRepository
                 matchCount = matchingIds.Count;
                 // The matches are already authorized. Where the read scope replaced the per-row filter, it stays replaced.
                 var images = IgnoresQueryFilters(filterQuery.Expression) ? _db.Images.IgnoreQueryFilters() : _db.Images;
-                filterQuery = images.Where(image => matchingIds.Contains(image.Id));
+                // Skipping no rows changes nothing in the result, but it keeps the matches in a subquery that PostgreSQL
+                // reads before it sorts. Without it, PostgreSQL can still walk the sort's index to put them in order.
+                filterQuery = images.Where(image => matchingIds.Contains(image.Id)).OrderBy(_ => 1).Skip(0);
             }
         }
 
@@ -2708,7 +2712,7 @@ public class ImageRepository : IImageRepository
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
         if (!hasExplicitSort || FullTextSearchHelpers.IsRelevanceSort(sort))
-            filterQuery = ApplyImageRelevanceOrdering(filterQuery, findFilter?.Q);
+            filterQuery = await ApplyImageRelevanceOrderingAsync(filterQuery, findFilter?.Q, ct);
 
         var skip = ((findFilter?.Page ?? 1) - 1) * perPage;
         // Only these orders are sure to be unique, as they end with the id, and cheap to read backwards.
@@ -2792,7 +2796,7 @@ public class ImageRepository : IImageRepository
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
         if (!hasExplicitSort || FullTextSearchHelpers.IsRelevanceSort(sort))
-            filterQuery = ApplyImageRelevanceOrdering(filterQuery, findFilter?.Q);
+            filterQuery = await ApplyImageRelevanceOrderingAsync(filterQuery, findFilter?.Q, ct);
 
         return await filterQuery
             .AsNoTracking()

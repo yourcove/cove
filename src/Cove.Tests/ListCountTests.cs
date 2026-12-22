@@ -101,8 +101,11 @@ public sealed class ListCountTests
 
     // The read scope of a restricted user replaces the authorization function that the query filter runs for each
     // image. Sorting the matches must not bring it back; only loading the page's own images runs it.
-    [Fact]
-    public async Task FilteredImageDateSort_KeepsTheReadScopeOfARestrictedUser()
+    [Theory]
+    [InlineData(null, "date")]
+    [InlineData("shared", "date")]
+    [InlineData("shared", null)]
+    public async Task FilteredImageSort_KeepsTheReadScopeOfARestrictedUser(string? search, string? sort)
     {
         var ct = TestContext.Current.CancellationToken;
         var commands = new CommandRecorder();
@@ -110,8 +113,8 @@ public sealed class ListCountTests
         await using (var seed = database.CreateContext())
         {
             var role = new Role { Name = "restricted" };
-            var denied = new Image { Title = "denied", Organized = true };
-            seed.AddRange(role, denied, new Image { Title = "allowed", Organized = true }, new Image());
+            var denied = new Image { Title = "denied", Details = "shared", Organized = true };
+            seed.AddRange(role, denied, new Image { Title = "allowed", Details = "shared", Organized = true }, new Image());
             await seed.SaveChangesAsync(ct);
             seed.RoleEntityOverrides.Add(new RoleEntityOverride
             {
@@ -134,12 +137,13 @@ public sealed class ListCountTests
         };
         await using var db = new CoveContext(database.CreateOptions(options => options.AddInterceptors(commands)), new FixedPrincipalAccessor(principal));
 
-        var result = await new ImageRepository(db).FindAsync(new ImageFilter { Organized = true }, new FindFilter { Sort = "date" }, ct);
+        var result = await new ImageRepository(db).FindAsync(new ImageFilter { Organized = true }, new FindFilter { Q = search, Sort = sort }, ct);
 
         Assert.Equal(["allowed"], result.Items.Select(image => image.Title));
         Assert.Equal(1, result.TotalCount);
 
-        var idQueries = commands.Texts.Where(text => text.StartsWith("SELECT i.\"Id\"\nFROM images", StringComparison.Ordinal)).ToArray();
+        // Finding the matches reads the images directly; sorting them reads them through a subquery.
+        var idQueries = commands.Texts.Where(text => System.Text.RegularExpressions.Regex.IsMatch(text, "^SELECT i\\d?\\.\"Id\"\nFROM (images|\\()")).ToArray();
         Assert.Equal(2, idQueries.Length);
         Assert.All(idQueries, text => Assert.DoesNotContain("cove_authz_can_read", text, StringComparison.Ordinal));
         Assert.Contains(commands.Texts, text => text.Contains("cove_authz_can_read", StringComparison.Ordinal));

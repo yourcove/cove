@@ -833,6 +833,55 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.Equal(3, second.TotalCount);
     }
 
+    // Whether the matches are found first, and how paths are matched, must not change the order in any sort. The
+    // images match by title, tag, performer and path, so relevance has every kind of match to order.
+    [Theory]
+    [InlineData("")]
+    [InlineData("relevance")]
+    [InlineData("random")]
+    [InlineData("title")]
+    [InlineData("path,created_at")]
+    public async Task SearchedImages_KeepTheirOrderOnEveryRoute(string sort)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        var folder = new Folder { Path = "/library" };
+        ImageFile File(string name) => new() { Basename = name, ParentFolder = folder, Format = "jpg" };
+        context.Images.AddRange(
+            new Image { Title = "path", Files = { File("xneedle.jpg") } },
+            new Image { Title = "partial performer", ImagePerformers = { new ImagePerformer { Performer = new Performer { Name = "Needle Artist" } } } },
+            new Image { Title = "exact tag", ImageTags = { new ImageTag { Tag = new Tag { Name = "Needle" } } } },
+            new Image { Title = "partial tag", Files = { File("yneedle.jpg") }, ImageTags = { new ImageTag { Tag = new Tag { Name = "Needle work" } } } },
+            new Image { Title = "Needle" },
+            new Image { Title = "other", Files = { File("other.jpg") } });
+        await context.SaveChangesAsync(ct);
+        var keys = sort.Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+        async Task<string[]> Titles(int limit, int pathThreshold)
+        {
+            var repository = new ImageRepository(context) { FilterFirstLimit = limit, PathSubqueryThreshold = pathThreshold };
+            var titles = new List<string>();
+            foreach (var page in new[] { 1, 2, 3 })
+            {
+                var find = new FindFilter { Q = "needle", Page = page, PerPage = 2, Seed = 7 };
+                if (keys.Length == 1)
+                    find.Sort = keys[0];
+                else if (keys.Length > 1)
+                    find.Sorts = [.. keys.Select(key => new SortClause(key, Cove.Core.Enums.SortDirection.Asc))];
+                titles.AddRange((await repository.FindAsync(null, find, ct)).Items.Select(image => image.Title!));
+            }
+            return [.. titles];
+        }
+
+        var expected = await Titles(limit: 0, pathThreshold: 100_000);
+        Assert.Equal(5, expected.Distinct().Count());
+        if (sort is "" or "relevance")
+            Assert.Equal(["Needle", "exact tag", "partial tag", "partial performer", "path"], expected);
+        Assert.Equal(expected, await Titles(limit: 0, pathThreshold: 0));
+        Assert.Equal(expected, await Titles(limit: 20_000, pathThreshold: 100_000));
+        Assert.Equal(expected, await Titles(limit: 20_000, pathThreshold: 0));
+    }
+
     // A filtered date or title sort finds up to FilterFirstLimit matches before it sorts. Both paths return the
     // same pages and total, and a limit equal to the number of matches still counts as all of them.
     [Theory]

@@ -243,7 +243,8 @@ public static class FullTextSearchHelpers
         string? search,
         Expression<Func<T, string?>> titleSelector,
         IReadOnlyList<IQueryable<int>>? candidatePriorityIds = null,
-        IReadOnlyList<Expression<Func<T, string?>>>? phraseSelectors = null)
+        IReadOnlyList<Expression<Func<T, string?>>>? phraseSelectors = null,
+        IReadOnlyList<Expression<Func<T, bool>>>? candidatePriorities = null)
         where T : BaseEntity
     {
         var normalized = Normalize(search);
@@ -300,10 +301,30 @@ public static class FullTextSearchHelpers
                         : false);
         }
 
+        foreach (var priority in candidatePriorities ?? [])
+        {
+            if (prefixQuery is null)
+            {
+                ordered = ordered.ThenByDescending(priority);
+                continue;
+            }
+
+            Expression<Func<T, bool>> unranked = entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)) == 0;
+            var body = new ParameterReplacer(priority.Parameters[0], unranked.Parameters[0]).Visit(priority.Body)!;
+            ordered = ordered.ThenByDescending(Expression.Lambda<Func<T, bool>>(
+                Expression.Condition(unranked.Body, body, Expression.Constant(false)), unranked.Parameters));
+        }
+
         return ordered
             .ThenByDescending(entity => entity.UpdatedAt)
             .ThenBy(entity => entity.Id);
     }
+
+    internal static Expression<Func<T, bool>> Or<T>(Expression<Func<T, bool>> first, Expression<Func<T, bool>> second)
+        => Expression.Lambda<Func<T, bool>>(
+            Expression.OrElse(first.Body, new ParameterReplacer(second.Parameters[0], first.Parameters[0]).Visit(second.Body)!),
+            first.Parameters);
 
     private static string? Normalize(string? search)
     {
