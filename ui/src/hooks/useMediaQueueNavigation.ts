@@ -14,8 +14,8 @@ export interface MediaQueueNavigationOptions<TItem extends { id: number }> {
 }
 
 interface MediaQueueTarget<TItem extends { id: number }> {
-  /** The detail page the queue plays on. */
-  page: "video" | "audio";
+  /** The detail page the queue opens its items on. */
+  page: "video" | "audio" | "text";
   /** The media type's queue, or null where none is provided. */
   queue: MediaQueue | null;
   /** How an item appears in the queue panel. Must keep its identity between renders. */
