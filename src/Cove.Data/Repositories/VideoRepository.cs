@@ -16,7 +16,16 @@ public class VideoRepository : IVideoRepository
     private readonly CoveContext _db;
     private string? _searchText;
     private VideoTextSearch? _searchPlan;
+    private readonly int _folderSubqueryThreshold = FolderSubqueryThreshold;
+
+    // Matching folders are sent as ids up to this many. Above it the filter covers so much of the library that
+    // PostgreSQL also plans a subquery on the folders well, and the list itself becomes slow to send and plan.
+    internal const int FolderSubqueryThreshold = 100_000;
+
     public VideoRepository(CoveContext db) => _db = db;
+
+    internal VideoRepository(CoveContext db, int folderSubqueryThreshold) : this(db)
+        => _folderSubqueryThreshold = folderSubqueryThreshold;
 
     public async Task<Video?> GetByIdAsync(int id, CancellationToken ct = default)
         => await _db.Videos.FindAsync([id], ct);
@@ -131,6 +140,8 @@ public class VideoRepository : IVideoRepository
             }
 
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
+            if (leaf.PathCriterion is { Modifier: CriterionModifier.UnderPath } underPath)
+                query = await WhereUnderFoldersAsync(query, [NormalizeFolderPathValue(underPath.Value)], ct);
             query = await GroupMembershipQuery.ApplyAsync(_db, query, leaf.GroupsCriterion, GroupMembershipQuery.Videos, ct);
             query = await RelatedFilterQuery.ApplySegmentsToVideosAsync(_db, query, leaf.SegmentFilterCriterion, ct);
             return includeRelatedFilters && applyPerformerCriterion
@@ -183,10 +194,9 @@ public class VideoRepository : IVideoRepository
             }
             if (folders is { Count: > 0 })
             {
-                var underAnyFolder = VideoIdsUnderFolders(folders);
                 if (branches.Count == 0)
-                    return input.Where(video => underAnyFolder.Contains(video.Id));
-                branches.Add(expressionRoot.Where(video => underAnyFolder.Contains(video.Id)));
+                    return await WhereUnderFoldersAsync(input, folders, ct);
+                branches.Add(await WhereUnderFoldersAsync(expressionRoot, folders, ct));
             }
             return group.Operator == FilterExpressionOperator.JustOne
                 ? FilterExpressionQuery.MatchingExactlyOne(input, branches)
@@ -813,7 +823,6 @@ public class VideoRepository : IVideoRepository
         var pattern = $"%{value}%";
         var exactPattern = $"%\n{value}\n%";
         var folder = NormalizeFolderPathValue(criterion.Value);
-        var underFolder = criterion.Modifier == CriterionModifier.UnderPath ? VideoIdsUnderFolders([folder]) : null;
         var folderExactNeedle = $"\n{folder}\n";
         var folderDescendantNeedle = $"\n{folder}{(folder.EndsWith('/') ? "" : "/")}";
 
@@ -825,7 +834,8 @@ public class VideoRepository : IVideoRepository
             CriterionModifier.Excludes => query.Where(s => s.FileSearchText == null || !EF.Functions.ILike(s.FileSearchText, pattern)),
             CriterionModifier.MatchesRegex => query.Where(s => s.FileSearchText != null && Regex.IsMatch(s.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.NotMatchesRegex => query.Where(s => s.FileSearchText == null || !Regex.IsMatch(s.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
-            CriterionModifier.UnderPath => query.Where(s => underFolder!.Contains(s.Id)),
+            // Under a folder needs the matching folders first; WhereUnderFoldersAsync applies it.
+            CriterionModifier.UnderPath => query,
             // Not under stays on FileSearchText: excluding an id list needs NOT IN, which Postgres cannot turn into an
             // anti-join and runs once for every video when the list outgrows work_mem.
             CriterionModifier.NotUnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(s => s.FileSearchText == null
@@ -839,49 +849,77 @@ public class VideoRepository : IVideoRepository
     }
 
     /// <summary>
-    /// Ids of the videos with a file in one of <paramref name="folders"/> or below it, and of the clips cut from
-    /// them, whose FileSearchText comes from their source video's files. The match follows the rules of
-    /// FileSearchText, which joins each file's path with its separators turned to "/", and like it ignores a clip's own
-    /// files. It reads the files table, whose rows are far narrower than the videos table: on a library of millions
-    /// of videos, reading every video row for its FileSearchText takes several seconds for each folder.
+    /// Keeps the videos with a file in one of <paramref name="folders"/> or below it, and the clips cut from them,
+    /// whose FileSearchText comes from their source video's files. Like FileSearchText, it ignores a clip's own files.
     /// </summary>
-    private IQueryable<int> VideoIdsUnderFolders(IReadOnlyCollection<string> folders)
+    /// <remarks>
+    /// The folders are resolved to ids first. PostgreSQL has no statistics for a condition on a computed path, so it
+    /// expected a few thousand files under a drive that held millions, and fetched their videos one at a time. It can
+    /// estimate a list of folder ids, for one folder as well as for whole drives, because files.ParentFolderId has
+    /// statistics. A file's Path is always its folder's Path and its name, so both find the same files.
+    /// </remarks>
+    private async Task<IQueryable<Video>> WhereUnderFoldersAsync(IQueryable<Video> query, IReadOnlyCollection<string> folders, CancellationToken ct)
     {
-        Expression<Func<VideoFile, bool>>? underAny = null;
-        foreach (var folder in folders)
-        {
-            var under = FileUnderFolder(folder);
-            underAny = underAny == null
-                ? under
-                : Expression.Lambda<Func<VideoFile, bool>>(
-                    Expression.OrElse(underAny.Body, ReplacingExpressionVisitor.Replace(under.Parameters[0], underAny.Parameters[0], under.Body)),
-                    underAny.Parameters);
-        }
+        var matchingFolders = _db.Folders.Where(AnyOf(folders.Select(FolderIsOrIsUnder)));
+        // Only counted against the cap, so the order is irrelevant; it keeps EF from warning about an unordered Take.
+        var folderIds = await matchingFolders.Select(folder => folder.Id).OrderBy(id => id).Take(_folderSubqueryThreshold + 1).ToArrayAsync(ct);
+        // The value can also be the full path of a file, which counts as being under itself.
+        var fileIds = await _db.VideoFiles.Where(AnyOf(folders.Select(FileIsAt))).Select(file => file.Id).ToArrayAsync(ct);
 
-        var owners = _db.VideoFiles
-            .Where(file => file.VideoId != null)
-            .Where(underAny ?? (file => false))
-            .Where(file => !_db.Videos.Any(clip => clip.Id == file.VideoId && clip.ParentVideoId != null))
-            .Select(file => file.VideoId!.Value);
-        var clips = _db.Videos
-            .Where(clip => clip.ParentVideoId != null && owners.Contains(clip.ParentVideoId.Value))
-            .Select(clip => clip.Id);
-        // Every caller tests membership, so duplicates are harmless and UNION ALL skips a pass over the ids.
-        return owners.Concat(clips);
+        var files = _db.VideoFiles.Where(file => file.VideoId != null);
+        if (folderIds.Length > _folderSubqueryThreshold)
+        {
+            var allFolderIds = matchingFolders.Select(folder => folder.Id);
+            files = files.Where(file => allFolderIds.Contains(file.ParentFolderId) || fileIds.Contains(file.Id));
+        }
+        else if (fileIds.Length > 0)
+            files = files.Where(file => folderIds.Contains(file.ParentFolderId) || fileIds.Contains(file.Id));
+        else
+            files = files.Where(file => folderIds.Contains(file.ParentFolderId));
+
+        var sources = files.Select(file => file.VideoId!.Value);
+        return query.Where(video => sources.Contains(video.ParentVideoId ?? video.Id));
     }
 
-    private static Expression<Func<VideoFile, bool>> FileUnderFolder(string folder)
+    private static Expression<Func<T, bool>> AnyOf<T>(IEnumerable<Expression<Func<T, bool>>> conditions)
+        => conditions.Aggregate((left, right) => Expression.Lambda<Func<T, bool>>(
+            Expression.OrElse(left.Body, ReplacingExpressionVisitor.Replace(right.Parameters[0], left.Parameters[0], right.Body)),
+            left.Parameters));
+
+    private static Expression<Func<Folder, bool>> FolderIsOrIsUnder(string path)
     {
-        var descendants = folder.EndsWith('/') ? folder : $"{folder}/";
+        // A drive root is stored with or without its slash.
+        var exact = path.Length > 1 ? path.TrimEnd('/') : path;
+        var prefix = path.EndsWith('/') ? path : $"{path}/";
         if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
         {
-            var exact = folder.ToLowerInvariant();
-            var prefix = descendants.ToLowerInvariant();
-            return file => file.Path.Replace("\\", "/").ToLower() == exact
-                || file.Path.Replace("\\", "/").ToLower().StartsWith(prefix);
+            exact = exact.ToLowerInvariant();
+            prefix = prefix.ToLowerInvariant();
+            return folder => folder.Path.Replace("\\", "/").ToLower() == exact
+                || folder.Path.Replace("\\", "/").ToLower().StartsWith(prefix);
         }
-        return file => file.Path.Replace("\\", "/") == folder
-            || file.Path.Replace("\\", "/").StartsWith(descendants);
+        return folder => folder.Path.Replace("\\", "/") == exact
+            || folder.Path.Replace("\\", "/").StartsWith(prefix);
+    }
+
+    private static Expression<Func<VideoFile, bool>> FileIsAt(string path)
+    {
+        // The folder narrows the search to an index on files; comparing only the computed path would read them all.
+        var slash = path.LastIndexOf('/');
+        var folder = slash < 0 ? "" : path[..slash];
+        var folderWithSlash = $"{folder}/";
+        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
+        {
+            path = path.ToLowerInvariant();
+            folder = folder.ToLowerInvariant();
+            folderWithSlash = folderWithSlash.ToLowerInvariant();
+            return file => (file.ParentFolder!.Path.Replace("\\", "/").ToLower() == folder
+                    || file.ParentFolder!.Path.Replace("\\", "/").ToLower() == folderWithSlash)
+                && file.Path.Replace("\\", "/").ToLower() == path;
+        }
+        return file => (file.ParentFolder!.Path.Replace("\\", "/") == folder
+                || file.ParentFolder!.Path.Replace("\\", "/") == folderWithSlash)
+            && file.Path.Replace("\\", "/") == path;
     }
 
     private static readonly string EmptyVideoFilterJson = JsonSerializer.Serialize(new VideoFilter());

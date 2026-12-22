@@ -24,6 +24,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 - Fixed: the **Images** list no longer counts the whole library again on every page. It takes its total from the request that adds up the file sizes, which runs once for each search and filter, so on a large library moving between pages no longer waits for a count. `GET /api/images` and `POST /api/images/find` accept `skipCount`, as the video list does.
 - Fixed: the **Images** list no longer slows down when a filter that matches up to 20,000 images, such as one studio, is sorted by date or title. PostgreSQL could read most of the library to find them.
 - Fixed: the last pages of a large **Images** list open much faster when it is sorted by date, title, updated or created. Cove now reads a page past the middle of the list from its end, and counts the matches first when it has to find the middle. Pages near the middle still take longer than the first and last ones.
+- Fixed: filtering the **Videos** list by folder or drive no longer times out on a library with millions of videos when the filter covers much of the library, such as an **Any of** group of several drives, on its own or together with a search. PostgreSQL expected such a filter to match a few thousand videos and looked them up one at a time. On a test library of 2.5 million videos, the first page for five drives went from about 12 s to about 0.3 s, and the totals from about 6 s to under 2 s. The update rebuilds one database index, which takes several seconds on a library that size.
 
 ## [1.9.0] - 2026-12-20
 

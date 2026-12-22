@@ -44,9 +44,11 @@ public sealed class FilterExpressionQueryShapeTests
     }
 
     [Fact]
+    [RequiresPostgres]
     public async Task AnyOfFolders_ReadsTheFilesOnceForEveryFolder()
     {
-        await using var db = CreatePostgresContext();
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = new CoveContext(database.CreateOptions());
         static FilterExpressionNode<VideoFilter> Under(string folder)
             => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = folder } } };
         var expression = new FilterExpression<VideoFilter>
@@ -59,10 +61,13 @@ public sealed class FilterExpressionQueryShapeTests
             null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
         var sql = query.Select(video => video.Id).ToQueryString();
 
-        // The folders share one read of the files, and one more for the clips cut from their videos, rather than
-        // a read for each folder; no video row is read for its FileSearchText.
-        Assert.Equal(2, sql.Split("FROM files").Length - 1);
-        Assert.Equal(1, sql.Split("UNION").Length - 1);
+        // The folders share one read of the files, which also decides the clips cut from their videos.
+        Assert.Equal(1, sql.Split("FROM files").Length - 1);
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+        // The files are chosen by folder id. PostgreSQL cannot estimate a condition on a computed path, and then
+        // looks up millions of videos one at a time because it expects a few thousand.
+        Assert.Contains("\"ParentFolderId\" = ANY", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"Path\"", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
     }
 
