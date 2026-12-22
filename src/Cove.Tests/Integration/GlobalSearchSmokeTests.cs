@@ -33,6 +33,33 @@ public sealed class GlobalSearchSmokeTests
     }
 
     [Fact]
+    public async Task QuotedWordsMatchAsAPhraseInEveryGroup()
+    {
+        using var factory = new CoveWebApplicationFactory();
+        await factory.ResetDatabaseAsync();
+        await factory.WithDbContextAsync(async db =>
+        {
+            var folder = new Folder { Path = "/library/Quoted_Phrase" };
+            db.AddRange(
+                new Video { Title = "A quoted phrase" }, new Video { Title = "Phrase quoted" },
+                new Performer { Name = "Match", Aliases = [new() { Alias = "Quoted Phrase" }] }, new Performer { Name = "Phrase Quoted" },
+                new Studio { Name = "Match", Aliases = [new() { Alias = "Quoted Phrase" }] }, new Studio { Name = "Phrase Quoted" },
+                new Tag { Name = "Match", Aliases = [new() { Alias = "Quoted Phrase" }] }, new Tag { Name = "Phrase Quoted" },
+                new Gallery { Title = "Match", Folder = folder }, new Gallery { Title = "Phrase quoted" });
+            await db.SaveChangesAsync();
+        });
+        using var client = factory.CreateAuthenticatedClient();
+
+        var result = await client.GetFromJsonAsync<GlobalSearchResponseDto>("/api/search/global?q=%22quoted+phrase%22", TestContext.Current.CancellationToken);
+
+        Assert.NotNull(result);
+        Assert.Empty(result.FailedTypes);
+        Assert.Equal(
+            ["gallery: Match", "performer: Match", "studio: Match", "tag: Match", "video: A quoted phrase"],
+            result.Groups.SelectMany(group => group.Items.Select(item => $"{group.Type}: {item.Title}")).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ShortTermsDoNotRunASearch()
     {
         using var factory = new CoveWebApplicationFactory();

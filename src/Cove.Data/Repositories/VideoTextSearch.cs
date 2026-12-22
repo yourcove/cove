@@ -15,7 +15,7 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
 {
     internal sealed record Term(string Text, int[] ExactTags, int[] PartialTags,
         int[] ExactPerformers, int[] PartialPerformers, int[] ExactStudios, int[] PartialStudios,
-        int[] ExactGalleries, int[] PartialGalleries, int[] ExactGroups, int[] PartialGroups);
+        int[] ExactGalleries, int[] PartialGalleries, int[] ExactGroups, int[] PartialGroups, SearchPhrase? Phrase = null);
 
     // Member ids are sent as query parameters, several times per term. A short token can match
     // most gallery or group names, so above this many members the search tests the link tables.
@@ -41,9 +41,14 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
     internal static async Task<VideoTextSearch> CreateAsync(CoveContext db, string search, CancellationToken ct,
         int memberSubqueryThreshold = MemberSubqueryThreshold, int pathSubqueryThreshold = PathSubqueryThreshold)
     {
-        var tokens = FullTextSearchHelpers.TokenizeSearchTerms(search);
-        if (tokens.Count == 0)
+        if (SearchQuery.Parse(search) is not { HasWords: true } parsed)
             return new(db, search, []);
+
+        // A name with a phrase contains its longest word. That narrows the names to read; the phrase
+        // itself is recognized below.
+        var tokens = parsed.Terms
+            .Concat(parsed.Phrases.Select(phrase => phrase.Words.Split(' ').MaxBy(word => word.Length)!))
+            .Distinct().ToList();
 
         // Apply entity authorization before resolving names and aliases. Never cache these
         // results across requests or principals.
@@ -78,30 +83,36 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
         // stops PostgreSQL combining the indexed arms. Find the videos with a file containing every
         // term once, so the search can test Id = ANY like the related-name matches. The cap lookups
         // only count rows, so their order is irrelevant; it keeps EF from warning about an unordered Take.
-        var matchingFiles = db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null);
-        foreach (var token in tokens)
-            matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
+        var matchingFiles = db.VideoFiles.AsNoTracking().Where(file => file.VideoId != null)
+            .Where(FullTextSearchHelpers.On<VideoFile>(file => file.Path, FullTextSearchHelpers.PathMatches(parsed.Terms, parsed.Phrases)));
         var pathVideos = await matchingFiles.Select(file => file.VideoId!.Value).Distinct()
             .OrderBy(videoId => videoId).Take(pathSubqueryThreshold + 1).ToArrayAsync(ct);
 
         // Use the original token order (including repeated words) for phrase recognition.
-        var normalizedQuery = " " + NormalizeWords(search) + " ";
+        var normalizedQuery = " " + SearchQuery.NormalizeWords(search) + " ";
         int[] Matches(List<NameRow> rows, string token, bool exact, bool wholeWord = false)
             => rows.Where(row =>
             {
-                var name = NormalizeWords(row.Name);
+                var name = SearchQuery.NormalizeWords(row.Name);
                 var matchesToken = wholeWord
                     ? (" " + name + " ").Contains(" " + token + " ", StringComparison.Ordinal)
                     : row.Name.Contains(token, StringComparison.OrdinalIgnoreCase);
                 return matchesToken && (!exact || (name.Length > 0 && normalizedQuery.Contains(" " + name + " ", StringComparison.Ordinal)));
             }).Select(row => row.Id).Distinct().ToArray();
 
-        return new(db, search, tokens.Select(token => new Term(token,
-            Matches(tags, token, true, true), Matches(tags, token, false, true),
-            Matches(performers, token, true), Matches(performers, token, false),
-            Matches(studios, token, true), Matches(studios, token, false),
-            Matches(galleries, token, true), Matches(galleries, token, false),
-            Matches(groups, token, true), Matches(groups, token, false))).ToArray(),
+        Term Resolve(string token, SearchPhrase? phrase = null)
+        {
+            var wholeWord = phrase != null;
+            return new Term(token,
+                Matches(tags, token, true, true), Matches(tags, token, false, true),
+                Matches(performers, token, true, wholeWord), Matches(performers, token, false, wholeWord),
+                Matches(studios, token, true, wholeWord), Matches(studios, token, false, wholeWord),
+                Matches(galleries, token, true, wholeWord), Matches(galleries, token, false, wholeWord),
+                Matches(groups, token, true, wholeWord), Matches(groups, token, false, wholeWord), phrase);
+        }
+
+        return new(db, search, parsed.Terms.Select(term => Resolve(term))
+                .Concat(parsed.Phrases.Select(phrase => Resolve(phrase.Words, phrase))).ToArray(),
             galleryMembers, groupMembers, pathVideos.Length > pathSubqueryThreshold ? null : pathVideos);
     }
 
@@ -117,10 +128,6 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
     private static int[] MemberVideos(ILookup<int, int> members, int[] ownerIds)
         => ownerIds.SelectMany(id => members[id]).Distinct().ToArray();
 
-    private static string NormalizeWords(string value)
-        => string.Join(' ', new string(value.Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : ' ').ToArray())
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
-
     internal IQueryable<Video> Apply(IQueryable<Video> query)
     {
         if (terms.Count == 0)
@@ -131,7 +138,7 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
         // repeatedly, even though text and ID arrays already have GIN indexes.
         Expression<Func<Video, bool>> matches = video => true;
         foreach (var term in terms)
-            matches = And(matches, Or(TextMatch(term.Text), Related(term, false)));
+            matches = And(matches, Or(TextMatch(term), Related(term, false)));
 
         // The substring fallback handles paths, which PostgreSQL indexes as whole lexemes rather than
         // as words. It matches every term within one file. Resolved candidates keep the predicate on
@@ -140,31 +147,35 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
         // did not finish on large libraries, while a correlated EXISTS probes the (VideoId, Path) index.
         if (pathVideos != null)
             return query.Where(Or(matches, MemberOf(pathVideos)));
-        var files = db.VideoFiles.Where(file => file.VideoId != null);
-        foreach (var term in terms)
-        {
-            var token = term.Text;
-            files = files.Where(file => file.Path.ToLower().Contains(token));
-        }
+        var files = db.VideoFiles.Where(file => file.VideoId != null)
+            .Where(FullTextSearchHelpers.On<VideoFile>(file => file.Path, FullTextSearchHelpers.PathMatches(
+                terms.Where(term => term.Phrase == null).Select(term => term.Text), terms.Select(term => term.Phrase).OfType<SearchPhrase>())));
         return query.Where(Or(matches, video => files.Any(file => file.VideoId == video.Id)));
     }
 
-    private Expression<Func<Video, bool>> TextMatch(string token)
+    private static Expression<Func<Video, bool>> TextMatch(Term term)
     {
-        var prefix = token + ":*";
-        return video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefix));
+        var textQuery = TextQuery(term);
+        return video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", textQuery));
     }
+
+    /// <summary>Matches a term in any indexed field, or only in the fields with one weight.</summary>
+    private static string TextQuery(Term term, string weight = "")
+        => term.Phrase is not { } phrase ? term.Text + ":*" + weight
+            : weight.Length == 0 ? phrase.ToTsQuery() : phrase.ToTsQuery(weight);
 
     internal IQueryable<Video> Order(IQueryable<Video> query)
     {
         if (terms.Count == 0)
             return query.OrderByDescending(video => video.UpdatedAt).ThenBy(video => video.Id);
 
-        var lower = search.Trim().ToLowerInvariant();
+        var parsed = SearchQuery.Parse(search)!;
+        var lower = parsed.Text.ToLowerInvariant();
+        var exactTitles = parsed.ExactTexts;
         var padded = " " + lower + " ";
         Expression<Func<Video, int>> score = video =>
-            (video.Title != null && video.Title.ToLower() == lower ? 100 : 0)
-            + ((video.Title != null && (video.Title.ToLower().Contains(lower)
+            (video.Title != null && exactTitles.Contains(video.Title.ToLower()) ? 100 : 0)
+            + ((video.Title != null && (video.Title.ToLower().Contains(lower) || exactTitles.Contains(video.Title.ToLower())
                     || (video.Title.Trim() != "" && padded.Contains(" " + video.Title.ToLower() + " "))))
                 || (video.Code != null && video.Code.ToLower().Contains(lower)) ? 40 : 0)
             + ((video.Details != null && video.Details.ToLower().Contains(lower))
@@ -176,10 +187,9 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
             // term. Repeated words, aliases and overlapping tags cannot multiply a score.
             score = Add(score, Points(Related(term, true), 20));
             score = Add(score, Points(And(Related(term, false), Not(Related(term, true))), 8));
-            var token = term.Text;
-            var high = token + ":*A";
-            var medium = token + ":*B";
-            var any = token + ":*";
+            var high = TextQuery(term, "A");
+            var medium = TextQuery(term, "B");
+            var any = TextQuery(term);
             score = Add(score, video => EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", high)) ? 8
                 : EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", medium)) ? 2
                 : EF.Property<NpgsqlTsVector>(video, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", any)) ? 1 : 0);

@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using Cove.Core.Entities;
 using Microsoft.EntityFrameworkCore;
 using NpgsqlTypes;
@@ -38,20 +39,11 @@ public static class FullTextSearchHelpers
         Expression<Func<T, IEnumerable<Performer>>>[]? performerSelectors = null)
         where T : BaseEntity
     {
-        var normalized = Normalize(search);
-        if (normalized is null)
+        if (SearchQuery.Parse(search) is not { } parsed)
             return textQuery;
 
-        var lower = normalized.ToLowerInvariant();
-        var wordTerm = $" {lower} ";
-
-        Expression<Func<Tag, bool>> tagMatches = tag =>
-            (" " + tag.Name.ToLower() + " ").Contains(wordTerm)
-            || tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(wordTerm));
-
-        Expression<Func<Performer, bool>> performerMatches = performer =>
-            performer.Name.ToLower().Contains(lower)
-            || performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower));
+        var tagMatches = TagMatches(parsed);
+        var performerMatches = PerformerMatches(parsed);
 
         var entityParam = Expression.Parameter(typeof(T), "entity");
         Expression? body = null;
@@ -85,37 +77,113 @@ public static class FullTextSearchHelpers
         where T : BaseEntity
         where TFile : BaseFileEntity
     {
-        var normalized = Normalize(search);
-        if (normalized is null)
+        if (SearchQuery.Parse(search) is not { HasWords: true } parsed)
             return textQuery;
 
-        // Tokenize the query on separators (whitespace, _, -, ., +, /, …) and require every token to
-        // appear in the file path. This makes separators interchangeable — the way Stash treats them —
-        // so "foo slut", "foo_slut", "foo-bar", etc. all match a file named "foo_bar_slut". Each token
-        // must match the SAME file's path (all tokens ANDed inside files.Any) rather than being spread
-        // across different files of a multi-file entity.
-        var tokens = TokenizeSearchTerms(normalized);
-        if (tokens.Count == 0)
-            return textQuery;
-
-        var fileParam = Expression.Parameter(typeof(TFile), "file");
-        var pathLower = Expression.Call(
-            Expression.Property(fileParam, nameof(BaseFileEntity.Path)),
-            StringToLowerMethod);
-        Expression? fileBody = null;
-        foreach (var token in tokens)
-        {
-            var contains = Expression.Call(pathLower, StringContainsMethod, Expression.Constant(token));
-            fileBody = fileBody is null ? contains : Expression.AndAlso(fileBody, contains);
-        }
-
-        var fileMatches = Expression.Lambda<Func<TFile, bool>>(fileBody!, fileParam);
+        // Every term and phrase must match the SAME file's path (all ANDed inside files.Any) rather than
+        // being spread across different files of a multi-file entity.
+        var fileMatches = On<TFile>(file => file.Path, PathMatches(parsed.Terms, parsed.Phrases));
 
         var entityParam = Expression.Parameter(typeof(T), "entity");
         var body = BuildAnyMatch(filesSelector, entityParam, fileMatches);
         var predicate = Expression.Lambda<Func<T, bool>>(body, entityParam);
         return UnionMatchesById(baseQuery, textQuery, baseQuery.Where(predicate));
     }
+
+    /// <summary>
+    /// Unions entities that have a name, alias or path containing the search into an existing free-text
+    /// result. The text outside quotes must occur as it is written, and each quoted phrase as a phrase.
+    /// </summary>
+    /// <param name="collectionSelector">Selects the values of which one must match.</param>
+    /// <param name="valueSelector">Optionally selects one more value that can match instead.</param>
+    public static IQueryable<T> ApplyNameMatches<T>(
+        IQueryable<T> textQuery,
+        IQueryable<T> baseQuery,
+        string? search,
+        Expression<Func<T, IEnumerable<string>>> collectionSelector,
+        Expression<Func<T, string>>? valueSelector = null)
+        where T : BaseEntity
+    {
+        if (SearchQuery.Parse(search) is not { } parsed)
+            return textQuery;
+
+        var nameMatches = NameMatches(parsed);
+        var entityParam = Expression.Parameter(typeof(T), "entity");
+        var body = BuildAnyMatch(collectionSelector, entityParam, nameMatches);
+        if (valueSelector is not null)
+            body = Expression.OrElse(body, Replace(On(valueSelector, nameMatches), entityParam));
+        return UnionMatchesById(baseQuery, textQuery, baseQuery.Where(Expression.Lambda<Func<T, bool>>(body, entityParam)));
+    }
+
+    /// <summary>A tag whose name or one alias holds the search as whole words.</summary>
+    internal static Expression<Func<Tag, bool>> TagMatches(SearchQuery search)
+        => NameOrAliasMatches<Tag, TagAlias>(tag => tag.Name, tag => tag.Aliases, alias => alias.Alias, WholeWordMatches(search));
+
+    /// <summary>A performer whose name or one alias holds the search.</summary>
+    internal static Expression<Func<Performer, bool>> PerformerMatches(SearchQuery search)
+        => NameOrAliasMatches<Performer, PerformerAlias>(performer => performer.Name, performer => performer.Aliases, alias => alias.Alias, NameMatches(search));
+
+    private static Expression<Func<T, bool>> NameOrAliasMatches<T, TAlias>(
+        Expression<Func<T, string>> name,
+        Expression<Func<T, IEnumerable<TAlias>>> aliases,
+        Expression<Func<TAlias, string>> alias,
+        Expression<Func<string, bool>> predicate)
+    {
+        var param = Expression.Parameter(typeof(T), "entity");
+        return Expression.Lambda<Func<T, bool>>(
+            Expression.OrElse(Replace(On(name, predicate), param), BuildAnyMatch(aliases, param, On(alias, predicate))), param);
+    }
+
+    private static Expression<Func<string, bool>> NameMatches(SearchQuery search)
+        => AllOf(search.UnquotedRuns.Select(run =>
+        {
+            var lower = run.ToLowerInvariant();
+            return (Expression<Func<string, bool>>)(name => name.ToLower().Contains(lower));
+        }).Concat(search.Phrases.Select(PhraseMatches)));
+
+    private static Expression<Func<string, bool>> WholeWordMatches(SearchQuery search)
+        => AllOf(search.UnquotedRuns.Select(run =>
+        {
+            var wordTerm = $" {run.ToLowerInvariant()} ";
+            return (Expression<Func<string, bool>>)(name => (" " + name.ToLower() + " ").Contains(wordTerm));
+        }).Concat(search.Phrases.Select(PhraseMatches)));
+
+    /// <summary>
+    /// A file path that contains every term, in any order, and every phrase. Terms are split on separators
+    /// (whitespace, _, -, ., +, /, …), which makes separators interchangeable — the way Stash treats them —
+    /// so "foo slut", "foo_slut", "foo-bar", etc. all match a file named "foo_bar_slut".
+    /// </summary>
+    internal static Expression<Func<string, bool>> PathMatches(IEnumerable<string> terms, IEnumerable<SearchPhrase> phrases)
+    {
+        // The plain substring checks on the words of a phrase are cheaper than its pattern and run first.
+        var phraseList = phrases.ToArray();
+        return AllOf(terms.Concat(phraseList.SelectMany(phrase => phrase.Words.Split(' '))).Distinct()
+            .Select(term => (Expression<Func<string, bool>>)(path => path.ToLower().Contains(term)))
+            .Concat(phraseList.Select(PhraseMatches)));
+    }
+
+    internal static Expression<Func<string, bool>> PhraseMatches(SearchPhrase phrase)
+    {
+        var pattern = phrase.Pattern;
+        return value => Regex.IsMatch(value.ToLower(), pattern);
+    }
+
+    private static Expression<Func<string, bool>> AllOf(IEnumerable<Expression<Func<string, bool>>> predicates)
+    {
+        var param = Expression.Parameter(typeof(string), "value");
+        return Expression.Lambda<Func<string, bool>>(
+            predicates.Select(predicate => Replace(predicate, param)).Aggregate(Expression.AndAlso), param);
+    }
+
+    /// <summary>Applies a predicate to the value a selector reads from an entity.</summary>
+    internal static Expression<Func<T, bool>> On<T, TValue>(Expression<Func<T, TValue>> selector, Expression<Func<TValue, bool>> predicate)
+        => Expression.Lambda<Func<T, bool>>(Replace(predicate, selector.Body), selector.Parameters);
+
+    internal static Expression<Func<T, bool>> On<T>(Expression<Func<T, string>> selector, Expression<Func<string, bool>> predicate)
+        => On<T, string>(selector, predicate);
+
+    private static Expression Replace<T, TResult>(Expression<Func<T, TResult>> lambda, Expression argument)
+        => new ParameterReplacer(lambda.Parameters[0], argument).Visit(lambda.Body)!;
 
     /// <summary>
     /// Combines match queries by projecting only their entity IDs, then intersects those candidates
@@ -142,7 +210,7 @@ public static class FullTextSearchHelpers
 
     /// <summary>
     /// Splits free-text search input into lowercase alphanumeric tokens, treating every non-alphanumeric
-    /// character (space, _, -, ., +, /, …) as a separator. Matches how <see cref="BuildPrefixQuery"/>
+    /// character (space, _, -, ., +, /, …) as a separator. Matches how <see cref="BuildTextQuery"/>
     /// tokenizes for full-text search, so file-path matching and title matching stay consistent.
     /// </summary>
     internal static List<string> TokenizeSearchTerms(string search)
@@ -186,7 +254,7 @@ public static class FullTextSearchHelpers
         return Expression.Call(anyMethod, collectionBody, elementPredicate);
     }
 
-    private sealed class ParameterReplacer(ParameterExpression from, ParameterExpression to) : ExpressionVisitor
+    private sealed class ParameterReplacer(ParameterExpression from, Expression to) : ExpressionVisitor
     {
         protected override Expression VisitParameter(ParameterExpression node)
             => node == from ? to : base.VisitParameter(node);
@@ -201,16 +269,12 @@ public static class FullTextSearchHelpers
         string? search)
         where T : BaseEntity
     {
-        var normalized = Normalize(search);
-        if (normalized is null)
-            return query;
-
-        var prefixQuery = BuildPrefixQuery(normalized);
-        if (prefixQuery is null)
+        var textQuery = BuildTextQuery(SearchQuery.Parse(search));
+        if (textQuery is null)
             return query;
 
         return query.Where(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-            .Matches(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)));
+            .Matches(EF.Functions.ToTsQuery(SearchConfig, textQuery)));
     }
 
     public static bool ShouldOrderByRelevance(CoveContext db, string? search, string? explicitSort)
@@ -222,17 +286,13 @@ public static class FullTextSearchHelpers
     public static IQueryable<T> OrderByRelevance<T>(CoveContext db, IQueryable<T> query, string? search)
         where T : BaseEntity
     {
-        var normalized = Normalize(search);
-        if (normalized is null)
-            return query;
-
-        var prefixQuery = BuildPrefixQuery(normalized);
-        if (prefixQuery is null)
+        var textQuery = BuildTextQuery(SearchQuery.Parse(search));
+        if (textQuery is null)
             return query;
 
         return query
             .OrderByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)))
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, textQuery)))
             .ThenByDescending(entity => entity.UpdatedAt)
             .ThenBy(entity => entity.Id);
     }
@@ -246,8 +306,7 @@ public static class FullTextSearchHelpers
         IReadOnlyList<Expression<Func<T, bool>>>? candidatePriorities = null)
         where T : BaseEntity
     {
-        var normalized = Normalize(search);
-        if (normalized is null)
+        if (SearchQuery.Parse(search) is not { } parsed)
             return query;
 
         var entityParam = Expression.Parameter(typeof(T), "entity");
@@ -256,9 +315,9 @@ public static class FullTextSearchHelpers
         var exactTitle = Expression.Lambda<Func<T, bool>>(
             Expression.AndAlso(
                 Expression.NotEqual(title, Expression.Constant(null, typeof(string))),
-                Expression.Equal(
-                    Expression.Call(title, StringToLowerMethod),
-                    Expression.Constant(normalized.ToLowerInvariant()))),
+                parsed.ExactTexts
+                    .Select(text => (Expression)Expression.Equal(Expression.Call(title, StringToLowerMethod), Expression.Constant(text)))
+                    .Aggregate(Expression.OrElse)),
             entityParam);
 
         IOrderedQueryable<T> ordered = query.OrderByDescending(exactTitle);
@@ -272,10 +331,10 @@ public static class FullTextSearchHelpers
                     .Visit(selector.Body)!;
                 var fieldContainsPhrase = Expression.AndAlso(
                     Expression.NotEqual(field, Expression.Constant(null, typeof(string))),
-                    Expression.Call(
-                        Expression.Call(field, StringToLowerMethod),
-                        StringContainsMethod,
-                        Expression.Constant(normalized.ToLowerInvariant())));
+                    parsed.ExactTexts
+                        .Select(text => (Expression)Expression.Call(
+                            Expression.Call(field, StringToLowerMethod), StringContainsMethod, Expression.Constant(text)))
+                        .Aggregate(Expression.OrElse));
                 exactPhraseBody = OrElse(exactPhraseBody, fieldContainsPhrase);
             }
 
@@ -283,23 +342,23 @@ public static class FullTextSearchHelpers
                 Expression.Lambda<Func<T, bool>>(exactPhraseBody!, entityParam));
         }
 
-        var prefixQuery = BuildPrefixQuery(normalized);
-        if (prefixQuery is not null)
+        var textQuery = BuildTextQuery(parsed);
+        if (textQuery is not null)
         {
             ordered = ordered.ThenByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)));
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, textQuery)));
         }
 
         foreach (var priority in candidatePriorities ?? [])
         {
-            if (prefixQuery is null)
+            if (textQuery is null)
             {
                 ordered = ordered.ThenByDescending(priority);
                 continue;
             }
 
             Expression<Func<T, bool>> unranked = entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)) == 0;
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, textQuery)) == 0;
             var body = new ParameterReplacer(priority.Parameters[0], unranked.Parameters[0]).Visit(priority.Body)!;
             ordered = ordered.ThenByDescending(Expression.Lambda<Func<T, bool>>(
                 Expression.Condition(unranked.Body, body, Expression.Constant(false)), unranked.Parameters));
@@ -311,50 +370,21 @@ public static class FullTextSearchHelpers
     }
 
     internal static Expression<Func<T, bool>> Or<T>(Expression<Func<T, bool>> first, Expression<Func<T, bool>> second)
-        => Expression.Lambda<Func<T, bool>>(
-            Expression.OrElse(first.Body, new ParameterReplacer(second.Parameters[0], first.Parameters[0]).Visit(second.Body)!),
-            first.Parameters);
+        => Expression.Lambda<Func<T, bool>>(Expression.OrElse(first.Body, Replace(second, first.Parameters[0])), first.Parameters);
 
-    private static string? Normalize(string? search)
-    {
-        var normalized = search?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
-    }
+    internal static Expression<Func<T, bool>> And<T>(Expression<Func<T, bool>> first, Expression<Func<T, bool>> second)
+        => Expression.Lambda<Func<T, bool>>(Expression.AndAlso(first.Body, Replace(second, first.Parameters[0])), first.Parameters);
 
     /// <summary>
-    /// Builds a prefix-matching <c>to_tsquery</c> expression from free-text input so that
-    /// partial words match (e.g. "sa" matches "sapphix", "small ho" matches "small hole").
-    /// Each whitespace-delimited token is sanitized to its alphanumeric lexeme, suffixed with
-    /// the prefix operator (<c>:*</c>), and combined with AND so every token must match.
-    /// Returns <c>null</c> when no usable tokens remain.
+    /// Builds a <c>to_tsquery</c> expression in which every part of the search must match. A word outside
+    /// quotes matches the start of a word (e.g. "sa" matches "sapphix", "small ho" matches "small hole"),
+    /// and a quoted phrase matches complete, adjacent words. Returns <c>null</c> when the search has no
+    /// letters or digits.
     /// </summary>
-    internal static string? BuildPrefixQuery(string search)
+    internal static string? BuildTextQuery(SearchQuery? search)
     {
-        var builder = new StringBuilder();
-        var token = new StringBuilder();
-
-        void FlushToken()
-        {
-            if (token.Length == 0)
-                return;
-
-            if (builder.Length > 0)
-                builder.Append(" & ");
-
-            builder.Append(token).Append(":*");
-            token.Clear();
-        }
-
-        foreach (var ch in search)
-        {
-            if (char.IsLetterOrDigit(ch))
-                token.Append(char.ToLowerInvariant(ch));
-            else
-                FlushToken();
-        }
-
-        FlushToken();
-
-        return builder.Length == 0 ? null : builder.ToString();
+        if (search is not { HasWords: true })
+            return null;
+        return string.Join(" & ", search.Terms.Select(term => term + ":*").Concat(search.Phrases.Select(phrase => phrase.ToTsQuery())));
     }
 }

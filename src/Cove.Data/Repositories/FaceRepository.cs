@@ -35,13 +35,11 @@ public class FaceRepository : IFaceRepository
         // performer's name — so a search by performer name wouldn't surface that performer's faces (and
         // the merge dialog, which searches faces the same way, couldn't find a face by who it's linked
         // to). Union linked performer name/alias matches, mirroring how video search includes performers.
-        var faceSearchTerm = search?.Trim();
-        if (!string.IsNullOrWhiteSpace(faceSearchTerm))
+        if (SearchQuery.Parse(search) is { } parsed)
         {
-            var performerTerm = faceSearchTerm.ToLowerInvariant();
-            query = query.Concat(baseQuery.Where(face => face.Performer != null && (
-                    face.Performer.Name.ToLower().Contains(performerTerm)
-                    || face.Performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(performerTerm)))))
+            query = query.Concat(baseQuery
+                    .Where(face => face.Performer != null)
+                    .Where(FullTextSearchHelpers.On((Face face) => face.Performer!, FullTextSearchHelpers.PerformerMatches(parsed))))
                 .Distinct();
         }
 

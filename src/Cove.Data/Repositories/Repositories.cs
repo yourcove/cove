@@ -20,14 +20,7 @@ public class PerformerRepository : IPerformerRepository
     {
         var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
-        var normalizedLower = normalized.ToLowerInvariant();
-
-        var withAliases = FullTextSearchHelpers.UnionMatchesById(
-            query,
-            textQuery,
-            query.Where(p => p.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))));
+        var withAliases = FullTextSearchHelpers.ApplyNameMatches(textQuery, query, search, p => p.Aliases.Select(alias => alias.Alias));
 
         return FullTextSearchHelpers.ApplyRelationalMatches(withAliases, query, search,
             tagSelectors: [p => p.PerformerTags.Where(pt => pt.Tag != null).Select(pt => pt.Tag!)]);
@@ -947,14 +940,7 @@ public class TagRepository : ITagRepository
     {
         var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
-        var normalizedLower = normalized.ToLowerInvariant();
-
-        return FullTextSearchHelpers.UnionMatchesById(
-            query,
-            textQuery,
-            query.Where(t => t.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))));
+        return FullTextSearchHelpers.ApplyNameMatches(textQuery, query, search, t => t.Aliases.Select(alias => alias.Alias));
     }
 
     public async Task<Tag?> GetByIdAsync(int id, CancellationToken ct = default)
@@ -1536,14 +1522,7 @@ public class StudioRepository : IStudioRepository
     {
         var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
-        var normalizedLower = normalized.ToLowerInvariant();
-
-        var withAliases = FullTextSearchHelpers.UnionMatchesById(
-            query,
-            textQuery,
-            query.Where(s => s.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))));
+        var withAliases = FullTextSearchHelpers.ApplyNameMatches(textQuery, query, search, s => s.Aliases.Select(alias => alias.Alias));
 
         return FullTextSearchHelpers.ApplyRelationalMatches(withAliases, query, search,
             tagSelectors: [s => s.StudioTags.Where(st => st.Tag != null).Select(st => st.Tag!)]);
@@ -1959,17 +1938,8 @@ public class GalleryRepository : IGalleryRepository
             performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
         // Path search: match the gallery's own folder path as well as its (zip) file paths, since
         // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
-        var galleryPathTerm = findFilter?.Q?.Trim();
-        if (!string.IsNullOrWhiteSpace(galleryPathTerm))
-        {
-            var pathTerm = galleryPathTerm.ToLowerInvariant().Replace('\\', '/');
-            query = FullTextSearchHelpers.UnionMatchesById(
-                galleryBase,
-                query,
-                galleryBase.Where(g =>
-                    g.Files.Any(f => f.Path.ToLower().Contains(pathTerm)) ||
-                    (g.Folder != null && g.Folder.Path.ToLower().Contains(pathTerm))));
-        }
+        query = FullTextSearchHelpers.ApplyNameMatches(query, galleryBase, findFilter?.Q?.Replace('\\', '/'),
+            g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
 
         query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
 
@@ -2531,55 +2501,42 @@ public class ImageRepository : IImageRepository
     /// </summary>
     internal async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex)> ApplyImageSearchAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
-        var normalized = search?.Trim();
-        var prefixQuery = string.IsNullOrWhiteSpace(normalized) ? null : FullTextSearchHelpers.BuildPrefixQuery(normalized);
-        if (prefixQuery is null)
+        var parsed = SearchQuery.Parse(search);
+        var textQuery = FullTextSearchHelpers.BuildTextQuery(parsed);
+        if (parsed is null || textQuery is null)
             return (query, false);
 
         // Tags and performers are read through their query filters, so a name the caller may not see matches nothing.
-        var lower = normalized!.ToLowerInvariant();
-        var tagWordTerm = $" {lower} ";
-        var tagIds = await _db.Tags
-            .Where(tag => (" " + tag.Name.ToLower() + " ").Contains(tagWordTerm)
-                || tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(tagWordTerm)))
-            .Select(tag => tag.Id).ToArrayAsync(ct);
-        var performerIds = await _db.Performers
-            .Where(performer => performer.Name.ToLower().Contains(lower)
-                || performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower)))
-            .Select(performer => performer.Id).ToArrayAsync(ct);
+        var tagIds = await _db.Tags.Where(FullTextSearchHelpers.TagMatches(parsed)).Select(tag => tag.Id).ToArrayAsync(ct);
+        var performerIds = await _db.Performers.Where(FullTextSearchHelpers.PerformerMatches(parsed)).Select(performer => performer.Id).ToArrayAsync(ct);
 
-        var tokens = FullTextSearchHelpers.TokenizeSearchTerms(normalized);
         // Without a real order the read stops at the limit, instead of finding every path a common word matches. The
         // constant only tells EF Core that the missing order is intended.
-        var pathImageIds = await FilesWithPathMatching(tokens).OrderBy(_ => 1).Select(file => file.ImageId!.Value)
+        var pathImageIds = await FilesWithPathMatching(parsed).OrderBy(_ => 1).Select(file => file.ImageId!.Value)
             .Take(PathSubqueryThreshold + 1).ToArrayAsync(ct);
 
         var pathsResolved = pathImageIds.Length <= PathSubqueryThreshold;
         return (query.Where(FullTextSearchHelpers.Or<Image>(
-            image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
+            image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", textQuery))
                 || image.TagIds.Any(id => tagIds.Contains(id))
                 || image.PerformerIds.Any(id => performerIds.Contains(id)),
-            pathsResolved ? image => pathImageIds.Contains(image.Id) : PathOfOneFileMatches(tokens))), pathsResolved);
+            pathsResolved ? image => pathImageIds.Contains(image.Id) : PathOfOneFileMatches(parsed))), pathsResolved);
     }
 
     internal async Task<IQueryable<Image>> ApplyImageRelevanceOrderingAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized))
+        if (SearchQuery.Parse(search) is not { } parsed)
             return query;
 
         // Resolved to ids first, like the search itself: as subqueries PostgreSQL ran them again for every match.
-        var lower = normalized.ToLowerInvariant();
-        var wordTerm = $" {lower} ";
+        var exactNames = parsed.ExactTexts;
         var tags = await _db.Tags
-            .Where(tag => (" " + tag.Name.ToLower() + " ").Contains(wordTerm)
-                || tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(wordTerm)))
-            .Select(tag => new { tag.Id, Exact = tag.Name.ToLower() == lower || tag.Aliases.Any(alias => alias.Alias.ToLower() == lower) })
+            .Where(FullTextSearchHelpers.TagMatches(parsed))
+            .Select(tag => new { tag.Id, Exact = exactNames.Contains(tag.Name.ToLower()) || tag.Aliases.Any(alias => exactNames.Contains(alias.Alias.ToLower())) })
             .ToArrayAsync(ct);
         var performers = await _db.Performers
-            .Where(performer => performer.Name.ToLower().Contains(lower)
-                || performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower)))
-            .Select(performer => new { performer.Id, Exact = performer.Name.ToLower() == lower || performer.Aliases.Any(alias => alias.Alias.ToLower() == lower) })
+            .Where(FullTextSearchHelpers.PerformerMatches(parsed))
+            .Select(performer => new { performer.Id, Exact = exactNames.Contains(performer.Name.ToLower()) || performer.Aliases.Any(alias => exactNames.Contains(alias.Alias.ToLower())) })
             .ToArrayAsync(ct);
         int[] tagIds = [.. tags.Select(tag => tag.Id)], exactTagIds = [.. tags.Where(tag => tag.Exact).Select(tag => tag.Id)];
         int[] performerIds = [.. performers.Select(performer => performer.Id)], exactPerformerIds = [.. performers.Where(performer => performer.Exact).Select(performer => performer.Id)];
@@ -2587,39 +2544,45 @@ public class ImageRepository : IImageRepository
         return FullTextSearchHelpers.OrderByExactThenRelevance(
             _db,
             query,
-            normalized,
+            search,
             image => image.Title,
             phraseSelectors: [image => image.Title, image => image.Details, image => image.Code, image => image.Photographer],
             candidatePriorities:
             [
                 image => image.TagIds.Any(id => exactTagIds.Contains(id)) || image.PerformerIds.Any(id => exactPerformerIds.Contains(id)),
                 image => image.TagIds.Any(id => tagIds.Contains(id)) || image.PerformerIds.Any(id => performerIds.Contains(id)),
-                PathOfOneFileMatches(FullTextSearchHelpers.TokenizeSearchTerms(normalized)),
+                PathOfOneFileMatches(parsed),
             ]);
     }
 
     /// <summary>
-    /// Whether the path of one of an image's files holds every token, tested on the image row. FileSearchText joins the
-    /// paths of every file, so with several tokens an image with several files has its files checked as well.
+    /// Whether the path of one of an image's files holds every word and phrase, tested on the image row. FileSearchText
+    /// joins the paths of every file, so with several words an image with several files has its files checked as well.
     /// </summary>
-    private Expression<Func<Image, bool>> PathOfOneFileMatches(IReadOnlyList<string> tokens)
+    private Expression<Func<Image, bool>> PathOfOneFileMatches(SearchQuery search)
     {
-        if (tokens.Count == 0)
+        if (!search.HasWords)
             return _ => false;
 
-        // Tokens hold only letters and digits, so they need no escaping.
-        var patterns = tokens.Select(token => $"%{token}%").ToArray();
-        var oneToken = tokens.Count == 1;
-        var matchingFiles = FilesWithPathMatching(tokens);
-        return image => image.FileSearchText != null
-            && patterns.All(pattern => EF.Functions.Like(image.FileSearchText.ToLower(), pattern))
-            && (oneToken || image.FileCount <= 1 || matchingFiles.Any(file => file.ImageId == image.Id));
+        // Words hold only letters and digits, so they need no escaping.
+        var words = search.Terms.Concat(search.Phrases.SelectMany(phrase => phrase.Words.Split(' '))).ToArray();
+        var patterns = words.Distinct().Select(word => $"%{word}%").ToArray();
+        Expression<Func<Image, bool>> matches = image => image.FileSearchText != null
+            && patterns.All(pattern => EF.Functions.Like(image.FileSearchText.ToLower(), pattern));
+        foreach (var phrase in search.Phrases)
+            matches = FullTextSearchHelpers.And(matches,
+                FullTextSearchHelpers.On<Image>(image => image.FileSearchText!, FullTextSearchHelpers.PhraseMatches(phrase)));
+        if (words.Length == 1)
+            return matches;
+
+        var matchingFiles = FilesWithPathMatching(search);
+        return FullTextSearchHelpers.And(matches,
+            image => image.FileCount <= 1 || matchingFiles.Any(file => file.ImageId == image.Id));
     }
 
-    private IQueryable<ImageFile> FilesWithPathMatching(IReadOnlyList<string> tokens)
-        => tokens.Aggregate(
-            _db.ImageFiles.Where(file => file.ImageId != null),
-            (files, token) => files.Where(file => file.Path.ToLower().Contains(token)));
+    private IQueryable<ImageFile> FilesWithPathMatching(SearchQuery search)
+        => _db.ImageFiles.Where(file => file.ImageId != null)
+            .Where(FullTextSearchHelpers.On<ImageFile>(file => file.Path, FullTextSearchHelpers.PathMatches(search.Terms, search.Phrases)));
 
     private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct)
     {
