@@ -290,6 +290,25 @@ public class CompoundSortQueryShapeTests
         Assert.Matches("ORDER BY " + key + ", ", Collapse(compound));
     }
 
+    // The image title sort orders by the key its two expression indexes cover, alone and as the first clause
+    // of a compound sort, and never looks the file name up in the files table.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImageTitleSort_OrdersByTheIndexedDisplayTitle(bool descending)
+    {
+        using var context = CreatePostgresContext();
+        var direction = descending ? Cove.Core.Enums.SortDirection.Desc : Cove.Core.Enums.SortDirection.Asc;
+        SortClause[] clauses = [new SortClause("title", direction), new SortClause("updated_at", direction)];
+
+        var single = ImageRepository.ApplyDisplayTitleSort(context.Images.IgnoreQueryFilters(), descending).Select(image => image.Id).ToQueryString();
+        var compound = FinishCompound(context, context.Images.IgnoreQueryFilters(), RatingHostType.Image, ImageRepository.CreateImageMultiSortRegistry(), clauses, image => image.Id);
+
+        var key = @"COALESCE\(NULLIF\((\w+)\.""Title"", ''\), regexp_replace\(\1\.""MinPath"", '[^']+', ''\)" + (descending ? @", ''\)" : @"\)") + " COLLATE cove_natural" + (descending ? " DESC" : "");
+        Assert.Matches("ORDER BY " + key + @", \1\.""Id""" + (descending ? " DESC" : "") + "$", Collapse(single).TrimEnd());
+        Assert.Matches("ORDER BY " + key + ", ", Collapse(compound));
+    }
+
     private static string FinishCompound<T>(
         CoveContext context,
         IQueryable<T> query,

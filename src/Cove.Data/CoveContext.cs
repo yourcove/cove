@@ -305,6 +305,7 @@ public partial class CoveContext : DbContext
         var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
         ConfigureVectorStorage(modelBuilder, isNpgsql);
         NaturalSort.Configure(modelBuilder, isNpgsql);
+        ImageDisplayTitle.Configure(modelBuilder);
         WindowCount.Configure(modelBuilder);
 
         if (isNpgsql)

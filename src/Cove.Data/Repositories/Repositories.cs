@@ -2853,7 +2853,12 @@ public class ImageRepository : IImageRepository
             ["file_size"] = (compound, desc) => compound.Append(image => image.MaxFileSize, desc),
             ["resolution"] = (compound, desc) => compound.Append(image => image.MaxResolution, desc),
             ["path"] = (compound, desc) => compound.Append(image => desc ? image.MaxPath : image.MinPath, desc),
-            ["title"] = (compound, desc) => compound.Append(DisplayTitleSelector, desc),
+            ["title"] = (compound, desc) =>
+            {
+                // The same keys as ApplyDisplayTitleSort; Append adds the natural collation.
+                if (desc) compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath) ?? "", desc);
+                else compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath), desc);
+            },
             ["performer_count"] = (compound, desc) => compound.Append(image => image.ImagePerformers.Count, desc),
             ["tag_count"] = (compound, desc) => compound.Append(image => image.TagCount, desc),
         });
@@ -2893,48 +2898,13 @@ public class ImageRepository : IImageRepository
         };
     }
 
-    // The display title is the title, else the first file name in natural order. Untitled images without
-    // files sort last; that is read from the maintained FileCount rather than by repeating the per-image
-    // file lookup, which PostgreSQL would otherwise run twice for every image.
-    private static IQueryable<Image> ApplyDisplayTitleSort(IQueryable<Image> query, bool desc)
-    {
-        if (desc)
-        {
-            var descendingQuery = query.Select(image => new
-            {
-                Image = image,
-                DisplayTitle = image.Title != null && image.Title != ""
-                    ? image.Title
-                    : image.Files
-                        .OrderByDescending(file => NaturalSort.Key(file.Basename))
-                        .Select(file => file.Basename)
-                        .FirstOrDefault(),
-            });
-
-            return descendingQuery
-                .OrderBy(item => (item.Image.Title == null || item.Image.Title == "") && item.Image.FileCount == 0 ? 1 : 0)
-                .ThenByDescending(item => NaturalSort.Key(item.DisplayTitle))
-                .ThenByDescending(item => item.Image.Id)
-                .Select(item => item.Image);
-        }
-
-        var ascendingQuery = query.Select(image => new
-        {
-            Image = image,
-            DisplayTitle = image.Title != null && image.Title != ""
-                ? image.Title
-                : image.Files
-                    .OrderBy(file => NaturalSort.Key(file.Basename))
-                    .Select(file => file.Basename)
-                    .FirstOrDefault(),
-        });
-
-        return ascendingQuery
-            .OrderBy(item => (item.Image.Title == null || item.Image.Title == "") && item.Image.FileCount == 0 ? 1 : 0)
-            .ThenBy(item => NaturalSort.Key(item.DisplayTitle))
-            .ThenBy(item => item.Image.Id)
-            .Select(item => item.Image);
-    }
+    // Images with neither a title nor a file sort last both ways: a null key is last ascending, an empty one
+    // last descending. Each direction's key has its own index (IX_images_display_title and
+    // IX_images_display_title_desc), so the first page reads an index instead of sorting every image.
+    internal static IQueryable<Image> ApplyDisplayTitleSort(IQueryable<Image> query, bool desc)
+        => desc
+            ? query.OrderByDescending(image => NaturalSort.Key(ImageDisplayTitle.Key(image.Title, image.MinPath) ?? "")).ThenByDescending(image => image.Id)
+            : query.OrderBy(image => NaturalSort.Key(ImageDisplayTitle.Key(image.Title, image.MinPath))).ThenBy(image => image.Id);
 
     private static IQueryable<Image> ApplyFileModTimeSort(IQueryable<Image> query, bool desc)
     {
