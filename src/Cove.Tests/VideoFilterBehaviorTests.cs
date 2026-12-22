@@ -775,6 +775,17 @@ public class VideoFilterBehaviorTests
 
         // With more matching folders than are sent as ids, the search tests the folders table and finds the same.
         Assert.Equal(["nested", "nested-sibling", "root-with-slash"], await Under("B:/", threshold: 1));
+        Assert.Equal(["nested"], await Under("B:/movies/nested.mp4", threshold: -1));
+
+        // Several file paths match only those files, not a file with one's name in the other's folder.
+        static FilterExpressionNode<VideoFilter> At(string path)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Value = path, Modifier = CriterionModifier.UnderPath } } };
+        var (either, _) = await new VideoRepository(context).FindAsync(
+            null,
+            new FindFilter { Page = 1, PerPage = 50 },
+            TestContext.Current.CancellationToken,
+            new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [At("B:/root.mp4"), At("C:/nested.mp4"), At("B:/movies/sibling.mp4")] });
+        Assert.Equal(["nested-sibling", "root-with-slash"], either.Select(video => video.Title ?? string.Empty).Order());
     }
 
     [Fact]

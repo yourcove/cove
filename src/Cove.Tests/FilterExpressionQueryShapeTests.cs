@@ -48,13 +48,17 @@ public sealed class FilterExpressionQueryShapeTests
     public async Task AnyOfFolders_ReadsTheFilesOnceForEveryFolder()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
-        await using var db = new CoveContext(database.CreateOptions());
+        var commands = new CommandRecorder();
+        await using var db = new CoveContext(database.CreateOptions(options => options.AddInterceptors(commands)));
+        db.Folders.AddRange(new Folder { Path = "B:/" }, new Folder { Path = "B:/library" });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        commands.Texts.Clear();
         static FilterExpressionNode<VideoFilter> Under(string folder)
             => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = folder } } };
         var expression = new FilterExpression<VideoFilter>
         {
             Operator = FilterExpressionOperator.Or,
-            Children = [Under("B:/"), Under("C:/"), Under("P:/"), Under("Q:/"), Under("W:/")],
+            Children = [Under("B:/"), Under("C:/"), Under("P:/"), Under("Q:/"), Under("B:/library")],
         };
 
         var query = await new VideoRepository(db).BuildFilteredQueryAsync(
@@ -68,6 +72,10 @@ public sealed class FilterExpressionQueryShapeTests
         // looks up millions of videos one at a time because it expects a few thousand.
         Assert.Contains("\"ParentFolderId\" = ANY", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("\"Path\"", sql, StringComparison.Ordinal);
+        // Checking whether a value is the path of a file must not compare the path of every file either.
+        var fileLookup = Assert.Single(commands.Texts, text => text.Contains("FROM files", StringComparison.Ordinal));
+        Assert.Contains("\"ParentFolderId\" = ANY", fileLookup, StringComparison.Ordinal);
+        Assert.Contains("\"Basename\"", fileLookup, StringComparison.Ordinal);
         Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
     }
 

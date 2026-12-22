@@ -864,7 +864,7 @@ public class VideoRepository : IVideoRepository
         // Only counted against the cap, so the order is irrelevant; it keeps EF from warning about an unordered Take.
         var folderIds = await matchingFolders.Select(folder => folder.Id).OrderBy(id => id).Take(_folderSubqueryThreshold + 1).ToArrayAsync(ct);
         // The value can also be the full path of a file, which counts as being under itself.
-        var fileIds = await _db.VideoFiles.Where(AnyOf(folders.Select(FileIsAt))).Select(file => file.Id).ToArrayAsync(ct);
+        var fileIds = await FileIdsAtAsync(folders, ct);
 
         var files = _db.VideoFiles.Where(file => file.VideoId != null);
         if (folderIds.Length > _folderSubqueryThreshold)
@@ -902,24 +902,41 @@ public class VideoRepository : IVideoRepository
             || folder.Path.Replace("\\", "/").StartsWith(prefix);
     }
 
-    private static Expression<Func<VideoFile, bool>> FileIsAt(string path)
+    /// <summary>
+    /// Ids of the video files whose full path is one of <paramref name="paths"/>. The parent folders are found first, so
+    /// the files are read through the index on folder and name; comparing the computed path would read every file.
+    /// </summary>
+    private async Task<int[]> FileIdsAtAsync(IReadOnlyCollection<string> paths, CancellationToken ct)
     {
-        // The folder narrows the search to an index on files; comparing only the computed path would read them all.
-        var slash = path.LastIndexOf('/');
-        var folder = slash < 0 ? "" : path[..slash];
-        var folderWithSlash = $"{folder}/";
-        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
+        var ignoreCase = FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase;
+        string Fold(string value) => ignoreCase ? value.ToLowerInvariant() : value;
+        var parents = new List<string>();
+        var names = new List<string>();
+        foreach (var path in paths.Where(path => !path.EndsWith('/')))
         {
-            path = path.ToLowerInvariant();
-            folder = folder.ToLowerInvariant();
-            folderWithSlash = folderWithSlash.ToLowerInvariant();
-            return file => (file.ParentFolder!.Path.Replace("\\", "/").ToLower() == folder
-                    || file.ParentFolder!.Path.Replace("\\", "/").ToLower() == folderWithSlash)
-                && file.Path.Replace("\\", "/").ToLower() == path;
+            var slash = path.LastIndexOf('/');
+            var parent = slash < 0 ? "" : Fold(path[..slash]);
+            parents.Add(parent);
+            // A drive root is stored with or without its slash.
+            parents.Add($"{parent}/");
+            names.Add(Fold(path[(slash + 1)..]));
         }
-        return file => (file.ParentFolder!.Path.Replace("\\", "/") == folder
-                || file.ParentFolder!.Path.Replace("\\", "/") == folderWithSlash)
-            && file.Path.Replace("\\", "/") == path;
+
+        var parentIds = await (ignoreCase
+                ? _db.Folders.Where(folder => parents.Contains(folder.Path.Replace("\\", "/").ToLower()))
+                : _db.Folders.Where(folder => parents.Contains(folder.Path.Replace("\\", "/"))))
+            .Select(folder => folder.Id).ToArrayAsync(ct);
+        if (parentIds.Length == 0)
+            return [];
+
+        var files = _db.VideoFiles.Where(file => parentIds.Contains(file.ParentFolderId));
+        files = ignoreCase
+            ? files.Where(file => names.Contains(file.Basename.ToLower()))
+            : files.Where(file => names.Contains(file.Basename));
+        var candidates = await files.Select(file => new { file.Id, file.Path }).ToListAsync(ct);
+        // With several paths, a name can also be found in the folder of another one.
+        var wanted = paths.Select(Fold).ToHashSet(StringComparer.Ordinal);
+        return [.. candidates.Where(file => wanted.Contains(Fold(file.Path.Replace('\\', '/')))).Select(file => file.Id)];
     }
 
     private static readonly string EmptyVideoFilterJson = JsonSerializer.Serialize(new VideoFilter());
