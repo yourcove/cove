@@ -40,12 +40,15 @@ public static class AuthDisabledRequestGuard
     /// X-Forwarded-For, because a client that picks its own key gets a new limit with every request.
     /// It reads X-Forwarded-For from the right, where the nearest proxy adds the address it saw, and
     /// goes further left only past addresses configured in <see cref="AuthConfig.KnownProxies"/>.
+    /// Peers on private addresses are trusted as proxies without configuration, so a client that
+    /// connects directly from the local network can still choose its key. A public IPv6 address is
+    /// reduced to its /64 network, because one client usually has all the addresses in it.
     /// </summary>
     public static IPAddress? GetRateLimitAddress(HttpContext context, AuthConfig authConfig)
     {
         var address = NormalizeAddress(context.Connection.RemoteIpAddress);
         if (address is null || !CanTrustForwardedHeaders(address, authConfig.KnownProxies))
-            return address;
+            return ToRateLimitNetwork(address);
 
         var hops = context.Request.Headers["X-Forwarded-For"].ToString().Split(',');
         for (var i = hops.Length - 1; i >= 0; i--)
@@ -59,7 +62,17 @@ public static class AuthDisabledRequestGuard
                 break;
         }
 
-        return address;
+        return ToRateLimitNetwork(address);
+    }
+
+    private static IPAddress? ToRateLimitNetwork(IPAddress? address)
+    {
+        if (address?.AddressFamily != AddressFamily.InterNetworkV6 || IsTrustedLocalAddress(address))
+            return address;
+
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes);
     }
 
     private static bool CanTrustForwardedHeaders(IPAddress address, IEnumerable<string> knownProxies)

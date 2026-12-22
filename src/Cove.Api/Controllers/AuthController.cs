@@ -513,8 +513,8 @@ public class AuthController : ControllerBase
         var ok = await _users.VerifyPasswordAsync(userId, req.CurrentPassword, ct);
         if (!ok)
         {
-            // Count it like a failed sign-in, so a stolen session cannot be used to guess the password:
-            // the lockout also ends the session. As in Login, an account without a password is not counted.
+            // Count it like a failed sign-in, so a stolen session cannot be used to guess the password
+            // without limit: the lockout also suspends the session. As in Login, an account without a password is not counted.
             var hasPassword = (await _users.GetAsync(userId, ct))?.HasPassword == true;
             if (hasPassword)
                 await _users.RecordLoginFailureAsync(userId, ct);
@@ -523,6 +523,8 @@ public class AuthController : ControllerBase
             return BadRequest(new { code = "INVALID_PASSWORD", message = "Current password is incorrect." });
         }
         await _users.ChangePasswordAsync(userId, req.NewPassword, p, ct);
+        // The current password was right, so clear earlier wrong ones as a sign-in does.
+        await _users.RecordLoginSuccessAsync(userId, GetRequestIp(), ct);
         await _tokens.RevokeAllForUserAsync(userId, ct);
         ClearAccessCookie();
         return Ok(new { message = "Password changed; please log in again." });

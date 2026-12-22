@@ -114,8 +114,12 @@ public class AuthDisabledRequestGuardTests
     [InlineData("127.0.0.1", "1.2.3.4, 203.0.113.9, 198.51.100.10", "", "198.51.100.10")]
     // Ports are dropped, and an unreadable entry ends the walk.
     [InlineData("127.0.0.1", "203.0.113.9:51234", "", "203.0.113.9")]
-    [InlineData("127.0.0.1", "[2001:db8::1]:51234", "", "2001:db8::1")]
-    [InlineData("127.0.0.1", "2001:db8::1", "", "2001:db8::1")]
+    [InlineData("127.0.0.1", "[2001:db8::1]:51234", "", "2001:db8::")]
+    // A public IPv6 client counts as its /64 network; local addresses stay whole.
+    [InlineData("127.0.0.1", "2001:db8:1:2:3:4:5:6", "", "2001:db8:1:2::")]
+    [InlineData("2001:db8:1:2:3:4:5:6", "", "", "2001:db8:1:2::")]
+    [InlineData("127.0.0.1", "fd00::1:2", "", "fd00::1:2")]
+    [InlineData("::1", "", "", "::1")]
     [InlineData("127.0.0.1", "203.0.113.9, unknown", "", "127.0.0.1")]
     [InlineData("127.0.0.1", "", "", "127.0.0.1")]
     public void Rate_limit_address_is_the_nearest_client_a_trusted_proxy_reported(
