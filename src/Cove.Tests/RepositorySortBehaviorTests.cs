@@ -6,6 +6,7 @@ using Cove.Data;
 using Cove.Data.Repositories;
 using Cove.Tests.Postgres;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Cove.Tests;
 
@@ -742,6 +743,101 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         if (expected != null)
             Assert.Equal(expected, single.Select(video => video.Details).ToArray());
         Assert.Equal(single.Select(video => video.Details).ToArray(), compound.Select(video => video.Details).ToArray());
+    }
+
+    // PostgreSQL uses an expression index only for the identical expression, so this fails when a date sort
+    // key and the migration that built its index drift apart.
+    [Theory]
+    [InlineData("images", false)]
+    [InlineData("images", true)]
+    [InlineData("galleries", false)]
+    [InlineData("galleries", true)]
+    [InlineData("groups", false)]
+    [InlineData("groups", true)]
+    public async Task DateSorts_ReadTheUndatedFirstIndexInsteadOfSorting(string table, bool descending)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        var sql = table switch
+        {
+            "images" => ImageRepository.ApplyImageDateSort(context.Images.IgnoreQueryFilters(), descending).AsSingleQuery().Select(image => image.Id).ToQueryString(),
+            "galleries" => GalleryRepository.ApplyGalleryDateSort(context.Galleries.IgnoreQueryFilters(), descending).AsSingleQuery().Select(gallery => gallery.Id).ToQueryString(),
+            _ => GroupRepository.ApplyGroupDateSort(context.Groups.IgnoreQueryFilters(), descending).AsSingleQuery().Select(group => group.Id).ToQueryString(),
+        };
+
+        // On an empty table a sequential scan and sort is cheapest, so rule it out to see which index can serve the order.
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+        await context.Database.ExecuteSqlRawAsync("SET LOCAL enable_seqscan = off; SET LOCAL enable_sort = off", ct);
+        await using var explain = context.Database.GetDbConnection().CreateCommand();
+        explain.Transaction = transaction.GetDbTransaction();
+        explain.CommandText = "EXPLAIN " + sql;
+        var plan = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+                plan.Add(reader.GetString(0));
+        }
+
+        Assert.Contains(plan, line => line.Contains($"\"IX_{table}_Date_undated_first\" on {table}", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, line => line.Contains("Sort", StringComparison.Ordinal));
+    }
+
+    // Undated images, galleries and groups count as the oldest, as videos do: first from oldest, last from
+    // newest, alike in a single date sort and in a compound sort that starts with date.
+    [Theory]
+    [InlineData("image", Cove.Core.Enums.SortDirection.Asc, new[] { "missing", "older", "newer" })]
+    [InlineData("image", Cove.Core.Enums.SortDirection.Desc, new[] { "newer", "older", "missing" })]
+    [InlineData("gallery", Cove.Core.Enums.SortDirection.Asc, new[] { "missing", "older", "newer" })]
+    [InlineData("gallery", Cove.Core.Enums.SortDirection.Desc, new[] { "newer", "older", "missing" })]
+    [InlineData("group", Cove.Core.Enums.SortDirection.Asc, new[] { "missing", "older", "newer" })]
+    [InlineData("group", Cove.Core.Enums.SortDirection.Desc, new[] { "newer", "older", "missing" })]
+    public async Task DateSorts_PlaceUndatedImagesGalleriesAndGroupsAsOldestInSingleAndCompoundSorts(
+        string entity,
+        Cove.Core.Enums.SortDirection direction,
+        string[] expected)
+    {
+        await using var context = CreateContext();
+        var newer = new DateOnly(2024, 1, 1);
+        var older = new DateOnly(2020, 1, 1);
+        var single = new FindFilter { Page = 1, PerPage = 20, Sort = "date", Direction = direction };
+        var compound = new FindFilter { Page = 1, PerPage = 20, Sorts = [new SortClause("date", direction), new SortClause("updated_at", direction)] };
+        var ct = TestContext.Current.CancellationToken;
+        string[] singleOrder;
+        string[] compoundOrder;
+
+        switch (entity)
+        {
+            case "image":
+            {
+                context.Images.AddRange(new Image { Title = "newer", Date = newer }, new Image { Title = "older", Date = older }, new Image { Title = "missing" });
+                await context.SaveChangesAsync(ct);
+                var repository = new ImageRepository(context);
+                singleOrder = (await repository.FindAsync(null, single, ct)).Items.Select(image => image.Title!).ToArray();
+                compoundOrder = (await repository.FindAsync(null, compound, ct)).Items.Select(image => image.Title!).ToArray();
+                break;
+            }
+            case "gallery":
+            {
+                context.Galleries.AddRange(new Gallery { Title = "newer", Date = newer }, new Gallery { Title = "older", Date = older }, new Gallery { Title = "missing" });
+                await context.SaveChangesAsync(ct);
+                var repository = new GalleryRepository(context);
+                singleOrder = (await repository.FindAsync(null, single, ct)).Items.Select(gallery => gallery.Title!).ToArray();
+                compoundOrder = (await repository.FindAsync(null, compound, ct)).Items.Select(gallery => gallery.Title!).ToArray();
+                break;
+            }
+            default:
+            {
+                context.Groups.AddRange(new Group { Name = "newer", Date = newer }, new Group { Name = "older", Date = older }, new Group { Name = "missing" });
+                await context.SaveChangesAsync(ct);
+                var repository = new GroupRepository(context);
+                singleOrder = (await repository.FindAsync(null, single, ct)).Items.Select(group => group.Name).ToArray();
+                compoundOrder = (await repository.FindAsync(null, compound, ct)).Items.Select(group => group.Name).ToArray();
+                break;
+            }
+        }
+
+        Assert.Equal(expected, singleOrder);
+        Assert.Equal(expected, compoundOrder);
     }
 
     [Theory]
