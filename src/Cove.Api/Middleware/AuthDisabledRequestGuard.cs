@@ -29,8 +29,8 @@ public static class AuthDisabledRequestGuard
     /// from the right and goes further left only past addresses configured in
     /// <see cref="AuthConfig.KnownProxies"/>. It uses no other header, because a proxy that does not
     /// set one passes on what the client wrote. Peers on private addresses are trusted as proxies
-    /// without configuration, so a client that connects directly from the local network can still
-    /// choose this address.
+    /// without configuration, so a client can still choose this address when it connects directly from
+    /// a private address, or when the proxy passes on X-Forwarded-For without adding to it.
     /// </summary>
     public static IPAddress? GetEffectiveRemoteAddress(HttpContext context, AuthConfig authConfig)
     {
@@ -80,29 +80,28 @@ public static class AuthDisabledRequestGuard
     /// proxy may use, because a proxy that sends only X-Real-IP would otherwise make all its clients look
     /// local. A client can add a false address but not remove the one its proxy reports, so a false
     /// address can only make the request less trusted. An unreadable address is not known to be local.
+    /// A known proxy may appear among the hops, but not in the CDN headers: those name the client, and
+    /// other customers of a CDN can send requests from its addresses.
     /// </summary>
     private static bool ReportsOnlyLocalAddresses(HttpContext context, IEnumerable<string> knownProxies)
-        => GetReportedAddresses(context).All(reported =>
-            IPEndPoint.TryParse(reported, out var endpoint)
+        => GetReportedAddresses(context, "CF-Connecting-IP", "True-Client-IP").All(reported => IsLocal(reported, []))
+            && GetReportedAddresses(context, "X-Forwarded-For", "X-Real-IP").Concat(GetForwardedForAddresses(context))
+                .All(reported => IsLocal(reported, knownProxies));
+
+    private static bool IsLocal(string reported, IEnumerable<string> knownProxies)
+        => IPEndPoint.TryParse(reported, out var endpoint)
             && NormalizeAddress(endpoint.Address) is { } address
-            && (IsTrustedLocalAddress(address) || IsKnownProxy(address, knownProxies)));
+            && (IsTrustedLocalAddress(address) || IsKnownProxy(address, knownProxies));
 
-    private static IEnumerable<string> GetReportedAddresses(HttpContext context)
-    {
-        const StringSplitOptions trimmed = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+    private const StringSplitOptions TrimmedEntries = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
 
-        foreach (var headerName in new[] { "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP" })
-        {
-            foreach (var address in context.Request.Headers[headerName].ToString().Split(',', trimmed))
-                yield return address;
-        }
+    private static IEnumerable<string> GetReportedAddresses(HttpContext context, params string[] headerNames)
+        => headerNames.SelectMany(name => context.Request.Headers[name].ToString().Split(',', TrimmedEntries));
 
-        foreach (var segment in context.Request.Headers["Forwarded"].ToString().Split([',', ';'], trimmed))
-        {
-            if (segment.StartsWith("for=", StringComparison.OrdinalIgnoreCase))
-                yield return segment[4..].Trim().Trim('"');
-        }
-    }
+    private static IEnumerable<string> GetForwardedForAddresses(HttpContext context)
+        => context.Request.Headers["Forwarded"].ToString().Split([',', ';'], TrimmedEntries)
+            .Where(segment => segment.StartsWith("for=", StringComparison.OrdinalIgnoreCase))
+            .Select(segment => segment[4..].Trim().Trim('"'));
 
     private static string? GetEffectiveHost(HttpContext context)
     {
