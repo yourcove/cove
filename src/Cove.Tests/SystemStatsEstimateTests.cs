@@ -366,7 +366,7 @@ public sealed class SystemStatsEstimateTests
             StatsEstimateThreshold = estimateThreshold,
         };
 
-        var result = await controller.GetStats(ct);
+        var result = await controller.GetStats(ct: ct);
         return Assert.IsType<StatsDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
     }
 }

@@ -138,6 +138,7 @@ import type {
   PaginatedResponse,
   RelatedFilterCriterion,
   Stats,
+  StatsFileTotals,
   SystemStatus,
   HttpsStatus,
   CoveConfig,
@@ -263,6 +264,9 @@ import type {
 const API_BASE = "/api";
 const LONG_API_REQUEST_TIMEOUT_MS = 2 * 60_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 5 * 60_000;
+// The file totals scan every file. The server stops that query after five minutes and answers with its own
+// timeout, so the client waits a little longer to receive that answer.
+const STATS_FILE_TOTALS_TIMEOUT_MS = 5 * 60_000 + 15_000;
 
 // ===== Auth-aware fetch =====
 // Lazy import to avoid circular deps; the auth module has no client.ts deps.
@@ -2201,7 +2205,10 @@ export const system = {
   status: () => request<SystemStatus>("/system/status"),
   httpsStatus: () => request<HttpsStatus>("/https"),
   shutdown: () => request<{ message: string }>("/system/shutdown", { method: "POST" }),
-  stats: () => request<Stats>("/system/stats"),
+  stats: (signal?: AbortSignal) => request<Stats>("/system/stats?includeFileTotals=false", { signal }),
+  // A refetch, such as after a job, aborts the request it replaces, which stops that scan on the server.
+  statsFileTotals: (signal?: AbortSignal) =>
+    request<StatsFileTotals>("/system/stats/files", { timeoutMs: STATS_FILE_TOTALS_TIMEOUT_MS, signal }),
   getConfig: () => request<CoveConfig>("/system/config"),
   saveConfig: (config: CoveConfig) =>
     request<CoveConfig>("/system/config", { method: "PUT", body: JSON.stringify(config) }),

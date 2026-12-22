@@ -11,6 +11,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 ## [Unreleased]
 
 - Fixed: the **Stats** page counts videos, images and the other library entities much faster on a large library. A table with a million rows or more now shows PostgreSQL's estimate, rounded and marked **Estimated** like the AI data counts, instead of an exact count. Smaller tables are still counted exactly, but PostgreSQL can now use several workers for the count, where before it scanned the table with one. For API authors: `GET /api/system/stats` can now report `videoCount`, `imageCount`, `galleryCount`, `performerCount`, `studioCount`, `tagCount`, `groupCount`, `audioCount`, `textCount` and `faceCount` as estimates, and lists the ones it does in `estimatedCounts`.
+- Fixed: the **Stats** page no longer waits for the file size and duration totals before it shows anything. Adding them up reads every file in the library, which takes seconds on a library with millions of files. The page now shows its counts first, and the **Files** section shows "Adding up file sizes and durations..." until the totals arrive. Those totals may now take up to five minutes; if they still fail, only the **Files** section shows the error. For API authors: `GET /api/system/stats/files` returns the file totals, and `GET /api/system/stats?includeFileTotals=false` skips them and reports them as zero. Without the parameter, `GET /api/system/stats` still returns the totals as before, and may now also take up to five minutes for them.
 
 ## [1.9.0] - 2026-12-20
 

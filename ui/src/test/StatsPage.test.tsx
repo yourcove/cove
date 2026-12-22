@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Stats } from "../api/types";
+import type { Stats, StatsFileTotals } from "../api/types";
 import { StatsPage } from "../pages/StatsPage";
+import { createAppQueryClient } from "../queryClient";
 
 const day = 86_400;
 const hour = 3_600;
@@ -24,13 +25,6 @@ const stats: Stats = {
   detectionCount: 0,
   tagApplicationCount: 0,
   aiRunCount: 0,
-  videoFileSize: 0,
-  imageFileSize: 0,
-  audioFileSize: 0,
-  textFileSize: 0,
-  totalFileSize: 0,
-  videoDuration: 640 * day + 3 * hour + 43,
-  audioDuration: 2 * hour + 20 * 60 + 3,
   totalPlayDuration: 3 * day + 4 * hour + 5 * 60,
   videoPlayCount: 0,
   audioPlayCount: 0,
@@ -52,16 +46,37 @@ const stats: Stats = {
   totalFavorites: 0,
 };
 
-const statsResponse = vi.hoisted(() => ({ current: undefined as Stats | undefined }));
+const fileTotals: StatsFileTotals = {
+  videoFileSize: 0,
+  imageFileSize: 0,
+  audioFileSize: 0,
+  textFileSize: 0,
+  totalFileSize: 0,
+  videoDuration: 640 * day + 3 * hour + 43,
+  audioDuration: 2 * hour + 20 * 60 + 3,
+};
 
-vi.mock("../api/client", () => ({
-  system: { stats: vi.fn(async () => statsResponse.current) },
+const statsResponse = vi.hoisted(() => ({ current: undefined as Stats | undefined }));
+const fileTotalsResponse = vi.hoisted(() => ({
+  current: undefined as (() => Promise<StatsFileTotals>) | undefined,
 }));
 
-function renderStats(response: Stats) {
+vi.mock("../api/client", () => ({
+  system: {
+    stats: vi.fn(async () => statsResponse.current),
+    statsFileTotals: vi.fn(() => fileTotalsResponse.current!()),
+  },
+}));
+
+function renderStats(
+  response: Stats,
+  files: () => Promise<StatsFileTotals> = async () => fileTotals,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   statsResponse.current = response;
+  fileTotalsResponse.current = files;
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <StatsPage />
     </QueryClientProvider>,
   );
@@ -150,5 +165,44 @@ describe("StatsPage", () => {
     expect(within(card("Images")).getByText("Estimated")).toBeTruthy();
     expect(within(card("Tags")).queryByText("Estimated")).toBeNull();
     expect(screen.getByText(`${estimate(2_512_345 + 8_765_432 + 20)} total entities`)).toBeTruthy();
+  });
+});
+
+describe("StatsPage file totals", () => {
+  it("shows the counts while the file totals are still being added up", async () => {
+    let resolve: (totals: StatsFileTotals) => void = () => {};
+    renderStats({ ...stats, videoCount: 34_881 }, () => new Promise((done) => (resolve = done)));
+
+    expect(await screen.findByText(exact(34_881))).toBeTruthy();
+    expect(screen.getByText("Adding up file sizes and durations...")).toBeTruthy();
+    expect(screen.queryByText("Total File Size")).toBeNull();
+
+    resolve({ ...fileTotals, totalFileSize: 2048 });
+    expect(await screen.findByText("Total File Size")).toBeTruthy();
+    expect(screen.queryByText("Adding up file sizes and durations...")).toBeNull();
+  });
+
+  it("keeps the rest of the page when the file totals fail", async () => {
+    renderStats({ ...stats, videoCount: 34_881 }, async () => {
+      throw new Error("API request timed out after 315000 ms.");
+    });
+
+    expect(await screen.findByText("Failed to load file totals: API request timed out after 315000 ms.")).toBeTruthy();
+    expect(screen.getByText(exact(34_881))).toBeTruthy();
+    expect(screen.getByText("Video Plays")).toBeTruthy();
+  });
+});
+
+describe("StatsPage file totals retries", () => {
+  it("does not scan every file again after the file totals fail", async () => {
+    const files = vi.fn(async (): Promise<StatsFileTotals> => {
+      throw new Error("API Error 504: query timeout");
+    });
+    // The app's query client retries a failed query once; the file totals opt out of that.
+    renderStats(stats, files, createAppQueryClient());
+
+    expect(await screen.findByText(/Failed to load file totals/)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(files).toHaveBeenCalledTimes(1);
   });
 });

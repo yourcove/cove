@@ -219,10 +219,68 @@ public class SystemController(
     private string FileTypeOf<TFile>() where TFile : BaseFileEntity
         => (string)db.Model.FindEntityType(typeof(TFile))!.GetDiscriminatorValue()!;
 
+    /// <summary>How long the file totals' query may run: it scans every file, which takes tens of seconds on a library with millions of files and a cold disk.</summary>
+    internal static readonly TimeSpan FileTotalsCommandTimeout = TimeSpan.FromMinutes(5);
+
+    private static readonly StatsFileTotalsDto NoFileTotals = new(0, 0, 0, 0, 0, 0, 0);
+
+    /// <summary>The library's file size and duration totals, which the Stats page loads apart from its counts.</summary>
+    [HttpGet("stats/files")]
+    [RequiresPermission(Permissions.SystemRead)]
+    [RequiresUnscopedEntityAccess("read")]
+    public async Task<ActionResult<StatsFileTotalsDto>> GetStatsFileTotals(CancellationToken ct)
+        => Ok(await ReadFileTotalsAsync(ct));
+
+    private async Task<StatsFileTotalsDto> ReadFileTotalsAsync(CancellationToken ct)
+    {
+        var commandTimeout = db.Database.GetCommandTimeout();
+        db.Database.SetCommandTimeout(FileTotalsCommandTimeout);
+        try
+        {
+            // One pass over the files table for every size and duration total: a separate sum per file type
+            // scans the whole table each time, which dominated the page on libraries with a million images.
+            var fileTotals = (await db.Set<BaseFileEntity>()
+                    .GroupBy(file => EF.Property<string>(file, "FileType"))
+                    .Select(group => new
+                    {
+                        FileType = group.Key,
+                        Size = group.Sum(file => (long?)file.Size) ?? 0L,
+                        VideoDuration = group.Sum(file => (double?)((VideoFile)file).Duration) ?? 0d,
+                        AudioDuration = group.Sum(file => (double?)((AudioFile)file).Duration) ?? 0d,
+                    })
+                    .ToListAsync(ct))
+                .ToDictionary(row => row.FileType);
+
+            var videoFiles = fileTotals.GetValueOrDefault(FileTypeOf<VideoFile>());
+            var audioFiles = fileTotals.GetValueOrDefault(FileTypeOf<AudioFile>());
+            var videoFileSize = videoFiles?.Size ?? 0L;
+            var imageFileSize = fileTotals.GetValueOrDefault(FileTypeOf<ImageFile>())?.Size ?? 0L;
+            var audioFileSize = audioFiles?.Size ?? 0L;
+            var textFileSize = fileTotals.GetValueOrDefault(FileTypeOf<TextFile>())?.Size ?? 0L;
+            return new StatsFileTotalsDto(
+                videoFileSize,
+                imageFileSize,
+                audioFileSize,
+                textFileSize,
+                videoFileSize + imageFileSize + audioFileSize + textFileSize,
+                videoFiles?.VideoDuration ?? 0d,
+                audioFiles?.AudioDuration ?? 0d);
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(commandTimeout);
+        }
+    }
+
+    /// <summary>
+    /// The library's counts, file totals and engagement totals. With <paramref name="includeFileTotals"/>
+    /// false the file size and duration totals are zero and their scan of every file is skipped; the
+    /// Stats page reads them from <see cref="GetStatsFileTotals"/> instead.
+    /// </summary>
     [HttpGet("stats")]
     [RequiresPermission(Permissions.SystemRead)]
     [RequiresUnscopedEntityAccess("read")]
-    public async Task<ActionResult<StatsDto>> GetStats(CancellationToken ct)
+    public async Task<ActionResult<StatsDto>> GetStats([FromQuery] bool includeFileTotals = true, CancellationToken ct = default)
     {
         // AI analysis fills these tables with tens of millions of rows, where an exact count takes seconds.
         // When the exact count would be an unfiltered count(*) anyway, large tables report PostgreSQL's row
@@ -286,33 +344,10 @@ public class SystemController(
         var tagApplicationCt = await CountLargeAsync(db.TagApplications, nameof(StatsDto.TagApplicationCount));
         var aiRunCt = await db.AiRuns.CountAsync(ct);
 
-        // One pass over the files table for every size and duration total: a separate sum per file type
-        // scans the whole table each time, which dominated the page on libraries with a million images.
-        var fileTotals = (await db.Set<BaseFileEntity>()
-                .GroupBy(file => EF.Property<string>(file, "FileType"))
-                .Select(group => new
-                {
-                    FileType = group.Key,
-                    Size = group.Sum(file => (long?)file.Size) ?? 0L,
-                    VideoDuration = group.Sum(file => (double?)((VideoFile)file).Duration) ?? 0d,
-                    AudioDuration = group.Sum(file => (double?)((AudioFile)file).Duration) ?? 0d,
-                })
-                .ToListAsync(ct))
-            .ToDictionary(row => row.FileType);
-
-        var videoFiles = fileTotals.GetValueOrDefault(FileTypeOf<VideoFile>());
-        var imageFiles = fileTotals.GetValueOrDefault(FileTypeOf<ImageFile>());
-        var audioFiles = fileTotals.GetValueOrDefault(FileTypeOf<AudioFile>());
-        var textFiles = fileTotals.GetValueOrDefault(FileTypeOf<TextFile>());
-
-        var videoFileSize = videoFiles?.Size ?? 0L;
-        var imageFileSize = imageFiles?.Size ?? 0L;
-        var audioFileSize = audioFiles?.Size ?? 0L;
-        var textFileSize = textFiles?.Size ?? 0L;
-        var totalFileSize = videoFileSize + imageFileSize + audioFileSize + textFileSize;
-
-        var videoDuration = videoFiles?.VideoDuration ?? 0d;
-        var audioDuration = audioFiles?.AudioDuration ?? 0d;
+        // The Stats page reads the file totals from GetStatsFileTotals, so a library with millions of files
+        // shows its counts without waiting for them. Other callers still get them here.
+        var files = includeFileTotals ? await ReadFileTotalsAsync(ct) : NoFileTotals;
+        var (videoFileSize, imageFileSize, audioFileSize, textFileSize, totalFileSize, videoDuration, audioDuration) = files;
 
         var engagementHostTypes = new[]
         {

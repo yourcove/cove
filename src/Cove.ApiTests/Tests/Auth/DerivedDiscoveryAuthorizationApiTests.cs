@@ -196,6 +196,7 @@ public sealed class DerivedDiscoveryAuthorizationApiTests(
         using var allowOnlySession = await owner.CreateAuthSessionAsync(allowOnlyUsername, password, TestContext.Current.CancellationToken);
         await allowOnlySession.Client.AssertResponseAsync("/api/ai-data/summary", HttpStatusCode.Forbidden, TestContext.Current.CancellationToken);
         await allowOnlySession.Client.AssertResponseAsync("/api/system/stats", HttpStatusCode.Forbidden, TestContext.Current.CancellationToken);
+        await allowOnlySession.Client.AssertResponseAsync("/api/system/stats/files", HttpStatusCode.Forbidden, TestContext.Current.CancellationToken);
         await allowOnlySession.Client.AssertResponseAsync("/api/jobs", HttpStatusCode.OK, TestContext.Current.CancellationToken);
         (await GetHubConnectionOutcomeAsync(allowOnlySession.Client, "/hubs/jobs")).Should().Be(HubConnectionOutcome.Established);
         (await GetHubConnectionOutcomeAsync(allowOnlySession.Client, "/hubs/logs")).Should().Be(HubConnectionOutcome.Rejected);
@@ -235,6 +236,7 @@ public sealed class DerivedDiscoveryAuthorizationApiTests(
         await user.AssertResponseAsync("/api/ai-runs/2147483647", HttpStatusCode.NotFound, TestContext.Current.CancellationToken);
         await user.AssertResponseAsync("/api/ai-data/summary", HttpStatusCode.Forbidden, TestContext.Current.CancellationToken);
         await user.AssertResponseAsync("/api/system/stats", HttpStatusCode.Forbidden, TestContext.Current.CancellationToken);
+        await user.AssertResponseAsync("/api/system/stats/files", HttpStatusCode.Forbidden, TestContext.Current.CancellationToken);
         await user.AssertResponseAsync("/api/jobs", HttpStatusCode.OK, TestContext.Current.CancellationToken);
         await user.AssertResponseAsync("/api/jobs/history", HttpStatusCode.OK, TestContext.Current.CancellationToken);
         await user.AssertResponseAsync(HttpMethod.Delete, "/api/jobs/scoped-job", HttpStatusCode.NotFound, cancellationToken: TestContext.Current.CancellationToken);
@@ -273,6 +275,7 @@ public sealed class DerivedDiscoveryAuthorizationApiTests(
             .Should().Contain([visibleRunId, hiddenRunId]);
         await owner.AssertResponseAsync("/api/ai-data/summary", cancellationToken: TestContext.Current.CancellationToken);
         await owner.AssertResponseAsync("/api/system/stats", cancellationToken: TestContext.Current.CancellationToken);
+        await owner.AssertResponseAsync("/api/system/stats/files", cancellationToken: TestContext.Current.CancellationToken);
         await owner.AssertResponseAsync("/api/jobs", cancellationToken: TestContext.Current.CancellationToken);
         (await GetHubConnectionOutcomeAsync(owner, "/hubs/jobs")).Should().Be(HubConnectionOutcome.Established);
         (await GetHubConnectionOutcomeAsync(owner, "/hubs/logs")).Should().Be(HubConnectionOutcome.Established);
