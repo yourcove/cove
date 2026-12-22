@@ -102,6 +102,36 @@ public class AuthDisabledRequestGuardTests
         Assert.Equal(IPAddress.Parse("203.0.113.9"), AuthDisabledRequestGuard.GetEffectiveRemoteAddress(context, config));
     }
 
+    [Theory]
+    // An untrusted peer cannot choose its key.
+    [InlineData("198.51.100.10", "203.0.113.9", "", "198.51.100.10")]
+    // A local proxy needs no configuration, and only the address it appended counts.
+    [InlineData("127.0.0.1", "203.0.113.9", "", "203.0.113.9")]
+    [InlineData("::ffff:10.0.0.10", "1.2.3.4, 203.0.113.9", "", "203.0.113.9")]
+    [InlineData("10.0.0.10", "1.2.3.4, 192.168.1.5", "", "192.168.1.5")]
+    // Configured proxies in a chain are passed over.
+    [InlineData("127.0.0.1", "1.2.3.4, 203.0.113.9, 198.51.100.10", "198.51.100.0/24", "203.0.113.9")]
+    [InlineData("127.0.0.1", "1.2.3.4, 203.0.113.9, 198.51.100.10", "", "198.51.100.10")]
+    // Ports are dropped, and an unreadable entry ends the walk.
+    [InlineData("127.0.0.1", "203.0.113.9:51234", "", "203.0.113.9")]
+    [InlineData("127.0.0.1", "[2001:db8::1]:51234", "", "2001:db8::1")]
+    [InlineData("127.0.0.1", "2001:db8::1", "", "2001:db8::1")]
+    [InlineData("127.0.0.1", "203.0.113.9, unknown", "", "127.0.0.1")]
+    [InlineData("127.0.0.1", "", "", "127.0.0.1")]
+    public void Rate_limit_address_is_the_nearest_client_a_trusted_proxy_reported(
+        string peer, string forwardedFor, string knownProxy, string expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        context.Request.Headers["X-Real-IP"] = "1.2.3.4";
+        context.Request.Headers["CF-Connecting-IP"] = "1.2.3.4";
+
+        Assert.Equal(
+            IPAddress.Parse(expected),
+            AuthDisabledRequestGuard.GetRateLimitAddress(context, new AuthConfig { KnownProxies = [knownProxy] }));
+    }
+
     [Fact]
     public void Trusted_host_allowlist_makes_public_request_trusted_regardless_of_ip()
     {

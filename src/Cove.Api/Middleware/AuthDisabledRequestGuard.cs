@@ -34,6 +34,34 @@ public static class AuthDisabledRequestGuard
         return GetForwardedAddress(context) ?? remoteAddress;
     }
 
+    /// <summary>
+    /// The client address to key a rate limit on. Unlike <see cref="GetEffectiveRemoteAddress"/>, this
+    /// never uses a value the client could have written itself behind a proxy that appends to
+    /// X-Forwarded-For, because a client that picks its own key gets a new limit with every request.
+    /// It reads X-Forwarded-For from the right, where the nearest proxy adds the address it saw, and
+    /// goes further left only past addresses configured in <see cref="AuthConfig.KnownProxies"/>.
+    /// </summary>
+    public static IPAddress? GetRateLimitAddress(HttpContext context, AuthConfig authConfig)
+    {
+        var address = NormalizeAddress(context.Connection.RemoteIpAddress);
+        if (address is null || !CanTrustForwardedHeaders(address, authConfig.KnownProxies))
+            return address;
+
+        var hops = context.Request.Headers["X-Forwarded-For"].ToString().Split(',');
+        for (var i = hops.Length - 1; i >= 0; i--)
+        {
+            // Some proxies add the client's port, which changes with every connection.
+            if (!IPEndPoint.TryParse(hops[i].Trim(), out var hop))
+                break;
+
+            address = NormalizeAddress(hop.Address)!;
+            if (!IsKnownProxy(address, authConfig.KnownProxies))
+                break;
+        }
+
+        return address;
+    }
+
     private static bool CanTrustForwardedHeaders(IPAddress address, IEnumerable<string> knownProxies)
     {
         return IsKnownProxy(address, knownProxies) || IsTrustedLocalAddress(address);
