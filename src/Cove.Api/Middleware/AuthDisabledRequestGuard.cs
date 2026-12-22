@@ -19,41 +19,29 @@ public static class AuthDisabledRequestGuard
             return true;
 
         return IsTrustedLocalAddress(GetEffectiveRemoteAddress(context, authConfig))
+            && ReportsOnlyLocalAddresses(context, authConfig.KnownProxies)
             && IsTrustedLocalHost(effectiveHost);
     }
 
-    public static IPAddress? GetEffectiveRemoteAddress(HttpContext context, AuthConfig authConfig)
-    {
-        var remoteAddress = NormalizeAddress(context.Connection.RemoteIpAddress);
-        if (remoteAddress is null)
-            return remoteAddress;
-
-        if (!CanTrustForwardedHeaders(remoteAddress, authConfig.KnownProxies))
-            return remoteAddress;
-
-        return GetForwardedAddress(context) ?? remoteAddress;
-    }
-
     /// <summary>
-    /// The client address to key a rate limit on. Unlike <see cref="GetEffectiveRemoteAddress"/>, this
-    /// never uses a value the client could have written itself behind a proxy that appends to
-    /// X-Forwarded-For, because a client that picks its own key gets a new limit with every request.
-    /// It reads X-Forwarded-For from the right, where the nearest proxy adds the address it saw, and
-    /// goes further left only past addresses configured in <see cref="AuthConfig.KnownProxies"/>.
-    /// Peers on private addresses are trusted as proxies without configuration, so a client that
-    /// connects directly from the local network can still choose its key. A public IPv6 address is
-    /// reduced to its /64 network, because one client usually has all the addresses in it.
+    /// The client address that the nearest trusted proxy reported, or the address of the connection.
+    /// A proxy appends the address it saw to the X-Forwarded-For it received, so this reads the header
+    /// from the right and goes further left only past addresses configured in
+    /// <see cref="AuthConfig.KnownProxies"/>. It uses no other header, because a proxy that does not
+    /// set one passes on what the client wrote. Peers on private addresses are trusted as proxies
+    /// without configuration, so a client that connects directly from the local network can still
+    /// choose this address.
     /// </summary>
-    public static IPAddress? GetRateLimitAddress(HttpContext context, AuthConfig authConfig)
+    public static IPAddress? GetEffectiveRemoteAddress(HttpContext context, AuthConfig authConfig)
     {
         var address = NormalizeAddress(context.Connection.RemoteIpAddress);
         if (address is null || !CanTrustForwardedHeaders(address, authConfig.KnownProxies))
-            return ToRateLimitNetwork(address);
+            return address;
 
         var hops = context.Request.Headers["X-Forwarded-For"].ToString().Split(',');
         for (var i = hops.Length - 1; i >= 0; i--)
         {
-            // Some proxies add the client's port, which changes with every connection.
+            // Some proxies add the client's port.
             if (!IPEndPoint.TryParse(hops[i].Trim(), out var hop))
                 break;
 
@@ -62,8 +50,15 @@ public static class AuthDisabledRequestGuard
                 break;
         }
 
-        return ToRateLimitNetwork(address);
+        return address;
     }
+
+    /// <summary>
+    /// The client address to key a rate limit on. A public IPv6 address is reduced to its /64 network,
+    /// because one client usually has all the addresses in it.
+    /// </summary>
+    public static IPAddress? GetRateLimitAddress(HttpContext context, AuthConfig authConfig)
+        => ToRateLimitNetwork(GetEffectiveRemoteAddress(context, authConfig));
 
     private static IPAddress? ToRateLimitNetwork(IPAddress? address)
     {
@@ -80,42 +75,33 @@ public static class AuthDisabledRequestGuard
         return IsKnownProxy(address, knownProxies) || IsTrustedLocalAddress(address);
     }
 
-    private static IPAddress? GetForwardedAddress(HttpContext context)
+    /// <summary>
+    /// Whether no forwarding header names a client outside the local network. This reads every header a
+    /// proxy may use, because a proxy that sends only X-Real-IP would otherwise make all its clients look
+    /// local. A client can add a false address but not remove the one its proxy reports, so a false
+    /// address can only make the request less trusted. An unreadable address is not known to be local.
+    /// </summary>
+    private static bool ReportsOnlyLocalAddresses(HttpContext context, IEnumerable<string> knownProxies)
+        => GetReportedAddresses(context).All(reported =>
+            IPEndPoint.TryParse(reported, out var endpoint)
+            && NormalizeAddress(endpoint.Address) is { } address
+            && (IsTrustedLocalAddress(address) || IsKnownProxy(address, knownProxies)));
+
+    private static IEnumerable<string> GetReportedAddresses(HttpContext context)
     {
-        foreach (var headerName in new[] { "CF-Connecting-IP", "True-Client-IP", "X-Real-IP" })
+        const StringSplitOptions trimmed = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+
+        foreach (var headerName in new[] { "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP" })
         {
-            if (IPAddress.TryParse(context.Request.Headers[headerName].ToString().Trim(), out var headerAddress))
-                return NormalizeAddress(headerAddress);
+            foreach (var address in context.Request.Headers[headerName].ToString().Split(',', trimmed))
+                yield return address;
         }
 
-        foreach (var forwardedEntry in context.Request.Headers["Forwarded"].ToString().Split(','))
+        foreach (var segment in context.Request.Headers["Forwarded"].ToString().Split([',', ';'], trimmed))
         {
-            foreach (var segment in forwardedEntry.Split(';'))
-            {
-                var trimmed = segment.Trim();
-                if (!trimmed.StartsWith("for=", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var rawAddress = trimmed[4..].Trim().Trim('"');
-                var bracketEnd = rawAddress.IndexOf(']');
-                if (rawAddress.StartsWith("[", StringComparison.Ordinal) && bracketEnd > 0)
-                    rawAddress = rawAddress[1..bracketEnd];
-                else if (rawAddress.Count(ch => ch == ':') == 1)
-                    rawAddress = rawAddress[..rawAddress.IndexOf(':')];
-
-                if (IPAddress.TryParse(rawAddress, out var forwardedAddress))
-                    return NormalizeAddress(forwardedAddress);
-            }
+            if (segment.StartsWith("for=", StringComparison.OrdinalIgnoreCase))
+                yield return segment[4..].Trim().Trim('"');
         }
-
-        var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
-        foreach (var part in forwardedFor.Split(','))
-        {
-            if (IPAddress.TryParse(part.Trim(), out var forwardedAddress))
-                return NormalizeAddress(forwardedAddress);
-        }
-
-        return null;
     }
 
     private static string? GetEffectiveHost(HttpContext context)
