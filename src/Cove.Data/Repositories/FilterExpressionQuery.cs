@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 
@@ -57,11 +58,35 @@ public static class FilterExpressionQuery
     }
 
     /// <summary>
-    /// Rows of <paramref name="input"/> that match at least one branch. Branches are compared by id, so the
-    /// database unions narrow id lists instead of whole rows; build each branch from the expression's root
-    /// rather than from <paramref name="input"/>, so it does not repeat every condition already applied.
+    /// Rows of <paramref name="input"/> that match at least one branch. Build each branch from
+    /// <paramref name="root"/> rather than from <paramref name="input"/>, so it does not repeat every
+    /// condition already applied; <paramref name="input"/> must be narrowed from <paramref name="root"/>.
+    /// Branches that only test columns of the row itself, such as a path, title or date, are merged into
+    /// one <c>WHERE … OR …</c>, so the database reads the table once instead of once per branch. Branches
+    /// that need other tables are compared by id, so the database unions narrow id lists instead of whole rows.
     /// </summary>
-    internal static IQueryable<TEntity> MatchingAny<TEntity>(IQueryable<TEntity> input, IEnumerable<IQueryable<TEntity>> branches)
+    internal static IQueryable<TEntity> MatchingAny<TEntity>(IQueryable<TEntity> root, IQueryable<TEntity> input, IEnumerable<IQueryable<TEntity>> branches)
+        where TEntity : BaseEntity
+    {
+        var row = Expression.Parameter(typeof(TEntity), "entity");
+        Expression? rowConditions = null;
+        var joined = new List<IQueryable<TEntity>>();
+        foreach (var branch in branches)
+        {
+            if (TryGetRowConditions(branch.Expression, root.Expression, row, out var conditions))
+                rowConditions = rowConditions == null ? conditions : Expression.OrElse(rowConditions, conditions);
+            else
+                joined.Add(branch);
+        }
+        if (rowConditions == null)
+            return MatchingAnyById(input, joined);
+        var matchesRow = Expression.Lambda<Func<TEntity, bool>>(rowConditions, row);
+        return joined.Count == 0
+            ? input.Where(matchesRow)
+            : MatchingAnyById(input, [root.Where(matchesRow), .. joined]);
+    }
+
+    private static IQueryable<TEntity> MatchingAnyById<TEntity>(IQueryable<TEntity> input, IEnumerable<IQueryable<TEntity>> branches)
         where TEntity : BaseEntity
     {
         IQueryable<int>? ids = null;
@@ -71,6 +96,112 @@ public static class FilterExpressionQuery
             ids = ids == null ? branchIds : ids.Union(branchIds);
         }
         return ids == null ? input : input.Where(entity => ids.Any(id => id == entity.Id));
+    }
+
+    /// <summary>
+    /// The conditions of <paramref name="branch"/> as one expression over <paramref name="row"/>, when the branch
+    /// is only <c>Where</c> calls on <paramref name="root"/> and each of them tests the row's own columns.
+    /// </summary>
+    private static bool TryGetRowConditions(Expression branch, Expression root, ParameterExpression row, out Expression conditions)
+    {
+        conditions = Expression.Constant(true);
+        var predicates = new List<LambdaExpression>();
+        var current = branch;
+        while (current != root)
+        {
+            if (current is not MethodCallExpression { Method.Name: nameof(Queryable.Where) } call
+                || call.Method.DeclaringType != typeof(Queryable)
+                || call.Arguments[1] is not UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression { Parameters.Count: 1 } predicate }
+                || !RowConditionCheck.TestsOnlyTheRow(predicate))
+                return false;
+            predicates.Add(predicate);
+            current = call.Arguments[0];
+        }
+        // Applied in the order the branch applied them.
+        for (var index = predicates.Count - 1; index >= 0; index--)
+        {
+            var body = new ParameterReplacer(predicates[index].Parameters[0], row).Visit(predicates[index].Body);
+            conditions = index == predicates.Count - 1 ? body : Expression.AndAlso(conditions, body);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a predicate reads nothing but the row's own columns and values captured from the caller: no
+    /// subquery, no collection navigation and no other table, so it can join other such predicates in one OR.
+    /// </summary>
+    private sealed class RowConditionCheck : ExpressionVisitor
+    {
+        private readonly ParameterExpression _row;
+        private bool _rowOnly = true;
+
+        private RowConditionCheck(ParameterExpression row) => _row = row;
+
+        public static bool TestsOnlyTheRow(LambdaExpression predicate)
+        {
+            var check = new RowConditionCheck(predicate.Parameters[0]);
+            check.Visit(predicate.Body);
+            return check._rowOnly;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (!_rowOnly || node == null) return node;
+            if (typeof(IQueryable).IsAssignableFrom(node.Type))
+            {
+                _rowOnly = false;
+                return node;
+            }
+            return base.Visit(node);
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType == typeof(Queryable)
+                || node.Method.DeclaringType == typeof(Enumerable) && node.Arguments.Count > 0 && ReadsRow(node.Arguments[0]))
+            {
+                _rowOnly = false;
+                return node;
+            }
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            // A collection reached from the row, such as its files, is another table.
+            if (node.Type != typeof(string)
+                && !node.Type.IsArray
+                && typeof(System.Collections.IEnumerable).IsAssignableFrom(node.Type)
+                && ReadsRow(node))
+            {
+                _rowOnly = false;
+                return node;
+            }
+            return base.VisitMember(node);
+        }
+
+        private bool ReadsRow(Expression expression)
+        {
+            var finder = new ParameterFinder(_row);
+            finder.Visit(expression);
+            return finder.Found;
+        }
+    }
+
+    private sealed class ParameterFinder(ParameterExpression parameter) : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            Found |= node == parameter;
+            return node;
+        }
+    }
+
+    private sealed class ParameterReplacer(ParameterExpression from, ParameterExpression to) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node) => node == from ? to : node;
     }
 
     /// <summary>Rows of <paramref name="input"/> that are not in <paramref name="excluded"/>, compared by id.</summary>
@@ -127,7 +258,7 @@ public static class FilterExpressionQuery
             branches.Add(await ApplyNodeAsync(root, root, child, applyLeaf, applyDistinctScope));
         return expression.Operator == FilterExpressionOperator.JustOne
             ? MatchingExactlyOne(input, branches)
-            : MatchingAny(input, branches);
+            : MatchingAny(root, input, branches);
     }
 
     private static Task<IQueryable<TEntity>> ApplyNodeAsync<TEntity, TFilter>(

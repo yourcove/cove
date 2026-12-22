@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore.Query;
 using PermissionKeys = Cove.Core.Auth.Permissions;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
@@ -170,11 +172,25 @@ public class VideoRepository : IVideoRepository
             if (group.Operator == FilterExpressionOperator.Not)
                 return FilterExpressionQuery.MatchingNone(input, await ApplyExpressionNodeAsync(expressionRoot, group.Children[0]));
             var branches = new List<IQueryable<Video>>(group.Children.Count);
+            // "Any of" several folders reads the files once for all of them rather than once for each folder.
+            var folders = group.Operator == FilterExpressionOperator.Or ? new List<string>() : null;
             foreach (var child in group.Children)
-                branches.Add(await ApplyExpressionNodeAsync(expressionRoot, child));
+            {
+                if (folders != null && child.Filter != null && OnlyUnderFolder(child.Filter) is { } folder)
+                    folders.Add(folder);
+                else
+                    branches.Add(await ApplyExpressionNodeAsync(expressionRoot, child));
+            }
+            if (folders is { Count: > 0 })
+            {
+                var underAnyFolder = VideoIdsUnderFolders(folders);
+                if (branches.Count == 0)
+                    return input.Where(video => underAnyFolder.Contains(video.Id));
+                branches.Add(expressionRoot.Where(video => underAnyFolder.Contains(video.Id)));
+            }
             return group.Operator == FilterExpressionOperator.JustOne
                 ? FilterExpressionQuery.MatchingExactlyOne(input, branches)
-                : FilterExpressionQuery.MatchingAny(input, branches);
+                : FilterExpressionQuery.MatchingAny(expressionRoot, input, branches);
         }
 
         if (filter != null)
@@ -789,7 +805,7 @@ public class VideoRepository : IVideoRepository
             : ordered.ThenBy(age).ThenBy(s => s.Id);
     }
 
-    private static IQueryable<Video> ApplyPathCriterion(IQueryable<Video> query, StringCriterion? criterion)
+    private IQueryable<Video> ApplyPathCriterion(IQueryable<Video> query, StringCriterion? criterion)
     {
         if (criterion == null) return query;
 
@@ -797,6 +813,7 @@ public class VideoRepository : IVideoRepository
         var pattern = $"%{value}%";
         var exactPattern = $"%\n{value}\n%";
         var folder = NormalizeFolderPathValue(criterion.Value);
+        var underFolder = criterion.Modifier == CriterionModifier.UnderPath ? VideoIdsUnderFolders([folder]) : null;
         var folderExactNeedle = $"\n{folder}\n";
         var folderDescendantNeedle = $"\n{folder}{(folder.EndsWith('/') ? "" : "/")}";
 
@@ -808,18 +825,78 @@ public class VideoRepository : IVideoRepository
             CriterionModifier.Excludes => query.Where(s => s.FileSearchText == null || !EF.Functions.ILike(s.FileSearchText, pattern)),
             CriterionModifier.MatchesRegex => query.Where(s => s.FileSearchText != null && Regex.IsMatch(s.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.NotMatchesRegex => query.Where(s => s.FileSearchText == null || !Regex.IsMatch(s.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
-            CriterionModifier.UnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(s => s.FileSearchText != null
-                && (s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) || s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
+            CriterionModifier.UnderPath => query.Where(s => underFolder!.Contains(s.Id)),
+            // Not under stays on FileSearchText: excluding an id list needs NOT IN, which Postgres cannot turn into an
+            // anti-join and runs once for every video when the list outgrows work_mem.
             CriterionModifier.NotUnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(s => s.FileSearchText == null
-                || (!s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) && !s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
-            CriterionModifier.UnderPath => query.Where(s => s.FileSearchText != null
-                && (s.FileSearchText.Contains(folderExactNeedle) || s.FileSearchText.Contains(folderDescendantNeedle))),
+                || (!s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLowerInvariant()) && !s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLowerInvariant()))),
             CriterionModifier.NotUnderPath => query.Where(s => s.FileSearchText == null
                 || (!s.FileSearchText.Contains(folderExactNeedle) && !s.FileSearchText.Contains(folderDescendantNeedle))),
             CriterionModifier.IsNull => query.Where(s => s.FileCount == 0 || s.FileSearchText == null || s.FileSearchText == ""),
             CriterionModifier.NotNull => query.Where(s => s.FileCount > 0 && s.FileSearchText != null && s.FileSearchText != ""),
             _ => query,
         };
+    }
+
+    /// <summary>
+    /// Ids of the videos with a file in one of <paramref name="folders"/> or below it, and of the clips cut from
+    /// them, whose FileSearchText comes from their source video's files. The match follows the rules of
+    /// FileSearchText, which joins each file's path with its separators turned to "/", and like it ignores a clip's own
+    /// files. It reads the files table, whose rows are far narrower than the videos table: on a library of millions
+    /// of videos, reading every video row for its FileSearchText takes several seconds for each folder.
+    /// </summary>
+    private IQueryable<int> VideoIdsUnderFolders(IReadOnlyCollection<string> folders)
+    {
+        Expression<Func<VideoFile, bool>>? underAny = null;
+        foreach (var folder in folders)
+        {
+            var under = FileUnderFolder(folder);
+            underAny = underAny == null
+                ? under
+                : Expression.Lambda<Func<VideoFile, bool>>(
+                    Expression.OrElse(underAny.Body, ReplacingExpressionVisitor.Replace(under.Parameters[0], underAny.Parameters[0], under.Body)),
+                    underAny.Parameters);
+        }
+
+        var owners = _db.VideoFiles
+            .Where(file => file.VideoId != null)
+            .Where(underAny ?? (file => false))
+            .Where(file => !_db.Videos.Any(clip => clip.Id == file.VideoId && clip.ParentVideoId != null))
+            .Select(file => file.VideoId!.Value);
+        var clips = _db.Videos
+            .Where(clip => clip.ParentVideoId != null && owners.Contains(clip.ParentVideoId.Value))
+            .Select(clip => clip.Id);
+        // Every caller tests membership, so duplicates are harmless and UNION ALL skips a pass over the ids.
+        return owners.Concat(clips);
+    }
+
+    private static Expression<Func<VideoFile, bool>> FileUnderFolder(string folder)
+    {
+        var descendants = folder.EndsWith('/') ? folder : $"{folder}/";
+        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
+        {
+            var exact = folder.ToLowerInvariant();
+            var prefix = descendants.ToLowerInvariant();
+            return file => file.Path.Replace("\\", "/").ToLower() == exact
+                || file.Path.Replace("\\", "/").ToLower().StartsWith(prefix);
+        }
+        return file => file.Path.Replace("\\", "/") == folder
+            || file.Path.Replace("\\", "/").StartsWith(descendants);
+    }
+
+    private static readonly string EmptyVideoFilterJson = JsonSerializer.Serialize(new VideoFilter());
+
+    /// <summary>The folder of a condition that is "path under a folder" and nothing else; otherwise null.</summary>
+    private static string? OnlyUnderFolder(VideoFilter leaf)
+    {
+        // Extension and custom-field criteria can hold JSON values that do not serialize; they are never empty anyway.
+        if (leaf.PathCriterion is not { Modifier: CriterionModifier.UnderPath } path
+            || leaf.ExtensionCriteria is { Count: > 0 }
+            || leaf.CustomFieldCriteria is { Count: > 0 })
+            return null;
+        var rest = JsonSerializer.Deserialize<VideoFilter>(JsonSerializer.Serialize(leaf))!;
+        rest.PathCriterion = null;
+        return JsonSerializer.Serialize(rest) == EmptyVideoFilterJson ? NormalizeFolderPathValue(path.Value) : null;
     }
 
     private static IQueryable<Video> ApplyFingerprintCriterion(IQueryable<Video> query, StringCriterion? criterion, string fingerprintType)

@@ -57,6 +57,10 @@ public class VideoConfiguration : IEntityTypeConfiguration<Video>
         builder.HasIndex(s => s.MaxBitRate);
         builder.HasIndex(s => s.MaxFileSize);
         builder.HasIndex(s => s.MaxFileModTime);
+        // A list's totals sum the duration and size of every matching video. Carrying both in an index on Id
+        // lets an Index Only Scan read them, instead of fetching each wide video row of a broad filter.
+        builder.HasIndex(s => s.Id, "IX_videos_Id_totals")
+            .IncludeProperties(s => new { s.MaxDuration, s.MaxFileSize });
         builder.HasIndex(s => s.MinPath);
         builder.HasIndex(s => s.MaxPath);
         builder.HasIndex(s => s.HasDimensionData);

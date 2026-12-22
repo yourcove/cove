@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Cove.Api.Controllers;
 using Cove.Api.Helpers;
 using Cove.Api.Services;
@@ -15,8 +16,10 @@ using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
 
 namespace Cove.Tests;
 
@@ -625,6 +628,210 @@ public class VideoFilterBehaviorTests
             null, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, UnderFoo(FilterExpressionOperator.JustOne));
         Assert.Equal(1, oneCount);
         Assert.Equal("foo-alpha", Assert.Single(oneItems).Title);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task FilterExpression_AnyOfFolders_MatchesEachFolderWithinTheConditionsBeforeIt()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var linked = CreateVideoWithFile("keep-d-linked", folderPath: @"D:\movies", basename: "linked.mp4");
+        linked.Urls.Add(new VideoUrl { Url = "https://example.test/special" });
+        context.Videos.AddRange(
+            CreateVideoWithFile("keep-b", folderPath: @"B:\movies", basename: "b.mp4"),
+            CreateVideoWithFile("keep-c-nested", folderPath: @"C:\clips\deep", basename: "c.mp4"),
+            CreateVideoWithFile("skip-c", folderPath: @"C:\clips", basename: "skipped.mp4"),
+            CreateVideoWithFile("keep-d", folderPath: @"D:\movies", basename: "d.mp4"),
+            CreateVideoWithFile("keep-bc-prefix", folderPath: @"BC:\movies", basename: "bc.mp4"),
+            linked);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static FilterExpressionNode<VideoFilter> Under(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = folder } } };
+        var repository = new VideoRepository(context);
+        async Task<(string[] Titles, int Count)> Find(FilterExpression<VideoFilter> expression)
+        {
+            var (items, count) = await repository.FindAsync(
+                null, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, expression);
+            return (items.Select(video => video.Title ?? string.Empty).Order().ToArray(), count);
+        }
+
+        var folders = await Find(new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [Under(@"B:\"), Under("C:/")] });
+        Assert.Equal(3, folders.Count);
+        Assert.Equal(["keep-b", "keep-c-nested", "skip-c"], folders.Titles);
+
+        // A condition before the group still applies, and a branch that reads another table joins the folders.
+        var narrowed = await Find(new FilterExpression<VideoFilter>
+        {
+            Children =
+            [
+                new() { Filter = new VideoFilter { TitleCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "keep" } } },
+                new()
+                {
+                    Group = new FilterExpression<VideoFilter>
+                    {
+                        Operator = FilterExpressionOperator.Or,
+                        Children =
+                        [
+                            Under("B:/"),
+                            Under("C:/"),
+                            new() { Filter = new VideoFilter { UrlCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "special" } } },
+                        ],
+                    },
+                },
+            ],
+        });
+        Assert.Equal(3, narrowed.Count);
+        Assert.Equal(["keep-b", "keep-c-nested", "keep-d-linked"], narrowed.Titles);
+
+        // A branch holding a folder and another condition keeps both; it is not read as a folder alone.
+        var folderAndTitle = await Find(new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new()
+                {
+                    Filter = new VideoFilter
+                    {
+                        PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = "C:/" },
+                        TitleCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "skip" },
+                    },
+                },
+                Under("B:/"),
+            ],
+        });
+        Assert.Equal(["keep-b", "skip-c"], folderAndTitle.Titles);
+
+        // Just one still judges each folder on its own: the nested video is under both folders.
+        var justOne = await Find(new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.JustOne, Children = [Under("C:/"), Under("C:/clips/deep")] });
+        Assert.Equal(["skip-c"], justOne.Titles);
+
+        // None of the folders.
+        var none = await Find(new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Not,
+            Children = [new() { Group = new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [Under("B:/"), Under("C:/")] } }],
+        });
+        Assert.Equal(["keep-bc-prefix", "keep-d", "keep-d-linked"], none.Titles);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task PathCriterion_UnderPath_TakesWildcardCharactersLiterally()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        context.Videos.AddRange(
+            CreateVideoWithFile("underscore", folderPath: @"C:\a_b", basename: "u.mp4"),
+            CreateVideoWithFile("any-letter", folderPath: @"C:\aXb", basename: "x.mp4"),
+            CreateVideoWithFile("percent", folderPath: @"C:\50%", basename: "p.mp4"),
+            CreateVideoWithFile("fifty-more", folderPath: @"C:\50 and more", basename: "m.mp4"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new VideoRepository(context);
+        async Task<string[]> Under(string folder)
+        {
+            var (items, _) = await repository.FindAsync(
+                new VideoFilter { PathCriterion = new StringCriterion { Value = folder, Modifier = CriterionModifier.UnderPath } },
+                new FindFilter { Page = 1, PerPage = 50 },
+                TestContext.Current.CancellationToken);
+            return items.Select(video => video.Title ?? string.Empty).ToArray();
+        }
+
+        Assert.Equal(["underscore"], await Under("C:/a_b"));
+        Assert.Equal(["percent"], await Under("C:/50%"));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task PathCriterion_UnderPath_MatchesClipsByTheirSourceVideosFiles()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var inside = CreateVideoWithFile("inside", folderPath: @"C:\library\matching", basename: "inside.mp4");
+        var outside = CreateVideoWithFile("outside", folderPath: @"C:\library\other", basename: "outside.mp4");
+        context.Videos.AddRange(inside, outside, new Video { Title = "no-files" });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // A clip can be given a file of its own; like FileSearchText, the filter still follows its source.
+        var clipWithOwnFile = CreateVideoWithFile("clip-outside-own-file", folderPath: @"C:\library\matching", basename: "own.mp4");
+        clipWithOwnFile.ParentVideoId = outside.Id;
+        clipWithOwnFile.ClipStartSec = 10;
+        context.Videos.AddRange(
+            new Video { Title = "clip-inside", ParentVideoId = inside.Id, ClipStartSec = 10 },
+            new Video { Title = "clip-outside", ParentVideoId = outside.Id, ClipStartSec = 10 },
+            clipWithOwnFile);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        // The API copies the source's file summary onto a new clip; here, saving an edit refreshes it from the source.
+        foreach (var clip in context.Videos.Where(video => video.ParentVideoId != null))
+            clip.ClipEndSec = 20;
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new VideoRepository(context);
+        async Task<string[]> Titles(CriterionModifier modifier)
+        {
+            var (items, _) = await repository.FindAsync(
+                new VideoFilter { PathCriterion = new StringCriterion { Value = "C:/library/matching", Modifier = modifier } },
+                new FindFilter { Page = 1, PerPage = 50 },
+                TestContext.Current.CancellationToken);
+            return items.Select(video => video.Title ?? string.Empty).Order().ToArray();
+        }
+
+        Assert.Equal(["clip-inside", "inside"], await Titles(CriterionModifier.UnderPath));
+        Assert.Equal(["clip-outside", "clip-outside-own-file", "no-files", "outside"], await Titles(CriterionModifier.NotUnderPath));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task FilterExpression_AnyOfGroupsOfRowConditions_KeepEveryConditionOfEachGroup()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        context.Videos.AddRange(
+            CreateVideoWithFile("keep-organized"),
+            CreateVideoWithFile("keep-unorganized"),
+            CreateVideoWithFile("other-unorganized"),
+            CreateVideoWithFile("neither"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        foreach (var video in context.Videos.Where(video => video.Title == "keep-organized"))
+            video.Organized = true;
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static FilterExpressionNode<VideoFilter> Title(string value)
+            => new() { Filter = new VideoFilter { TitleCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = value } } };
+        // Any of (title "keep" and organized) or title "other": each group's conditions must all still hold
+        // after the groups are joined into one OR, and an empty condition still matches everything.
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new()
+                {
+                    Group = new FilterExpression<VideoFilter>
+                    {
+                        Children = [Title("keep"), new() { Filter = new VideoFilter { OrganizedCriterion = new BoolCriterion { Value = true } } }],
+                    },
+                },
+                Title("other"),
+            ],
+        };
+        var repository = new VideoRepository(context);
+
+        var (items, count) = await repository.FindAsync(
+            null, new FindFilter { Page = 1, PerPage = 50, Sort = "title" }, TestContext.Current.CancellationToken, expression);
+        Assert.Equal(2, count);
+        Assert.Equal(["keep-organized", "other-unorganized"], items.Select(video => video.Title ?? string.Empty).ToArray());
+
+        var (everything, everythingCount) = await repository.FindAsync(
+            null,
+            new FindFilter { Page = 1, PerPage = 50, Sort = "title" },
+            TestContext.Current.CancellationToken,
+            new FilterExpression<VideoFilter>
+            {
+                Children = [Title("keep"), new() { Group = new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [new() { Filter = new VideoFilter() }, Title("other")] } }],
+            });
+        Assert.Equal(2, everythingCount);
+        Assert.Equal(["keep-organized", "keep-unorganized"], everything.Select(video => video.Title ?? string.Empty).ToArray());
     }
 
     [Fact]
@@ -2799,6 +3006,78 @@ public class VideoFilterBehaviorTests
     }
 
     [Fact]
+    public void Videos_HaveCoveringIndexForListTotals()
+    {
+        using var context = CreateModelContext();
+
+        var entityType = context.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(Video));
+        var index = Assert.Single(entityType!.GetIndexes(), candidate => candidate.GetDatabaseName() == "IX_videos_Id_totals");
+
+        Assert.Equal([nameof(Video.Id)], index.Properties.Select(property => property.Name));
+        Assert.Equal(
+            [nameof(Video.MaxDuration), nameof(Video.MaxFileSize)],
+            Assert.IsType<string[]>(index.FindAnnotation("Npgsql:IndexInclude")!.Value));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AggregateAsync_ReadsTheTotalsFromTheCoveringIndexAlone()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var explainer = new TotalsPlanInterceptor();
+        await using var context = await CreateContextAsync(database, options => options.AddInterceptors(explainer));
+        context.Videos.AddRange(CreateVideoWithFile("inside"), CreateVideoWithFile("outside", folderPath: @"D:\other"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await context.Database.ExecuteSqlRawAsync("VACUUM ANALYZE videos", TestContext.Current.CancellationToken);
+        var repository = new VideoRepository(context);
+
+        // With a table this small a sequential scan is cheapest, so rule it out to see which index can serve the sums.
+        await using var transaction = await context.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await context.Database.ExecuteSqlRawAsync("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off", TestContext.Current.CancellationToken);
+        var all = await repository.AggregateAsync(null, null, TestContext.Current.CancellationToken);
+        var underFolder = await repository.AggregateAsync(
+            new VideoFilter { PathCriterion = new StringCriterion { Value = @"C:\library", Modifier = CriterionModifier.UnderPath } },
+            null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(new VideoAggregate(2, 240, 2048), all);
+        Assert.Equal(new VideoAggregate(1, 120, 1024), underFolder);
+        Assert.Equal(2, explainer.Plans.Count);
+        Assert.All(explainer.Plans, plan => Assert.Contains("Index Only Scan using \"IX_videos_Id_totals\" on videos", plan, StringComparison.Ordinal));
+    }
+
+    // Explains each totals query on its own connection and transaction, with the same parameters, before it runs.
+    private sealed class TotalsPlanInterceptor : DbCommandInterceptor
+    {
+        public List<string> Plans { get; } = [];
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("sum(", StringComparison.OrdinalIgnoreCase))
+            {
+                await using var explain = command.Connection!.CreateCommand();
+                explain.Transaction = command.Transaction;
+                explain.CommandText = "EXPLAIN " + command.CommandText;
+                foreach (NpgsqlParameter parameter in command.Parameters)
+                    explain.Parameters.Add(parameter.Clone());
+                var lines = new List<string>();
+                await using (var reader = await explain.ExecuteReaderAsync(cancellationToken))
+                {
+                    while (await reader.ReadAsync(cancellationToken))
+                        lines.Add(reader.GetString(0));
+                }
+                Plans.Add(string.Join("\n", lines));
+            }
+
+            return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
     [RequiresPostgres]
     public async Task HasSegmentsCriterion_FiltersVideosByRawSegmentPresence()
     {
@@ -3586,7 +3865,7 @@ public class VideoFilterBehaviorTests
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
-    private static async Task<CoveContext> CreateContextAsync(CovePostgresDatabase database)
+    private static async Task<CoveContext> CreateContextAsync(CovePostgresDatabase database, Action<DbContextOptionsBuilder<CoveContext>>? configure = null)
     {
         // The signed-in user owns the favorites and play history some tests record, so its row has to exist.
         await using (var seed = database.CreateContext())
@@ -3606,7 +3885,7 @@ public class VideoFilterBehaviorTests
             Roles = new HashSet<string>(),
         });
 
-        return new CoveContext(database.CreateOptions(), principalAccessor);
+        return new CoveContext(database.CreateOptions(configure), principalAccessor);
     }
 
     private sealed class FixedPrincipalAccessor(CovePrincipal principal) : ICurrentPrincipalAccessor
