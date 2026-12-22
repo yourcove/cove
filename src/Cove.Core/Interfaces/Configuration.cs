@@ -13,6 +13,22 @@ public class CoveConfiguration
     public string? FfprobePath { get; set; }
     public string Host { get; set; } = "0.0.0.0";
     public int Port { get; set; } = 5073;
+
+    public const int DefaultRequestTimeoutSeconds = 15;
+    public const int MaxRequestTimeoutSeconds = 3600;
+
+    /// <summary>
+    /// How long the browser waits for a normal request, in seconds; 0 means no limit. Any other value is moved
+    /// into the range from the default to <see cref="MaxRequestTimeoutSeconds"/>. The database keeps its own limit.
+    /// </summary>
+    public int RequestTimeoutSeconds
+    {
+        get => _requestTimeoutSeconds;
+        set => _requestTimeoutSeconds = value == 0 ? 0 : Math.Clamp(value, DefaultRequestTimeoutSeconds, MaxRequestTimeoutSeconds);
+    }
+
+    private int _requestTimeoutSeconds = DefaultRequestTimeoutSeconds;
+
     // Default for a fresh install: leave ~3 logical processors free for the UI and the
     // rest of the system, and use the rest. On a typical 8-core/16-thread machine that
     // is 13; floored at 1 so low-core machines still work. Users can override this.

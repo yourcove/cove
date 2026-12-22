@@ -215,6 +215,37 @@ public sealed class ConfigServiceTests
         Assert.True(persisted.Ui.ShowScrubberSprites);
     }
 
+    [Theory]
+    [InlineData(null, 60)] // A settings file or client from before the setting has no key for it.
+    [InlineData(0, 0)]
+    [InlineData(300, 300)]
+    [InlineData(1, 15)]
+    [InlineData(-1, 15)]
+    [InlineData(int.MaxValue, 3600)]
+    public async Task RequestTimeout_IsKeptInRangeAndSaved(int? submitted, int expected)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempRoot, "cove-config.json");
+        var configuration = new CoveConfiguration { RequestTimeoutSeconds = 60 };
+        var service = new ConfigService(configuration, NullLogger<ConfigService>.Instance, configPath);
+
+        try
+        {
+            await service.UpdateConfigAsync(config => config with { RequestTimeoutSeconds = submitted });
+
+            var persisted = JsonSerializer.Deserialize<CoveConfigDto>(
+                await File.ReadAllTextAsync(configPath, TestContext.Current.CancellationToken),
+                JsonOptions);
+            Assert.Equal(expected, configuration.RequestTimeoutSeconds);
+            Assert.Equal(expected, persisted?.RequestTimeoutSeconds);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },

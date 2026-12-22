@@ -126,6 +126,7 @@ public class ConfigService
             Host = cfg.Host,
             Port = cfg.Port,
             DatabaseCacheMb = cfg.Postgres.SharedBuffersMb,
+            RequestTimeoutSeconds = cfg.RequestTimeoutSeconds,
             MaxParallelTasks = cfg.MaxParallelTasks,
             MaxConcurrentDownloads = cfg.MaxConcurrentDownloads,
             MaxDownloadHeight = cfg.MaxDownloadHeight,
@@ -560,6 +561,7 @@ public class ConfigService
             cfg.Host = dto.Host;
         cfg.Port = dto.Port;
         cfg.Postgres.SharedBuffersMb = Math.Clamp(dto.DatabaseCacheMb, PostgresConfig.MinSharedBuffersMb, PostgresConfig.MaxSharedBuffersMb);
+        cfg.RequestTimeoutSeconds = dto.RequestTimeoutSeconds ?? cfg.RequestTimeoutSeconds;
         cfg.MaxParallelTasks = dto.MaxParallelTasks;
         cfg.MaxConcurrentDownloads = dto.MaxConcurrentDownloads > 0 ? dto.MaxConcurrentDownloads : cfg.MaxConcurrentDownloads;
         cfg.MaxDownloadHeight = Math.Max(0, dto.MaxDownloadHeight);

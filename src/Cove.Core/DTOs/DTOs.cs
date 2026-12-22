@@ -1688,6 +1688,12 @@ public record SystemStatusDto(
     /// config, so it reaches users who cannot read the system configuration.
     /// </summary>
     public bool SfwMode { get; init; }
+
+    /// <summary>
+    /// How long the browser waits for a normal request, in seconds; 0 means no limit. Reported here so it
+    /// reaches users who cannot read the system configuration.
+    /// </summary>
+    public int RequestTimeoutSeconds { get; init; } = CoveConfiguration.DefaultRequestTimeoutSeconds;
 }
 
 public record CoveConfigDto
@@ -1699,6 +1705,8 @@ public record CoveConfigDto
     public int Port { get; init; } = 5073;
     /// <summary>Memory the managed database keeps for caching, in MB; applied on restart.</summary>
     public int DatabaseCacheMb { get; init; } = PostgresConfig.DefaultSharedBuffersMb;
+    /// <summary>How long the browser waits for a normal request, in seconds; 0 means no limit. Null keeps the current value.</summary>
+    public int? RequestTimeoutSeconds { get; init; }
     // Mirrors CoveConfiguration: fresh-install default leaves ~3 logical processors free.
     public int MaxParallelTasks { get; init; } = System.Math.Max(1, System.Environment.ProcessorCount - 3);
     public int MaxConcurrentDownloads { get; init; } = 3;
