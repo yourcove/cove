@@ -138,6 +138,16 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__Telemetry__ServiceName` | `cove` | Service name reported to the telemetry backend |
 | `COVE__TranscodeHardwareAcceleration` | `none` | Hardware accel: `none`, `nvenc`, `vaapi`, `qsv` |
 
+Except for the FFmpeg and FFprobe paths, saved settings take precedence: once Cove has written `cove-config.json` to `/config`, the values in that file replace those of the environment variables for every setting it contains.
+
+### Reverse proxies
+
+Configure the reverse proxy to set `X-Forwarded-For` or add to it, so that Cove can tell clients apart in the sign-in rate limit and the audit log. In nginx, use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+
+Cove trusts a proxy on a private address without configuration. For a proxy on any other address, stop Cove, add the address or CIDR range to `knownProxies` under `security` in `cove-config.json`, and start Cove again.
+
+If a CDN sits in front of your proxy, configure your proxy to trust the CDN and pass on the client address. Do not add the address ranges of a CDN to `knownProxies`, because its other customers can send requests from them.
+
 ## Database Migrations
 
 Cove uses EF Core migrations to manage database schema changes. On startup:

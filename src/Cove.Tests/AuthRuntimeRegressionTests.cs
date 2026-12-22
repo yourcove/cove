@@ -102,6 +102,99 @@ public class AuthDisabledRequestGuardTests
         Assert.Equal(IPAddress.Parse("203.0.113.9"), AuthDisabledRequestGuard.GetEffectiveRemoteAddress(context, config));
     }
 
+    [Theory]
+    // An untrusted peer cannot choose its key.
+    [InlineData("198.51.100.10", "203.0.113.9", "", "198.51.100.10")]
+    // A local proxy needs no configuration, and only the address it appended counts.
+    [InlineData("127.0.0.1", "203.0.113.9", "", "203.0.113.9")]
+    [InlineData("::ffff:10.0.0.10", "1.2.3.4, 203.0.113.9", "", "203.0.113.9")]
+    [InlineData("10.0.0.10", "1.2.3.4, 192.168.1.5", "", "192.168.1.5")]
+    // Configured proxies in a chain are passed over.
+    [InlineData("127.0.0.1", "1.2.3.4, 203.0.113.9, 198.51.100.10", "198.51.100.0/24", "203.0.113.9")]
+    [InlineData("127.0.0.1", "1.2.3.4, 203.0.113.9, 198.51.100.10", "", "198.51.100.10")]
+    // Ports are dropped, and an unreadable entry ends the walk.
+    [InlineData("127.0.0.1", "203.0.113.9:51234", "", "203.0.113.9")]
+    [InlineData("127.0.0.1", "[2001:db8::1]:51234", "", "2001:db8::")]
+    // A public IPv6 client counts as its /64 network; local addresses stay whole.
+    [InlineData("127.0.0.1", "2001:db8:1:2:3:4:5:6", "", "2001:db8:1:2::")]
+    [InlineData("2001:db8:1:2:3:4:5:6", "", "", "2001:db8:1:2::")]
+    [InlineData("127.0.0.1", "fd00::1:2", "", "fd00::1:2")]
+    [InlineData("::1", "", "", "::1")]
+    [InlineData("127.0.0.1", "203.0.113.9, unknown", "", "127.0.0.1")]
+    [InlineData("127.0.0.1", "", "", "127.0.0.1")]
+    public void Rate_limit_address_is_the_nearest_client_a_trusted_proxy_reported(
+        string peer, string forwardedFor, string knownProxy, string expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        context.Request.Headers["X-Real-IP"] = "1.2.3.4";
+        context.Request.Headers["CF-Connecting-IP"] = "1.2.3.4";
+
+        Assert.Equal(
+            IPAddress.Parse(expected),
+            AuthDisabledRequestGuard.GetRateLimitAddress(context, new AuthConfig { KnownProxies = [knownProxy] }));
+    }
+
+    [Fact]
+    public void Effective_address_ignores_values_the_client_wrote()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.10");
+        context.Request.Headers["X-Forwarded-For"] = "127.0.0.1, 203.0.113.9";
+        foreach (var header in new[] { "X-Real-IP", "CF-Connecting-IP", "True-Client-IP" })
+            context.Request.Headers[header] = "127.0.0.1";
+        context.Request.Headers["Forwarded"] = "for=127.0.0.1";
+
+        Assert.Equal(IPAddress.Parse("203.0.113.9"), AuthDisabledRequestGuard.GetEffectiveRemoteAddress(context, new AuthConfig()));
+    }
+
+    [Theory]
+    // A client that adds a local address does not hide the public one its proxy reported.
+    [InlineData("10.0.0.10", "X-Forwarded-For", "127.0.0.1, 203.0.113.9", "", "", false)]
+    [InlineData("10.0.0.10", "X-Forwarded-For", "203.0.113.9", "X-Real-IP", "127.0.0.1", false)]
+    [InlineData("10.0.0.10", "X-Real-IP", "203.0.113.9", "X-Forwarded-For", "127.0.0.1", false)]
+    [InlineData("10.0.0.10", "X-Real-IP", "203.0.113.9", "CF-Connecting-IP", "127.0.0.1", false)]
+    [InlineData("10.0.0.10", "Forwarded", "for=127.0.0.1, for=\"[2001:db8::1]:4711\";proto=https", "", "", false)]
+    // One header is enough for a proxy that sends no X-Forwarded-For.
+    [InlineData("10.0.0.10", "X-Real-IP", "203.0.113.9", "", "", false)]
+    [InlineData("10.0.0.10", "CF-Connecting-IP", "203.0.113.9", "", "", false)]
+    [InlineData("10.0.0.10", "True-Client-IP", "203.0.113.9", "", "", false)]
+    [InlineData("10.0.0.10", "Forwarded", "for=203.0.113.9", "", "", false)]
+    // A CDN's own address there is another customer of the CDN, even when its range is a known proxy.
+    [InlineData("10.0.0.10", "X-Forwarded-For", "127.0.0.1, 198.51.100.10", "CF-Connecting-IP", "198.51.100.10", false)]
+    // A proxy that hides its clients is treated like one that sends no address, but any address it does send counts.
+    [InlineData("10.0.0.10", "X-Forwarded-For", "unknown", "", "", true)]
+    [InlineData("10.0.0.10", "Forwarded", "for=_hidden", "", "", true)]
+    [InlineData("10.0.0.10", "X-Forwarded-For", "203.0.113.9, unknown", "", "", false)]
+    [InlineData("10.0.0.10", "X-Forwarded-For", "unknown", "X-Real-IP", "203.0.113.9", false)]
+    // An untrusted peer cannot claim to be local.
+    [InlineData("203.0.113.9", "X-Forwarded-For", "127.0.0.1", "", "", false)]
+    [InlineData("203.0.113.9", "X-Real-IP", "127.0.0.1", "", "", false)]
+    // Local clients stay trusted, directly and through local or configured proxies.
+    [InlineData("192.168.1.5", "", "", "", "", true)]
+    [InlineData("10.0.0.10", "X-Forwarded-For", "192.168.1.5", "X-Real-IP", "192.168.1.5", true)]
+    [InlineData("10.0.0.10", "X-Forwarded-For", "192.168.1.5:51234", "", "", true)]
+    [InlineData("10.0.0.10", "Forwarded", "for=\"[fd00::5]:4711\";proto=https", "", "", true)]
+    [InlineData("10.0.0.10", "Forwarded", "proto=https;host=cove.local", "", "", true)]
+    [InlineData("10.0.0.10", "X-Forwarded-For", "192.168.1.5, 198.51.100.10", "", "", true)]
+    [InlineData("198.51.100.10", "X-Forwarded-For", "192.168.1.5", "", "", true)]
+    [InlineData("198.51.100.10", "", "", "", "", false)]
+    public void Request_is_local_only_when_every_reported_address_is(
+        string peer, string header, string value, string secondHeader, string secondValue, bool expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        context.Request.Host = new HostString("cove.local");
+        if (header.Length > 0)
+            context.Request.Headers[header] = value;
+        if (secondHeader.Length > 0)
+            context.Request.Headers[secondHeader] = secondValue;
+
+        Assert.Equal(expected, AuthDisabledRequestGuard.IsTrustedLocalRequest(
+            context, new AuthConfig { KnownProxies = ["198.51.100.10"] }));
+    }
+
     [Fact]
     public void Trusted_host_allowlist_makes_public_request_trusted_regardless_of_ip()
     {

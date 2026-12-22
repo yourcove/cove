@@ -375,7 +375,7 @@ public class AuthController : ControllerBase
     public sealed record ExternalLinkCodeRequest(string? Code);
 
     [HttpPost("refresh")]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-strict")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-refresh")]
     [AllowAnonymous]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest request, CancellationToken ct)
     {
@@ -504,14 +504,27 @@ public class AuthController : ControllerBase
 
     [HttpPost("change-password")]
     [AllowWithoutPermission]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-strict")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest req, CancellationToken ct)
     {
         var p = _principalAccessor.Current;
         if (p?.UserId is not int userId)
             return Unauthorized(new { code = "UNAUTHORIZED" });
         var ok = await _users.VerifyPasswordAsync(userId, req.CurrentPassword, ct);
-        if (!ok) return BadRequest(new { code = "INVALID_PASSWORD", message = "Current password is incorrect." });
+        if (!ok)
+        {
+            // Count it like a failed sign-in, so a stolen session cannot be used to guess the password
+            // without limit: the lockout also suspends the session. As in Login, an account without a password is not counted.
+            var hasPassword = (await _users.GetAsync(userId, ct))?.HasPassword == true;
+            if (hasPassword)
+                await _users.RecordLoginFailureAsync(userId, ct);
+            await _audit.LogAsync(AuditActions.PasswordChange, AuditOutcomes.Fail, p,
+                "user", userId.ToString(CultureInfo.InvariantCulture), new { reason = hasPassword ? "bad_password" : "no_password" }, ct);
+            return BadRequest(new { code = "INVALID_PASSWORD", message = "Current password is incorrect." });
+        }
         await _users.ChangePasswordAsync(userId, req.NewPassword, p, ct);
+        // The current password was right, so clear earlier wrong ones as a sign-in does.
+        await _users.RecordLoginSuccessAsync(userId, GetRequestIp(), ct);
         await _tokens.RevokeAllForUserAsync(userId, ct);
         ClearAccessCookie();
         return Ok(new { message = "Password changed; please log in again." });

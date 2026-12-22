@@ -690,16 +690,13 @@ try
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-        // Tight: /api/auth/login + /api/auth/refresh — 10 requests / 15s sliding window per IP+username.
-        options.AddPolicy("auth-strict", httpContext =>
+        // Tight: 10 requests / 15s sliding window per client address. The username is deliberately not
+        // part of the key: one address could then try any number of usernames. Guesses at one account
+        // from many addresses are stopped by the account lockout instead.
+        System.Threading.RateLimiting.RateLimitPartition<string> LimitAuthByClientAddress(HttpContext httpContext)
         {
-            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var key = ip;
-            // Best-effort: combine with submitted username so two users behind a NAT don't lock each other.
-            if (httpContext.Request.HasJsonContentType() && httpContext.Request.ContentLength is > 0 and < 4096)
-            {
-                // body cannot be read here without buffering; key on IP only.
-            }
+            var authConfig = httpContext.RequestServices.GetRequiredService<CoveConfiguration>().Auth;
+            var key = Cove.Api.Middleware.AuthDisabledRequestGuard.GetRateLimitAddress(httpContext, authConfig)?.ToString() ?? "unknown";
             return System.Threading.RateLimiting.RateLimitPartition.GetSlidingWindowLimiter(key, _ =>
                 new System.Threading.RateLimiting.SlidingWindowRateLimiterOptions
                 {
@@ -709,7 +706,12 @@ try
                     QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst,
                     QueueLimit = 0,
                 });
-        });
+        }
+
+        options.AddPolicy("auth-strict", LimitAuthByClientAddress);
+        // Each policy counts separately, so sign-in attempts cannot use up the session refreshes of
+        // other users who share the address.
+        options.AddPolicy("auth-refresh", LimitAuthByClientAddress);
 
         options.AddPolicy("interactions", httpContext =>
         {
