@@ -349,28 +349,24 @@ public class SystemController(
         var files = includeFileTotals ? await ReadFileTotalsAsync(ct) : NoFileTotals;
         var (videoFileSize, imageFileSize, audioFileSize, textFileSize, totalFileSize, videoDuration, audioDuration) = files;
 
-        var engagementHostTypes = new[]
-        {
-            AffinityHostType.Video,
-            AffinityHostType.Audio,
-            AffinityHostType.Text,
-            AffinityHostType.Image,
-            AffinityHostType.Segment,
-        };
-        var engagementByHost = (await db.UserEntityAffinities
-                .Where(affinity => engagementHostTypes.Contains(affinity.HostType))
-                .GroupBy(affinity => affinity.HostType)
-                .Select(group => new
-                {
-                    HostType = group.Key,
-                    ViewCount = group.Sum(affinity => (long?)affinity.ViewCount) ?? 0L,
-                    CompleteCount = group.Sum(affinity => (long?)affinity.CompleteCount) ?? 0L,
-                    ConsumedSeconds = group.Sum(affinity => (double?)affinity.TotalConsumedSec) ?? 0d,
-                })
-                .ToListAsync(ct))
-            .ToDictionary(
-                row => row.HostType,
-                row => (row.ViewCount, row.CompleteCount, row.ConsumedSeconds));
+        // One pass over every user's affinities for the playback totals of each media type and the like and
+        // favorite totals of every type; the table grows with each user's views and likes.
+        var affinityTotals = await db.UserEntityAffinities
+            .GroupBy(affinity => affinity.HostType)
+            .Select(group => new
+            {
+                HostType = group.Key,
+                ViewCount = group.Sum(affinity => (long?)affinity.ViewCount) ?? 0L,
+                CompleteCount = group.Sum(affinity => (long?)affinity.CompleteCount) ?? 0L,
+                ConsumedSeconds = group.Sum(affinity => (double?)affinity.TotalConsumedSec) ?? 0d,
+                Likes = group.Sum(affinity => (long?)affinity.LikeCount) ?? 0L,
+                DerivedLikes = group.Sum(affinity => (long?)affinity.DerivedLikeCount) ?? 0L,
+                Favorites = group.Sum(affinity => affinity.IsFavorite ? 1L : 0L),
+            })
+            .ToListAsync(ct);
+        var engagementByHost = affinityTotals.ToDictionary(
+            row => row.HostType,
+            row => (row.ViewCount, row.CompleteCount, row.ConsumedSeconds));
 
         (long ViewCount, long CompleteCount, double ConsumedSeconds) GetEngagementStats(AffinityHostType hostType)
         {
@@ -379,25 +375,15 @@ public class SystemController(
                 : (0L, 0L, 0d);
         }
 
-        var affinityTotals = await db.UserEntityAffinities
-            .GroupBy(_ => 1)
-            .Select(group => new
-            {
-                TotalLikes = group.Sum(affinity => (long?)affinity.LikeCount) ?? 0L,
-                TotalDerivedLikes = group.Sum(affinity => (long?)affinity.DerivedLikeCount) ?? 0L,
-                TotalFavorites = group.Sum(affinity => affinity.IsFavorite ? 1L : 0L),
-            })
-            .SingleOrDefaultAsync(ct);
-
         var videoEngagement = GetEngagementStats(AffinityHostType.Video);
         var audioEngagement = GetEngagementStats(AffinityHostType.Audio);
         var textEngagement = GetEngagementStats(AffinityHostType.Text);
         var imageEngagement = GetEngagementStats(AffinityHostType.Image);
         var segmentEngagement = GetEngagementStats(AffinityHostType.Segment);
 
-        var totalLikes = affinityTotals?.TotalLikes ?? 0L;
-        var totalDerivedLikes = affinityTotals?.TotalDerivedLikes ?? 0L;
-        var totalFavorites = affinityTotals?.TotalFavorites ?? 0L;
+        var totalLikes = affinityTotals.Sum(row => row.Likes);
+        var totalDerivedLikes = affinityTotals.Sum(row => row.DerivedLikes);
+        var totalFavorites = affinityTotals.Sum(row => row.Favorites);
 
         return Ok(new StatsDto(
             videoCt,
