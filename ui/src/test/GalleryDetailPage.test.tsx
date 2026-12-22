@@ -305,6 +305,25 @@ describe("GalleryDetailPage", () => {
     expect(await screen.findByText("C:/galleries/summer-set")).toBeInTheDocument();
   });
 
+  it("truncates the heading name itself when the name has recorded sources", async () => {
+    mockGalleries.get.mockResolvedValue(
+      buildGallery({
+        fieldProvenance: [
+          { fieldKey: "title", sourceKey: "user", value: "Summer Set", createdAt: "2026-05-01T12:00:00Z" },
+        ],
+      }),
+    );
+    mockImages.find.mockResolvedValue({ items: [], totalCount: 0 });
+    mockVideos.find.mockResolvedValue({ items: [], totalCount: 0 });
+
+    renderPage();
+
+    const heading = await screen.findByRole("heading", { level: 1 });
+    expect(heading).toHaveAttribute("title", "Summer Set");
+    // The sources wrapper is an inline-flex box, which the heading's own ellipsis cannot shorten.
+    expect(within(heading).getByText("Summer Set")).toHaveClass("min-w-0", "truncate");
+  });
+
   it("opens a directly visited gallery on the first configured tab", async () => {
     // Arriving from image or gallery browsing carries an explicit tab in the URL, so this default only
     // governs a gallery opened on its own, where the configured menu order decides.

@@ -367,7 +367,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
         imageFallback={<Building2 className="h-14 w-14 text-accent" />}
         title={
           <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="name">
-            {studio.name}
+            <span className="min-w-0 truncate">{studio.name}</span>
           </FieldProvenanceHover>
         }
         titleText={studio.name}

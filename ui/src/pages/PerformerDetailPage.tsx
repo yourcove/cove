@@ -381,7 +381,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
         imageFallback={<UserRound className="h-20 w-20 text-muted/50" />}
         title={
           <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="name">
-            {performer.name}
+            <span className="min-w-0 truncate">{performer.name}</span>
           </FieldProvenanceHover>
         }
         titleText={performer.name}

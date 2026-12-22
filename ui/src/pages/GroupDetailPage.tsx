@@ -489,7 +489,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
         entityId={group.id}
         title={
           <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="name">
-            {group.name}
+            <span className="min-w-0 truncate">{group.name}</span>
           </FieldProvenanceHover>
         }
         titleText={group.name}
