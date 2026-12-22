@@ -1,5 +1,7 @@
 using System.Data.Common;
+using Cove.Core.Auth;
 using Cove.Core.Entities;
+using Cove.Core.Entities.Auth;
 using Cove.Core.Interfaces;
 using Cove.Data;
 using Cove.Data.Repositories;
@@ -57,6 +59,74 @@ public sealed class ListCountTests
         Assert.Equal(FindFilter.UncountedTotal, uncounted.TotalCount);
         Assert.Equal(counted.Items.Select(image => image.Id), uncounted.Items.Select(image => image.Id));
         Assert.Equal(2, countOnly.TotalCount);
+    }
+
+    [Fact]
+    public async Task FilteredImageDateSort_CountsTheMatchesItFoundFirst()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var commands = new CommandRecorder();
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext(options => options.AddInterceptors(commands));
+        db.Images.AddRange(new Image { Organized = true }, new Image { Organized = true }, new Image());
+        await db.SaveChangesAsync(ct);
+
+        var result = await new ImageRepository(db).FindAsync(new ImageFilter { Organized = true }, new FindFilter { Sort = "date" }, ct);
+
+        Assert.Equal(2, result.TotalCount);
+        Assert.DoesNotContain(commands.Texts, text => text.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The read scope of a restricted user replaces the authorization function that the query filter runs for each
+    // image. Sorting the matches must not bring it back; only loading the page's own images runs it.
+    [Fact]
+    public async Task FilteredImageDateSort_KeepsTheReadScopeOfARestrictedUser()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var commands = new CommandRecorder();
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using (var seed = database.CreateContext())
+        {
+            var role = new Role { Name = "restricted" };
+            var denied = new Image { Title = "denied", Organized = true };
+            seed.AddRange(role, denied, new Image { Title = "allowed", Organized = true }, new Image());
+            await seed.SaveChangesAsync(ct);
+            seed.RoleEntityOverrides.Add(new RoleEntityOverride
+            {
+                RoleId = role.Id,
+                EntityKind = EntityKinds.Image,
+                EntityId = denied.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Effect = "deny",
+                AppliesTo = "read",
+            });
+            await seed.SaveChangesAsync(ct);
+        }
+        var principal = new CovePrincipal
+        {
+            UserId = 1,
+            Username = "restricted",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string> { "restricted" },
+            Permissions = new HashSet<string> { Permissions.ImagesRead },
+            ReadRestrictedEntityKinds = new HashSet<string> { EntityKinds.Image },
+        };
+        await using var db = new CoveContext(database.CreateOptions(options => options.AddInterceptors(commands)), new FixedPrincipalAccessor(principal));
+
+        var result = await new ImageRepository(db).FindAsync(new ImageFilter { Organized = true }, new FindFilter { Sort = "date" }, ct);
+
+        Assert.Equal(["allowed"], result.Items.Select(image => image.Title));
+        Assert.Equal(1, result.TotalCount);
+
+        var idQueries = commands.Texts.Where(text => text.StartsWith("SELECT i.\"Id\"\nFROM images", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, idQueries.Length);
+        Assert.All(idQueries, text => Assert.DoesNotContain("cove_authz_can_read", text, StringComparison.Ordinal));
+        Assert.Contains(commands.Texts, text => text.Contains("cove_authz_can_read", StringComparison.Ordinal));
+    }
+
+    private sealed class FixedPrincipalAccessor(CovePrincipal principal) : ICurrentPrincipalAccessor
+    {
+        public CovePrincipal? Current => principal;
+        public void Set(CovePrincipal? value) => throw new NotSupportedException();
     }
 
     private sealed class CommandRecorder : DbCommandInterceptor

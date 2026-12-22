@@ -782,6 +782,37 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.DoesNotContain(plan, line => line.Contains("Sort", StringComparison.Ordinal));
     }
 
+    // A filtered date or title sort finds up to FilterFirstLimit matches before it sorts. Both paths return the
+    // same pages and total, and a limit equal to the number of matches still counts as all of them.
+    [Theory]
+    [InlineData("date", 0)]
+    [InlineData("date", 3)]
+    [InlineData("date", 20_000)]
+    [InlineData("title", 0)]
+    [InlineData("title", 3)]
+    [InlineData("title", 20_000)]
+    public async Task FilteredImageSorts_ReturnTheSamePagesWhetherOrNotMatchesAreFoundFirst(string sort, int limit)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        context.Images.AddRange(
+            new Image { Title = "b", Date = new DateOnly(2021, 1, 1), Organized = true },
+            new Image { Title = "x", Date = new DateOnly(2022, 1, 1) },
+            new Image { Title = "a", Organized = true },
+            new Image { Title = "c", Date = new DateOnly(2023, 1, 1), Organized = true });
+        await context.SaveChangesAsync(ct);
+        var repository = new ImageRepository(context) { FilterFirstLimit = limit };
+        var filter = new ImageFilter { Organized = true };
+
+        var first = await repository.FindAsync(filter, new FindFilter { Page = 1, PerPage = 2, Sort = sort }, ct);
+        var second = await repository.FindAsync(filter, new FindFilter { Page = 2, PerPage = 2, Sort = sort, SkipCount = true }, ct);
+
+        Assert.Equal(["a", "b"], first.Items.Select(image => image.Title));
+        Assert.Equal(3, first.TotalCount);
+        Assert.Equal(["c"], second.Items.Select(image => image.Title));
+        Assert.Equal(FindFilter.UncountedTotal, second.TotalCount);
+    }
+
     // Undated images, galleries and groups count as the oldest, as videos do: first from oldest, last from
     // newest, alike in a single date sort and in a compound sort that starts with date.
     [Theory]

@@ -2437,6 +2437,14 @@ public class ImageRepository : IImageRepository
     private readonly CoveContext _db;
     public ImageRepository(CoveContext db) => _db = db;
 
+    /// <summary>
+    /// A date or title sort of a filtered list with at most this many matches finds the matches first and sorts
+    /// only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
+    /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
+    /// library. Broader filters soon meet a match on that walk. Tests lower the limit to reach both paths.
+    /// </summary>
+    internal int FilterFirstLimit { get; init; } = 20_000;
+
     private static readonly System.Linq.Expressions.Expression<Func<Image, string?>> DisplayTitleSelector = image =>
         image.Title != null && image.Title != ""
             ? image.Title
@@ -2632,11 +2640,6 @@ public class ImageRepository : IImageRepository
             return (Array.Empty<Image>(), count);
         }
 
-        // Counting reads every match, so callers holding the total skip it.
-        var totalCount = findFilter?.SkipCount == true
-            ? FindFilter.UncountedTotal
-            : await filterQuery.AsNoTracking().CountAsync(ct);
-
         // Sort and paginate on the lightweight query, then fetch only the IDs
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2645,6 +2648,30 @@ public class ImageRepository : IImageRepository
         var sort = primarySort?.Key ?? findFilter?.Sort ?? "updated_at";
         var desc = primarySort?.Direction == Core.Enums.SortDirection.Desc
             || (primarySort is null && findFilter?.Direction == Core.Enums.SortDirection.Desc);
+
+        // The read scope may wrap an unfiltered list in IgnoreQueryFilters; any filter adds a Where around that.
+        var isFiltered = filterQuery.Expression is MethodCallExpression { Method.Name: not nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) };
+        int? matchCount = null;
+        // A text search may read every file path, so it is not run a second time here.
+        if (sort is "date" or "title" && isFiltered && string.IsNullOrWhiteSpace(findFilter?.Q))
+        {
+            // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
+            // The constant only tells EF Core that the missing order is intended.
+            var matchingIds = await filterQuery.AsNoTracking().OrderBy(_ => 1).Select(image => image.Id).Take(FilterFirstLimit + 1).ToListAsync(ct);
+            if (matchingIds.Count <= FilterFirstLimit)
+            {
+                matchCount = matchingIds.Count;
+                // The matches are already authorized. Where the read scope replaced the per-row filter, it stays replaced.
+                var images = IgnoresQueryFilters(filterQuery.Expression) ? _db.Images.IgnoreQueryFilters() : _db.Images;
+                filterQuery = images.Where(image => matchingIds.Contains(image.Id));
+            }
+        }
+
+        // Counting reads every match, so callers holding the total skip it.
+        var totalCount = findFilter?.SkipCount == true
+            ? FindFilter.UncountedTotal
+            : matchCount ?? await filterQuery.AsNoTracking().CountAsync(ct);
+
         filterQuery = sortClauses.Count > 1
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
@@ -2679,6 +2706,16 @@ public class ImageRepository : IImageRepository
         var sorted = items.OrderBy(i => orderMap.GetValueOrDefault(i.Id, int.MaxValue)).ToList();
 
         return (sorted, totalCount);
+    }
+
+    private static bool IgnoresQueryFilters(Expression expression)
+    {
+        while (expression is MethodCallExpression { Arguments: [var source, ..] } call)
+        {
+            if (call.Method.Name == nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters)) return true;
+            expression = source;
+        }
+        return false;
     }
 
     public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
