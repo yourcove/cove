@@ -131,13 +131,22 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__FfmpegPath` | auto-detected | Custom FFmpeg binary path; overrides `ffmpegPath` and `ffprobePath` in `cove-config.json` |
 | `COVE__FfprobePath` | next to FFmpeg | Custom FFprobe binary path; overrides `ffprobePath` in `cove-config.json` |
 | `COVE__Auth__Enabled` | `false` | Enable authentication |
-| `COVE__Auth__KnownProxies__0` | — | Address or CIDR range of a trusted reverse proxy, which must send `X-Forwarded-For`; use `__1`, `__2` and so on for more. Proxies on private addresses are trusted without it, but list each proxy that sits in front of another one |
 | `COVE__Telemetry__Logs__Enabled` | `false` | Export logs over OTLP |
 | `COVE__Telemetry__Traces__Enabled` | `false` | Export request traces over OTLP |
 | `COVE__Telemetry__Metrics__Enabled` | `false` | Export metrics over OTLP |
 | `COVE__Telemetry__Endpoint` | — | OTLP endpoint; overrides `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | `COVE__Telemetry__ServiceName` | `cove` | Service name reported to the telemetry backend |
 | `COVE__TranscodeHardwareAcceleration` | `none` | Hardware accel: `none`, `nvenc`, `vaapi`, `qsv` |
+
+Saved settings take precedence: once Cove has written `cove-config.json` to `/config`, the values in that file replace those of the environment variables for every setting it contains.
+
+### Reverse proxies
+
+Configure the reverse proxy to set `X-Forwarded-For` or add to it, so that Cove can tell clients apart in the sign-in rate limit and the audit log. In nginx, use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+
+Cove trusts a proxy on a private address without configuration. For a proxy on any other address, stop Cove, add the address or CIDR range to `knownProxies` under `security` in `cove-config.json`, and start Cove again.
+
+If a CDN sits in front of your proxy, configure your proxy to trust the CDN and pass on the client address. Do not add the address ranges of a CDN to `knownProxies`, because its other customers can send requests from them.
 
 ## Database Migrations
 

@@ -161,6 +161,8 @@ public class AuthDisabledRequestGuardTests
     [InlineData("10.0.0.10", "CF-Connecting-IP", "203.0.113.9", "", "", false)]
     [InlineData("10.0.0.10", "True-Client-IP", "203.0.113.9", "", "", false)]
     [InlineData("10.0.0.10", "Forwarded", "for=203.0.113.9", "", "", false)]
+    // A CDN's own address there is another customer of the CDN, even when its range is a known proxy.
+    [InlineData("10.0.0.10", "X-Forwarded-For", "127.0.0.1, 198.51.100.10", "CF-Connecting-IP", "198.51.100.10", false)]
     // An address Cove cannot read is not known to be local.
     [InlineData("10.0.0.10", "X-Forwarded-For", "unknown", "", "", false)]
     // An untrusted peer cannot claim to be local.
