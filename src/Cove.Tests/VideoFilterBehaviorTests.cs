@@ -3015,7 +3015,7 @@ public class VideoFilterBehaviorTests
 
         Assert.Equal([nameof(Video.Id)], index.Properties.Select(property => property.Name));
         Assert.Equal(
-            [nameof(Video.MaxDuration), nameof(Video.MaxFileSize)],
+            [nameof(Video.ParentVideoId), nameof(Video.MaxDuration), nameof(Video.MaxFileSize)],
             Assert.IsType<string[]>(index.FindAnnotation("Npgsql:IndexInclude")!.Value));
     }
 

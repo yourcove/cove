@@ -5342,11 +5342,6 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("HasSquareFiles");
 
-                    b.HasIndex("Id")
-                        .HasDatabaseName("IX_videos_Id_totals");
-
-                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "MaxDuration", "MaxFileSize" });
-
                     b.HasIndex("IsVr");
 
                     b.HasIndex("MaxBitRate");
@@ -5392,6 +5387,10 @@ namespace Cove.Data.Migrations
                     b.HasIndex("Title");
 
                     b.HasIndex("UpdatedAt");
+
+                    b.HasIndex(new[] { "Id" }, "IX_videos_Id_totals");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_videos_Id_totals"), new[] { "ParentVideoId", "MaxDuration", "MaxFileSize" });
 
                     b.HasIndex(new[] { "MaxPath" }, "IX_videos_MaxPath_natural");
 
