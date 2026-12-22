@@ -2016,7 +2016,7 @@ public class GalleryRepository : IGalleryRepository
             : sort switch
             {
             "updated_at" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
-            "date" => desc ? query.OrderByDescending(g => g.Date ?? DateOnly.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Date ?? DateOnly.MinValue).ThenBy(g => g.Id),
+            "date" => ApplyGalleryDateSort(query, desc),
             "studio" => ApplyGalleryStudioSort(query, desc),
             "file_mod_time" => ApplyGalleryFileModTimeSort(query, desc),
             "file_count" => desc ? query.OrderByDescending(g => g.Files.Count).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Files.Count).ThenBy(g => g.Id),
@@ -2097,13 +2097,21 @@ public class GalleryRepository : IGalleryRepository
             : sortQuery.OrderBy(item => item.FileModTime == null ? 1 : 0).ThenBy(item => item.FileModTime).ThenBy(item => item.Gallery.Id).Select(item => item.Gallery);
     }
 
+    // Undated galleries count as the oldest. The key is the one IX_galleries_Date_undated_first covers, so
+    // the first page reads the index instead of sorting every gallery.
+    internal static IQueryable<Gallery> ApplyGalleryDateSort(IQueryable<Gallery> query, bool desc)
+    {
+        var ordered = query.OrderByDate(gallery => gallery.Date, desc);
+        return desc ? ordered.ThenByDescending(gallery => gallery.Id) : ordered.ThenBy(gallery => gallery.Id);
+    }
+
     internal CompoundSortRegistry<Gallery> CreateGalleryMultiSortRegistry(int currentUserId)
         => new(new Dictionary<string, Action<CompoundSortQuery<Gallery>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["updated_at"] = (compound, desc) => compound.Append(gallery => gallery.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["created_at"] = (compound, desc) => compound.Append(gallery => gallery.CreatedAt, desc),
-            ["date"] = (compound, desc) => compound.Append(gallery => gallery.Date, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Gallery>(gallery => gallery.Date), desc),
             ["studio"] = (compound, desc) =>
             {
                 compound.Append(gallery => gallery.Studio == null ? 1 : 0, false);
@@ -2825,14 +2833,22 @@ public class ImageRepository : IImageRepository
         return ApplySortingSwitch(query, sort, desc);
     }
 
-    private static CompoundSortRegistry<Image> CreateImageMultiSortRegistry()
+    // Undated images count as the oldest. The key is the one IX_images_Date_undated_first covers, so the
+    // first page reads the index instead of sorting every image.
+    internal static IQueryable<Image> ApplyImageDateSort(IQueryable<Image> query, bool desc)
+    {
+        var ordered = query.OrderByDate(image => image.Date, desc);
+        return desc ? ordered.ThenByDescending(image => image.Id) : ordered.ThenBy(image => image.Id);
+    }
+
+    internal static CompoundSortRegistry<Image> CreateImageMultiSortRegistry()
         => new(new Dictionary<string, Action<CompoundSortQuery<Image>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["updated_at"] = (compound, desc) => compound.Append(image => image.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["created_at"] = (compound, desc) => compound.Append(image => image.CreatedAt, desc),
-            ["date"] = (compound, desc) => compound.Append(image => image.Date, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Image>(image => image.Date), desc),
             ["file_mod_time"] = (compound, desc) => compound.Append(image => image.MaxFileModTime, desc),
             ["file_size"] = (compound, desc) => compound.Append(image => image.MaxFileSize, desc),
             ["resolution"] = (compound, desc) => compound.Append(image => image.MaxResolution, desc),
@@ -2862,7 +2878,7 @@ public class ImageRepository : IImageRepository
         return sort switch
         {
             "title" => ApplyDisplayTitleSort(query, desc),
-            "date" => desc ? query.OrderByDescending(i => i.Date ?? DateOnly.MinValue).ThenByDescending(i => i.Id) : query.OrderBy(i => i.Date ?? DateOnly.MinValue).ThenBy(i => i.Id),
+            "date" => ApplyImageDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), desc),
             "random" => query.OrderBy(i => i.Id),
@@ -3256,7 +3272,7 @@ public class GroupRepository : IGroupRepository
             "sort_order" or "sortOrder" => desc
                 ? query.OrderByDescending(g => g.SortOrder).ThenByDescending(g => NaturalSort.Key(g.Name)).ThenByDescending(g => g.Id)
                 : query.OrderBy(g => g.SortOrder).ThenBy(g => NaturalSort.Key(g.Name)).ThenBy(g => g.Id),
-            "date" => desc ? query.OrderByDescending(g => g.Date ?? DateOnly.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Date ?? DateOnly.MinValue).ThenBy(g => g.Id),
+            "date" => ApplyGroupDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, desc),
             "created_at" => desc ? query.OrderByDescending(g => g.CreatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.CreatedAt).ThenBy(g => g.Id),
             "updated_at" or "updatedAt" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
@@ -3332,13 +3348,21 @@ public class GroupRepository : IGroupRepository
         };
     }
 
+    // Undated groups count as the oldest. The key is the one IX_groups_Date_undated_first covers, so the
+    // first page reads the index instead of sorting every group.
+    internal static IQueryable<Group> ApplyGroupDateSort(IQueryable<Group> query, bool desc)
+    {
+        var ordered = query.OrderByDate(g => g.Date, desc);
+        return desc ? ordered.ThenByDescending(g => g.Id) : ordered.ThenBy(g => g.Id);
+    }
+
     // Every single-sort key but random; each clause orders by the same value its single sort uses.
-    private static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
+    internal static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
         => new(new Dictionary<string, Action<CompoundSortQuery<Group>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["sort_order"] = (compound, desc) => compound.Append(g => g.SortOrder, desc),
             ["name"] = (compound, desc) => compound.Append(g => g.Name, desc),
-            ["date"] = (compound, desc) => compound.Append(g => g.Date ?? DateOnly.MinValue, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Group>(g => g.Date), desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["created_at"] = (compound, desc) => compound.Append(g => g.CreatedAt, desc),
             ["updated_at"] = (compound, desc) => compound.Append(g => g.UpdatedAt, desc),
