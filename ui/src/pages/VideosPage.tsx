@@ -1,4 +1,3 @@
-import { toolbarActionClass } from "../components/listToolbarStyles";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useMemo, useState, useCallback, useEffect, useRef, useSyncExternalStore, lazy, Suspense } from "react";
@@ -33,21 +32,7 @@ import { formatDuration } from "../components/shared";
 import { VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { FILTER_EXPRESSION_STATE_KEY } from "../utils/filterExpressionTree";
-import {
-  Film,
-  Eye,
-  Loader2,
-  Play,
-  Pause,
-  Layers,
-  Maximize2,
-  Minimize2,
-  Volume2,
-  VolumeX,
-  ThumbsUp,
-  Heart,
-} from "lucide-react";
-import { useVideoQueue } from "../state/VideoQueueContext";
+import { Film, Eye, Play, Pause, Layers, Maximize2, Minimize2, Volume2, VolumeX, ThumbsUp, Heart } from "lucide-react";
 import { VideoSelectionActions } from "../components/VideoSelectionActions";
 import { VideoCard } from "../components/EntityCards";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
@@ -56,7 +41,7 @@ import { canReadEntity, canWriteEntity } from "../auth/visibility";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import { useWallColumns } from "../hooks/useWallColumns";
 import { useAppConfig } from "../state/AppConfigContext";
-import { reshuffleRandomSort, withSeededRandomSort } from "../utils/seededRandomSort";
+import { withSeededRandomSort } from "../utils/seededRandomSort";
 import { WallMediaCard, type WallMediaVideoControlsState } from "../components/WallMediaCard";
 import {
   FeedActionPill,
@@ -77,7 +62,6 @@ import { VideoListTable } from "../components/VideoListTable";
 import { VideoListColumnPicker } from "../components/VideoListColumnPicker";
 import {
   getVideoDisplayDuration,
-  getVideoListTitle,
   getVideoPrimaryFile,
   hasVideoListColumnWidths,
   isDefaultVideoListColumns,
@@ -230,7 +214,6 @@ export function VideosPage({ onNavigate }: Props) {
     perPage: defaultState.filter.perPage,
   });
   const [downloadTarget, setDownloadTarget] = useState<Video | "new" | null>(null);
-  const { setQueue } = useVideoQueue();
   const { hasPermission, user } = useAuth();
   const { config } = useAppConfig();
   const canWriteVideo = canWriteEntity("video", hasPermission);
@@ -240,7 +223,6 @@ export function VideosPage({ onNavigate }: Props) {
   const defaultFeedVideoSound = feedVideoSound && !isMobileViewer;
   const feedVideoStartPercent = config?.ui.feedVideoStartPercent ?? 0;
   const feedVideoStartMinDuration = config?.ui.feedVideoStartMinDuration ?? 0;
-  const continuePlaylistDefault = config?.ui.continuePlaylistDefault ?? false;
   const infiniteOnlyDisplayMode = displayMode === "feed" || displayMode === "vertical";
   const verticalItemHeight = verticalFullscreen
     ? typeof window !== "undefined"
@@ -827,47 +809,6 @@ export function VideosPage({ onNavigate }: Props) {
     onNavigate,
   });
 
-  const playRandomMutation = useMutation({
-    mutationFn: async () => {
-      const randomFilter = reshuffleRandomSort({ ...filter, page: 1, perPage: 1, sort: "random", direction: "asc" });
-      const result =
-        visualSearchActive && visualSimilarity
-          ? await visualSimilarity.searchVideos({
-              findFilter: randomFilter,
-              objectFilter: hasObjectFilter ? (backendObjectFilter as VideoFilterCriteria) : undefined,
-              filterExpression,
-            })
-          : hasObjectFilter
-            ? await videos.findFiltered({
-                findFilter: randomFilter,
-                objectFilter: backendObjectFilter as VideoFilterCriteria,
-                filterExpression,
-              })
-            : await videos.find(randomFilter);
-      return result.items[0] ?? null;
-    },
-    onSuccess: (video) => {
-      if (!video) {
-        return;
-      }
-
-      setQueue(
-        [video.id],
-        video.id,
-        [
-          {
-            id: video.id,
-            title: getVideoListTitle(video),
-            subtitle: video.studioName || video.date || undefined,
-            imagePath: videos.screenshotUrl(video.id, video.updatedAt),
-          },
-        ],
-        { autoplay: continuePlaylistDefault },
-      );
-      onNavigate({ page: "video", id: video.id });
-    },
-  });
-
   const handleSelectAllMatching = useCallback(async () => {
     setSelectAllMatchingPending(true);
     try {
@@ -1026,32 +967,16 @@ export function VideosPage({ onNavigate }: Props) {
         onApplySavedFilterUIOptions={applySavedFilterUIOptions}
         vrListSource={vrListSource}
         onNavigate={onNavigate}
-        renderOperations={() => (
-          <>
-            {displayMode === "list" && (
-              <VideoListColumnPicker
-                columnIds={listColumns}
-                onChange={setListColumns}
-                columnWidths={listColumnWidths}
-                onColumnWidthsChange={setListColumnWidths}
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => playRandomMutation.mutate()}
-              disabled={playRandomMutation.isPending || loading || (totalCount ?? items.length) === 0}
-              className={`${toolbarActionClass} disabled:cursor-not-allowed disabled:opacity-60`}
-              title="Play random"
-              aria-label="Play random"
-            >
-              {playRandomMutation.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Play className="size-4" aria-hidden="true" />
-              )}
-            </button>
-          </>
-        )}
+        renderOperations={() =>
+          displayMode === "list" && (
+            <VideoListColumnPicker
+              columnIds={listColumns}
+              onChange={setListColumns}
+              columnWidths={listColumnWidths}
+              onColumnWidthsChange={setListColumnWidths}
+            />
+          )
+        }
         onNew={canWriteVideo ? () => setShowCreate(true) : undefined}
         selectedIds={selectedIds}
         selectionMetadata={
