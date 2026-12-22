@@ -79,19 +79,20 @@ public static class AuthDisabledRequestGuard
     /// Whether no forwarding header names a client outside the local network. This reads every header a
     /// proxy may use, because a proxy that sends only X-Real-IP would otherwise make all its clients look
     /// local. A client can add a false address but not remove the one its proxy reports, so a false
-    /// address can only make the request less trusted. An unreadable address is not known to be local.
+    /// address can only make the request less trusted. A value that is not an address, such as "unknown",
+    /// is ignored like a missing header, so a proxy that hides its clients does not cause a lockdown.
     /// A known proxy may appear among the hops, but not in the CDN headers: those name the client, and
     /// other customers of a CDN can send requests from its addresses.
     /// </summary>
     private static bool ReportsOnlyLocalAddresses(HttpContext context, IEnumerable<string> knownProxies)
-        => GetReportedAddresses(context, "CF-Connecting-IP", "True-Client-IP").All(reported => IsLocal(reported, []))
+        => GetReportedAddresses(context, "CF-Connecting-IP", "True-Client-IP").All(reported => IsLocalOrUnreadable(reported, []))
             && GetReportedAddresses(context, "X-Forwarded-For", "X-Real-IP").Concat(GetForwardedForAddresses(context))
-                .All(reported => IsLocal(reported, knownProxies));
+                .All(reported => IsLocalOrUnreadable(reported, knownProxies));
 
-    private static bool IsLocal(string reported, IEnumerable<string> knownProxies)
-        => IPEndPoint.TryParse(reported, out var endpoint)
-            && NormalizeAddress(endpoint.Address) is { } address
-            && (IsTrustedLocalAddress(address) || IsKnownProxy(address, knownProxies));
+    private static bool IsLocalOrUnreadable(string reported, IEnumerable<string> knownProxies)
+        => !IPEndPoint.TryParse(reported, out var endpoint)
+            || IsTrustedLocalAddress(endpoint.Address)
+            || IsKnownProxy(NormalizeAddress(endpoint.Address)!, knownProxies);
 
     private const StringSplitOptions TrimmedEntries = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
 
