@@ -2,9 +2,19 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AudioPlayer } from "../components/AudioPlayer";
 
-const { mockUseAuth } = vi.hoisted(() => ({
+const { mockUseAuth, mockSendBatch } = vi.hoisted(() => ({
   mockUseAuth: vi.fn(),
+  mockSendBatch: vi.fn(() => Promise.resolve()),
 }));
+
+vi.mock("../utils/interactionTracking", async () => {
+  const actual = await vi.importActual<typeof import("../utils/interactionTracking")>("../utils/interactionTracking");
+  return {
+    ...actual,
+    createPlaybackTracker: () => actual.createPlaybackTracker({ sendBatch: mockSendBatch }),
+    trackInteraction: vi.fn(),
+  };
+});
 
 vi.mock("../auth/AuthContext", () => ({
   useAuth: mockUseAuth,
@@ -178,5 +188,55 @@ describe("AudioPlayer", () => {
     expect(audio.dataset.pitchShiftActive).toBe("true");
     expect(audio.playbackRate).toBe(1.5);
     expect(audio.preservesPitch).toBe(true);
+  });
+
+  it("counts what was heard for the audio it was heard on when a queue moves on", () => {
+    const player = (id: number, autostart: boolean) => (
+      <AudioPlayer
+        streamUrl={`/api/audios/${id}/stream`}
+        format="mp3"
+        title={`Song ${id}`}
+        duration={240}
+        autostart={autostart}
+        playbackTracking={{ hostType: "audio", hostId: id, surface: "detail", scopeKey: `audio:${id}` }}
+      />
+    );
+    const { rerender, unmount } = render(player(1, false));
+    const audio = document.querySelector("audio")!;
+    fireEvent.play(audio);
+    audio.currentTime = 0.9;
+    fireEvent.timeUpdate(audio);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+
+    rerender(player(2, true));
+    expect(document.querySelector("audio")).toBe(audio);
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+    audio.currentTime = 0;
+    fireEvent.timeUpdate(audio);
+    fireEvent.loadedMetadata(audio);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    fireEvent.play(audio);
+    audio.currentTime = 0.4;
+    fireEvent.timeUpdate(audio);
+    fireEvent.pause(audio);
+    unmount();
+
+    const batches = (mockSendBatch.mock.calls as unknown as [{ hostId: number; intervals: unknown }][]).map(
+      ([batch]) => [batch.hostId, batch.intervals],
+    );
+    expect(batches).toEqual([
+      [1, [{ startSec: 0, endSec: 0.9 }]],
+      [2, [{ startSec: 0, endSec: 0.4 }]],
+    ]);
+  });
+
+  it("shows previous and next only when the queue offers them", () => {
+    const onNext = vi.fn();
+    render(
+      <AudioPlayer streamUrl="/a" format="mp3" title="Song" duration={1} trackingEnabled={false} onNext={onNext} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next audio" }));
+    expect(onNext).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Previous audio" })).not.toBeInTheDocument();
   });
 });
