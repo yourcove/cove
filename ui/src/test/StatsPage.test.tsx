@@ -136,4 +136,19 @@ describe("StatsPage", () => {
     const total = screen.getByText(`${estimate(34_881 + 54_115_532)} total entities`);
     expect(total.getAttribute("title")).toMatch(/estimate/i);
   });
+
+  it("marks the total as an estimate when an entity count is one", async () => {
+    renderStats({
+      ...stats,
+      videoCount: 2_512_345,
+      imageCount: 8_765_432,
+      tagCount: 20,
+      estimatedCounts: ["videoCount", "imageCount"],
+    });
+
+    expect(await screen.findByText(estimate(2_512_345))).toBeTruthy();
+    expect(within(card("Images")).getByText("Estimated")).toBeTruthy();
+    expect(within(card("Tags")).queryByText("Estimated")).toBeNull();
+    expect(screen.getByText(`${estimate(2_512_345 + 8_765_432 + 20)} total entities`)).toBeTruthy();
+  });
 });

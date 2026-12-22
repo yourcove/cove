@@ -169,7 +169,7 @@ public class SystemController(
     internal static bool MayEstimateRowCount<TEntity>(CoveContext db)
         where TEntity : class
     {
-        if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) != true)
+        if (!IsPostgres(db))
             return false;
         if (db.AuthorizationBypassedForReadOptimization)
             return true;
@@ -179,6 +179,9 @@ public class SystemController(
             && entityType.GetDeclaredQueryFilters().Count == 0
             && entityType.GetRootType().GetDeclaredQueryFilters().Count == 0;
     }
+
+    private static bool IsPostgres(CoveContext db)
+        => db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
 
     /// <summary>
     /// PostgreSQL's row estimate for the entity's table, or -1 when the table had no pages at its last VACUUM
@@ -221,32 +224,62 @@ public class SystemController(
     [RequiresUnscopedEntityAccess("read")]
     public async Task<ActionResult<StatsDto>> GetStats(CancellationToken ct)
     {
-        var videoCt = await db.Videos.CountAsync(ct);
-        var imageCt = await db.Images.CountAsync(ct);
-        var galleryCt = await db.Galleries.CountAsync(ct);
-        var performerCt = await db.Performers.CountAsync(ct);
-        var studioCt = await db.Studios.CountAsync(ct);
-        var tagCt = await db.Tags.CountAsync(ct);
-        var groupCt = await db.Groups.CountAsync(ct);
-        var audioCt = await db.Audios.CountAsync(ct);
-        var textCt = await db.TextDocuments.CountAsync(ct);
-
         // AI analysis fills these tables with tens of millions of rows, where an exact count takes seconds.
         // When the exact count would be an unfiltered count(*) anyway, large tables report PostgreSQL's row
         // estimate instead (see MayEstimateRowCount). Filtered counts stay exact: the estimate ignores
         // authorization.
         var estimatedCounts = new List<string>();
+        void NoteEstimate(bool estimated, string dtoProperty)
+        {
+            if (estimated)
+                estimatedCounts.Add(JsonNamingPolicy.CamelCase.ConvertName(dtoProperty));
+        }
+
         async Task<int> CountLargeAsync<TEntity>(IQueryable<TEntity> exactQuery, string dtoProperty) where TEntity : class
         {
             var (count, estimated) = await CountLargeTableAsync(
                 db, exactQuery, MayEstimateRowCount<TEntity>(db), StatsEstimateThreshold, ct);
-            if (estimated)
-                estimatedCounts.Add(JsonNamingPolicy.CamelCase.ConvertName(dtoProperty));
+            NoteEstimate(estimated, dtoProperty);
             return count;
         }
 
+        // A library can hold millions of videos and images. Their read filter calls cove_authz_can_read per
+        // row, which keeps PostgreSQL to one worker. Users and tokens reach this endpoint only when their reads
+        // are not scoped, so for them the filter gives every row the same answer: count the whole table, or
+        // report none. A share link keeps the filtered count.
+        async Task<int> CountEntitiesAsync<TEntity>(DbSet<TEntity> set, string dtoProperty) where TEntity : class
+        {
+            switch (db.ReadFilterAnswerForEveryRow<TEntity>())
+            {
+                case false:
+                    return 0;
+                case true:
+                    // Video names its read filter, so only that one is lifted; the other entities have no filter
+                    // besides their read filter.
+                    var wholeTable = typeof(TEntity) == typeof(Video)
+                        ? set.IgnoreQueryFilters([CoveContext.VideoReadFilter])
+                        : set.IgnoreQueryFilters();
+                    var (count, estimated) = await CountLargeTableAsync(
+                        db, wholeTable, IsPostgres(db), StatsEstimateThreshold, ct);
+                    NoteEstimate(estimated, dtoProperty);
+                    return count;
+                default:
+                    return await set.CountAsync(ct);
+            }
+        }
+
+        var videoCt = await CountEntitiesAsync(db.Videos, nameof(StatsDto.VideoCount));
+        var imageCt = await CountEntitiesAsync(db.Images, nameof(StatsDto.ImageCount));
+        var galleryCt = await CountEntitiesAsync(db.Galleries, nameof(StatsDto.GalleryCount));
+        var performerCt = await CountEntitiesAsync(db.Performers, nameof(StatsDto.PerformerCount));
+        var studioCt = await CountEntitiesAsync(db.Studios, nameof(StatsDto.StudioCount));
+        var tagCt = await CountEntitiesAsync(db.Tags, nameof(StatsDto.TagCount));
+        var groupCt = await CountEntitiesAsync(db.Groups, nameof(StatsDto.GroupCount));
+        var audioCt = await CountEntitiesAsync(db.Audios, nameof(StatsDto.AudioCount));
+        var textCt = await CountEntitiesAsync(db.TextDocuments, nameof(StatsDto.TextCount));
+
         var segmentCt = await CountLargeAsync(db.Segments, nameof(StatsDto.SegmentCount));
-        var faceCt = await db.Faces.CountAsync(ct);
+        var faceCt = await CountEntitiesAsync(db.Faces, nameof(StatsDto.FaceCount));
         var faceAppearanceCt = await CountLargeAsync(db.FaceAppearances, nameof(StatsDto.FaceAppearanceCount));
         var embeddingCt = await CountLargeAsync(db.Embeddings, nameof(StatsDto.EmbeddingCount));
         var detectionCt = await CountLargeAsync(db.Detections, nameof(StatsDto.DetectionCount));

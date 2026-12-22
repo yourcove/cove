@@ -44,6 +44,20 @@ const estimateExplanation =
   "PostgreSQL's row estimate, rounded. Counting this table exactly takes seconds on large libraries; " +
   "the estimate follows the table's current size and is usually within a few percent.";
 
+/** The counts the header's total adds up. */
+const totalEntityCounts: StatsEstimableCount[] = [
+  "videoCount",
+  "imageCount",
+  "galleryCount",
+  "performerCount",
+  "studioCount",
+  "tagCount",
+  "groupCount",
+  "audioCount",
+  "textCount",
+  "segmentCount",
+];
+
 const toneClasses: Record<MetricTone, string> = {
   cyan: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
   emerald: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
@@ -69,18 +83,8 @@ export function StatsPage(_props?: { onNavigate?: (route: Route) => void }) {
     return <div className="p-6 text-secondary">No stats available.</div>;
   }
 
-  const totalEntities =
-    stats.videoCount +
-    stats.imageCount +
-    stats.galleryCount +
-    stats.performerCount +
-    stats.studioCount +
-    stats.tagCount +
-    stats.groupCount +
-    stats.audioCount +
-    stats.textCount +
-    stats.segmentCount;
-  const totalEstimated = isEstimated(stats, "segmentCount");
+  const totalEntities = totalEntityCounts.reduce((total, key) => total + stats[key], 0);
+  const totalEstimated = totalEntityCounts.some((key) => isEstimated(stats, key));
 
   return (
     <div className="space-y-8 p-6">
@@ -147,15 +151,15 @@ function MetricCard({ label, value, detail, title, icon: Icon, tone = "slate" }:
 
 function entityMetrics(stats: Stats): MetricCardProps[] {
   return [
-    { label: "Videos", value: formatCount(stats.videoCount), icon: Film, tone: "cyan" },
-    { label: "Images", value: formatCount(stats.imageCount), icon: ImageIcon, tone: "emerald" },
-    { label: "Audios", value: formatCount(stats.audioCount), icon: Headphones, tone: "amber" },
-    { label: "Texts", value: formatCount(stats.textCount), icon: FileText, tone: "rose" },
-    { label: "Galleries", value: formatCount(stats.galleryCount), icon: Images, tone: "sky" },
-    { label: "Performers", value: formatCount(stats.performerCount), icon: Users, tone: "violet" },
-    { label: "Studios", value: formatCount(stats.studioCount), icon: Building2, tone: "cyan" },
-    { label: "Tags", value: formatCount(stats.tagCount), icon: Tags, tone: "emerald" },
-    { label: "Groups", value: formatCount(stats.groupCount), icon: Layers, tone: "amber" },
+    { label: "Videos", ...countMetric(stats, "videoCount"), icon: Film, tone: "cyan" },
+    { label: "Images", ...countMetric(stats, "imageCount"), icon: ImageIcon, tone: "emerald" },
+    { label: "Audios", ...countMetric(stats, "audioCount"), icon: Headphones, tone: "amber" },
+    { label: "Texts", ...countMetric(stats, "textCount"), icon: FileText, tone: "rose" },
+    { label: "Galleries", ...countMetric(stats, "galleryCount"), icon: Images, tone: "sky" },
+    { label: "Performers", ...countMetric(stats, "performerCount"), icon: Users, tone: "violet" },
+    { label: "Studios", ...countMetric(stats, "studioCount"), icon: Building2, tone: "cyan" },
+    { label: "Tags", ...countMetric(stats, "tagCount"), icon: Tags, tone: "emerald" },
+    { label: "Groups", ...countMetric(stats, "groupCount"), icon: Layers, tone: "amber" },
   ];
 }
 
@@ -258,7 +262,7 @@ function aiMetrics(stats: Stats): MetricCardProps[] {
     { label: "Embeddings", ...countMetric(stats, "embeddingCount"), icon: Brain, tone: "sky" },
     { label: "Detections", ...countMetric(stats, "detectionCount"), icon: ScanSearch, tone: "amber" },
     { label: "Tag Applications", ...countMetric(stats, "tagApplicationCount"), icon: Tags, tone: "emerald" },
-    { label: "Faces", value: formatCount(stats.faceCount), icon: Fingerprint, tone: "rose" },
+    { label: "Faces", ...countMetric(stats, "faceCount"), icon: Fingerprint, tone: "rose" },
     { label: "Face Appearances", ...countMetric(stats, "faceAppearanceCount"), icon: Eye, tone: "slate" },
   ];
 }

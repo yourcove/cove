@@ -2319,7 +2319,17 @@ export interface Stats {
 
 /** The Stats counts the API may report as a PostgreSQL row estimate. */
 export type StatsEstimableCount =
+  | "videoCount"
+  | "imageCount"
+  | "galleryCount"
+  | "performerCount"
+  | "studioCount"
+  | "tagCount"
+  | "groupCount"
+  | "audioCount"
+  | "textCount"
   | "segmentCount"
+  | "faceCount"
   | "embeddingCount"
   | "detectionCount"
   | "tagApplicationCount"
