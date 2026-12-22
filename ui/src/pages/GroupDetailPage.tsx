@@ -492,6 +492,7 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
             {group.name}
           </FieldProvenanceHover>
         }
+        titleText={group.name}
         description={
           group.description ? (
             <FieldProvenanceHover

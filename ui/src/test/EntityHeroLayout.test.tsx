@@ -52,9 +52,36 @@ describe("EntityHeroLayout entity media integration", () => {
 
   it("offers a bookmark for the current entity even without edit actions", () => {
     render(
-      <EntityHeroLayout entityType="performer" entityId={41} backLabel="Back" onGoBack={vi.fn()} title="Entity" />,
+      <EntityHeroLayout
+        entityType="performer"
+        entityId={41}
+        backLabel="Back"
+        onGoBack={vi.fn()}
+        title="Entity"
+        titleText="Entity"
+      />,
     );
     expect(screen.getByRole("button", { name: "Save performer 41" })).toBeVisible();
+  });
+
+  it("shows the full title on hover, without text that the title node hides", () => {
+    const name = "A long entity name that does not fit on one line of the header";
+    render(
+      <EntityHeroLayout
+        entityType="gallery"
+        entityId={41}
+        backLabel="Back"
+        onGoBack={vi.fn()}
+        title={
+          <>
+            {name}
+            <span className="sr-only">Title Sources</span>
+          </>
+        }
+        titleText={name}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", name);
   });
 
   it("hides a fallback again when a replacement image loads after an error", () => {
@@ -68,6 +95,7 @@ describe("EntityHeroLayout entity media integration", () => {
       imageAlt: "Performer cover",
       imageFallback: <span>Performer fallback</span>,
       title: "Performer",
+      titleText: "Performer",
     };
     const { container, rerender } = render(<EntityHeroLayout {...props} />);
 
@@ -102,6 +130,7 @@ describe("EntityHeroLayout entity media integration", () => {
         onImageClick={onImageClick}
         imageFallback={<span>Tag fallback</span>}
         title="Animated Tag"
+        titleText="Animated Tag"
       />,
     );
 
@@ -146,6 +175,7 @@ describe("EntityHeroLayout entity media integration", () => {
         imageClassName="h-auto w-auto max-h-96 object-contain"
         onImageClick={onImageClick}
         title="Compilation"
+        titleText="Compilation"
       />,
     );
 
@@ -187,6 +217,7 @@ describe("EntityHeroLayout entity media integration", () => {
         onGoBack={vi.fn()}
         imageAlt="Cover"
         title="Entity"
+        titleText="Entity"
       >
         <div data-testid="detail-content">Detail content</div>
       </EntityHeroLayout>,
@@ -212,6 +243,7 @@ describe("EntityHeroLayout entity media integration", () => {
         onGoBack={vi.fn()}
         imageAlt="Cover"
         title="Entity"
+        titleText="Entity"
       >
         <EntityDetailTabs tabs={[{ key: "videos", label: "Videos" }]} activeTab="videos" onTabChange={vi.fn()} />
       </EntityHeroLayout>,

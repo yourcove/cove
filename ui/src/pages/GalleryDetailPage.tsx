@@ -448,6 +448,7 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
             {galleryTitle}
           </FieldProvenanceHover>
         }
+        titleText={galleryTitle}
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
             {gallery.date ? (

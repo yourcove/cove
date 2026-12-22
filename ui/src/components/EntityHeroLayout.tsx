@@ -50,6 +50,8 @@ export interface EntityHeroLayoutProps {
   imageCarouselIndex?: number;
   onImageCarouselIndexChange?: (index: number) => void;
   title: ReactNode;
+  /** Plain text of the title, shown in full on hover because the heading truncates to one line. */
+  titleText: string;
   subtitle?: ReactNode;
   sortName?: ReactNode;
   aliases?: ReactNode;
@@ -101,6 +103,7 @@ export function EntityHeroLayout({
   imageCarouselIndex = 0,
   onImageCarouselIndexChange,
   title,
+  titleText,
   subtitle,
   sortName,
   aliases,
@@ -373,7 +376,9 @@ export function EntityHeroLayout({
             <div className="min-w-0 flex-1">
               <div className="mb-2 flex items-start gap-4">
                 <div className="min-w-0 flex-1">
-                  <h1 className="truncate text-2xl font-bold text-foreground sm:text-3xl">{title}</h1>
+                  <h1 className="truncate text-2xl font-bold text-foreground sm:text-3xl" title={titleText}>
+                    {title}
+                  </h1>
                   {subtitle ? <div className="mt-1 text-sm text-secondary">{subtitle}</div> : null}
                   {sortName ? <p className="mt-1 text-sm text-muted">Sort name: {sortName}</p> : null}
                   {aliases ? <p className="mt-1 text-sm text-secondary">Also known as: {aliases}</p> : null}

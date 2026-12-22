@@ -1254,6 +1254,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         imageAlt={title}
         imageFallback={<Fingerprint className="h-14 w-14" />}
         title={titleWithProvenance}
+        titleText={title}
         counts={[
           {
             key: "appearances",

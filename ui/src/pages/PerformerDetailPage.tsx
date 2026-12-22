@@ -384,6 +384,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
             {performer.name}
           </FieldProvenanceHover>
         }
+        titleText={performer.name}
         subtitle={
           performer.disambiguation ? (
             <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="disambiguation">

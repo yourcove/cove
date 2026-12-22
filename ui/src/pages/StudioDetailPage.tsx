@@ -370,6 +370,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
             {studio.name}
           </FieldProvenanceHover>
         }
+        titleText={studio.name}
         subtitle={
           studio.parentName && studio.parentId ? (
             canReadEntity("studio", hasPermission) ? (

@@ -375,6 +375,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
             {tag.name}
           </FieldProvenanceHover>
         }
+        titleText={tag.name}
         sortName={
           tag.sortName && tag.sortName !== tag.name ? (
             <FieldProvenanceHover fieldProvenance={tag.fieldProvenance} fieldKey="sortName">
