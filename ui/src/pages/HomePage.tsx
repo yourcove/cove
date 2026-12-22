@@ -69,6 +69,7 @@ import {
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { useAudioQueueNavigation } from "../hooks/useAudioQueueNavigation";
+import { useTextQueueNavigation } from "../hooks/useTextQueueNavigation";
 import { useVideoQueueNavigation } from "../hooks/useVideoQueueNavigation";
 import { readAuthenticatedUserHomePageContent } from "../utils/userUiPreferences";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
@@ -2629,6 +2630,12 @@ function SavedFilterRecommendationRow({
     [hasObjectFilter, parsedObjectFilter],
   );
 
+  const queryTextPage = useCallback(
+    (page: FindFilter) =>
+      hasObjectFilter ? texts.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : texts.find(page),
+    [hasObjectFilter, parsedObjectFilter],
+  );
+
   const queryImagePage = useCallback(
     (page: FindFilter) =>
       hasObjectFilter ? images.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : images.find(page),
@@ -2660,10 +2667,7 @@ function SavedFilterRecommendationRow({
         : (page: number) => groups.find({ ...findFilter, page }),
       images: (page: number) => queryImagePage({ ...findFilter!, page }),
       audios: (page: number) => queryAudioPage({ ...findFilter!, page }),
-      texts: hasObjectFilter
-        ? (page: number) =>
-            texts.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
-        : (page: number) => texts.find({ ...findFilter, page }),
+      texts: (page: number) => queryTextPage({ ...findFilter!, page }),
       segments: async (page: number) => {
         if (segmentProfileId == null) return { items: [], totalCount: 0 };
         const criteria = readRawSegmentListFilter(parsedObjectFilter ?? {});
@@ -2768,6 +2772,7 @@ function SavedFilterRecommendationRow({
     perPage,
     queryVideoPage,
     queryAudioPage,
+    queryTextPage,
     queryImagePage,
     queryClient,
     principalKey,
@@ -2788,14 +2793,22 @@ function SavedFilterRecommendationRow({
     engagementHostType ?? "video",
     engagementHostType ? items.map((item: any) => item.id) : [],
   );
-  // An audio row opens its audios with a queue, a video row its videos; any other route passes through both.
+  // Each row opens its own kind of item with a queue; any other route passes through all three.
+  const { navigateFromList: navigateFromTexts } = useTextQueueNavigation({
+    items: mode === "texts" ? items : [],
+    filter: { ...findFilter, page: 1, perPage: items.length || perPage },
+    totalCount: itemQuery.totalCount,
+    infinitePageSize: false,
+    queryPage: queryTextPage,
+    onNavigate,
+  });
   const { navigateFromList: navigateFromAudios } = useAudioQueueNavigation({
     items: mode === "audios" ? items : [],
     filter: { ...findFilter, page: 1, perPage: items.length || perPage },
     totalCount: itemQuery.totalCount,
     infinitePageSize: false,
     queryPage: queryAudioPage,
-    onNavigate,
+    onNavigate: navigateFromTexts,
   });
   const { navigateFromList } = useVideoQueueNavigation({
     items: mode === "videos" ? items : [],

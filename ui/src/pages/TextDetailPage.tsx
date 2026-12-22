@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpenText,
   Check,
@@ -29,6 +29,7 @@ import { ListLoadError } from "../components/ListLoadError";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { GenerateDialog } from "../components/GenerateDialog";
 import { MediaDetailLayout } from "../components/MediaDetailLayout/MediaDetailLayout";
+import { MediaQueuePanel, MediaQueueToggle } from "../components/MediaQueuePanel";
 import { CoverImageDialog } from "../components/CoverImageDialog";
 import type { MediaDetailTab } from "../components/MediaDetailLayout/types";
 import type { FieldProvenance, VideoHistory } from "../api/types";
@@ -53,6 +54,8 @@ import { createPlaybackSessionId, trackInteraction } from "../utils/interactionT
 import { getTextDisplayTitle, pickPrimaryTextFile } from "../utils/audioTextDisplay";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { TextEditPanel } from "./TextEditPanel";
+import { useTextQueue } from "../state/TextQueueContext";
+import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 
 const MediaScrapeDialog = lazy(() =>
@@ -61,6 +64,9 @@ const MediaScrapeDialog = lazy(() =>
 const MediaDownloadDialog = lazy(() =>
   import("../components/MediaDownloadDialog").then((module) => ({ default: module.MediaDownloadDialog })),
 );
+
+const QUEUE_BUTTON_CLASS =
+  "inline-flex items-center justify-center rounded p-1 text-secondary transition hover:bg-card hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40";
 
 type TextTab = "details" | "file-info" | "history" | "edit";
 
@@ -107,7 +113,7 @@ function SourcePdfViewer({
   };
 
   return (
-    <div className="flex min-h-[70svh] flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface">
+    <div className="flex min-h-[70svh] flex-1 flex-col overflow-hidden lg:min-h-0 rounded-lg border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card/80 px-3 py-2 text-sm">
         <div className="mr-auto min-w-0 text-xs font-medium uppercase text-secondary">PDF</div>
         <div className="flex items-center gap-1">
@@ -167,8 +173,29 @@ export function TextDetailPage({ id, onNavigate }: Props) {
   } = useQuery({
     queryKey: ["text", id],
     queryFn: () => texts.get(id),
+    // Keep the current text on screen while the next one in the queue loads, as the video and audio pages do. Until it
+    // arrives, `id` is already the next text's, so what acts on the text shown must use `text.id`.
+    placeholderData: keepPreviousData,
   });
-  const textLoadError = getLoadError(text, textError);
+  const textLoadError = getLoadError(text?.id === id ? text : undefined, textError);
+  const {
+    queue,
+    currentId: queueCurrentId,
+    hasPrev,
+    hasNext,
+    nextId: queueNextId,
+    currentPosition,
+    queueLength,
+    queueItems,
+    goToIndex,
+    goPrevious,
+    goNext,
+    clearQueue,
+    removeItem: removeTextFromQueue,
+  } = useTextQueue();
+  const [showQueuePanel, setShowQueuePanel] = useState(false);
+  // The text on screen, or the requested one while none is loaded.
+  const shownId = text?.id ?? id;
   const { hasPermission, user } = useAuth();
   const { engagementById: performerEngagement } = useEntityEngagementBatch(
     "performer",
@@ -182,8 +209,8 @@ export function TextDetailPage({ id, onNavigate }: Props) {
     isLoading: contentLoading,
     isError: contentError,
   } = useQuery({
-    queryKey: ["text", id, "content"],
-    queryFn: () => texts.content(id),
+    queryKey: ["text", shownId, "content"],
+    queryFn: () => texts.content(shownId),
     enabled: !!text && !(primaryFileIsPdf && canStreamTextFile),
   });
   const { backLabel, goBack, backAlternative, goToOrigin } = useBackNavigation({ page: "texts" }, onNavigate);
@@ -194,7 +221,31 @@ export function TextDetailPage({ id, onNavigate }: Props) {
   const [showScrapeDialog, setShowScrapeDialog] = useState(false);
   const [showDownloadDialog, setShowDownloadDialog] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
+  const [prevShownId, setPrevShownId] = useState(shownId);
+  if (shownId !== prevShownId) {
+    setPrevShownId(shownId);
+    // No open dialog may carry over and act on the next text, even one opened while that text was loading.
+    setConfirmDelete(false);
+    setCoverOpen(false);
+    setShowScrapeDialog(false);
+    setShowDownloadDialog(false);
+    setShowGenerate(false);
+  }
   const opsMenuRef = useRef<HTMLDivElement>(null);
+  // The text this page is on, or null once it has unmounted, so that a delete still finishing can tell whether the
+  // user has since moved on and must not be navigated away.
+  const currentTextIdRef = useRef<number | null>(id);
+  // The text on screen, which stays the previous one while the next one loads.
+  const shownTextIdRef = useRef(shownId);
+  useEffect(() => {
+    shownTextIdRef.current = shownId;
+  }, [shownId]);
+  useEffect(() => {
+    currentTextIdRef.current = id;
+    return () => {
+      currentTextIdRef.current = null;
+    };
+  }, [id]);
   const canReadText = canReadEntity("text", hasPermission);
   const canWriteText = canWriteEntity("text", hasPermission);
   const canDeleteText = canDeleteEntity("text", hasPermission);
@@ -214,40 +265,77 @@ export function TextDetailPage({ id, onNavigate }: Props) {
     favoritePending: textFavoritePending,
     rating: textRating,
     setRating: setTextRating,
-  } = useEntityEngagement("text", id, {
+  } = useEntityEngagement("text", shownId, {
     enabled: !!text && canEngageText,
     fallbackFavorite: false,
     fallbackRating: undefined,
   });
   const updateTextMut = useMutation({
-    mutationFn: (data: { organized?: boolean }) => texts.update(id, data),
-    onSuccess: (updatedText) => {
-      queryClient.setQueryData(["text", id], updatedText);
+    // The text travels with each mutation: the page may show another one by the time the reply arrives.
+    mutationFn: ({ textId, organized }: { textId: number; organized: boolean }) => texts.update(textId, { organized }),
+    onSuccess: (updatedText, { textId }) => {
+      queryClient.setQueryData(["text", textId], updatedText);
       queryClient.invalidateQueries({ queryKey: ["texts"] });
     },
   });
   const deleteTextMut = useMutation({
-    mutationFn: (options?: { deleteFile?: boolean; deleteGenerated?: boolean }) => texts.delete(id, options),
-    onSuccess: () => {
+    mutationFn: ({
+      textId,
+      options,
+    }: {
+      textId: number;
+      options?: { deleteFile?: boolean; deleteGenerated?: boolean };
+    }) => texts.delete(textId, options),
+    onSuccess: async (_result, { textId }) => {
       queryClient.invalidateQueries({ queryKey: ["texts"] });
-      goToOrigin();
+      const stillOnDeleted = () => currentTextIdRef.current === textId;
+      // As on the audio page: in a queue, deleting moves on to the next text. Not when the deleted text is the only one
+      // loaded, because taking it out ends the queue.
+      const advance =
+        stillOnDeleted() &&
+        queueCurrentId === textId &&
+        hasNext &&
+        (queueNextId != null || (queue?.itemIds.length ?? 0) > 1);
+      // The deleted text leaves the queue first. That moves the queue onto the following text when it is loaded; when
+      // it is not, goNext loads the next page onto the deleted text's place.
+      removeTextFromQueue(textId);
+      if (!stillOnDeleted()) {
+        // The deleted text may still be on screen while the next one loads.
+        if (shownTextIdRef.current === textId) setConfirmDelete(false);
+        return;
+      }
+      const nextTextId = advance ? (queueNextId ?? (await goNext())) : null;
+      if (shownTextIdRef.current === textId) setConfirmDelete(false);
+      // The user may have moved on while the next page loaded.
+      if (!stillOnDeleted()) return;
+      if (nextTextId == null) {
+        goToOrigin();
+        return;
+      }
+      // The next text takes the deleted one's history entry, so browser Back does not return to it.
+      const nextRoute: Route = { page: "text", id: nextTextId };
+      navigateToUrl(buildRouteUrl(nextRoute), {
+        state: nextRoute,
+        replace: true,
+        onNavigated: () => window.scrollTo(0, 0),
+      });
     },
   });
   const incrementLikeMut = useMutation({
-    mutationFn: () => texts.incrementLike(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["text", id] });
-      queryClient.invalidateQueries({ queryKey: ["engagement", "text", id] });
-      queryClient.invalidateQueries({ queryKey: ["text", id, "history"] });
+    mutationFn: (textId: number) => texts.incrementLike(textId),
+    onSuccess: (_result, textId) => {
+      queryClient.invalidateQueries({ queryKey: ["text", textId] });
+      queryClient.invalidateQueries({ queryKey: ["engagement", "text", textId] });
+      queryClient.invalidateQueries({ queryKey: ["text", textId, "history"] });
     },
   });
   const textHistoryQuery = useQuery({
-    queryKey: ["text", id, "history"],
-    queryFn: () => texts.getHistory(id),
+    queryKey: ["text", shownId, "history"],
+    queryFn: () => texts.getHistory(shownId),
     enabled: activeTab === "history" && canEngageText,
   });
   const revealFileMutation = useMutation({ mutationFn: (fileId: number) => fileOps.reveal(fileId) });
-  const rescanTextMut = useMutation({ mutationFn: () => texts.rescan(id) });
+  const rescanTextMut = useMutation({ mutationFn: (textId: number) => texts.rescan(textId) });
   const canRevealFiles =
     typeof window !== "undefined" && ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
   const canDownloadTextMedia =
@@ -330,6 +418,49 @@ export function TextDetailPage({ id, onNavigate }: Props) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showOpsMenu]);
 
+  // Follow the page when it reaches a queued text some other way, such as browser Back.
+  useEffect(() => {
+    if (!queue || queueCurrentId === id) return;
+    const nextIndex = queue.itemIds.indexOf(id);
+    if (nextIndex >= 0) goToIndex(nextIndex);
+  }, [goToIndex, id, queue, queueCurrentId]);
+
+  const queueSyncedToText = queueCurrentId === id;
+  const canOpenPrevious = queueSyncedToText && hasPrev;
+  const canOpenNext = queueSyncedToText && hasNext;
+  const openPreviousText = useCallback(async () => {
+    const startedOn = currentTextIdRef.current;
+    const targetId = await goPrevious();
+    // The user may have left while the list page before this one loaded.
+    if (targetId != null && currentTextIdRef.current === startedOn) onNavigate({ page: "text", id: targetId });
+  }, [goPrevious, onNavigate]);
+  const openNextText = useCallback(async () => {
+    const startedOn = currentTextIdRef.current;
+    const targetId = await goNext();
+    if (targetId != null && currentTextIdRef.current === startedOn) onNavigate({ page: "text", id: targetId });
+  }, [goNext, onNavigate]);
+  const textKeyboardShortcuts = useMemo(
+    () => [
+      {
+        id: "detail.previous",
+        key: "[",
+        description: "Open previous text",
+        handler: () => {
+          if (canOpenPrevious) void openPreviousText();
+        },
+      },
+      {
+        id: "detail.next",
+        key: "]",
+        description: "Open next text",
+        handler: () => {
+          if (canOpenNext) void openNextText();
+        },
+      },
+    ],
+    [canOpenNext, canOpenPrevious, openNextText, openPreviousText],
+  );
+
   if (isLoading) {
     return <DetailSkeleton showMedia={false} />;
   }
@@ -366,7 +497,8 @@ export function TextDetailPage({ id, onNavigate }: Props) {
   const contentIsPdf = content?.format?.trim().toLowerCase() === "pdf";
   const showSourcePdf = canStreamTextFile && (primaryFileIsPdf || contentIsPdf);
   const textMedia = (
-    <div className="flex min-h-0 flex-1 bg-background p-2 sm:p-4">
+    // The key starts each text at its top instead of where the previous one was scrolled to.
+    <div key={text.id} className="flex min-h-0 flex-1 bg-background p-2 sm:p-4">
       {showSourcePdf ? (
         <SourcePdfViewer
           title={displayTitle}
@@ -378,12 +510,16 @@ export function TextDetailPage({ id, onNavigate }: Props) {
           Loading extracted text content...
         </div>
       ) : content?.content ? (
-        <TextViewer content={content.content} renderMode={content.renderMode} className="min-h-0 flex-1 rounded-lg" />
+        <TextViewer
+          content={content.content}
+          renderMode={content.renderMode}
+          className="min-h-0 flex-1 rounded-lg lg:min-h-0"
+        />
       ) : contentError && canStreamTextFile && text.files.length > 0 ? (
         <iframe
           title={displayTitle}
           src={texts.fileUrl(text.id)}
-          className="h-full min-h-[28rem] w-full rounded-lg border border-border bg-surface"
+          className="h-full min-h-[28rem] w-full rounded-lg border border-border bg-surface lg:min-h-0"
         />
       ) : (
         <div className="flex min-h-[28rem] flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-surface px-5 text-center text-sm text-muted">
@@ -412,7 +548,7 @@ export function TextDetailPage({ id, onNavigate }: Props) {
           aspectRatio="2/3"
         />
       ) : null}
-      <GenerateDialog open={showGenerate} onClose={() => setShowGenerate(false)} textIds={[id]} />
+      <GenerateDialog open={showGenerate} onClose={() => setShowGenerate(false)} textIds={[text.id]} />
       <MediaDetailLayout
         title={
           <FieldProvenanceHover fieldProvenance={text.fieldProvenance} fieldKey="title">
@@ -435,7 +571,31 @@ export function TextDetailPage({ id, onNavigate }: Props) {
         headerImage={
           <StudioHeaderImage studioId={text.studioId} studioName={text.studioName} onNavigate={onNavigate} />
         }
-        media={textMedia}
+        media={
+          <div className="flex min-h-0 w-full flex-1 flex-col">
+            {textMedia}
+            {/* Below the text, because on a phone the button that opens it comes after the text. */}
+            {showQueuePanel && queueLength > 0 ? (
+              <MediaQueuePanel
+                itemLabel="text"
+                placeholderIcon={<BookOpenText className="h-4 w-4" />}
+                items={queueItems}
+                currentId={id}
+                onClose={() => setShowQueuePanel(false)}
+                onClear={() => {
+                  clearQueue();
+                  setShowQueuePanel(false);
+                }}
+                onNavigate={(textId, index) => {
+                  if (textId === id) return;
+                  goToIndex(index);
+                  onNavigate({ page: "text", id: textId });
+                }}
+              />
+            ) : null}
+          </div>
+        }
+        keyboardShortcuts={textKeyboardShortcuts}
         mediaAspectRatio="auto"
         mediaFullBleed
         mediaSticky={false}
@@ -466,7 +626,7 @@ export function TextDetailPage({ id, onNavigate }: Props) {
                 />
               ),
               title: "Likes",
-              onClick: canEngageText ? () => incrementLikeMut.mutate() : undefined,
+              onClick: canEngageText ? () => incrementLikeMut.mutate(text.id) : undefined,
               active: (textEngagement?.likeCount ?? 0) > 0,
             },
             {
@@ -483,7 +643,7 @@ export function TextDetailPage({ id, onNavigate }: Props) {
               <button
                 type="button"
                 onClick={() => {
-                  if (!updateTextMut.isPending) updateTextMut.mutate({ organized: !text.organized });
+                  if (!updateTextMut.isPending) updateTextMut.mutate({ textId: text.id, organized: !text.organized });
                 }}
                 disabled={updateTextMut.isPending}
                 className={`inline-flex items-center justify-center rounded p-1 transition ${text.organized ? "bg-green-600 text-white" : "text-secondary hover:bg-card hover:text-foreground"} ${updateTextMut.isPending ? "cursor-not-allowed opacity-60" : ""}`}
@@ -498,6 +658,36 @@ export function TextDetailPage({ id, onNavigate }: Props) {
               >
                 <Check className="h-4 w-4" />
               </span>
+            ) : null}
+            {queueLength > 1 ? (
+              <div className="inline-flex items-center">
+                <button
+                  type="button"
+                  onClick={() => void openPreviousText()}
+                  disabled={!canOpenPrevious}
+                  className={QUEUE_BUTTON_CLASS}
+                  title="Previous text"
+                  aria-label="Previous text"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <MediaQueueToggle
+                  open={showQueuePanel}
+                  position={currentPosition}
+                  length={queueLength}
+                  onToggle={() => setShowQueuePanel((value) => !value)}
+                />
+                <button
+                  type="button"
+                  onClick={() => void openNextText()}
+                  disabled={!canOpenNext}
+                  className={QUEUE_BUTTON_CLASS}
+                  title="Next text"
+                  aria-label="Next text"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
             ) : null}
             {canWriteText || canDeleteText ? (
               <div className="relative" ref={opsMenuRef}>
@@ -555,7 +745,7 @@ export function TextDetailPage({ id, onNavigate }: Props) {
                     <button
                       type="button"
                       onClick={() => {
-                        rescanTextMut.mutate();
+                        rescanTextMut.mutate(text.id);
                         setShowOpsMenu(false);
                       }}
                       disabled={rescanTextMut.isPending}
@@ -600,7 +790,7 @@ export function TextDetailPage({ id, onNavigate }: Props) {
           title="Delete Text"
           message={`Delete "${displayTitle}"? This cannot be undone.`}
           confirmLabel={deleteTextMut.isPending ? "Deleting..." : "Delete Text"}
-          onConfirm={(options) => deleteTextMut.mutate(options)}
+          onConfirm={(options) => deleteTextMut.mutate({ textId: text.id, options })}
           onCancel={() => setConfirmDelete(false)}
           isPending={deleteTextMut.isPending}
           showDeleteFile={canDeleteFiles}
@@ -780,27 +970,36 @@ export function TextDetailPage({ id, onNavigate }: Props) {
               historyLoading={textHistoryQuery.isLoading}
               canAddHistoricalLike={canEngageText}
               onAddHistoricalLike={async (at) => {
-                await texts.addHistoricalLike(id, at);
+                await texts.addHistoricalLike(text.id, at);
                 await Promise.all([
-                  queryClient.invalidateQueries({ queryKey: ["text", id] }),
-                  queryClient.invalidateQueries({ queryKey: ["engagement", "text", id] }),
+                  queryClient.invalidateQueries({ queryKey: ["text", text.id] }),
+                  queryClient.invalidateQueries({ queryKey: ["engagement", "text", text.id] }),
                   queryClient.invalidateQueries({ queryKey: ["engagement", "text", "batch"] }),
-                  queryClient.invalidateQueries({ queryKey: ["text", id, "history"] }),
+                  queryClient.invalidateQueries({ queryKey: ["text", text.id, "history"] }),
                 ]);
               }}
               onDeleteLike={async (at) => {
-                await texts.deleteLikeFromHistory(id, at);
+                await texts.deleteLikeFromHistory(text.id, at);
                 await Promise.all([
-                  queryClient.invalidateQueries({ queryKey: ["text", id] }),
-                  queryClient.invalidateQueries({ queryKey: ["engagement", "text", id] }),
+                  queryClient.invalidateQueries({ queryKey: ["text", text.id] }),
+                  queryClient.invalidateQueries({ queryKey: ["engagement", "text", text.id] }),
                   queryClient.invalidateQueries({ queryKey: ["engagement", "text", "batch"] }),
-                  queryClient.invalidateQueries({ queryKey: ["text", id, "history"] }),
+                  queryClient.invalidateQueries({ queryKey: ["text", text.id, "history"] }),
                 ]);
               }}
             />
           ) : null}
 
-          {activeTab === "edit" ? <TextEditPanel text={text} onSaved={() => setActiveTab("details")} /> : null}
+          {activeTab === "edit" ? (
+            <TextEditPanel
+              key={text.id}
+              text={text}
+              onSaved={() => {
+                // A save that finishes after the queue moved on must not close the next text's form.
+                if (shownTextIdRef.current === text.id) setActiveTab("details");
+              }}
+            />
+          ) : null}
         </MediaDetailLayout.Content>
       </MediaDetailLayout>
       {showScrapeDialog ? (

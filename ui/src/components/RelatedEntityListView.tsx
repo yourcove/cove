@@ -744,7 +744,7 @@ function renderRelatedTagger<TItem extends RelatedEntityItem>({
           getTitle={(item) => getRelatedTitle(entityType, item as RelatedEntityItem)}
           getImageUrl={(item) => getRelatedImageUrl(entityType, item as RelatedEntityItem)}
           getRoute={(item) => getRoute(entityType, item as RelatedEntityItem)}
-          onNavigate={entityType === "audios" ? onNavigate : undefined}
+          onNavigate={entityType === "audios" || entityType === "texts" ? onNavigate : undefined}
           queryKey={`related-${entityType}`}
         />
       );

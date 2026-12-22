@@ -74,6 +74,7 @@ import { PAIRING_URL_KEYS } from "../utils/performerPairings";
 import {
   ContextualAudioListView,
   ContextualImageListView,
+  ContextualTextListView,
   ContextualVideoListView,
 } from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
@@ -1971,6 +1972,14 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
       defaultFilterKey: "texts",
     });
   const [selectAllMatchingPending, setSelectAllMatchingPending] = useState(false);
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      texts.findFiltered({
+        findFilter: nextFilter,
+        objectFilter: withRequiredMultiId(objectFilter as TextFilterCriteria, "performersCriterion", performerId),
+      }),
+    [objectFilter, performerId],
+  );
   const {
     data,
     isLoading,
@@ -1984,11 +1993,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
   } = useDetailListQuery<TextDocument>({
     queryKey: ["performer-texts", performerId, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      texts.findFiltered({
-        findFilter: nextFilter,
-        objectFilter: withRequiredMultiId(objectFilter as TextFilterCriteria, "performersCriterion", performerId),
-      }),
+    queryFn: queryPage,
   });
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: infiniteFilterKey, objectFilter }),
@@ -2033,6 +2038,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
           onDone={selectNone}
           textItems={items}
           downloadItems={items}
+          onNavigate={onNavigate}
           removeFromParent={{ type: "performer", id: performerId }}
         />
       }
@@ -2070,9 +2076,11 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="texts"
+      <ContextualTextListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}
