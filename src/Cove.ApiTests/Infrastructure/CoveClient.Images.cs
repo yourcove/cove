@@ -76,6 +76,15 @@ public sealed partial class CoveClient
         CancellationToken cancellationToken = default)
         => SendAsync<ImageDto>(HttpMethod.Put, $"/api/images/{imageId}", update, cancellationToken);
 
+    public Task<PaginatedResponse<ImageDto>> ListImagesAsync(
+        string query,
+        CancellationToken cancellationToken = default)
+        => SendAsync<PaginatedResponse<ImageDto>>(
+            HttpMethod.Get,
+            $"/api/images?{query}",
+            payload: null,
+            cancellationToken);
+
     public Task<PaginatedResponse<ImageDto>> FindImagesAsync(
         FilteredQueryRequest<ImageFilter> request,
         CancellationToken cancellationToken = default)

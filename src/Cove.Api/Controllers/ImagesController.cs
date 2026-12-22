@@ -36,6 +36,7 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
         [FromQuery] bool? organized = null, [FromQuery] int? studioId = null,
         [FromQuery] string? tagIds = null, [FromQuery] string? performerIds = null,
         [FromQuery] int? galleryId = null, [FromQuery] string? ids = null,
+        [FromQuery] bool skipCount = false,
         CancellationToken ct = default)
     {
         var filter = new ImageFilter
@@ -53,6 +54,7 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
             Direction = primarySort?.Direction ?? (direction == "desc" ? SortDirection.Desc : SortDirection.Asc),
             Sorts = sortClauses.Count > 0 ? sortClauses : null,
             Seed = seed,
+            SkipCount = skipCount,
         };
 
         var (items, totalCount) = await imageRepo.FindAsync(filter, findFilter, ct);

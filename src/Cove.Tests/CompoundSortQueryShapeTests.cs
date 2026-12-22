@@ -252,6 +252,76 @@ public class CompoundSortQueryShapeTests
         Assert.Contains("max(", sort, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Image, gallery and group date sorts order by the inlined COALESCE(date, '-infinity') key that their
+    // undated-first expression indexes cover, alone and as the first clause of a compound sort. A captured
+    // DateOnly.MinValue would be sent as a parameter, and PostgreSQL would scan and sort the whole table.
+    [Theory]
+    [InlineData("image", false)]
+    [InlineData("image", true)]
+    [InlineData("gallery", false)]
+    [InlineData("gallery", true)]
+    [InlineData("group", false)]
+    [InlineData("group", true)]
+    public void DateSorts_OrderByTheUndatedFirstIndexKey(string entity, bool descending)
+    {
+        using var context = CreatePostgresContext();
+        var direction = descending ? Cove.Core.Enums.SortDirection.Desc : Cove.Core.Enums.SortDirection.Asc;
+        SortClause[] clauses = [new SortClause("date", direction), new SortClause("updated_at", direction)];
+        string single;
+        string compound;
+        switch (entity)
+        {
+            case "image":
+                single = ImageRepository.ApplyImageDateSort(context.Images.IgnoreQueryFilters(), descending).Select(image => image.Id).ToQueryString();
+                compound = FinishCompound(context, context.Images.IgnoreQueryFilters(), RatingHostType.Image, ImageRepository.CreateImageMultiSortRegistry(), clauses, image => image.Id);
+                break;
+            case "gallery":
+                single = GalleryRepository.ApplyGalleryDateSort(context.Galleries.IgnoreQueryFilters(), descending).Select(gallery => gallery.Id).ToQueryString();
+                compound = FinishCompound(context, context.Galleries.IgnoreQueryFilters(), RatingHostType.Gallery, new GalleryRepository(context).CreateGalleryMultiSortRegistry(currentUserId: 42), clauses, gallery => gallery.Id);
+                break;
+            default:
+                single = GroupRepository.ApplyGroupDateSort(context.Groups.IgnoreQueryFilters(), descending).Select(group => group.Id).ToQueryString();
+                compound = FinishCompound(context, context.Groups.IgnoreQueryFilters(), RatingHostType.Group, GroupRepository.CreateGroupMultiSortRegistry(), clauses, group => group.Id);
+                break;
+        }
+
+        var key = @"COALESCE\((\w+)\.""Date"", DATE '-infinity'\)" + (descending ? " DESC" : "");
+        Assert.Matches("ORDER BY " + key + @", \1\.""Id""" + (descending ? " DESC" : "") + "$", Collapse(single).TrimEnd());
+        Assert.Matches("ORDER BY " + key + ", ", Collapse(compound));
+    }
+
+    // The image title sort orders by the key its two expression indexes cover, alone and as the first clause
+    // of a compound sort, and never looks the file name up in the files table.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImageTitleSort_OrdersByTheIndexedDisplayTitle(bool descending)
+    {
+        using var context = CreatePostgresContext();
+        var direction = descending ? Cove.Core.Enums.SortDirection.Desc : Cove.Core.Enums.SortDirection.Asc;
+        SortClause[] clauses = [new SortClause("title", direction), new SortClause("updated_at", direction)];
+
+        var single = ImageRepository.ApplyDisplayTitleSort(context.Images.IgnoreQueryFilters(), descending).Select(image => image.Id).ToQueryString();
+        var compound = FinishCompound(context, context.Images.IgnoreQueryFilters(), RatingHostType.Image, ImageRepository.CreateImageMultiSortRegistry(), clauses, image => image.Id);
+
+        var key = @"COALESCE\(NULLIF\((\w+)\.""Title"", ''\), regexp_replace\(\1\.""MinPath"", '[^']+', ''\)" + (descending ? @", ''\)" : @"\)") + " COLLATE cove_natural" + (descending ? " DESC" : "");
+        Assert.Matches("ORDER BY " + key + @", \1\.""Id""" + (descending ? " DESC" : "") + "$", Collapse(single).TrimEnd());
+        Assert.Matches("ORDER BY " + key + ", ", Collapse(compound));
+    }
+
+    private static string FinishCompound<T>(
+        CoveContext context,
+        IQueryable<T> query,
+        RatingHostType ratingHostType,
+        CompoundSortRegistry<T> registry,
+        IReadOnlyList<SortClause> clauses,
+        System.Linq.Expressions.Expression<Func<T, int>> id) where T : class
+    {
+        var compound = CompoundSortQuery<T>.Create(context, query, userId: 42, affinityHostType: null, ratingHostType, includeAffinity: false, includeRating: false);
+        registry.Apply(compound, clauses);
+        return compound.Finish(id, clauses[0].Direction == Cove.Core.Enums.SortDirection.Desc).Select(id).ToQueryString();
+    }
+
     private static CoveContext CreatePostgresContext()
     {
         var options = new DbContextOptionsBuilder<CoveContext>()

@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { FindFilter, PaginatedResponse } from "../api/types";
+import { UNCOUNTED_TOTAL, type FindFilter, type PaginatedResponse } from "../api/types";
 import { fetchAllMatchingIds } from "../utils/selectAllMatching";
 import { getLoadError } from "../utils/queryLoadState";
 import { usePaginatedInfiniteQuery } from "./usePaginatedInfiniteQuery";
@@ -12,6 +12,18 @@ interface UseInfiniteListDataOptions<TItem extends { id: string | number }> {
   queryPage: (filter: FindFilter) => Promise<PaginatedResponse<TItem>>;
   enabled?: boolean;
   chunkSize?: number;
+  /**
+   * Set while the total comes from a separate request and `queryPage` returns uncounted pages; `count` is
+   * undefined until that request answers. Leave it out when the pages carry their own total. A paged list
+   * whose separate request fails then fetches its page again with a count, and an infinite list counts from
+   * its next chunk instead of restarting from the top. `fetchAllIds` needs a `queryPage` that counts.
+   */
+  separateTotal?: { count: number | undefined };
+}
+
+/** A page fetched without a count reports no total rather than `UNCOUNTED_TOTAL`. */
+function pagedTotalCount(page: PaginatedResponse<unknown> | undefined) {
+  return Math.max(0, page?.totalCount ?? 0);
 }
 
 export function useInfiniteListData<TItem extends { id: string | number }>({
@@ -20,6 +32,7 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
   queryPage,
   enabled = true,
   chunkSize,
+  separateTotal,
 }: UseInfiniteListDataOptions<TItem>) {
   const infinitePageSize = filter.perPage === 0;
   const infiniteChunkSize = chunkSize && chunkSize > 0 ? chunkSize : 40;
@@ -29,7 +42,7 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
   );
 
   const pageQuery = useQuery({
-    queryKey: [...queryKey, "page", filter],
+    queryKey: [...queryKey, "page", filter, ...(separateTotal ? ["uncounted"] : [])],
     queryFn: () => queryPage(filter),
     enabled: enabled && !infinitePageSize,
     placeholderData: keepPreviousData,
@@ -39,6 +52,7 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
     queryKey: [...queryKey, "infinite", infiniteFilterKey],
     enabled: enabled && infinitePageSize,
     chunkSize: infiniteChunkSize,
+    knownTotalCount: separateTotal?.count,
     queryFn: (page, perPage) => queryPage({ ...filter, page, perPage }),
   });
 
@@ -52,7 +66,17 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
   const fetchAllIds = useCallback(() => fetchAllMatchingIds(filter, queryPage), [filter, queryPage]);
 
   const items = infinitePageSize ? infiniteQuery.items : (pageQuery.data?.items ?? []);
-  const totalCount = infinitePageSize ? infiniteQuery.totalCount : (pageQuery.data?.totalCount ?? 0);
+  const totalCount = infinitePageSize
+    ? infiniteQuery.totalCount
+    : (separateTotal?.count ?? pagedTotalCount(pageQuery.data));
+  // No answer has counted the current list yet. A page kept on screen while its counted replacement loads is
+  // still uncounted, so its total must not be read as an empty list.
+  const totalCountUnknown = infinitePageSize
+    ? separateTotal?.count === undefined &&
+      (infiniteQuery.data?.pages ?? []).every((page) => page.totalCount === UNCOUNTED_TOTAL)
+    : separateTotal
+      ? separateTotal.count === undefined
+      : pageQuery.data?.totalCount === UNCOUNTED_TOTAL;
   const isLoading = infinitePageSize ? infiniteQuery.isPending : pageQuery.isLoading;
   const loadError = infinitePageSize
     ? getLoadError(infiniteQuery.data, infiniteQuery.error)
@@ -77,6 +101,7 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
     infinitePageSize,
     items,
     totalCount,
+    totalCountUnknown,
     isLoading,
     loadError,
     refetch,

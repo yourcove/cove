@@ -2016,7 +2016,7 @@ public class GalleryRepository : IGalleryRepository
             : sort switch
             {
             "updated_at" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
-            "date" => desc ? query.OrderByDescending(g => g.Date ?? DateOnly.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Date ?? DateOnly.MinValue).ThenBy(g => g.Id),
+            "date" => ApplyGalleryDateSort(query, desc),
             "studio" => ApplyGalleryStudioSort(query, desc),
             "file_mod_time" => ApplyGalleryFileModTimeSort(query, desc),
             "file_count" => desc ? query.OrderByDescending(g => g.Files.Count).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Files.Count).ThenBy(g => g.Id),
@@ -2097,13 +2097,21 @@ public class GalleryRepository : IGalleryRepository
             : sortQuery.OrderBy(item => item.FileModTime == null ? 1 : 0).ThenBy(item => item.FileModTime).ThenBy(item => item.Gallery.Id).Select(item => item.Gallery);
     }
 
+    // Undated galleries count as the oldest. The key is the one IX_galleries_Date_undated_first covers, so
+    // the first page reads the index instead of sorting every gallery.
+    internal static IQueryable<Gallery> ApplyGalleryDateSort(IQueryable<Gallery> query, bool desc)
+    {
+        var ordered = query.OrderByDate(gallery => gallery.Date, desc);
+        return desc ? ordered.ThenByDescending(gallery => gallery.Id) : ordered.ThenBy(gallery => gallery.Id);
+    }
+
     internal CompoundSortRegistry<Gallery> CreateGalleryMultiSortRegistry(int currentUserId)
         => new(new Dictionary<string, Action<CompoundSortQuery<Gallery>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["updated_at"] = (compound, desc) => compound.Append(gallery => gallery.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["created_at"] = (compound, desc) => compound.Append(gallery => gallery.CreatedAt, desc),
-            ["date"] = (compound, desc) => compound.Append(gallery => gallery.Date, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Gallery>(gallery => gallery.Date), desc),
             ["studio"] = (compound, desc) =>
             {
                 compound.Append(gallery => gallery.Studio == null ? 1 : 0, false);
@@ -2429,6 +2437,21 @@ public class ImageRepository : IImageRepository
     private readonly CoveContext _db;
     public ImageRepository(CoveContext db) => _db = db;
 
+    /// <summary>
+    /// A date or title sort of a filtered list with at most this many matches finds the matches first and sorts
+    /// only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
+    /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
+    /// library. Broader filters soon meet a match on that walk. Tests lower the limit to reach both paths.
+    /// </summary>
+    internal int FilterFirstLimit { get; init; } = 20_000;
+
+    /// <summary>
+    /// From this offset on, a page past the middle of the list is read from the end of the sort's index, so it
+    /// skips the images after it instead of the many more before it. That needs the total, so a request that did
+    /// not ask for one may still count.
+    /// </summary>
+    internal int DeepPageOffset { get; init; } = 10_000;
+
     private static readonly System.Linq.Expressions.Expression<Func<Image, string?>> DisplayTitleSelector = image =>
         image.Title != null && image.Title != ""
             ? image.Title
@@ -2624,8 +2647,6 @@ public class ImageRepository : IImageRepository
             return (Array.Empty<Image>(), count);
         }
 
-        var totalCount = await filterQuery.AsNoTracking().CountAsync(ct);
-
         // Sort and paginate on the lightweight query, then fetch only the IDs
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2634,18 +2655,57 @@ public class ImageRepository : IImageRepository
         var sort = primarySort?.Key ?? findFilter?.Sort ?? "updated_at";
         var desc = primarySort?.Direction == Core.Enums.SortDirection.Desc
             || (primarySort is null && findFilter?.Direction == Core.Enums.SortDirection.Desc);
+
+        // The read scope may wrap an unfiltered list in IgnoreQueryFilters; any filter adds a Where around that.
+        var isFiltered = filterQuery.Expression is MethodCallExpression { Method.Name: not nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) };
+        int? matchCount = null;
+        // A text search may read every file path, so it is not run a second time here.
+        if (sort is "date" or "title" && isFiltered && string.IsNullOrWhiteSpace(findFilter?.Q))
+        {
+            // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
+            // The constant only tells EF Core that the missing order is intended.
+            var matchingIds = await filterQuery.AsNoTracking().OrderBy(_ => 1).Select(image => image.Id).Take(FilterFirstLimit + 1).ToListAsync(ct);
+            if (matchingIds.Count <= FilterFirstLimit)
+            {
+                matchCount = matchingIds.Count;
+                // The matches are already authorized. Where the read scope replaced the per-row filter, it stays replaced.
+                var images = IgnoresQueryFilters(filterQuery.Expression) ? _db.Images.IgnoreQueryFilters() : _db.Images;
+                filterQuery = images.Where(image => matchingIds.Contains(image.Id));
+            }
+        }
+
+        // Counting reads every match, so callers holding the total skip it.
+        var totalCount = findFilter?.SkipCount == true
+            ? FindFilter.UncountedTotal
+            : matchCount ?? await filterQuery.AsNoTracking().CountAsync(ct);
+
+        var unsortedQuery = filterQuery;
         filterQuery = sortClauses.Count > 1
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
         if (!hasExplicitSort || FullTextSearchHelpers.IsRelevanceSort(sort))
             filterQuery = ApplyImageRelevanceOrdering(filterQuery, findFilter?.Q);
 
-        var page = findFilter?.Page ?? 1;
-        var pagedIds = await filterQuery
-            .Skip((page - 1) * perPage)
-            .Take(perPage)
-            .Select(i => i.Id)
-            .ToListAsync(ct);
+        var skip = ((findFilter?.Page ?? 1) - 1) * perPage;
+        // Only these orders are sure to be unique, as they end with the id, and cheap to read backwards.
+        var readsBackwards = hasExplicitSort && sortClauses.Count <= 1
+            && (sort is "date" or "title" or "updated_at" or "created_at")
+            && skip >= DeepPageOffset;
+        var matches = totalCount != FindFilter.UncountedTotal ? totalCount : matchCount;
+        if (readsBackwards && matches is null && (isFiltered || !await IsWellBeforeTheMiddleOfAllImagesAsync(skip, ct)))
+            matches = await unsortedQuery.AsNoTracking().CountAsync(ct);
+        List<int> pagedIds;
+        if (readsBackwards && matches is int total && skip > total / 2)
+        {
+            var take = Math.Clamp(total - skip, 0, perPage);
+            if (take == 0) return (Array.Empty<Image>(), totalCount);
+            pagedIds = await filterQuery.Reverse().Skip(total - skip - take).Take(take).Select(i => i.Id).ToListAsync(ct);
+            pagedIds.Reverse();
+        }
+        else
+        {
+            pagedIds = await filterQuery.Skip(skip).Take(perPage).Select(i => i.Id).ToListAsync(ct);
+        }
 
         if (pagedIds.Count == 0)
             return (Array.Empty<Image>(), totalCount);
@@ -2668,6 +2728,26 @@ public class ImageRepository : IImageRepository
         var sorted = items.OrderBy(i => orderMap.GetValueOrDefault(i.Id, int.MaxValue)).ToList();
 
         return (sorted, totalCount);
+    }
+
+    private static bool IgnoresQueryFilters(Expression expression)
+    {
+        while (expression is MethodCallExpression { Arguments: [var source, ..] } call)
+        {
+            if (call.Method.Name == nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters)) return true;
+            expression = source;
+        }
+        return false;
+    }
+
+    // PostgreSQL's stored row estimate saves a count for pages it clearly places in the first half. It only
+    // decides which end to read from, so an outdated estimate cannot change the page.
+    private async Task<bool> IsWellBeforeTheMiddleOfAllImagesAsync(int skip, CancellationToken ct)
+    {
+        var estimates = await _db.Database
+            .SqlQuery<double>($"SELECT reltuples::double precision AS \"Value\" FROM pg_class WHERE oid = to_regclass('images')")
+            .ToListAsync(ct);
+        return estimates.Count == 1 && skip < estimates[0] * 0.4;
     }
 
     public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
@@ -2825,19 +2905,32 @@ public class ImageRepository : IImageRepository
         return ApplySortingSwitch(query, sort, desc);
     }
 
-    private static CompoundSortRegistry<Image> CreateImageMultiSortRegistry()
+    // Undated images count as the oldest. The key is the one IX_images_Date_undated_first covers, so the
+    // first page reads the index instead of sorting every image.
+    internal static IQueryable<Image> ApplyImageDateSort(IQueryable<Image> query, bool desc)
+    {
+        var ordered = query.OrderByDate(image => image.Date, desc);
+        return desc ? ordered.ThenByDescending(image => image.Id) : ordered.ThenBy(image => image.Id);
+    }
+
+    internal static CompoundSortRegistry<Image> CreateImageMultiSortRegistry()
         => new(new Dictionary<string, Action<CompoundSortQuery<Image>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["updated_at"] = (compound, desc) => compound.Append(image => image.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["created_at"] = (compound, desc) => compound.Append(image => image.CreatedAt, desc),
-            ["date"] = (compound, desc) => compound.Append(image => image.Date, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Image>(image => image.Date), desc),
             ["file_mod_time"] = (compound, desc) => compound.Append(image => image.MaxFileModTime, desc),
             ["file_size"] = (compound, desc) => compound.Append(image => image.MaxFileSize, desc),
             ["resolution"] = (compound, desc) => compound.Append(image => image.MaxResolution, desc),
             ["path"] = (compound, desc) => compound.Append(image => desc ? image.MaxPath : image.MinPath, desc),
-            ["title"] = (compound, desc) => compound.Append(DisplayTitleSelector, desc),
+            ["title"] = (compound, desc) =>
+            {
+                // The same keys as ApplyDisplayTitleSort; Append adds the natural collation.
+                if (desc) compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath) ?? "", desc);
+                else compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath), desc);
+            },
             ["performer_count"] = (compound, desc) => compound.Append(image => image.ImagePerformers.Count, desc),
             ["tag_count"] = (compound, desc) => compound.Append(image => image.TagCount, desc),
         });
@@ -2862,7 +2955,7 @@ public class ImageRepository : IImageRepository
         return sort switch
         {
             "title" => ApplyDisplayTitleSort(query, desc),
-            "date" => desc ? query.OrderByDescending(i => i.Date ?? DateOnly.MinValue).ThenByDescending(i => i.Id) : query.OrderBy(i => i.Date ?? DateOnly.MinValue).ThenBy(i => i.Id),
+            "date" => ApplyImageDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), desc),
             "random" => query.OrderBy(i => i.Id),
@@ -2877,48 +2970,13 @@ public class ImageRepository : IImageRepository
         };
     }
 
-    // The display title is the title, else the first file name in natural order. Untitled images without
-    // files sort last; that is read from the maintained FileCount rather than by repeating the per-image
-    // file lookup, which PostgreSQL would otherwise run twice for every image.
-    private static IQueryable<Image> ApplyDisplayTitleSort(IQueryable<Image> query, bool desc)
-    {
-        if (desc)
-        {
-            var descendingQuery = query.Select(image => new
-            {
-                Image = image,
-                DisplayTitle = image.Title != null && image.Title != ""
-                    ? image.Title
-                    : image.Files
-                        .OrderByDescending(file => NaturalSort.Key(file.Basename))
-                        .Select(file => file.Basename)
-                        .FirstOrDefault(),
-            });
-
-            return descendingQuery
-                .OrderBy(item => (item.Image.Title == null || item.Image.Title == "") && item.Image.FileCount == 0 ? 1 : 0)
-                .ThenByDescending(item => NaturalSort.Key(item.DisplayTitle))
-                .ThenByDescending(item => item.Image.Id)
-                .Select(item => item.Image);
-        }
-
-        var ascendingQuery = query.Select(image => new
-        {
-            Image = image,
-            DisplayTitle = image.Title != null && image.Title != ""
-                ? image.Title
-                : image.Files
-                    .OrderBy(file => NaturalSort.Key(file.Basename))
-                    .Select(file => file.Basename)
-                    .FirstOrDefault(),
-        });
-
-        return ascendingQuery
-            .OrderBy(item => (item.Image.Title == null || item.Image.Title == "") && item.Image.FileCount == 0 ? 1 : 0)
-            .ThenBy(item => NaturalSort.Key(item.DisplayTitle))
-            .ThenBy(item => item.Image.Id)
-            .Select(item => item.Image);
-    }
+    // Images with neither a title nor a file sort last both ways: a null key is last ascending, an empty one
+    // last descending. Each direction's key has its own index (IX_images_display_title and
+    // IX_images_display_title_desc), so the first page reads an index instead of sorting every image.
+    internal static IQueryable<Image> ApplyDisplayTitleSort(IQueryable<Image> query, bool desc)
+        => desc
+            ? query.OrderByDescending(image => NaturalSort.Key(ImageDisplayTitle.Key(image.Title, image.MinPath) ?? "")).ThenByDescending(image => image.Id)
+            : query.OrderBy(image => NaturalSort.Key(ImageDisplayTitle.Key(image.Title, image.MinPath))).ThenBy(image => image.Id);
 
     private static IQueryable<Image> ApplyFileModTimeSort(IQueryable<Image> query, bool desc)
     {
@@ -3256,7 +3314,7 @@ public class GroupRepository : IGroupRepository
             "sort_order" or "sortOrder" => desc
                 ? query.OrderByDescending(g => g.SortOrder).ThenByDescending(g => NaturalSort.Key(g.Name)).ThenByDescending(g => g.Id)
                 : query.OrderBy(g => g.SortOrder).ThenBy(g => NaturalSort.Key(g.Name)).ThenBy(g => g.Id),
-            "date" => desc ? query.OrderByDescending(g => g.Date ?? DateOnly.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Date ?? DateOnly.MinValue).ThenBy(g => g.Id),
+            "date" => ApplyGroupDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, desc),
             "created_at" => desc ? query.OrderByDescending(g => g.CreatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.CreatedAt).ThenBy(g => g.Id),
             "updated_at" or "updatedAt" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
@@ -3332,13 +3390,21 @@ public class GroupRepository : IGroupRepository
         };
     }
 
+    // Undated groups count as the oldest. The key is the one IX_groups_Date_undated_first covers, so the
+    // first page reads the index instead of sorting every group.
+    internal static IQueryable<Group> ApplyGroupDateSort(IQueryable<Group> query, bool desc)
+    {
+        var ordered = query.OrderByDate(g => g.Date, desc);
+        return desc ? ordered.ThenByDescending(g => g.Id) : ordered.ThenBy(g => g.Id);
+    }
+
     // Every single-sort key but random; each clause orders by the same value its single sort uses.
-    private static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
+    internal static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
         => new(new Dictionary<string, Action<CompoundSortQuery<Group>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["sort_order"] = (compound, desc) => compound.Append(g => g.SortOrder, desc),
             ["name"] = (compound, desc) => compound.Append(g => g.Name, desc),
-            ["date"] = (compound, desc) => compound.Append(g => g.Date ?? DateOnly.MinValue, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Group>(g => g.Date), desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["created_at"] = (compound, desc) => compound.Append(g => g.CreatedAt, desc),
             ["updated_at"] = (compound, desc) => compound.Append(g => g.UpdatedAt, desc),

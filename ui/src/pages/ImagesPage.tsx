@@ -234,8 +234,29 @@ export function ImagesPage({ onNavigate }: Props) {
     [defaultState.filter.perPage, filter, setDisplayMode, setFilter],
   );
 
+  // The aggregate request counts the matches once per filter. The pages then skip their own count, which
+  // reads every matching image again for each page. If the aggregate fails, the pages count again so paging
+  // still works without it.
+  const aggregateFilter = useMemo(() => ({ q: filter.q, page: 1, perPage: 0 }), [filter.q]);
+  const {
+    data: filteredAggregate,
+    isLoading: filteredAggregateLoading,
+    isError: filteredAggregateFailed,
+  } = useQuery({
+    queryKey: ["images", "aggregate", aggregateFilter, objectFilter],
+    queryFn: () =>
+      images.aggregate({
+        findFilter: aggregateFilter,
+        objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
+      }),
+    enabled: !visualSearchActive,
+  });
+  // A total the aggregate already delivered stays in use if a later refetch of it fails.
+  const countFromAggregate = !visualSearchActive && (filteredAggregate !== undefined || !filteredAggregateFailed);
+
   const queryImagesPage = useCallback(
-    (nextFilter: FindFilter) => {
+    (requestedFilter: FindFilter) => {
+      const nextFilter = countFromAggregate ? { ...requestedFilter, skipCount: true } : requestedFilter;
       if (visualSearchActive) {
         return visualSimilarity.searchImages({
           findFilter: nextFilter,
@@ -246,7 +267,7 @@ export function ImagesPage({ onNavigate }: Props) {
         ? images.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as ImageFilterCriteria })
         : images.find(nextFilter);
     },
-    [hasObjectFilter, objectFilter, visualSearchActive, visualSimilarity],
+    [countFromAggregate, hasObjectFilter, objectFilter, visualSearchActive, visualSimilarity],
   );
 
   const listData = useInfiniteListData<Image>({
@@ -254,7 +275,10 @@ export function ImagesPage({ onNavigate }: Props) {
     filter,
     chunkSize: infiniteChunkSize,
     queryPage: queryImagesPage,
+    separateTotal: countFromAggregate ? { count: filteredAggregate?.count } : undefined,
   });
+  // Paged lists wait for a total before paging by it; infinite scroll follows full pages.
+  const totalCountPending = !infinitePageSize && listData.totalCountUnknown;
 
   const items = listData.items;
   const totalCount = listData.totalCount;
@@ -285,16 +309,6 @@ export function ImagesPage({ onNavigate }: Props) {
     resetKey: selectionResetKey,
   });
   const selecting = selectedIds.size > 0;
-  const aggregateFilter = useMemo(() => ({ q: filter.q, page: 1, perPage: 0 }), [filter.q]);
-  const { data: filteredAggregate, isLoading: filteredAggregateLoading } = useQuery({
-    queryKey: ["images", "aggregate", aggregateFilter, objectFilter],
-    queryFn: () =>
-      images.aggregate({
-        findFilter: aggregateFilter,
-        objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
-      }),
-    enabled: !visualSearchActive,
-  });
   const selectedIdList = useMemo(() => [...selectedIds].map(Number).sort((left, right) => left - right), [selectedIds]);
   const { data: selectedAggregate, isLoading: selectedAggregateLoading } = useQuery({
     queryKey: ["images", "aggregate", "selection", selectedIdList],
@@ -317,7 +331,7 @@ export function ImagesPage({ onNavigate }: Props) {
   const imageLightbox = usePaginatedImageLightbox({
     items,
     filter,
-    totalCount,
+    totalCount: listData.totalCountUnknown ? undefined : totalCount,
     infinitePageSize,
     queryPage: queryImagesPage,
     toLightboxImage,
@@ -377,12 +391,14 @@ export function ImagesPage({ onNavigate }: Props) {
             <MediaAggregateMetadata fileSize={filteredAggregate?.fileSize} loading={false} />
           ) : undefined
         }
-        summaryLoading={!visualSearchActive && filteredAggregateLoading}
+        summaryLoading={totalCountPending || (!visualSearchActive && filteredAggregateLoading)}
         pageKey="images"
         filterMode="images"
         filter={filter}
         onFilterChange={handleFilterChange}
         totalCount={totalCount}
+        totalCountPending={totalCountPending}
+        totalCountIsLowerBound={infinitePageSize && listData.totalCountUnknown}
         isLoading={loading}
         error={listData.loadError}
         onRetry={() => {
