@@ -2632,7 +2632,10 @@ public class ImageRepository : IImageRepository
             return (Array.Empty<Image>(), count);
         }
 
-        var totalCount = await filterQuery.AsNoTracking().CountAsync(ct);
+        // Counting reads every match, so callers holding the total skip it.
+        var totalCount = findFilter?.SkipCount == true
+            ? FindFilter.UncountedTotal
+            : await filterQuery.AsNoTracking().CountAsync(ct);
 
         // Sort and paginate on the lightweight query, then fetch only the IDs
         var multiSortRegistry = CreateImageMultiSortRegistry();

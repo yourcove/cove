@@ -6,7 +6,8 @@ import { extendLightboxPageBounds } from "../utils/lightboxPagination";
 interface UsePaginatedImageLightboxOptions {
   items: Image[];
   filter: FindFilter;
-  totalCount: number;
+  /** Undefined while no total is known; the lightbox then keeps loading until a load comes back empty. */
+  totalCount: number | undefined;
   infinitePageSize: boolean;
   queryPage: (filter: FindFilter) => Promise<PaginatedResponse<Image>>;
   toLightboxImage: (image: Image) => LightboxImage;
@@ -119,7 +120,11 @@ export function usePaginatedImageLightbox({
   // Gate on the lightbox's own queue rather than the list's loading state: the list can finish loading
   // independently while the lightbox holds an older, shorter snapshot of it.
   const canLoadMore =
-    scopeItems === null && infinitePageSize && Boolean(fetchMoreItems) && !exhausted.next && queuedCount < totalCount;
+    scopeItems === null &&
+    infinitePageSize &&
+    Boolean(fetchMoreItems) &&
+    !exhausted.next &&
+    (totalCount === undefined || queuedCount < totalCount);
   const pageSize = filter.perPage || 40;
 
   const lightboxProps: Pick<
@@ -143,7 +148,9 @@ export function usePaginatedImageLightbox({
     onClose: close,
     autoPlay,
     hasPrevious: paged && !exhausted.previous && pageBounds.first > 1,
-    hasNext: infinitePageSize ? canLoadMore : paged && !exhausted.next && pageBounds.last * pageSize < totalCount,
+    hasNext: infinitePageSize
+      ? canLoadMore
+      : paged && !exhausted.next && (totalCount === undefined || pageBounds.last * pageSize < totalCount),
     loadPrevious: () => loadPage(pageBounds.first - 1, "previous"),
     loadNext: infinitePageSize ? loadMoreItems : () => loadPage(pageBounds.last + 1, "next"),
     // A partially loaded infinite list has no end to wrap around: its last queued result is not the

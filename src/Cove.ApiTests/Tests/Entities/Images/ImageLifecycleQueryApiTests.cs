@@ -166,6 +166,31 @@ public sealed class ImageLifecycleQueryApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("GET", "/api/images")]
+    [CoversEndpoint("POST", "/api/images/find")]
+    public async Task GivenMatchingImages_WhenListedWithSkipCount_ThenThePageIsReturnedUncounted()
+    {
+        var token = $"skipcount{Guid.NewGuid():N}";
+        var first = await AsUser().CreateImageAsync($"A {token}", TestContext.Current.CancellationToken);
+        var second = await AsUser().CreateImageAsync($"B {token}", TestContext.Current.CancellationToken);
+        var request = new FilteredQueryRequest<ImageFilter>
+        {
+            ObjectFilter = new ImageFilter { Ids = [first.Id, second.Id] },
+            FindFilter = new FindFilter { Sort = "title", SkipCount = true },
+        };
+
+        var counted = await AsUser().ListImagesAsync($"q={token}&sort=title", TestContext.Current.CancellationToken);
+        var uncounted = await AsUser().ListImagesAsync($"q={token}&sort=title&skipCount=true", TestContext.Current.CancellationToken);
+        var uncountedPost = await AsUser().FindImagesAsync(request, TestContext.Current.CancellationToken);
+
+        counted.TotalCount.Should().Be(2);
+        uncounted.TotalCount.Should().Be(FindFilter.UncountedTotal);
+        uncounted.Items.Select(image => image.Id).Should().Equal(first.Id, second.Id);
+        uncountedPost.TotalCount.Should().Be(FindFilter.UncountedTotal);
+        uncountedPost.Items.Select(image => image.Id).Should().Equal(first.Id, second.Id);
+    }
+
+    [Fact]
     [CoversEndpoint("POST", "/api/images/aggregate")]
     public async Task GivenSelectedImages_WhenAggregated_ThenNonzeroFileSizeIsScopedToSelection()
     {

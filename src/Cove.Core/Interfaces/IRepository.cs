@@ -204,9 +204,9 @@ public class FindFilter
 
     /// <summary>
     /// Returns a page without counting every match. Counting reads all matching rows, so a caller that
-    /// already has the total (the video list takes it from the aggregate request) can skip it. Only the
-    /// video list honors this, and it may still count (count-only requests, extension criteria), so the
-    /// total is either <see cref="UncountedTotal"/> or a real count. Other lists ignore it.
+    /// already has the total (the video and image lists take it from the aggregate request) can skip it.
+    /// Only those two lists honor this, and they may still count (count-only requests, extension
+    /// criteria), so the total is either <see cref="UncountedTotal"/> or a real count. Other lists ignore it.
     /// </summary>
     public bool SkipCount { get; set; }
 

@@ -1,7 +1,8 @@
 import { hashKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { UNCOUNTED_TOTAL } from "../api/types";
 import { useInfiniteListData } from "../hooks/useInfiniteListData";
 
 function createWrapper(queryClient: QueryClient) {
@@ -33,6 +34,65 @@ describe("useInfiniteListData", () => {
 
     await waitFor(() => expect(result.current.items).toEqual([{ id: 1 }]));
     expect(queryPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, perPage: 40 }));
+  });
+
+  it("takes the total of uncounted pages from a separate request and counts again when that fails", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (totalCount: number) => ({ items: [{ id: 1 }], totalCount, page: 1, perPage: 1 });
+    const queryPage = vi.fn().mockResolvedValueOnce(page(UNCOUNTED_TOTAL)).mockResolvedValue(page(3));
+
+    const { result, rerender } = renderHook(
+      ({ separateTotal }: { separateTotal?: { count: number | undefined } }) =>
+        useInfiniteListData({ queryKey: ["images"], filter: { page: 1, perPage: 1 }, queryPage, separateTotal }),
+      {
+        wrapper: createWrapper(queryClient),
+        initialProps: { separateTotal: { count: undefined } } as { separateTotal?: { count: number | undefined } },
+      },
+    );
+    await waitFor(() => expect(result.current.items).toEqual([{ id: 1 }]));
+    expect(result.current.totalCount).toBe(0);
+
+    rerender({ separateTotal: { count: 7 } });
+    expect(result.current.totalCount).toBe(7);
+    expect(queryPage).toHaveBeenCalledTimes(1);
+
+    rerender({ separateTotal: undefined });
+    await waitFor(() => expect(result.current.totalCount).toBe(3));
+    expect(queryPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports an infinite total as unknown until a chunk or the separate request counts it", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryPage = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [{ id: 1 }], totalCount: UNCOUNTED_TOTAL, page: 1, perPage: 1 })
+      .mockResolvedValue({ items: [{ id: 2 }], totalCount: 3, page: 2, perPage: 1 });
+    const { result, rerender } = renderHook(
+      ({ separateTotal }: { separateTotal?: { count: number | undefined } }) =>
+        useInfiniteListData({
+          queryKey: ["images"],
+          filter: { page: 1, perPage: 0 },
+          chunkSize: 1,
+          queryPage,
+          separateTotal,
+        }),
+      {
+        wrapper: createWrapper(queryClient),
+        initialProps: { separateTotal: { count: undefined } } as { separateTotal?: { count: number | undefined } },
+      },
+    );
+    await waitFor(() => expect(result.current.items).toEqual([{ id: 1 }]));
+    expect(result.current.totalCountUnknown).toBe(true);
+
+    rerender({ separateTotal: { count: 7 } });
+    expect(result.current.totalCountUnknown).toBe(false);
+
+    // The separate request failed: the total stays unknown until the next chunk brings a count.
+    rerender({ separateTotal: undefined });
+    expect(result.current.totalCountUnknown).toBe(true);
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.totalCount).toBe(3));
+    expect(result.current.totalCountUnknown).toBe(false);
   });
 
   it("moves the settled list key to a new page only once that page's data arrives", async () => {
