@@ -45,7 +45,8 @@ public sealed class ListCountTests
         await using var db = database.CreateContext(options => options.AddInterceptors(commands));
         db.Images.AddRange(new Image { Title = "Needle one" }, new Image { Title = "Needle two" }, new Image { Title = "Other" });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        var repository = new ImageRepository(db);
+        // With more matches than are found before sorting, the total needs a query of its own.
+        var repository = new ImageRepository(db) { FilterFirstLimit = 0 };
 
         var counted = await repository.FindAsync(null, new FindFilter { Q = "needle", Sort = "title" }, TestContext.Current.CancellationToken);
         Assert.Contains(commands.Texts, text => text.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));

@@ -318,7 +318,7 @@ public static class FullTextSearchHelpers
     /// the prefix operator (<c>:*</c>), and combined with AND so every token must match.
     /// Returns <c>null</c> when no usable tokens remain.
     /// </summary>
-    private static string? BuildPrefixQuery(string search)
+    internal static string? BuildPrefixQuery(string search)
     {
         var builder = new StringBuilder();
         var token = new StringBuilder();

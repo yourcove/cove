@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NpgsqlTypes;
 using System.Linq.Expressions;
 using Regex = System.Text.RegularExpressions.Regex;
 using RegexOptions = System.Text.RegularExpressions.RegexOptions;
@@ -2438,8 +2439,8 @@ public class ImageRepository : IImageRepository
     public ImageRepository(CoveContext db) => _db = db;
 
     /// <summary>
-    /// A date or title sort of a filtered list with at most this many matches finds the matches first and sorts
-    /// only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
+    /// A search, or a date, title or path sort of a filtered list, with at most this many matches finds the matches
+    /// first and sorts only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
     /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
     /// library. Broader filters soon meet a match on that walk. Tests lower the limit to reach both paths.
     /// </summary>
@@ -2515,38 +2516,60 @@ public class ImageRepository : IImageRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Images.CountAsync(ct);
 
-    internal IQueryable<Image> ApplyImageSearch(IQueryable<Image> query, string? search)
+    /// <summary>
+    /// Path matches of an image search are resolved to image ids up to this many; above it the search tests the
+    /// paths kept on each image's row instead, still matching all of them. Tests lower the limit to reach both paths.
+    /// </summary>
+    internal int PathSubqueryThreshold { get; init; } = 100_000;
+
+    /// <summary>
+    /// Keeps the images that match on their text, a tag, a performer or the path of a file. The related matches are
+    /// resolved to ids first, so the condition reads only the image row. Collecting the ids of every match in a
+    /// subquery made PostgreSQL look up the matching images one at a time, hundreds of thousands for a common word.
+    /// </summary>
+    internal async Task<IQueryable<Image>> ApplyImageSearchAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
-
         var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized))
-            return textQuery;
+        var prefixQuery = string.IsNullOrWhiteSpace(normalized) ? null : FullTextSearchHelpers.BuildPrefixQuery(normalized);
+        if (prefixQuery is null)
+            return query;
 
-        var normalizedLower = normalized.ToLowerInvariant();
-        var tagWordTerm = $" {normalizedLower} ";
-        var matchingIds = textQuery.Select(image => image.Id)
-            .Concat(_db.Set<ImageTag>()
-                .Where(imageTag => imageTag.Tag != null && (
-                    (" " + imageTag.Tag.Name.ToLower() + " ").Contains(tagWordTerm) ||
-                    imageTag.Tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(tagWordTerm))))
-                .Select(imageTag => imageTag.ImageId))
-            .Concat(_db.Set<ImagePerformer>()
-                .Where(imagePerformer => imagePerformer.Performer != null && (
-                    imagePerformer.Performer.Name.ToLower().Contains(normalizedLower) ||
-                    imagePerformer.Performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))))
-                .Select(imagePerformer => imagePerformer.ImageId));
+        // Tags and performers are read through their query filters, so a name the caller may not see matches nothing.
+        var lower = normalized!.ToLowerInvariant();
+        var tagWordTerm = $" {lower} ";
+        var tagIds = await _db.Tags
+            .Where(tag => (" " + tag.Name.ToLower() + " ").Contains(tagWordTerm)
+                || tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(tagWordTerm)))
+            .Select(tag => tag.Id).ToArrayAsync(ct);
+        var performerIds = await _db.Performers
+            .Where(performer => performer.Name.ToLower().Contains(lower)
+                || performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower)))
+            .Select(performer => performer.Id).ToArrayAsync(ct);
 
+        var matchingFiles = _db.ImageFiles.Where(file => file.ImageId != null);
         var tokens = FullTextSearchHelpers.TokenizeSearchTerms(normalized);
-        if (tokens.Count > 0)
-        {
-            var matchingFiles = _db.ImageFiles.Where(file => file.ImageId != null);
-            foreach (var token in tokens)
-                matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
-            matchingIds = matchingIds.Concat(matchingFiles.Select(file => file.ImageId!.Value));
-        }
+        foreach (var token in tokens)
+            matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
+        // Without a real order the read stops at the limit, instead of finding every path a common word matches. The
+        // constant only tells EF Core that the missing order is intended.
+        var pathImageIds = await matchingFiles.OrderBy(_ => 1).Select(file => file.ImageId!.Value)
+            .Take(PathSubqueryThreshold + 1).ToArrayAsync(ct);
 
-        return query.Where(image => matchingIds.Contains(image.Id));
+        // Tokens hold only letters and digits, so they need no escaping. All of them must be in the path of one file;
+        // FileSearchText joins the paths of every file, so an image with several files has its files checked as well.
+        var patterns = tokens.Select(token => $"%{token}%").ToArray();
+        var oneToken = tokens.Count == 1;
+        return pathImageIds.Length <= PathSubqueryThreshold
+            ? query.Where(image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
+                || image.TagIds.Any(id => tagIds.Contains(id))
+                || image.PerformerIds.Any(id => performerIds.Contains(id))
+                || pathImageIds.Contains(image.Id))
+            : query.Where(image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
+                || image.TagIds.Any(id => tagIds.Contains(id))
+                || image.PerformerIds.Any(id => performerIds.Contains(id))
+                || (image.FileSearchText != null
+                    && patterns.All(pattern => EF.Functions.Like(image.FileSearchText.ToLower(), pattern))
+                    && (oneToken || image.FileCount <= 1 || matchingFiles.Any(file => file.ImageId == image.Id))));
     }
 
     internal IQueryable<Image> ApplyImageRelevanceOrdering(IQueryable<Image> query, string? search)
@@ -2629,7 +2652,7 @@ public class ImageRepository : IImageRepository
         // Build filter query once (lightweight, no includes)
         var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
         filterQuery = ApplyImageFilters(filterQuery, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
-        filterQuery = ApplyImageSearch(filterQuery, findFilter?.Q);
+        filterQuery = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
 
         return await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct);
     }
@@ -2659,8 +2682,9 @@ public class ImageRepository : IImageRepository
         // The read scope may wrap an unfiltered list in IgnoreQueryFilters; any filter adds a Where around that.
         var isFiltered = filterQuery.Expression is MethodCallExpression { Method.Name: not nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) };
         int? matchCount = null;
-        // A text search may read every file path, so it is not run a second time here.
-        if (sort is "date" or "title" && isFiltered && string.IsNullOrWhiteSpace(findFilter?.Q))
+        // A search needs this in every sort: PostgreSQL cannot tell a rare word from a common one, and walks the
+        // sort's index through the whole library looking for the few images that match.
+        if (isFiltered && (sort is "date" or "title" or "path" || !string.IsNullOrWhiteSpace(findFilter?.Q)))
         {
             // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
             // The constant only tells EF Core that the missing order is intended.

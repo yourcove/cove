@@ -8,19 +8,54 @@ namespace Cove.Tests;
 
 public sealed class FullTextSearchQueryShapeTests
 {
-    [Fact]
-    public void ImageRelationshipAndPathSearch_UnionsCandidateIdsInsteadOfDistinctEntityRows()
+    [Theory]
+    [InlineData(100_000)]
+    [InlineData(0)]
+    [RequiresPostgres]
+    public async Task ImageSearch_TestsTheImageRowInsteadOfCollectingMatchingIds(int pathThreshold)
     {
-        using var db = CreatePostgresContext();
-        var query = new ImageRepository(db).ApplyImageSearch(db.Images, "anal sex");
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = database.CreateContext();
+        db.Images.Add(new Image
+        {
+            Files = { new ImageFile { Basename = "blue.jpg", ParentFolder = new Folder { Path = "/library" }, Format = "jpg" } },
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
+        var repository = new ImageRepository(db) { PathSubqueryThreshold = pathThreshold };
+        var query = await repository.ApplyImageSearchAsync(db.Images, "blue", TestContext.Current.CancellationToken);
         var sql = query.Select(image => image.Id).ToQueryString();
 
-        Assert.Contains("FROM image_tags AS", sql, StringComparison.Ordinal);
-        Assert.Contains("FROM image_performers AS", sql, StringComparison.Ordinal);
-        Assert.Contains("FROM files AS", sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("SELECT DISTINCT", sql, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("\"Details\",", sql, StringComparison.Ordinal);
+        Assert.Single(await query.ToArrayAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, sql.Split("FROM images").Length - 1);
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM image_tags", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM image_performers", sql, StringComparison.Ordinal);
+        // Neither the resolved path matches nor, when there are too many to send, the paths on the row read the files.
+        Assert.DoesNotContain("FROM files", sql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(100_000)]
+    [InlineData(0)]
+    [RequiresPostgres]
+    public async Task ImageSearch_NeedsEveryWordInThePathOfOneFile(int pathThreshold)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = database.CreateContext();
+        var folder = new Folder { Path = "/library" };
+        // Written as one word each, so only the path match can find them and not the text search.
+        ImageFile File(string name) => new() { Basename = name, ParentFolder = folder, Format = "jpg" };
+        db.Images.AddRange(
+            new Image { Title = "one file", Files = { File("xblueysky1.jpg") } },
+            new Image { Title = "both in one of two", Files = { File("xblueysky2.jpg"), File("other.jpg") } },
+            new Image { Title = "split over two", Files = { File("xblue3.jpg"), File("ysky3.jpg") } });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var repository = new ImageRepository(db) { PathSubqueryThreshold = pathThreshold };
+        var query = await repository.ApplyImageSearchAsync(db.Images, "BLUE sky", TestContext.Current.CancellationToken);
+
+        Assert.Equal(["both in one of two", "one file"], await query.OrderBy(image => image.Title).Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -69,9 +104,7 @@ public sealed class FullTextSearchQueryShapeTests
     {
         using var db = CreatePostgresContext();
         var repository = new ImageRepository(db);
-        var query = repository.ApplyImageRelevanceOrdering(
-            repository.ApplyImageSearch(db.Images, "needle"),
-            "needle");
+        var query = repository.ApplyImageRelevanceOrdering(db.Images, "needle");
 
         var sql = query.Select(image => image.Id).ToQueryString();
 
@@ -85,9 +118,11 @@ public sealed class FullTextSearchQueryShapeTests
         Assert.DoesNotContain("SELECT DISTINCT", sql, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(100_000)]
+    [InlineData(0)]
     [RequiresPostgres]
-    public async Task ImageCandidateIdSearch_PreservesTextRelationshipAndPathMatches()
+    public async Task ImageSearch_MatchesTextRelationshipsAndPaths(int pathThreshold)
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
         await using var db = database.CreateContext();
@@ -96,6 +131,8 @@ public sealed class FullTextSearchQueryShapeTests
         db.Images.AddRange(
             new Image { Title = "Needle title" },
             new Image { Title = "Tag relation", ImageTags = { new ImageTag { Tag = new Tag { Name = "Needle" } } } },
+            new Image { Title = "Tag alias relation", ImageTags = { new ImageTag { Tag = new Tag { Name = "Other", Aliases = { new TagAlias { Alias = "sharp needle" } } } } } },
+            new Image { Title = "Tag containing the word", ImageTags = { new ImageTag { Tag = new Tag { Name = "Needlework" } } } },
             new Image { Title = "Performer relation", ImagePerformers = { new ImagePerformer { Performer = new Performer { Name = "Needle Artist" } } } },
             new Image
             {
@@ -106,14 +143,15 @@ public sealed class FullTextSearchQueryShapeTests
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var imageBase = db.Images.AsNoTracking().Where(image => image.Title != "Unrelated");
-        var query = new ImageRepository(db).ApplyImageSearch(imageBase, "needle");
+        var repository = new ImageRepository(db) { PathSubqueryThreshold = pathThreshold };
+        var query = await repository.ApplyImageSearchAsync(imageBase, "needle", TestContext.Current.CancellationToken);
 
         var titles = await query.OrderBy(image => image.Title).Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(["Needle title", "Path relation", "Performer relation", "Tag relation"], titles);
+        Assert.Equal(["Needle title", "Path relation", "Performer relation", "Tag alias relation", "Tag relation"], titles);
 
-        var restricted = new ImageRepository(db).ApplyImageSearch(
-            db.Images.Where(image => image.Title == "Unrelated"), "needle");
+        var restricted = await repository.ApplyImageSearchAsync(
+            db.Images.Where(image => image.Title == "Unrelated"), "needle", TestContext.Current.CancellationToken);
         Assert.Empty(await restricted.ToArrayAsync(TestContext.Current.CancellationToken));
     }
 
@@ -136,7 +174,7 @@ public sealed class FullTextSearchQueryShapeTests
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var repository = new ImageRepository(db);
-        var candidates = repository.ApplyImageSearch(db.Images.AsNoTracking(), "needle");
+        var candidates = await repository.ApplyImageSearchAsync(db.Images.AsNoTracking(), "needle", TestContext.Current.CancellationToken);
         var ordered = repository.ApplyImageRelevanceOrdering(candidates, "needle");
 
         var titles = await ordered.Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken);

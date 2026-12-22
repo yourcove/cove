@@ -800,6 +800,39 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.StartsWith("Index Only Scan Backward using \"IX_images_Date_undated_first\"", plan, StringComparison.Ordinal);
     }
 
+    // A search finds up to FilterFirstLimit matches before it sorts, whatever the sort. Both paths, with the path
+    // matches sent as ids or tested on each image's row, return the same pages and total.
+    [Theory]
+    [InlineData("path", 0, 0)]
+    [InlineData("path", 0, 100_000)]
+    [InlineData("path", 20_000, 0)]
+    [InlineData("path", 20_000, 100_000)]
+    [InlineData("created_at", 0, 100_000)]
+    [InlineData("created_at", 20_000, 100_000)]
+    public async Task SearchedImageSorts_ReturnTheSamePagesWhetherOrNotMatchesAreFoundFirst(string sort, int limit, int pathThreshold)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        var folder = new Folder { Path = "/library" };
+        Image WithFile(string name, int day) => new()
+        {
+            Title = name[..1],
+            CreatedAt = new DateTime(2024, 1, day, 0, 0, 0, DateTimeKind.Utc),
+            Files = { new ImageFile { Basename = name, ParentFolder = folder, Format = "jpg" } },
+        };
+        context.Images.AddRange(WithFile("c-needles.jpg", 3), WithFile("b-other.jpg", 4), WithFile("a-needle.jpg", 1), WithFile("b-needle.jpg", 2));
+        await context.SaveChangesAsync(ct);
+        var repository = new ImageRepository(context) { FilterFirstLimit = limit, PathSubqueryThreshold = pathThreshold };
+
+        var first = await repository.FindAsync(null, new FindFilter { Q = "needle", Page = 1, PerPage = 2, Sort = sort }, ct);
+        var second = await repository.FindAsync(null, new FindFilter { Q = "needle", Page = 2, PerPage = 2, Sort = sort }, ct);
+
+        Assert.Equal(["a", "b"], first.Items.Select(image => image.Title));
+        Assert.Equal(["c"], second.Items.Select(image => image.Title));
+        Assert.Equal(3, first.TotalCount);
+        Assert.Equal(3, second.TotalCount);
+    }
+
     // A filtered date or title sort finds up to FilterFirstLimit matches before it sorts. Both paths return the
     // same pages and total, and a limit equal to the number of matches still counts as all of them.
     [Theory]
