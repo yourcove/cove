@@ -1647,6 +1647,19 @@ public record StatsDto(
     public IReadOnlyList<string> EstimatedCounts { get; init; } = [];
 }
 
+/// <summary>
+/// The library's file size and duration totals. Reading them scans every file, which takes seconds on a
+/// library with millions of files, so <c>GET /api/system/stats/files</c> serves them apart from the counts.
+/// </summary>
+public record StatsFileTotalsDto(
+    long VideoFileSize,
+    long ImageFileSize,
+    long AudioFileSize,
+    long TextFileSize,
+    long TotalFileSize,
+    double VideoDuration,
+    double AudioDuration);
+
 // ===== AUTH DTOs =====
 public record LoginRequest(string Username, string Password);
 public record LoginResponse(string Token, string Username);

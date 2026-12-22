@@ -2287,13 +2287,6 @@ export interface Stats {
   detectionCount: number;
   tagApplicationCount: number;
   aiRunCount: number;
-  videoFileSize: number;
-  imageFileSize: number;
-  audioFileSize: number;
-  textFileSize: number;
-  totalFileSize: number;
-  videoDuration: number;
-  audioDuration: number;
   totalPlayDuration: number;
   videoPlayCount: number;
   audioPlayCount: number;
@@ -2317,9 +2310,30 @@ export interface Stats {
   estimatedCounts?: StatsEstimableCount[];
 }
 
+/** The library's file size and duration totals, which the Stats page loads apart from its counts. */
+export interface StatsFileTotals {
+  videoFileSize: number;
+  imageFileSize: number;
+  audioFileSize: number;
+  textFileSize: number;
+  totalFileSize: number;
+  videoDuration: number;
+  audioDuration: number;
+}
+
 /** The Stats counts the API may report as a PostgreSQL row estimate. */
 export type StatsEstimableCount =
+  | "videoCount"
+  | "imageCount"
+  | "galleryCount"
+  | "performerCount"
+  | "studioCount"
+  | "tagCount"
+  | "groupCount"
+  | "audioCount"
+  | "textCount"
   | "segmentCount"
+  | "faceCount"
   | "embeddingCount"
   | "detectionCount"
   | "tagApplicationCount"

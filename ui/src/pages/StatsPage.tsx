@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   Activity,
   BarChart3,
@@ -22,8 +22,9 @@ import {
   Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { system } from "../api/client";
-import type { Stats, StatsEstimableCount } from "../api/types";
+import type { Stats, StatsEstimableCount, StatsFileTotals } from "../api/types";
 import { formatAggregateDuration } from "../components/MediaAggregateMetadata";
 import { formatFileSize } from "../components/shared";
 import type { Route } from "../router/location";
@@ -42,7 +43,21 @@ interface MetricCardProps {
 
 const estimateExplanation =
   "PostgreSQL's row estimate, rounded. Counting this table exactly takes seconds on large libraries; " +
-  "the estimate follows the table's current size and is usually within a few percent.";
+  "the estimate follows the table's current size but can be off by 10% or more after many rows change.";
+
+/** The counts the header's total adds up. */
+const totalEntityCounts: StatsEstimableCount[] = [
+  "videoCount",
+  "imageCount",
+  "galleryCount",
+  "performerCount",
+  "studioCount",
+  "tagCount",
+  "groupCount",
+  "audioCount",
+  "textCount",
+  "segmentCount",
+];
 
 const toneClasses: Record<MetricTone, string> = {
   cyan: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
@@ -55,7 +70,21 @@ const toneClasses: Record<MetricTone, string> = {
 };
 
 export function StatsPage(_props?: { onNavigate?: (route: Route) => void }) {
-  const { data: stats, isLoading, error } = useQuery({ queryKey: ["stats"], queryFn: system.stats });
+  const {
+    data: stats,
+    isLoading,
+    error,
+  } = useQuery({ queryKey: ["stats"], queryFn: ({ signal }) => system.stats(signal) });
+  // Started with the counts, not after them: adding up every file's size is the slow part on a large
+  // library, and only the Files section waits for it. A retry, or a refetch whenever the window regains
+  // focus, would scan every file again.
+  const fileTotals = useQuery({
+    queryKey: ["stats", "files"],
+    queryFn: ({ signal }) => system.statsFileTotals(signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60_000,
+  });
 
   if (isLoading) {
     return <div className="p-6 text-secondary">Loading stats...</div>;
@@ -69,18 +98,8 @@ export function StatsPage(_props?: { onNavigate?: (route: Route) => void }) {
     return <div className="p-6 text-secondary">No stats available.</div>;
   }
 
-  const totalEntities =
-    stats.videoCount +
-    stats.imageCount +
-    stats.galleryCount +
-    stats.performerCount +
-    stats.studioCount +
-    stats.tagCount +
-    stats.groupCount +
-    stats.audioCount +
-    stats.textCount +
-    stats.segmentCount;
-  const totalEstimated = isEstimated(stats, "segmentCount");
+  const totalEntities = totalEntityCounts.reduce((total, key) => total + stats[key], 0);
+  const totalEstimated = totalEntityCounts.some((key) => isEstimated(stats, key));
 
   return (
     <div className="space-y-8 p-6">
@@ -98,7 +117,12 @@ export function StatsPage(_props?: { onNavigate?: (route: Route) => void }) {
       </div>
 
       <MetricSection title="Entities" icon={Database} metrics={entityMetrics(stats)} />
-      <MetricSection title="Files" icon={HardDrive} metrics={fileMetrics(stats)} />
+      <MetricSection
+        title="Files"
+        icon={HardDrive}
+        metrics={fileTotals.data ? fileMetrics(fileTotals.data) : []}
+        status={fileTotalsStatus(fileTotals)}
+      />
       <MetricSection title="Playback" icon={Activity} metrics={engagementMetrics(stats)} />
       <MetricSection title="AI Data" icon={Sparkles} metrics={aiMetrics(stats)} />
       <MetricSection title="Engagement" icon={Heart} metrics={likeMetrics(stats)} />
@@ -110,10 +134,13 @@ function MetricSection({
   title,
   icon: Icon,
   metrics,
+  status,
 }: {
   title: string;
   icon: LucideIcon;
   metrics: MetricCardProps[];
+  /** Shown in place of the cards while they load or when they failed to. */
+  status?: ReactNode;
 }) {
   return (
     <section className="space-y-3">
@@ -121,11 +148,15 @@ function MetricSection({
         <Icon className="h-5 w-5 text-accent" />
         <h2 className="text-lg font-semibold text-foreground">{title}</h2>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {metrics.map((metric) => (
-          <MetricCard key={`${title}-${metric.label}`} {...metric} />
-        ))}
-      </div>
+      {status ? (
+        <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">{status}</div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {metrics.map((metric) => (
+            <MetricCard key={`${title}-${metric.label}`} {...metric} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -147,37 +178,44 @@ function MetricCard({ label, value, detail, title, icon: Icon, tone = "slate" }:
 
 function entityMetrics(stats: Stats): MetricCardProps[] {
   return [
-    { label: "Videos", value: formatCount(stats.videoCount), icon: Film, tone: "cyan" },
-    { label: "Images", value: formatCount(stats.imageCount), icon: ImageIcon, tone: "emerald" },
-    { label: "Audios", value: formatCount(stats.audioCount), icon: Headphones, tone: "amber" },
-    { label: "Texts", value: formatCount(stats.textCount), icon: FileText, tone: "rose" },
-    { label: "Galleries", value: formatCount(stats.galleryCount), icon: Images, tone: "sky" },
-    { label: "Performers", value: formatCount(stats.performerCount), icon: Users, tone: "violet" },
-    { label: "Studios", value: formatCount(stats.studioCount), icon: Building2, tone: "cyan" },
-    { label: "Tags", value: formatCount(stats.tagCount), icon: Tags, tone: "emerald" },
-    { label: "Groups", value: formatCount(stats.groupCount), icon: Layers, tone: "amber" },
+    { label: "Videos", ...countMetric(stats, "videoCount"), icon: Film, tone: "cyan" },
+    { label: "Images", ...countMetric(stats, "imageCount"), icon: ImageIcon, tone: "emerald" },
+    { label: "Audios", ...countMetric(stats, "audioCount"), icon: Headphones, tone: "amber" },
+    { label: "Texts", ...countMetric(stats, "textCount"), icon: FileText, tone: "rose" },
+    { label: "Galleries", ...countMetric(stats, "galleryCount"), icon: Images, tone: "sky" },
+    { label: "Performers", ...countMetric(stats, "performerCount"), icon: Users, tone: "violet" },
+    { label: "Studios", ...countMetric(stats, "studioCount"), icon: Building2, tone: "cyan" },
+    { label: "Tags", ...countMetric(stats, "tagCount"), icon: Tags, tone: "emerald" },
+    { label: "Groups", ...countMetric(stats, "groupCount"), icon: Layers, tone: "amber" },
   ];
 }
 
-function fileMetrics(stats: Stats): MetricCardProps[] {
+/** What the Files section shows in place of its cards until the totals arrive. */
+function fileTotalsStatus(query: UseQueryResult<StatsFileTotals>): ReactNode {
+  if (query.data) return undefined;
+  if (query.error) return <span className="text-red-300">Failed to load file totals: {query.error.message}</span>;
+  return "Adding up file sizes and durations...";
+}
+
+function fileMetrics(totals: StatsFileTotals): MetricCardProps[] {
   return [
-    { label: "Total File Size", value: formatFileSize(stats.totalFileSize), icon: HardDrive, tone: "slate" },
+    { label: "Total File Size", value: formatFileSize(totals.totalFileSize), icon: HardDrive, tone: "slate" },
     {
       label: "Video Files",
-      value: formatFileSize(stats.videoFileSize),
-      detail: formatAggregateDuration(stats.videoDuration),
+      value: formatFileSize(totals.videoFileSize),
+      detail: formatAggregateDuration(totals.videoDuration),
       icon: Film,
       tone: "cyan",
     },
-    { label: "Image Files", value: formatFileSize(stats.imageFileSize), icon: ImageIcon, tone: "emerald" },
+    { label: "Image Files", value: formatFileSize(totals.imageFileSize), icon: ImageIcon, tone: "emerald" },
     {
       label: "Audio Files",
-      value: formatFileSize(stats.audioFileSize),
-      detail: formatAggregateDuration(stats.audioDuration),
+      value: formatFileSize(totals.audioFileSize),
+      detail: formatAggregateDuration(totals.audioDuration),
       icon: Headphones,
       tone: "amber",
     },
-    { label: "Text Files", value: formatFileSize(stats.textFileSize), icon: FileText, tone: "rose" },
+    { label: "Text Files", value: formatFileSize(totals.textFileSize), icon: FileText, tone: "rose" },
   ];
 }
 
@@ -258,7 +296,7 @@ function aiMetrics(stats: Stats): MetricCardProps[] {
     { label: "Embeddings", ...countMetric(stats, "embeddingCount"), icon: Brain, tone: "sky" },
     { label: "Detections", ...countMetric(stats, "detectionCount"), icon: ScanSearch, tone: "amber" },
     { label: "Tag Applications", ...countMetric(stats, "tagApplicationCount"), icon: Tags, tone: "emerald" },
-    { label: "Faces", value: formatCount(stats.faceCount), icon: Fingerprint, tone: "rose" },
+    { label: "Faces", ...countMetric(stats, "faceCount"), icon: Fingerprint, tone: "rose" },
     { label: "Face Appearances", ...countMetric(stats, "faceAppearanceCount"), icon: Eye, tone: "slate" },
   ];
 }

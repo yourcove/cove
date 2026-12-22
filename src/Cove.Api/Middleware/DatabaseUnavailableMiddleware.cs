@@ -58,7 +58,7 @@ public sealed class DatabaseUnavailableMiddleware
                 throw;
 
             // Not rate limited like the warning below: the point of the line is to name the slow endpoint, and
-            // each one costs a full command timeout per attempt (EF retries a timed-out command, see #1026).
+            // each one costs a full command timeout (CoveRetryingExecutionStrategy does not retry it).
             // A server that stopped answering breaks the connection instead and takes the rate-limited path.
             logger.LogWarning("Database query timed out while handling {Method} {Endpoint} after {ElapsedSeconds:0.0} seconds.",
                 context.Request.Method,

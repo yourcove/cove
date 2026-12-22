@@ -169,7 +169,7 @@ public class SystemController(
     internal static bool MayEstimateRowCount<TEntity>(CoveContext db)
         where TEntity : class
     {
-        if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) != true)
+        if (!IsPostgres(db))
             return false;
         if (db.AuthorizationBypassedForReadOptimization)
             return true;
@@ -179,6 +179,9 @@ public class SystemController(
             && entityType.GetDeclaredQueryFilters().Count == 0
             && entityType.GetRootType().GetDeclaredQueryFilters().Count == 0;
     }
+
+    private static bool IsPostgres(CoveContext db)
+        => db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
 
     /// <summary>
     /// PostgreSQL's row estimate for the entity's table, or -1 when the table had no pages at its last VACUUM
@@ -216,93 +219,154 @@ public class SystemController(
     private string FileTypeOf<TFile>() where TFile : BaseFileEntity
         => (string)db.Model.FindEntityType(typeof(TFile))!.GetDiscriminatorValue()!;
 
+    /// <summary>How long the file totals' query may run: it scans every file, which takes tens of seconds on a library with millions of files and a cold disk.</summary>
+    internal static readonly TimeSpan FileTotalsCommandTimeout = TimeSpan.FromMinutes(5);
+
+    private static readonly StatsFileTotalsDto NoFileTotals = new(0, 0, 0, 0, 0, 0, 0);
+
+    /// <summary>The library's file size and duration totals, which the Stats page loads apart from its counts.</summary>
+    [HttpGet("stats/files")]
+    [RequiresPermission(Permissions.SystemRead)]
+    [RequiresUnscopedEntityAccess("read")]
+    public async Task<ActionResult<StatsFileTotalsDto>> GetStatsFileTotals(CancellationToken ct)
+        => Ok(await ReadFileTotalsAsync(ct));
+
+    private async Task<StatsFileTotalsDto> ReadFileTotalsAsync(CancellationToken ct)
+    {
+        var commandTimeout = db.Database.GetCommandTimeout();
+        db.Database.SetCommandTimeout(FileTotalsCommandTimeout);
+        try
+        {
+            // One pass over the files table for every size and duration total: a separate sum per file type
+            // scans the whole table each time, which dominated the page on libraries with a million images.
+            var fileTotals = (await db.Set<BaseFileEntity>()
+                    .GroupBy(file => EF.Property<string>(file, "FileType"))
+                    .Select(group => new
+                    {
+                        FileType = group.Key,
+                        Size = group.Sum(file => (long?)file.Size) ?? 0L,
+                        VideoDuration = group.Sum(file => (double?)((VideoFile)file).Duration) ?? 0d,
+                        AudioDuration = group.Sum(file => (double?)((AudioFile)file).Duration) ?? 0d,
+                    })
+                    .ToListAsync(ct))
+                .ToDictionary(row => row.FileType);
+
+            var videoFiles = fileTotals.GetValueOrDefault(FileTypeOf<VideoFile>());
+            var audioFiles = fileTotals.GetValueOrDefault(FileTypeOf<AudioFile>());
+            var videoFileSize = videoFiles?.Size ?? 0L;
+            var imageFileSize = fileTotals.GetValueOrDefault(FileTypeOf<ImageFile>())?.Size ?? 0L;
+            var audioFileSize = audioFiles?.Size ?? 0L;
+            var textFileSize = fileTotals.GetValueOrDefault(FileTypeOf<TextFile>())?.Size ?? 0L;
+            return new StatsFileTotalsDto(
+                videoFileSize,
+                imageFileSize,
+                audioFileSize,
+                textFileSize,
+                videoFileSize + imageFileSize + audioFileSize + textFileSize,
+                videoFiles?.VideoDuration ?? 0d,
+                audioFiles?.AudioDuration ?? 0d);
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(commandTimeout);
+        }
+    }
+
+    /// <summary>
+    /// The library's counts, file totals and engagement totals. With <paramref name="includeFileTotals"/>
+    /// false the file size and duration totals are zero and their scan of every file is skipped; the
+    /// Stats page reads them from <see cref="GetStatsFileTotals"/> instead.
+    /// </summary>
     [HttpGet("stats")]
     [RequiresPermission(Permissions.SystemRead)]
     [RequiresUnscopedEntityAccess("read")]
-    public async Task<ActionResult<StatsDto>> GetStats(CancellationToken ct)
+    public async Task<ActionResult<StatsDto>> GetStats([FromQuery] bool includeFileTotals = true, CancellationToken ct = default)
     {
-        var videoCt = await db.Videos.CountAsync(ct);
-        var imageCt = await db.Images.CountAsync(ct);
-        var galleryCt = await db.Galleries.CountAsync(ct);
-        var performerCt = await db.Performers.CountAsync(ct);
-        var studioCt = await db.Studios.CountAsync(ct);
-        var tagCt = await db.Tags.CountAsync(ct);
-        var groupCt = await db.Groups.CountAsync(ct);
-        var audioCt = await db.Audios.CountAsync(ct);
-        var textCt = await db.TextDocuments.CountAsync(ct);
-
         // AI analysis fills these tables with tens of millions of rows, where an exact count takes seconds.
         // When the exact count would be an unfiltered count(*) anyway, large tables report PostgreSQL's row
         // estimate instead (see MayEstimateRowCount). Filtered counts stay exact: the estimate ignores
         // authorization.
         var estimatedCounts = new List<string>();
+        void NoteEstimate(bool estimated, string dtoProperty)
+        {
+            if (estimated)
+                estimatedCounts.Add(JsonNamingPolicy.CamelCase.ConvertName(dtoProperty));
+        }
+
         async Task<int> CountLargeAsync<TEntity>(IQueryable<TEntity> exactQuery, string dtoProperty) where TEntity : class
         {
             var (count, estimated) = await CountLargeTableAsync(
                 db, exactQuery, MayEstimateRowCount<TEntity>(db), StatsEstimateThreshold, ct);
-            if (estimated)
-                estimatedCounts.Add(JsonNamingPolicy.CamelCase.ConvertName(dtoProperty));
+            NoteEstimate(estimated, dtoProperty);
             return count;
         }
 
+        // A library can hold millions of videos and images. Their read filter calls cove_authz_can_read per
+        // row, which keeps PostgreSQL to one worker. Users and tokens reach this endpoint only when their reads
+        // are not scoped, so for them the filter gives every row the same answer: count the whole table, or
+        // report none. A share link keeps the filtered count.
+        async Task<int> CountEntitiesAsync<TEntity>(DbSet<TEntity> set, string dtoProperty) where TEntity : class
+        {
+            switch (db.ReadFilterAnswerForEveryRow<TEntity>())
+            {
+                case false:
+                    return 0;
+                case true:
+                    // Video names its read filter, so only that one is lifted; the other entities have no filter
+                    // besides their read filter.
+                    var wholeTable = typeof(TEntity) == typeof(Video)
+                        ? set.IgnoreQueryFilters([CoveContext.VideoReadFilter])
+                        : set.IgnoreQueryFilters();
+                    var (count, estimated) = await CountLargeTableAsync(
+                        db, wholeTable, IsPostgres(db), StatsEstimateThreshold, ct);
+                    NoteEstimate(estimated, dtoProperty);
+                    return count;
+                default:
+                    return await set.CountAsync(ct);
+            }
+        }
+
+        var videoCt = await CountEntitiesAsync(db.Videos, nameof(StatsDto.VideoCount));
+        var imageCt = await CountEntitiesAsync(db.Images, nameof(StatsDto.ImageCount));
+        var galleryCt = await CountEntitiesAsync(db.Galleries, nameof(StatsDto.GalleryCount));
+        var performerCt = await CountEntitiesAsync(db.Performers, nameof(StatsDto.PerformerCount));
+        var studioCt = await CountEntitiesAsync(db.Studios, nameof(StatsDto.StudioCount));
+        var tagCt = await CountEntitiesAsync(db.Tags, nameof(StatsDto.TagCount));
+        var groupCt = await CountEntitiesAsync(db.Groups, nameof(StatsDto.GroupCount));
+        var audioCt = await CountEntitiesAsync(db.Audios, nameof(StatsDto.AudioCount));
+        var textCt = await CountEntitiesAsync(db.TextDocuments, nameof(StatsDto.TextCount));
+
         var segmentCt = await CountLargeAsync(db.Segments, nameof(StatsDto.SegmentCount));
-        var faceCt = await db.Faces.CountAsync(ct);
+        var faceCt = await CountEntitiesAsync(db.Faces, nameof(StatsDto.FaceCount));
         var faceAppearanceCt = await CountLargeAsync(db.FaceAppearances, nameof(StatsDto.FaceAppearanceCount));
         var embeddingCt = await CountLargeAsync(db.Embeddings, nameof(StatsDto.EmbeddingCount));
         var detectionCt = await CountLargeAsync(db.Detections, nameof(StatsDto.DetectionCount));
         var tagApplicationCt = await CountLargeAsync(db.TagApplications, nameof(StatsDto.TagApplicationCount));
         var aiRunCt = await db.AiRuns.CountAsync(ct);
 
-        // One pass over the files table for every size and duration total: a separate sum per file type
-        // scans the whole table each time, which dominated the page on libraries with a million images.
-        var fileTotals = (await db.Set<BaseFileEntity>()
-                .GroupBy(file => EF.Property<string>(file, "FileType"))
-                .Select(group => new
-                {
-                    FileType = group.Key,
-                    Size = group.Sum(file => (long?)file.Size) ?? 0L,
-                    VideoDuration = group.Sum(file => (double?)((VideoFile)file).Duration) ?? 0d,
-                    AudioDuration = group.Sum(file => (double?)((AudioFile)file).Duration) ?? 0d,
-                })
-                .ToListAsync(ct))
-            .ToDictionary(row => row.FileType);
+        // The Stats page reads the file totals from GetStatsFileTotals, so a library with millions of files
+        // shows its counts without waiting for them. Other callers still get them here.
+        var files = includeFileTotals ? await ReadFileTotalsAsync(ct) : NoFileTotals;
+        var (videoFileSize, imageFileSize, audioFileSize, textFileSize, totalFileSize, videoDuration, audioDuration) = files;
 
-        var videoFiles = fileTotals.GetValueOrDefault(FileTypeOf<VideoFile>());
-        var imageFiles = fileTotals.GetValueOrDefault(FileTypeOf<ImageFile>());
-        var audioFiles = fileTotals.GetValueOrDefault(FileTypeOf<AudioFile>());
-        var textFiles = fileTotals.GetValueOrDefault(FileTypeOf<TextFile>());
-
-        var videoFileSize = videoFiles?.Size ?? 0L;
-        var imageFileSize = imageFiles?.Size ?? 0L;
-        var audioFileSize = audioFiles?.Size ?? 0L;
-        var textFileSize = textFiles?.Size ?? 0L;
-        var totalFileSize = videoFileSize + imageFileSize + audioFileSize + textFileSize;
-
-        var videoDuration = videoFiles?.VideoDuration ?? 0d;
-        var audioDuration = audioFiles?.AudioDuration ?? 0d;
-
-        var engagementHostTypes = new[]
-        {
-            AffinityHostType.Video,
-            AffinityHostType.Audio,
-            AffinityHostType.Text,
-            AffinityHostType.Image,
-            AffinityHostType.Segment,
-        };
-        var engagementByHost = (await db.UserEntityAffinities
-                .Where(affinity => engagementHostTypes.Contains(affinity.HostType))
-                .GroupBy(affinity => affinity.HostType)
-                .Select(group => new
-                {
-                    HostType = group.Key,
-                    ViewCount = group.Sum(affinity => (long?)affinity.ViewCount) ?? 0L,
-                    CompleteCount = group.Sum(affinity => (long?)affinity.CompleteCount) ?? 0L,
-                    ConsumedSeconds = group.Sum(affinity => (double?)affinity.TotalConsumedSec) ?? 0d,
-                })
-                .ToListAsync(ct))
-            .ToDictionary(
-                row => row.HostType,
-                row => (row.ViewCount, row.CompleteCount, row.ConsumedSeconds));
+        // One pass over every user's affinities for the playback totals of each media type and the like and
+        // favorite totals of every type; the table grows with each user's views and likes.
+        var affinityTotals = await db.UserEntityAffinities
+            .GroupBy(affinity => affinity.HostType)
+            .Select(group => new
+            {
+                HostType = group.Key,
+                ViewCount = group.Sum(affinity => (long?)affinity.ViewCount) ?? 0L,
+                CompleteCount = group.Sum(affinity => (long?)affinity.CompleteCount) ?? 0L,
+                ConsumedSeconds = group.Sum(affinity => (double?)affinity.TotalConsumedSec) ?? 0d,
+                Likes = group.Sum(affinity => (long?)affinity.LikeCount) ?? 0L,
+                DerivedLikes = group.Sum(affinity => (long?)affinity.DerivedLikeCount) ?? 0L,
+                Favorites = group.Sum(affinity => affinity.IsFavorite ? 1L : 0L),
+            })
+            .ToListAsync(ct);
+        var engagementByHost = affinityTotals.ToDictionary(
+            row => row.HostType,
+            row => (row.ViewCount, row.CompleteCount, row.ConsumedSeconds));
 
         (long ViewCount, long CompleteCount, double ConsumedSeconds) GetEngagementStats(AffinityHostType hostType)
         {
@@ -311,25 +375,15 @@ public class SystemController(
                 : (0L, 0L, 0d);
         }
 
-        var affinityTotals = await db.UserEntityAffinities
-            .GroupBy(_ => 1)
-            .Select(group => new
-            {
-                TotalLikes = group.Sum(affinity => (long?)affinity.LikeCount) ?? 0L,
-                TotalDerivedLikes = group.Sum(affinity => (long?)affinity.DerivedLikeCount) ?? 0L,
-                TotalFavorites = group.Sum(affinity => affinity.IsFavorite ? 1L : 0L),
-            })
-            .SingleOrDefaultAsync(ct);
-
         var videoEngagement = GetEngagementStats(AffinityHostType.Video);
         var audioEngagement = GetEngagementStats(AffinityHostType.Audio);
         var textEngagement = GetEngagementStats(AffinityHostType.Text);
         var imageEngagement = GetEngagementStats(AffinityHostType.Image);
         var segmentEngagement = GetEngagementStats(AffinityHostType.Segment);
 
-        var totalLikes = affinityTotals?.TotalLikes ?? 0L;
-        var totalDerivedLikes = affinityTotals?.TotalDerivedLikes ?? 0L;
-        var totalFavorites = affinityTotals?.TotalFavorites ?? 0L;
+        var totalLikes = affinityTotals.Sum(row => row.Likes);
+        var totalDerivedLikes = affinityTotals.Sum(row => row.DerivedLikes);
+        var totalFavorites = affinityTotals.Sum(row => row.Favorites);
 
         return Ok(new StatsDto(
             videoCt,

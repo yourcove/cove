@@ -156,6 +156,40 @@ public partial class CoveContext
     /// <summary>The name of the video read filter, so <see cref="VideosForLargeRead"/> can lift it alone.</summary>
     internal const string VideoReadFilter = "VideoRead";
 
+    /// <summary>
+    /// The answer the entity's read filter gives for every row of its table, for a reader whose answer does
+    /// not depend on the row: true when the reader may see every row, false when none. Null when the filter
+    /// is evaluated per row, for a reader whose reads of that kind are scoped by rules or a share link, and
+    /// for an entity type without such a read filter.
+    /// </summary>
+    /// <remarks>
+    /// A count of a whole table can then skip the filter, whose per-row <c>cove_authz_can_read</c> call is
+    /// not parallel safe and keeps PostgreSQL to one worker even in the branch that never runs.
+    /// </remarks>
+    internal bool? ReadFilterAnswerForEveryRow<TEntity>()
+        where TEntity : class
+    {
+        (bool Scoped, bool CanRead)? reader = typeof(TEntity) switch
+        {
+            var type when type == typeof(Video) => (RequiresVideoReadScopeEvaluation, CanReadVideos),
+            var type when type == typeof(Image) => (RequiresImageReadScopeEvaluation, CanReadImages),
+            var type when type == typeof(Gallery) => (RequiresGalleryReadScopeEvaluation, CanReadGalleries),
+            var type when type == typeof(Performer) => (RequiresPerformerReadScopeEvaluation, CanReadPerformers),
+            var type when type == typeof(Studio) => (RequiresStudioReadScopeEvaluation, CanReadStudios),
+            var type when type == typeof(Tag) => (RequiresTagReadScopeEvaluation, CanReadTags),
+            var type when type == typeof(Group) => (RequiresGroupReadScopeEvaluation, CanReadGroups),
+            var type when type == typeof(Audio) => (RequiresAudioReadScopeEvaluation, CanReadAudios),
+            var type when type == typeof(TextDocument) => (RequiresTextReadScopeEvaluation, CanReadTexts),
+            var type when type == typeof(Face) => (false, CanReadFaces),
+            _ => null,
+        };
+        if (reader is not { } answer)
+            return null;
+        if (AuthorizationFiltersBypassed)
+            return true;
+        return answer.Scoped ? null : answer.CanRead;
+    }
+
     private void ConfigureAuthorizationFilters(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Video>().HasQueryFilter(VideoReadFilter, video =>
