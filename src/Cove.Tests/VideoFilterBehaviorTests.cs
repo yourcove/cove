@@ -745,6 +745,51 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task PathCriterion_UnderPath_MatchesDriveRootsAndExactFilePaths()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        context.Videos.AddRange(
+            CreateVideoWithFile("root-with-slash", folderPath: @"B:\", basename: "root.mp4"),
+            CreateVideoWithFile("root-without-slash", folderPath: "C:", basename: "root.mp4"),
+            CreateVideoWithFile("nested", folderPath: @"B:\movies", basename: "nested.mp4"),
+            CreateVideoWithFile("nested-sibling", folderPath: @"B:\movies", basename: "sibling.mp4"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        async Task<string[]> Under(string folder, int threshold = VideoRepository.FolderSubqueryThreshold)
+        {
+            var (items, count) = await new VideoRepository(context, threshold).FindAsync(
+                new VideoFilter { PathCriterion = new StringCriterion { Value = folder, Modifier = CriterionModifier.UnderPath } },
+                new FindFilter { Page = 1, PerPage = 50 },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(items.Count, count);
+            return items.Select(video => video.Title ?? string.Empty).Order().ToArray();
+        }
+
+        Assert.Equal(["nested", "nested-sibling", "root-with-slash"], await Under(@"B:\"));
+        Assert.Equal(["root-without-slash"], await Under("C:/"));
+        // The path of one file counts as being under itself, as it does for FileSearchText.
+        Assert.Equal(["nested"], await Under("B:/movies/nested.mp4"));
+        Assert.Equal(["root-with-slash"], await Under("B:/root.mp4"));
+        Assert.Equal(["root-without-slash"], await Under("C:/root.mp4"));
+        Assert.Empty(await Under("B:/mov"));
+
+        // With more matching folders than are sent as ids, the search tests the folders table and finds the same.
+        Assert.Equal(["nested", "nested-sibling", "root-with-slash"], await Under("B:/", threshold: 1));
+        Assert.Equal(["nested"], await Under("B:/movies/nested.mp4", threshold: -1));
+
+        // Several file paths match only those files, not a file with one's name in the other's folder.
+        static FilterExpressionNode<VideoFilter> At(string path)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Value = path, Modifier = CriterionModifier.UnderPath } } };
+        var (either, _) = await new VideoRepository(context).FindAsync(
+            null,
+            new FindFilter { Page = 1, PerPage = 50 },
+            TestContext.Current.CancellationToken,
+            new FilterExpression<VideoFilter> { Operator = FilterExpressionOperator.Or, Children = [At("B:/root.mp4"), At("C:/nested.mp4"), At("B:/movies/sibling.mp4")] });
+        Assert.Equal(["nested-sibling", "root-with-slash"], either.Select(video => video.Title ?? string.Empty).Order());
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task PathCriterion_UnderPath_MatchesClipsByTheirSourceVideosFiles()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
@@ -3015,7 +3060,7 @@ public class VideoFilterBehaviorTests
 
         Assert.Equal([nameof(Video.Id)], index.Properties.Select(property => property.Name));
         Assert.Equal(
-            [nameof(Video.MaxDuration), nameof(Video.MaxFileSize)],
+            [nameof(Video.ParentVideoId), nameof(Video.MaxDuration), nameof(Video.MaxFileSize)],
             Assert.IsType<string[]>(index.FindAnnotation("Npgsql:IndexInclude")!.Value));
     }
 
