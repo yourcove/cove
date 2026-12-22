@@ -580,6 +580,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block truncate text-sm text-accent hover:underline"
+                  title={url}
                 >
                   {url}
                 </a>
@@ -687,7 +688,9 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="truncate text-sm text-foreground">{title}</div>
+                      <div className="truncate text-sm text-foreground" title={title}>
+                        {title}
+                      </div>
                       <div className="text-[11px] text-secondary">{formatImageFaceSummary(face)}</div>
                     </div>
                   </a>

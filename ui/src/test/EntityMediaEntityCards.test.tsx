@@ -693,3 +693,14 @@ describe("face source links", () => {
     },
   );
 });
+
+describe("entity card names", () => {
+  it.each([
+    ["gallery", <GalleryTile key="card" gallery={gallery as never} onClick={vi.fn()} />, "Sample Gallery"],
+    ["group", <GroupTile key="card" group={group as never} onClick={vi.fn()} />, "Sample Group"],
+    ["studio", <StudioTile key="card" studio={studio as never} onClick={vi.fn()} />, "Sample Studio"],
+  ])("gives the %s name a tooltip with its full text", (_type, card, name) => {
+    render(card);
+    expect(screen.getByText(name)).toHaveAttribute("title", name);
+  });
+});

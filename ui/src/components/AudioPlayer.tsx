@@ -980,7 +980,10 @@ export function AudioPlayer({
                 <span className="truncate">{format || "audio"}</span>
                 {hasVideoTrack ? <MonitorPlay className="h-3.5 w-3.5 shrink-0 text-accent" /> : null}
               </div>
-              <h2 className="mt-0.5 truncate text-base font-semibold leading-snug text-foreground sm:text-lg">
+              <h2
+                className="mt-0.5 truncate text-base font-semibold leading-snug text-foreground sm:text-lg"
+                title={title}
+              >
                 {title}
               </h2>
               {subtitle ? <p className="truncate text-xs text-secondary">{subtitle}</p> : null}

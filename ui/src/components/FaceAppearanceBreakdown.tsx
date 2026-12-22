@@ -563,6 +563,7 @@ function HostSection({
           <a
             {...createRouteLinkProps<HTMLAnchorElement>(hostRoute as Route, () => onNavigate(hostRoute))}
             className="block truncate text-sm font-medium text-accent hover:underline"
+            title={title}
           >
             {title}
           </a>

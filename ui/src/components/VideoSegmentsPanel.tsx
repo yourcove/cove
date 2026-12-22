@@ -914,7 +914,10 @@ function GroupedList({
                         {group.faces.map((entry) => (
                           <li key={entry.faceId} className="flex flex-wrap items-center gap-2 text-xs">
                             <FaceCrop face={entry.face} className="h-6 w-6" />
-                            <span className="min-w-0 flex-1 truncate text-foreground">
+                            <span
+                              className="min-w-0 flex-1 truncate text-foreground"
+                              title={faceKeyLabel(entry.face, entry.faceId)}
+                            >
                               {faceKeyLabel(entry.face, entry.faceId)}
                             </span>
                             <span className="shrink-0 text-secondary">{entry.count}×</span>
@@ -989,10 +992,15 @@ function GroupedList({
 // A name with its "suggested" marker. The marker is hidden from screen readers, so a suggested name is read as one
 // phrase ending in "(suggested)" instead.
 function ShownNameText({ name, suggested, className = "" }: { name: string; suggested: boolean; className?: string }) {
-  if (!suggested) return <span className={`truncate ${className}`}>{name}</span>;
+  if (!suggested)
+    return (
+      <span className={`truncate ${className}`} title={name}>
+        {name}
+      </span>
+    );
   return (
     <>
-      <span aria-hidden className={`truncate ${className}`}>
+      <span aria-hidden className={`truncate ${className}`} title={name}>
         {name}
       </span>
       <SuggestedNameMarker />
@@ -1162,7 +1170,9 @@ function RawSegmentChooser({
               onClick={() => onPick(segment)}
               className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/40 px-3 py-2 text-left text-sm transition-colors hover:border-accent"
             >
-              <span className="truncate text-foreground">{rawSegmentLabel(segment)}</span>
+              <span className="truncate text-foreground" title={rawSegmentLabel(segment)}>
+                {rawSegmentLabel(segment)}
+              </span>
               <span className="shrink-0 font-mono text-xs text-accent">
                 {formatTime(segment.startSec)}
                 {segment.endSec != null ? `–${formatTime(segment.endSec)}` : ""}

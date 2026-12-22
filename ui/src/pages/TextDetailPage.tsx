@@ -645,7 +645,9 @@ export function TextDetailPage({ id, onNavigate }: Props) {
                           className="inline-flex items-center gap-2 text-sm text-accent transition hover:text-accent/80"
                         >
                           <Link2 className="h-4 w-4" />
-                          <span className="truncate">{url}</span>
+                          <span className="truncate" title={url}>
+                            {url}
+                          </span>
                         </a>
                       ))}
                     </div>

@@ -1263,7 +1263,9 @@ function FaceListRow({
               </div>
             ) : null}
             <div className="min-w-0">
-              <div className="truncate text-sm font-medium text-foreground">{title}</div>
+              <div className="truncate text-sm font-medium text-foreground" title={title}>
+                {title}
+              </div>
               {density.showMeta ? (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
                   {face.performerId ? (
@@ -1362,7 +1364,11 @@ function TopSuggestionFooter({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>
         {performerLinkProps ? (
-          <a {...performerLinkProps} className="block truncate text-sm font-medium text-accent hover:underline">
+          <a
+            {...performerLinkProps}
+            className="block truncate text-sm font-medium text-accent hover:underline"
+            title={suggestion.performerName}
+          >
             {suggestion.performerName}
           </a>
         ) : suggestion.externalUrl ? (
@@ -1371,11 +1377,14 @@ function TopSuggestionFooter({
             target="_blank"
             rel="noopener noreferrer"
             className="block truncate text-sm font-medium text-accent hover:underline"
+            title={suggestion.performerName}
           >
             {suggestion.performerName}
           </a>
         ) : (
-          <div className="truncate text-sm font-medium text-foreground">{suggestion.performerName}</div>
+          <div className="truncate text-sm font-medium text-foreground" title={suggestion.performerName}>
+            {suggestion.performerName}
+          </div>
         )}
         <div className={canWriteFaces ? "pr-20 text-xs text-secondary" : "text-xs text-secondary"}>
           {formatPercent(suggestion.confidence)}% confidence
@@ -1445,11 +1454,18 @@ function LinkedPerformerSummary({
     <div className={`relative z-10 ${compact ? "text-xs" : "space-y-1"}`}>
       <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Linked performer</div>
       {performerLinkProps ? (
-        <a {...performerLinkProps} className="truncate text-sm font-medium text-accent hover:underline">
+        <a
+          {...performerLinkProps}
+          className="truncate text-sm font-medium text-accent hover:underline"
+          title={face.performerName || `Performer #${performerId}`}
+        >
           {face.performerName || `Performer #${performerId}`}
         </a>
       ) : (
-        <div className="truncate text-sm font-medium text-foreground">
+        <div
+          className="truncate text-sm font-medium text-foreground"
+          title={face.performerName || `Performer #${performerId}`}
+        >
           {face.performerName || `Performer #${performerId}`}
         </div>
       )}

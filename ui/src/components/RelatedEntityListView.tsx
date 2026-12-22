@@ -657,12 +657,17 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <h3
             className={`min-w-0 truncate font-semibold text-foreground transition-colors group-hover:text-accent ${resolvedDensity.titleClassName}`}
+            title={title}
           >
             {title}
           </h3>
           {resolvedDensity.showBadges ? getRelatedStatusBadge(entityType, item) : null}
         </div>
-        {resolvedDensity.showSubtitle ? <p className="mt-1 truncate text-xs text-secondary">{subtitle}</p> : null}
+        {resolvedDensity.showSubtitle ? (
+          <p className="mt-1 truncate text-xs text-secondary" title={subtitle}>
+            {subtitle}
+          </p>
+        ) : null}
         {description ? <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted">{description}</p> : null}
         {resolvedDensity.showStats && stats.length > 0 ? (
           <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-muted">
@@ -1094,7 +1099,9 @@ function RelatedVideoWallCard({
       />
       {showTitle ? (
         <div className="absolute inset-x-0 bottom-0 p-2 opacity-0 transition-opacity group-hover:opacity-100">
-          <p className="truncate text-xs font-medium text-white">{title}</p>
+          <p className="truncate text-xs font-medium text-white" title={title}>
+            {title}
+          </p>
         </div>
       ) : null}
       {duration > 0 ? (
@@ -1218,7 +1225,9 @@ function RelatedGalleryWallCard({
       />
       <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2 text-xs font-medium text-white">
-        <p className="truncate">{title}</p>
+        <p className="truncate" title={title}>
+          {title}
+        </p>
         <p className="mt-0.5 text-[11px] text-white/75">
           {[
             gallery.imageCount ? `${gallery.imageCount} images` : null,
@@ -1821,7 +1830,9 @@ function RelatedVideoVerticalCard({
             {video.date ? <span>{video.date}</span> : null}
             <span>{feedVideoSource === "video" ? "Full video" : "Preview clip"}</span>
           </div>
-          <p className="mt-1 line-clamp-2 text-base font-semibold leading-tight sm:text-lg">{title}</p>
+          <p className="mt-1 line-clamp-2 text-base font-semibold leading-tight sm:text-lg" title={title}>
+            {title}
+          </p>
           <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-white/85">
             {video.performers.slice(0, 3).map((performer) => (
               <span key={performer.id}>@{performer.name}</span>

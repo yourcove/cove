@@ -2730,7 +2730,9 @@ function GroupItemRow({
         <GroupItemKindIcon kind={host.kind} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground">{host.title}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={host.title}>
+          {host.title}
+        </div>
         <div className="mt-1 flex flex-wrap gap-2 text-xs text-secondary">
           <span>#{item.orderIndex + 1}</span>
           <span>{host.subtitle}</span>
@@ -2916,7 +2918,12 @@ function GroupItemGridCard({
       media={<GroupItemKindIcon kind={host.kind} className="h-10 w-10 text-muted" />}
       body={
         <>
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{host.title}</p>
+          <p
+            className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+            title={host.title}
+          >
+            {host.title}
+          </p>
           <p className="truncate text-xs text-secondary">{host.subtitle}</p>
         </>
       }

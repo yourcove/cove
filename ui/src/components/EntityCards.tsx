@@ -295,7 +295,10 @@ export function PerformerPreviewGrid({
                 </div>
               )}
             </div>
-            <span className="text-xs text-accent group-hover/perf:underline truncate w-full font-medium">
+            <span
+              className="text-xs text-accent group-hover/perf:underline truncate w-full font-medium"
+              title={performer.name}
+            >
               {performer.name}
             </span>
           </a>
@@ -353,7 +356,12 @@ export function GalleryPreviewList({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-medium text-accent">{gallery.title || `Gallery ${gallery.id}`}</div>
+              <div
+                className="truncate text-xs font-medium text-accent"
+                title={gallery.title || `Gallery ${gallery.id}`}
+              >
+                {gallery.title || `Gallery ${gallery.id}`}
+              </div>
               {gallery.date && <div className="truncate text-[10px] text-muted">{gallery.date}</div>}
             </div>
           </a>
@@ -416,7 +424,9 @@ function EntityLinkList({
             className="flex items-center gap-2 rounded px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-card-hover hover:underline"
           >
             <EntityLinkIcon page={page} color={item.color} />
-            <span className="min-w-0 truncate">{item.label}</span>
+            <span className="min-w-0 truncate" title={item.label}>
+              {item.label}
+            </span>
           </a>
         );
       })}
@@ -445,7 +455,9 @@ function TagLinkList({ items, onNavigate }: { items: TagType[]; onNavigate?: (ro
               className="flex items-center gap-2 rounded px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-card-hover hover:underline"
             >
               <EntityLinkIcon page="tag" color={tag.color ?? tag.tagGroupColor} />
-              <span className="min-w-0 truncate">{tag.name}</span>
+              <span className="min-w-0 truncate" title={tag.name}>
+                {tag.name}
+              </span>
             </a>
           </TagMediaHover>
         );
@@ -786,7 +798,9 @@ export function VideosPopoverContent({ filter }: { filter: Record<string, string
               (e.target as HTMLImageElement).style.display = "none";
             }}
           />
-          <span className="text-[11px] text-foreground truncate">{s.title || "Untitled"}</span>
+          <span className="text-[11px] text-foreground truncate" title={s.title || "Untitled"}>
+            {s.title || "Untitled"}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -844,7 +858,9 @@ export function AudiosPopoverContent({ filter }: { filter: AudioFilterCriteria }
       {items.map((audio) => (
         <div key={audio.id} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-card">
           <Headphones className="h-3.5 w-3.5 flex-shrink-0 text-muted" />
-          <span className="truncate text-[11px] text-foreground">{getAudioDisplayTitle(audio)}</span>
+          <span className="truncate text-[11px] text-foreground" title={getAudioDisplayTitle(audio)}>
+            {getAudioDisplayTitle(audio)}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -870,7 +886,9 @@ export function TextsPopoverContent({ filter }: { filter: TextFilterCriteria }) 
       {items.map((text) => (
         <div key={text.id} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-card">
           <FileText className="h-3.5 w-3.5 flex-shrink-0 text-muted" />
-          <span className="truncate text-[11px] text-foreground">{getTextDisplayTitle(text)}</span>
+          <span className="truncate text-[11px] text-foreground" title={getTextDisplayTitle(text)}>
+            {getTextDisplayTitle(text)}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -945,7 +963,9 @@ export function StudiosPopoverContent({ filter }: { filter: Record<string, strin
             ) : (
               <Building2 className="w-4 h-4 text-muted flex-shrink-0" />
             )}
-            <span className="text-[11px] text-accent hover:underline truncate">{s.name}</span>
+            <span className="text-[11px] text-accent hover:underline truncate" title={s.name}>
+              {s.name}
+            </span>
           </a>
         );
       })}
@@ -983,7 +1003,9 @@ export function GroupsPopoverContent({ filter }: { filter: Record<string, string
           ) : (
             <Layers className="w-4 h-4 text-muted flex-shrink-0" />
           )}
-          <span className="text-[11px] text-foreground truncate">{g.name}</span>
+          <span className="text-[11px] text-foreground truncate" title={g.name}>
+            {g.name}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -1162,7 +1184,7 @@ export function PerformerBadge({
                 </div>
               )}
             </div>
-            <p className="text-xs text-foreground font-medium text-center truncate">{performer.name}</p>
+            <p className="text-xs text-foreground font-medium text-center wrap-anywhere">{performer.name}</p>
           </div>,
           document.body,
         )}
@@ -1238,7 +1260,9 @@ export function EntityRefBadge({
         )}
       </div>
       <div className="min-w-0">
-        <div className="truncate text-sm font-medium text-foreground">{label}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={label}>
+          {label}
+        </div>
         {sublabel ? <div className="mt-0.5 truncate text-xs text-secondary">{sublabel}</div> : null}
       </div>
     </a>
@@ -1448,7 +1472,11 @@ export function VideoCard({
           </p>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
             {video.date && <span>{video.date}</span>}
-            {video.studioName && <span className="truncate">{video.studioName}</span>}
+            {video.studioName && (
+              <span className="truncate" title={video.studioName}>
+                {video.studioName}
+              </span>
+            )}
           </div>
         </div>
         <MediaCardPerformerBadges performerItems={video.performers} onNavigate={onNavigate} />
@@ -1508,10 +1536,15 @@ export function VideoTile({ video, onClick }: VideoTileProps) {
         <RatingBanner rating={undefined} />
       </div>
       <div className="pt-2">
-        <p className="card-title font-medium text-foreground line-clamp-2 group-hover:text-accent">
+        <p
+          className="card-title font-medium text-foreground line-clamp-2 group-hover:text-accent"
+          title={video.title || file?.basename || "Untitled"}
+        >
           {video.title || file?.basename || "Untitled"}
         </p>
-        <p className="mt-0.5 truncate text-xs text-secondary">{video.date || video.studioName || ""}</p>
+        <p className="mt-0.5 truncate text-xs text-secondary" title={video.date || video.studioName}>
+          {video.date || video.studioName || ""}
+        </p>
       </div>
     </a>
   );
@@ -1675,7 +1708,10 @@ export function PerformerTile({
       body={
         <>
           <div className="flex min-w-0 items-start gap-2">
-            <p className="card-title min-w-0 flex-1 line-clamp-2 font-semibold text-foreground group-hover:text-accent">
+            <p
+              className="card-title min-w-0 flex-1 line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+              title={performer.name}
+            >
               {performer.name}
             </p>
             {performer.country ? (
@@ -1926,8 +1962,17 @@ export function StudioTile({
       }
       body={
         <>
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{studio.name}</p>
-          {studio.parentName ? <p className="truncate text-xs text-secondary">{studio.parentName}</p> : null}
+          <p
+            className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+            title={studio.name}
+          >
+            {studio.name}
+          </p>
+          {studio.parentName ? (
+            <p className="truncate text-xs text-secondary" title={studio.parentName}>
+              {studio.parentName}
+            </p>
+          ) : null}
         </>
       }
       footer={
@@ -2129,7 +2174,10 @@ export function ImageTile({
           />
         )}
         {image.studioName && (
-          <div className="absolute top-1 right-1 text-[10px] bg-black/70 px-1 py-0.5 rounded text-white truncate max-w-[80%]">
+          <div
+            className="absolute top-1 right-1 text-[10px] bg-black/70 px-1 py-0.5 rounded text-white truncate max-w-[80%]"
+            title={image.studioName}
+          >
             {image.studioName}
           </div>
         )}
@@ -2151,11 +2199,15 @@ export function ImageTile({
           <a
             {...createRouteLinkProps<HTMLAnchorElement>({ page: "image", id: image.id }, detailsClick)}
             className="relative z-10 card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
+            title={displayTitle}
           >
             {displayTitle}
           </a>
         ) : (
-          <p className="card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent">
+          <p
+            className="card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
+            title={displayTitle}
+          >
             {displayTitle}
           </p>
         )}
@@ -2354,7 +2406,9 @@ export function GalleryTile({
       }
       body={
         <div className="min-w-0">
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{title}</p>
+          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent" title={title}>
+            {title}
+          </p>
           {gallery.date ? <p className="mt-0.5 truncate text-xs text-secondary">{formatDate(gallery.date)}</p> : null}
         </div>
       }
@@ -2508,7 +2562,9 @@ function GroupItemPreviewRow({
   const content = (
     <>
       <GroupItemPreviewMedia item={item} kind={kind} />
-      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground" title={title}>
+        {title}
+      </span>
       {rangeLabel ? <span className="shrink-0 text-[10px] text-muted">{rangeLabel}</span> : null}
     </>
   );
@@ -2727,9 +2783,16 @@ export function GroupTile({
       }
       body={
         <>
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{group.name}</p>
+          <p
+            className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+            title={group.name}
+          >
+            {group.name}
+          </p>
           {group.date || group.studioName ? (
-            <p className="truncate text-xs text-secondary">{group.date || group.studioName}</p>
+            <p className="truncate text-xs text-secondary" title={group.date || group.studioName}>
+              {group.date || group.studioName}
+            </p>
           ) : null}
         </>
       }
@@ -2939,7 +3002,11 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
           </h2>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
             {audio.date ? <span>{audio.date}</span> : null}
-            {audio.studioName ? <span className="truncate">{audio.studioName}</span> : null}
+            {audio.studioName ? (
+              <span className="truncate" title={audio.studioName}>
+                {audio.studioName}
+              </span>
+            ) : null}
           </div>
         </div>
         <div data-audio-preview-ignore onMouseEnter={stopPreview}>
@@ -3061,7 +3128,11 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
           </h2>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
             {text.date ? <span>{text.date}</span> : null}
-            {text.studioName ? <span className="truncate">{text.studioName}</span> : null}
+            {text.studioName ? (
+              <span className="truncate" title={text.studioName}>
+                {text.studioName}
+              </span>
+            ) : null}
           </div>
         </div>
         <MediaCardPerformerBadges performerItems={text.performers} onNavigate={onNavigate} />
@@ -3172,7 +3243,10 @@ export function TagTile({
       }
       body={
         <>
-          <h3 className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent">
+          <h3
+            className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+            title={tag.name}
+          >
             {tag.name}
           </h3>
           {tag.tagGroupName ? (
@@ -3181,7 +3255,9 @@ export function TagTile({
                 className="h-2 w-2 rounded-full border border-border"
                 style={{ backgroundColor: tag.tagGroupColor ?? "transparent" }}
               />
-              <span className="truncate">{tag.tagGroupName}</span>
+              <span className="truncate" title={tag.tagGroupName}>
+                {tag.tagGroupName}
+              </span>
             </div>
           ) : null}
           {tag.description ? <p className="line-clamp-1 text-xs text-secondary">{tag.description}</p> : null}
@@ -3360,8 +3436,13 @@ export function FaceTile({
       }
       body={
         <>
-          <h3 className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent">{title}</h3>
-          <div className="truncate text-xs text-secondary">
+          <h3
+            className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+            title={title}
+          >
+            {title}
+          </h3>
+          <div className="truncate text-xs text-secondary" title={face.performerId ? undefined : face.performerName}>
             {face.performerId && face.performerName
               ? `Updated ${formatDate(face.updatedAt)}`
               : face.performerName || `Updated ${formatDate(face.updatedAt)}`}
@@ -3461,7 +3542,9 @@ function FaceAppearancesPopoverContent({ faceId, hostType }: { faceId: number; h
                     (event.currentTarget as HTMLImageElement).style.display = "none";
                   }}
                 />
-                <span className="truncate text-[11px]">{label}</span>
+                <span className="truncate text-[11px]" title={label}>
+                  {label}
+                </span>
               </>
             )}
           </a>
@@ -3519,7 +3602,10 @@ export function FaceAppearanceTile({
               <span>Image appearance</span>
             )}
           </div>
-          <h3 className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent">
+          <h3
+            className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+            title={hostLabel}
+          >
             {hostLabel}
           </h3>
           {appearance.topConfidence != null ? (
@@ -3681,11 +3767,14 @@ export function SegmentTile({
                 {...createNestedRouteLinkProps<HTMLAnchorElement>(faceRoute, onOpenFace)}
                 aria-label={`Open face ${title}${segment.titleIsSuggestion ? " (suggested)" : ""}`}
                 className="relative z-10 line-clamp-2 min-w-0 hover:text-accent hover:underline"
+                title={title}
               >
                 {title}
               </a>
             ) : (
-              <span className="line-clamp-2 min-w-0">{title}</span>
+              <span className="line-clamp-2 min-w-0" title={title}>
+                {title}
+              </span>
             )}
             {segment.titleIsSuggestion ? <SuggestedNameMarker /> : null}
           </div>
@@ -3699,7 +3788,9 @@ export function SegmentTile({
               {hostTitle}
             </a>
           ) : (
-            <div className="mt-1 truncate text-xs text-secondary">{hostTitle}</div>
+            <div className="mt-1 truncate text-xs text-secondary" title={hostTitle}>
+              {hostTitle}
+            </div>
           )}
         </div>
         {details.length > 0 ? <div className="truncate text-[11px] text-muted">{details.join(" · ")}</div> : null}

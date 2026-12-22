@@ -125,7 +125,10 @@ export function MediaQueuePanel({
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-white">
+                  <div
+                    className="truncate text-xs font-medium text-white"
+                    title={item.title || `${itemLabel === "audio" ? "Audio" : "Video"} ${item.id}`}
+                  >
                     {item.title || `${itemLabel === "audio" ? "Audio" : "Video"} ${item.id}`}
                   </div>
                   <div className="mt-0.5 truncate text-[10px] text-white/45">
