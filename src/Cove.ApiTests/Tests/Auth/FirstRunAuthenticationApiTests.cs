@@ -196,15 +196,19 @@ public sealed class FirstRunAuthenticationApiTests
         login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(unclaimed.Id);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [CoversEndpoint("GET", "/api/auth/bootstrap-status")]
-    public async Task GivenAuthenticationOff_WhenARequestArrivesFromOutside_ThenAuthenticationIsTurnedOnAndTheOwnerStaysUnclaimed()
+    public async Task GivenAuthenticationOff_WhenARequestArrivesFromOutside_ThenAuthenticationIsTurnedOnAndTheOwnerStaysUnclaimed(bool claimsToBeLocal)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var server = await CoveApiServer.StartAsync(
             new Dictionary<string, string> { ["COVE__Auth__Enabled"] = "false" }, ct);
         using var local = new HttpClient { BaseAddress = server.BaseAddress };
         using var outside = CreateOutsideClient(server.BaseAddress);
+        if (claimsToBeLocal)
+            outside.DefaultRequestHeaders.Add("X-Real-IP", "127.0.0.1");
         var ownerId = int.Parse((await GetJsonAsync(local, "/api/auth/me", ct)).GetProperty("user").GetProperty("id").GetString()!);
 
         using (var tripped = await outside.GetAsync("/api/auth/bootstrap-status", ct))
