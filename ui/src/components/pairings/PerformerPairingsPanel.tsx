@@ -480,7 +480,10 @@ export function PerformerPairingsPanel({ performer, onNavigate }: PerformerPairi
             </div>
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-accent">Lineup</p>
-              <p className="truncate text-sm font-semibold text-foreground">
+              <p
+                className="truncate text-sm font-semibold text-foreground"
+                title={[performer.name, ...lineupCoStars.map((coStar) => coStar.name)].join(" + ")}
+              >
                 {[performer.name, ...lineupCoStars.map((coStar) => coStar.name)].join(" + ")}
               </p>
             </div>

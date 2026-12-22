@@ -135,6 +135,7 @@ const PairingRow = memo(function PairingRow({
               route={performerRoute(coStar.id)}
               onNavigate={onNavigate}
               className="truncate text-lg font-bold text-foreground hover:text-accent"
+              title={coStar.name}
             >
               {coStar.name}
             </RouteLink>

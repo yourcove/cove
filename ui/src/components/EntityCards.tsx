@@ -1122,7 +1122,8 @@ export function PerformerBadge({
         const rect = badgeRef.current.getBoundingClientRect();
         const s: React.CSSProperties = { position: "fixed", zIndex: 9999 };
         const spaceBelow = window.innerHeight - rect.bottom;
-        if (spaceBelow > 180) {
+        // Room for the portrait and a name that wraps to a few lines.
+        if (spaceBelow > 260) {
           s.top = rect.bottom + 4;
         } else {
           s.bottom = window.innerHeight - rect.top + 4;
