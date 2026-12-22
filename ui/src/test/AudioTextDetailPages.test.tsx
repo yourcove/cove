@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioDetailPage } from "../pages/AudioDetailPage";
 import { TextDetailPage } from "../pages/TextDetailPage";
+import { AudioQueueProvider, useAudioQueue } from "../state/AudioQueueContext";
 
 const {
   mockAudios,
@@ -17,10 +19,14 @@ const {
   mockGoBack,
   mockTrackInteraction,
   mockHasPermission,
+  mockGoToOrigin,
+  mockNavigateToUrl,
+  audioPlayer,
 } = vi.hoisted(() => ({
   mockAudios: {
     get: vi.fn(),
     update: vi.fn(),
+    delete: vi.fn(),
     incrementLike: vi.fn(),
     streamUrl: vi.fn((id: number) => `/api/audios/${id}/stream`),
   },
@@ -57,6 +63,9 @@ const {
   mockGoBack: vi.fn(),
   mockTrackInteraction: vi.fn(),
   mockHasPermission: vi.fn((_permission: string) => true),
+  mockGoToOrigin: vi.fn(),
+  mockNavigateToUrl: vi.fn(),
+  audioPlayer: { props: {} as Record<string, any> },
 }));
 
 vi.mock("../hooks/useDocumentTitle", () => ({
@@ -101,7 +110,10 @@ vi.mock("../components/AspectRatingsPanel", () => ({
 }));
 
 vi.mock("../components/AudioPlayer", () => ({
-  AudioPlayer: ({ title }: { title: string }) => <div>Audio Player {title}</div>,
+  AudioPlayer: (props: { title: string }) => {
+    audioPlayer.props = props;
+    return <div>Audio Player {props.title}</div>;
+  },
 }));
 
 vi.mock("../components/VideoPlayer", () => ({
@@ -117,7 +129,13 @@ vi.mock("../hooks/useBackNavigation", () => ({
   useBackNavigation: () => ({
     backLabel: "Back",
     goBack: mockGoBack,
+    goToOrigin: mockGoToOrigin,
   }),
+}));
+
+vi.mock("../router/location", async () => ({
+  ...(await vi.importActual<typeof import("../router/location")>("../router/location")),
+  navigateToUrl: mockNavigateToUrl,
 }));
 
 vi.mock("../auth/AuthContext", () => ({
@@ -220,12 +238,17 @@ function renderWithQueryClient(ui: React.ReactNode) {
     },
   });
 
-  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <AudioQueueProvider>{ui}</AudioQueueProvider>
+    </QueryClientProvider>,
+  );
 }
 
 describe("Audio and text detail pages", () => {
   afterEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
     mockHasPermission.mockImplementation(() => true);
     mockAudios.get.mockReset();
     mockTexts.get.mockReset();
@@ -508,5 +531,206 @@ describe("Audio and text detail pages", () => {
 
     expect(await screen.findByText("Text document #22 was not found.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Audio queue playback", () => {
+  const titles: Record<number, string> = { 14: "First song", 15: "Second song", 16: "Third song" };
+
+  function QueuedAudioPage({ ids, openId, autoplay }: { ids: number[]; openId: number; autoplay: boolean }) {
+    const [id, setId] = useState(openId);
+    const { setQueue } = useAudioQueue();
+    useEffect(() => setQueue(ids, openId, undefined, { autoplay }), [autoplay, ids, openId, setQueue]);
+    // navigateToUrl is how the page replaces a deleted audio's history entry.
+    useEffect(() => {
+      mockNavigateToUrl.mockImplementation((url: string) => setId(Number(url.split("/").at(-1))));
+    }, []);
+    return (
+      <>
+        <button onClick={() => setId(15)}>Open 15</button>
+        <AudioDetailPage id={id} onNavigate={(route) => setId(route.id)} />
+      </>
+    );
+  }
+
+  async function renderQueue(options: { ids?: number[]; openId?: number; autoplay?: boolean } = {}) {
+    mockAudios.get.mockImplementation(async (id: number) => buildAudio({ id, title: titles[id] }));
+    mockAudios.delete.mockResolvedValue(undefined);
+    const { ids = [14, 15, 16], openId = 14, autoplay = false } = options;
+    renderWithQueryClient(<QueuedAudioPage ids={ids} openId={openId} autoplay={autoplay} />);
+    await screen.findByText(`Audio Player ${titles[openId]}`);
+  }
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    mockAudios.get.mockReset();
+  });
+
+  it("starts the next audio when one ends and auto-advance is on", async () => {
+    await renderQueue({ autoplay: true });
+    expect(audioPlayer.props.autostart).toBe(false);
+
+    act(() => {
+      // The browser reports a pause before the end.
+      audioPlayer.props.onPlaybackStateChange(false);
+      audioPlayer.props.onPause();
+      audioPlayer.props.onEnded();
+    });
+
+    expect(await screen.findByText("Audio Player Second song")).toBeInTheDocument();
+    expect(audioPlayer.props.autostart).toBe(true);
+    expect(screen.getByTitle("Show selected queue")).toHaveTextContent("2/3");
+  });
+
+  it("stays on the ended audio when auto-advance is off", async () => {
+    await renderQueue();
+    await act(async () => audioPlayer.props.onEnded());
+    expect(screen.getByText("Audio Player First song")).toBeInTheDocument();
+  });
+
+  it.each([true, false])("keeps the playback state when moving by hand (playing: %s)", async (playing) => {
+    await renderQueue();
+    act(() => audioPlayer.props.onPlaybackStateChange(playing));
+    act(() => audioPlayer.props.onNext());
+    await screen.findByText("Audio Player Second song");
+    expect(audioPlayer.props.autostart).toBe(playing);
+  });
+
+  it("keeps the current audio on screen while the next one loads", async () => {
+    await renderQueue();
+    let load!: () => void;
+    mockAudios.get.mockImplementation(
+      (id: number) => new Promise((resolve) => (load = () => resolve(buildAudio({ id, title: titles[id] })))),
+    );
+    await act(async () => audioPlayer.props.onNext());
+    expect(screen.getByText("Audio Player First song")).toBeInTheDocument();
+    await act(async () => load());
+    expect(await screen.findByText("Audio Player Second song")).toBeInTheDocument();
+  });
+
+  it("offers previous and next only where the queue has them", async () => {
+    await renderQueue({ ids: [14, 15] });
+    expect(audioPlayer.props.onPrev).toBeUndefined();
+    act(() => audioPlayer.props.onNext());
+    await screen.findByText("Audio Player Second song");
+    expect(audioPlayer.props.onPrev).toBeDefined();
+    expect(audioPlayer.props.onNext).toBeUndefined();
+  });
+
+  it("opens an audio chosen in the queue panel, and clears the queue", async () => {
+    await renderQueue();
+    fireEvent.click(screen.getByTitle("Show selected queue"));
+    expect(screen.getByText("3 audios")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Audio 16/ }));
+    expect(await screen.findByText("Audio Player Third song")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByTitle("Show selected queue")).not.toBeInTheDocument();
+  });
+
+  async function deleteShownAudio() {
+    fireEvent.click(screen.getByTitle("More actions"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Audio" }));
+  }
+
+  it("saves Organized for the audio it was set on when the queue moves on before the reply", async () => {
+    await renderQueue();
+    let reply!: () => void;
+    mockAudios.update.mockImplementation(
+      (id: number) => new Promise((resolve) => (reply = () => resolve(buildAudio({ id, title: titles[id] })))),
+    );
+    fireEvent.click(screen.getByTitle("Organized"));
+    await waitFor(() => expect(mockAudios.update).toHaveBeenCalledWith(14, { organized: false }));
+    act(() => audioPlayer.props.onNext());
+    await screen.findByText("Audio Player Second song");
+    await act(async () => {
+      reply();
+      // Let the reply reach the cache and the page before looking.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByText("Audio Player Second song")).toBeInTheDocument();
+  });
+
+  it("starts the chosen audio even when the current one ends while it loads", async () => {
+    await renderQueue();
+    let load!: () => void;
+    mockAudios.get.mockImplementation(
+      (id: number) => new Promise((resolve) => (load = () => resolve(buildAudio({ id, title: titles[id] })))),
+    );
+    act(() => audioPlayer.props.onPlaybackStateChange(true));
+    await act(async () => audioPlayer.props.onNext());
+    act(() => {
+      audioPlayer.props.onPlaybackStateChange(false);
+      audioPlayer.props.onPause();
+      audioPlayer.props.onEnded();
+    });
+    await act(async () => load());
+    await screen.findByText("Audio Player Second song");
+    expect(audioPlayer.props.autostart).toBe(true);
+  });
+
+  it("does not start an audio opened outside the queue controls when the current one ends", async () => {
+    await renderQueue();
+    let load!: () => void;
+    mockAudios.get.mockImplementation(
+      (id: number) => new Promise((resolve) => (load = () => resolve(buildAudio({ id, title: titles[id] })))),
+    );
+    act(() => audioPlayer.props.onPlaybackStateChange(true));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open 15" })));
+    act(() => {
+      audioPlayer.props.onPlaybackStateChange(false);
+      audioPlayer.props.onPause();
+      audioPlayer.props.onEnded();
+    });
+    await act(async () => load());
+    await screen.findByText("Audio Player Second song");
+    expect(audioPlayer.props.autostart).toBe(false);
+  });
+
+  it("likes the audio on screen while the next one loads", async () => {
+    await renderQueue();
+    mockAudios.incrementLike.mockResolvedValue(1);
+    mockAudios.get.mockImplementation(() => new Promise(() => {}));
+    await act(async () => audioPlayer.props.onNext());
+    fireEvent.click(screen.getByRole("button", { name: "Likes" }));
+    await waitFor(() => expect(mockAudios.incrementLike).toHaveBeenCalledWith(14));
+  });
+
+  it("does not start playback for a move from an audio that opened paused", async () => {
+    await renderQueue();
+    act(() => audioPlayer.props.onPlaybackStateChange(true));
+    // Any way of opening another audio replaces the source without a pause event.
+    fireEvent.click(screen.getByRole("button", { name: "Open 15" }));
+    await screen.findByText("Audio Player Second song");
+    expect(audioPlayer.props.autostart).toBe(false);
+    act(() => audioPlayer.props.onNext());
+    await screen.findByText("Audio Player Third song");
+    expect(audioPlayer.props.autostart).toBe(false);
+  });
+
+  it("moves on to the next audio after deleting the current one", async () => {
+    await renderQueue();
+    await deleteShownAudio();
+    await waitFor(() =>
+      expect(mockNavigateToUrl).toHaveBeenCalledWith("/audio/15", expect.objectContaining({ replace: true })),
+    );
+    expect(mockAudios.delete).toHaveBeenCalledWith(14, expect.anything());
+    expect(mockGoToOrigin).not.toHaveBeenCalled();
+  });
+
+  it("keeps playing after deleting the current audio", async () => {
+    await renderQueue();
+    act(() => audioPlayer.props.onPlaybackStateChange(true));
+    await deleteShownAudio();
+    await screen.findByText("Audio Player Second song");
+    expect(audioPlayer.props.autostart).toBe(true);
+  });
+
+  it("leaves the page after deleting the last queued audio", async () => {
+    await renderQueue({ openId: 16 });
+    await deleteShownAudio();
+    await waitFor(() => expect(mockGoToOrigin).toHaveBeenCalled());
+    expect(mockNavigateToUrl).not.toHaveBeenCalled();
   });
 });

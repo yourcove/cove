@@ -71,7 +71,11 @@ import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { PerformerPairingsPanel } from "../components/pairings/PerformerPairingsPanel";
 import { PAIRING_URL_KEYS } from "../utils/performerPairings";
-import { ContextualImageListView, ContextualVideoListView } from "../components/ContextualMediaListViews";
+import {
+  ContextualAudioListView,
+  ContextualImageListView,
+  ContextualVideoListView,
+} from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import {
   AUDIO_CRITERIA,
@@ -1818,6 +1822,16 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
       defaultFilterKey: "audios",
     });
   const [selectAllMatchingPending, setSelectAllMatchingPending] = useState(false);
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      audios.findFiltered({
+        findFilter: nextFilter,
+        ...splitFilterExpression(
+          withRequiredMultiId(objectFilter as AudioFilterCriteria, "performersCriterion", performerId),
+        ),
+      }),
+    [objectFilter, performerId],
+  );
   const {
     data,
     isLoading,
@@ -1831,13 +1845,7 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
   } = useDetailListQuery<Audio>({
     queryKey: ["performer-audios", performerId, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      audios.findFiltered({
-        findFilter: nextFilter,
-        ...splitFilterExpression(
-          withRequiredMultiId(objectFilter as AudioFilterCriteria, "performersCriterion", performerId),
-        ),
-      }),
+    queryFn: queryPage,
   });
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: infiniteFilterKey, objectFilter }),
@@ -1921,9 +1929,11 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="audios"
+      <ContextualAudioListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}

@@ -3737,7 +3737,7 @@ export function SettingsPage() {
                     </div>
                     <CheckboxLabel
                       label="Auto-advance to the next item in a list"
-                      description="When a video finishes, automatically play the next item in the active list or playlist."
+                      description="When a video or audio finishes, automatically play the next item in the active list or playlist."
                       checked={draft.ui.continuePlaylistDefault}
                       onChange={(checked) =>
                         updateDraft((d) => ({ ...d, ui: { ...d.ui, continuePlaylistDefault: checked } }))

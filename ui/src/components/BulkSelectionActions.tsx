@@ -41,6 +41,9 @@ import { GenerateDialog } from "./GenerateDialog";
 import { IdentifyDialog } from "./IdentifyDialog";
 import { MetadataServerBatchDialog } from "./MetadataServerBatchDialog";
 import { VideoQueue } from "./VideoQueue";
+import { audioQueueItem } from "../hooks/useAudioQueueNavigation";
+import { useOptionalAppConfig } from "../state/AppConfigContext";
+import { useOptionalAudioQueue } from "../state/AudioQueueContext";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
 import { MediaScrapeDialog } from "./MediaScrapeDialog";
 import { MergeDialog } from "./MergeDialog";
@@ -288,6 +291,8 @@ export function BulkSelectionActions({
   onNavigate,
   removeFromParent,
 }: Props) {
+  const audioQueue = useOptionalAudioQueue();
+  const continuePlaylist = useOptionalAppConfig()?.config?.ui?.continuePlaylistDefault ?? false;
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
   const [showIdentify, setShowIdentify] = useState(false);
@@ -576,11 +581,12 @@ export function BulkSelectionActions({
       {isAudios && audioItems && onNavigate && (
         <button
           onClick={() => {
-            const selectedAudio = audioItems.find((item) => selectedIds.has(item.id));
-            if (selectedAudio) {
-              onNavigate({ page: "audio", id: selectedAudio.id });
-              onDone();
-            }
+            const selectedAudios = audioItems.filter((item) => selectedIds.has(item.id));
+            if (selectedAudios.length === 0) return;
+            const ids = selectedAudios.map((item) => item.id);
+            audioQueue?.setQueue(ids, ids[0], selectedAudios.map(audioQueueItem), { autoplay: continuePlaylist });
+            onDone();
+            onNavigate({ page: "audio", id: ids[0] });
           }}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-green-400 hover:text-green-300 hover:bg-green-900/20"
         >

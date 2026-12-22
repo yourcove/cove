@@ -13,6 +13,7 @@ import { ExtensionLoadNotice } from "./extensions/ExtensionLoadStatus";
 import { InstallAppPrompt } from "./components/InstallAppPrompt";
 import { UpdateAvailableBanner } from "./components/UpdateAvailableBanner";
 import { canAccessExtensionContribution } from "./extensions/extension-permissions";
+import { AudioQueueProvider } from "./state/AudioQueueContext";
 import { VideoQueueProvider } from "./state/VideoQueueContext";
 import { SetupWizardPage } from "./pages/SetupWizardPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -295,12 +296,14 @@ export default function App() {
               <ThemeGate>
                 <KeyboardShortcutProvider>
                   <VideoQueueProvider>
-                    <AppFloatingUI />
-                    <AppKeyboardShortcuts navigate={navigate} />
-                    <ExtensionKeyboardActions route={route} />
-                    <ConfirmationProvider>
-                      <AppShell route={route} navigate={navigate} />
-                    </ConfirmationProvider>
+                    <AudioQueueProvider>
+                      <AppFloatingUI />
+                      <AppKeyboardShortcuts navigate={navigate} />
+                      <ExtensionKeyboardActions route={route} />
+                      <ConfirmationProvider>
+                        <AppShell route={route} navigate={navigate} />
+                      </ConfirmationProvider>
+                    </AudioQueueProvider>
                   </VideoQueueProvider>
                 </KeyboardShortcutProvider>
               </ThemeGate>

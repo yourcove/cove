@@ -85,7 +85,11 @@ import { CoverImageDialog } from "../components/CoverImageDialog";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { TagMetadataTaggerDialog } from "../components/MetadataTaggerDialog";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
-import { ContextualImageListView, ContextualVideoListView } from "../components/ContextualMediaListViews";
+import {
+  ContextualAudioListView,
+  ContextualImageListView,
+  ContextualVideoListView,
+} from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import {
   AUDIO_CRITERIA,
@@ -1260,6 +1264,21 @@ function TagAudiosPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "audios",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      audios.findFiltered({
+        findFilter: nextFilter,
+        ...splitFilterExpression(
+          withRequiredMultiId(
+            objectFilter as AudioFilterCriteria,
+            "tagsCriterion",
+            tagId,
+            includeSubTags ? -1 : undefined,
+          ),
+        ),
+      }),
+    [includeSubTags, objectFilter, tagId],
+  );
   const {
     data,
     isLoading,
@@ -1273,18 +1292,7 @@ function TagAudiosPanel({
   } = useDetailListQuery<Audio>({
     queryKey: ["tag-audios", tagId, objectFilter, includeSubTags],
     filter,
-    queryFn: (nextFilter) =>
-      audios.findFiltered({
-        findFilter: nextFilter,
-        ...splitFilterExpression(
-          withRequiredMultiId(
-            objectFilter as AudioFilterCriteria,
-            "tagsCriterion",
-            tagId,
-            includeSubTags ? -1 : undefined,
-          ),
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1350,9 +1358,11 @@ function TagAudiosPanel({
       empty={<EmptyPanel icon={<Headphones className="h-12 w-12" />} message="No audios with this tag" />}
     >
       <>
-        <RelatedEntityListView
-          entityType="audios"
+        <ContextualAudioListView
           items={items}
+          filter={filter}
+          totalCount={data.totalCount}
+          queryPage={queryPage}
           displayMode={displayMode}
           zoomLevel={zoomLevel}
           selectedIds={selectedIds}

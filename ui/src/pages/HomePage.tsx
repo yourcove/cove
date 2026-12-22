@@ -68,6 +68,7 @@ import {
 } from "lucide-react";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { useAudioQueueNavigation } from "../hooks/useAudioQueueNavigation";
 import { useVideoQueueNavigation } from "../hooks/useVideoQueueNavigation";
 import { readAuthenticatedUserHomePageContent } from "../utils/userUiPreferences";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
@@ -2622,6 +2623,12 @@ function SavedFilterRecommendationRow({
     [hasObjectFilter, parsedObjectFilter],
   );
 
+  const queryAudioPage = useCallback(
+    (page: FindFilter) =>
+      hasObjectFilter ? audios.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : audios.find(page),
+    [hasObjectFilter, parsedObjectFilter],
+  );
+
   const queryImagePage = useCallback(
     (page: FindFilter) =>
       hasObjectFilter ? images.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : images.find(page),
@@ -2652,10 +2659,7 @@ function SavedFilterRecommendationRow({
             groups.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
         : (page: number) => groups.find({ ...findFilter, page }),
       images: (page: number) => queryImagePage({ ...findFilter!, page }),
-      audios: hasObjectFilter
-        ? (page: number) =>
-            audios.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
-        : (page: number) => audios.find({ ...findFilter, page }),
+      audios: (page: number) => queryAudioPage({ ...findFilter!, page }),
       texts: hasObjectFilter
         ? (page: number) =>
             texts.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
@@ -2763,6 +2767,7 @@ function SavedFilterRecommendationRow({
     segmentProfileId,
     perPage,
     queryVideoPage,
+    queryAudioPage,
     queryImagePage,
     queryClient,
     principalKey,
@@ -2783,13 +2788,22 @@ function SavedFilterRecommendationRow({
     engagementHostType ?? "video",
     engagementHostType ? items.map((item: any) => item.id) : [],
   );
+  // An audio row opens its audios with a queue, a video row its videos; any other route passes through both.
+  const { navigateFromList: navigateFromAudios } = useAudioQueueNavigation({
+    items: mode === "audios" ? items : [],
+    filter: { ...findFilter, page: 1, perPage: items.length || perPage },
+    totalCount: itemQuery.totalCount,
+    infinitePageSize: false,
+    queryPage: queryAudioPage,
+    onNavigate,
+  });
   const { navigateFromList } = useVideoQueueNavigation({
     items: mode === "videos" ? items : [],
     filter: { ...findFilter, page: 1, perPage: items.length || perPage },
     totalCount: itemQuery.totalCount,
     infinitePageSize: false,
     queryPage: queryVideoPage,
-    onNavigate,
+    onNavigate: navigateFromAudios,
   });
   const imageLightbox = useDashboardImageLightbox({
     items: mode === "images" ? items : [],
