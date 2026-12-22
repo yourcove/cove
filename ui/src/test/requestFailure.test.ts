@@ -27,6 +27,19 @@ describe("API validation failure details", () => {
     expect(getApiValidationFailureDetail(error)).toBe(message);
   });
 
+  it("tells a request timeout from a query the database stopped", () => {
+    const message = "The database took too long to complete this request, so it was stopped.";
+    const stopped = new Error(`API Error 504: ${JSON.stringify({ code: "QUERY_TIMEOUT", message })}`);
+    const timedOut = new DOMException("API request timed out after 15000 ms.", "TimeoutError");
+
+    expect(getRequestFailureDetail(stopped, "available")).toBe(message);
+    expect(getRequestFailureDetail(timedOut, "available")).toContain("Settings → Server → Host & Network");
+    // Something behind the server timed out, which the setting does not change.
+    expect(getRequestFailureDetail(new Error("API Error 503: The provider timed out."), "available")).toBe(
+      "The request timed out. Please try again.",
+    );
+  });
+
   it("shows safe conflict recovery instructions for mutation failures", () => {
     const message =
       "This tag can’t be deleted because it is still referenced by:\n• Library Helper\n• Segment Studio\nRemove or retag the related records in the listed extensions, then try again.";

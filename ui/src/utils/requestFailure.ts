@@ -53,9 +53,10 @@ export function getRequestFailureDetail(error: unknown, availability: ServerAvai
 
   const message = error instanceof Error ? error.message : String(error ?? "");
   const apiError = getApiErrorDetails(message);
-  if ((error instanceof DOMException && error.name === "TimeoutError") || /\btimed out\b/i.test(message)) {
-    return "The request timed out. Please try again.";
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return "The request timed out. Please try again. If this keeps happening, an administrator can raise the request timeout under Settings → Server → Host & Network.";
   }
+  if (/\btimed out\b/i.test(message)) return "The request timed out. Please try again.";
   if (error instanceof TypeError) {
     return "The request could not reach the server. Please try again.";
   }
@@ -66,6 +67,8 @@ export function getRequestFailureDetail(error: unknown, availability: ServerAvai
   if (status === 409 && apiError?.code === "TAG_DELETE_EXTENSION_REFERENCES" && apiError.detail) {
     return apiError.detail;
   }
+  // Cove's own answer when the database stopped a slow query, which raising the request timeout does not change.
+  if (apiError?.code === "QUERY_TIMEOUT" && apiError.detail) return apiError.detail;
   if (status >= 500) return "The server returned an error. Please try again.";
   if (Number.isFinite(status)) return "Cove couldn’t complete the request. Please try again.";
   return "Cove couldn’t complete the request. Please try again.";

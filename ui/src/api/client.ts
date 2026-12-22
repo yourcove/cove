@@ -271,7 +271,13 @@ const STATS_FILE_TOTALS_TIMEOUT_MS = 5 * 60_000 + 15_000;
 // ===== Auth-aware fetch =====
 // Lazy import to avoid circular deps; the auth module has no client.ts deps.
 import { authStore } from "../auth/authStore";
-import { serverAwareFetch, type ServerAwareFetchOptions } from "../state/serverAvailability";
+import {
+  API_REQUEST_TIMEOUT_MS,
+  requestTimeoutAtLeast,
+  serverAwareFetch,
+  setRequestTimeoutSeconds,
+  type ServerAwareFetchOptions,
+} from "../state/serverAvailability";
 import { serializeSortClauses } from "../utils/sortClauses";
 import { mediaCacheRevision } from "./mediaCacheRevisions";
 
@@ -322,6 +328,8 @@ async function refreshIfCurrent(rejectedAccessToken: string): Promise<boolean> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: refresh }),
+      // Every page waits for this request, and it does not depend on the size of the library.
+      timeoutMs: API_REQUEST_TIMEOUT_MS,
     });
     if (res.status === 409) {
       const body = (await res.json().catch(() => null)) as { code?: string } | null;
@@ -473,13 +481,20 @@ const CRITERION_MODIFIER_MAP: Record<string, string> = {
   NOT_UNDER_PATH: "notUnderPath",
 };
 
+/** Lets the request timeout setting raise the longer limits of Cove's own slow requests. */
+function withConfiguredTimeout(options?: ServerAwareFetchOptions): ServerAwareFetchOptions | undefined {
+  return typeof options?.timeoutMs === "number"
+    ? { ...options, timeoutMs: requestTimeoutAtLeast(options.timeoutMs) }
+    : options;
+}
+
 async function request<T>(path: string, options?: ServerAwareFetchOptions): Promise<T> {
   const headers = new Headers(options?.headers);
   if (!(options?.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const res = await authedFetch(`${API_BASE}${path}`, {
-    ...options,
+    ...withConfiguredTimeout(options),
     headers,
   });
   if (!res.ok) {
@@ -501,7 +516,7 @@ function normalizeApiPath(path: string): string {
 
 async function requestOptional<T>(path: string, options?: ServerAwareFetchOptions): Promise<T | null> {
   const res = await authedFetch(`${API_BASE}${path}`, {
-    ...options,
+    ...withConfiguredTimeout(options),
     headers: {
       "Content-Type": "application/json",
       ...options?.headers,
@@ -2126,7 +2141,7 @@ async function uploadImage(path: string, file: File): Promise<{ blobId: string }
   const res = await authedFetch(`${API_BASE}${path}`, {
     method: "POST",
     body: formData,
-    timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+    timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
   return res.json();
@@ -2202,7 +2217,11 @@ export const entityImages = {
 
 // ===== System =====
 export const system = {
-  status: () => request<SystemStatus>("/system/status"),
+  status: async () => {
+    const status = await request<SystemStatus>("/system/status");
+    setRequestTimeoutSeconds(status.requestTimeoutSeconds);
+    return status;
+  },
   httpsStatus: () => request<HttpsStatus>("/https"),
   shutdown: () => request<{ message: string }>("/system/shutdown", { method: "POST" }),
   stats: (signal?: AbortSignal) => request<Stats>("/system/stats?includeFileTotals=false", { signal }),
@@ -2223,7 +2242,7 @@ export const system = {
     const res = await authedFetch(`${API_BASE}/system/ui/favicon`, {
       method: "POST",
       body: form,
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const text = await res.text();
@@ -2237,7 +2256,7 @@ export const system = {
     const res = await authedFetch(`${API_BASE}/system/ui/logo`, {
       method: "POST",
       body: form,
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const text = await res.text();
@@ -2252,7 +2271,7 @@ export const system = {
     const res = await authedFetch(`${API_BASE}/system/ui/background`, {
       method: "POST",
       body: form,
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const text = await res.text();

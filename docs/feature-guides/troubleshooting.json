@@ -161,7 +161,8 @@
             "Check whether your roles or content rules hide the item.",
             "Remove filters one at a time to find the one that excludes it.",
             "If a scraper or metadata server changed a field unexpectedly, check where the value came from.",
-            "Check that the item appears on its own list page, such as Videos. If it does not, the problem is not search."
+            "Check that the item appears on its own list page, such as Videos. If it does not, the problem is not search.",
+            "If a list or search on a very large library stops with \"The request timed out\", open Settings → Server → Host & Network and choose a longer Request timeout. Then repeat the search. Also report the slow operation to the development team, so that it can be made faster. If the error says that the database took too long, a longer Request timeout does not help. A reverse proxy can also have its own limit, such as proxy_read_timeout in nginx, which is 60 seconds by default."
           ]
         },
         {

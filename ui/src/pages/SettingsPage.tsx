@@ -527,7 +527,7 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
   "api-tokens": "Long-lived personal access tokens. Scope is intersected with your own permissions.",
   "share-links": "Anonymous, time-limited, optionally password-gated read-only links.",
   audit: "Authentication, authorization, and admin action history.",
-  "server-host-network": "Host, port, and runtime listener settings.",
+  "server-host-network": "Host, port, database cache, and request timeout settings.",
   "system-info-about": "Version, project information, and release history.",
   "system-info-runtime-status": "Effective runtime values and shutdown control.",
   "system-info-updates": "Check for new Cove versions, install them, and revert.",
@@ -535,6 +535,7 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
 };
 
 const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
+  "server-host-network": ["timeout", "timed out", "slow"],
   "api-tokens": ["api", "token", "personal access token", "swagger", "openapi", "rest api"],
   "my-appearance-theme": [
     "browser search",
@@ -1387,6 +1388,24 @@ function normalizeConfig(config: CoveConfig): CoveConfig {
       },
     },
   };
+}
+
+const REQUEST_TIMEOUT_OPTIONS = [
+  { value: "15", label: "15 seconds (default)" },
+  { value: "30", label: "30 seconds" },
+  { value: "60", label: "1 minute" },
+  { value: "120", label: "2 minutes" },
+  { value: "300", label: "5 minutes" },
+  { value: "600", label: "10 minutes" },
+  { value: "0", label: "No limit" },
+];
+
+/** The choices, with the current value added when the settings file holds one that is not among them. */
+function requestTimeoutOptions(seconds: number | undefined) {
+  if (seconds === undefined || REQUEST_TIMEOUT_OPTIONS.some((option) => option.value === String(seconds))) {
+    return REQUEST_TIMEOUT_OPTIONS;
+  }
+  return [{ value: String(seconds), label: `${seconds} seconds` }, ...REQUEST_TIMEOUT_OPTIONS];
 }
 
 export function SettingsPage() {
@@ -4764,6 +4783,38 @@ export function SettingsPage() {
                   updateDraft((current) => ({ ...current, databaseCacheMb: value ?? current.databaseCacheMb }))
                 }
               />
+            </div>
+          </SectionCard>
+        )}
+
+        {resolvedActiveTab === "server-host-network" && (
+          <SectionCard
+            title="Request Timeout"
+            description="Requests normally finish within the default 15 seconds. With a very large library or a very complex query, one can occasionally need longer and time out. Choose a longer limit here if that happens."
+          >
+            <div className="space-y-4">
+              <div className="grid gap-4 md:grid-cols-2">
+                <SelectField
+                  label="Request timeout"
+                  description="How long the browser waits for a list, search or other request before it stops with an error."
+                  value={String(draft.requestTimeoutSeconds ?? 15)}
+                  options={requestTimeoutOptions(draft.requestTimeoutSeconds)}
+                  onChange={(value) => updateDraft((current) => ({ ...current, requestTimeoutSeconds: Number(value) }))}
+                />
+              </div>
+              <p className="text-sm text-secondary">
+                Please also{" "}
+                <a
+                  href="https://github.com/yourcove/cove/issues/new?template=bug_report.md"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-accent hover:underline"
+                >
+                  report the slow operation
+                </a>{" "}
+                to the development team, so that it can be made faster. Say what you did, how long it took, and roughly
+                how large your library is.
+              </p>
             </div>
           </SectionCard>
         )}

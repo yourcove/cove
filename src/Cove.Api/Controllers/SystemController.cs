@@ -114,6 +114,7 @@ public class SystemController(
         {
             MigrationInProgress = migrations?.Phase,
             SfwMode = coveConfiguration.Ui.SfwMode,
+            RequestTimeoutSeconds = coveConfiguration.RequestTimeoutSeconds,
         });
     }
 

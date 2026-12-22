@@ -6,6 +6,7 @@ import { authStore } from "../auth/authStore";
 
 const mocks = vi.hoisted(() => ({
   me: vi.fn(),
+  API_REQUEST_TIMEOUT_MS: 15_000,
   serverAwareFetch: vi.fn(),
 }));
 
@@ -16,6 +17,7 @@ vi.mock("../api/client", () => ({
 }));
 
 vi.mock("../state/serverAvailability", () => ({
+  API_REQUEST_TIMEOUT_MS: 15_000,
   serverAwareFetch: mocks.serverAwareFetch,
 }));
 
