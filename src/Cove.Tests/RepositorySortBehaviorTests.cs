@@ -782,6 +782,24 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.DoesNotContain(plan, line => line.Contains("Sort", StringComparison.Ordinal));
     }
 
+    // Deep pages skip every image before them, so the date index must hold all that the sort reads.
+    [Fact]
+    public async Task ImageDateSort_IsServedFromTheIndexAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        var sql = ImageRepository.ApplyImageDateSort(context.Images.IgnoreQueryFilters(), desc: true).AsSingleQuery().Select(image => image.Id).ToQueryString();
+
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+        await context.Database.ExecuteSqlRawAsync("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_sort = off", ct);
+        await using var explain = context.Database.GetDbConnection().CreateCommand();
+        explain.Transaction = transaction.GetDbTransaction();
+        explain.CommandText = "EXPLAIN " + sql;
+        var plan = (string?)await explain.ExecuteScalarAsync(ct);
+
+        Assert.StartsWith("Index Only Scan Backward using \"IX_images_Date_undated_first\"", plan, StringComparison.Ordinal);
+    }
+
     // A filtered date or title sort finds up to FilterFirstLimit matches before it sorts. Both paths return the
     // same pages and total, and a limit equal to the number of matches still counts as all of them.
     [Theory]
@@ -811,6 +829,43 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.Equal(3, first.TotalCount);
         Assert.Equal(["c"], second.Items.Select(image => image.Title));
         Assert.Equal(FindFilter.UncountedTotal, second.TotalCount);
+    }
+
+    // Pages past the middle are read from the end of the list. They must hold what reading from the start gives,
+    // with ties, undated and nameless images, a short last page and a page past the end.
+    [Fact]
+    public async Task DeepImagePages_ReadFromTheEnd_MatchPagesReadFromTheStart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        var date = new DateOnly(2021, 1, 1);
+        context.Images.AddRange(
+            new Image { Title = "b", Date = date },
+            new Image { Title = "b", Date = date },
+            new Image { Title = "a" },
+            new Image(),
+            new Image { Title = "" },
+            new Image { Title = "c", Date = date.AddDays(1) },
+            new Image { Title = "image 10", Date = date.AddDays(-1) },
+            new Image { Title = "image 9" });
+        await context.SaveChangesAsync(ct);
+        var fromStart = new ImageRepository(context) { DeepPageOffset = int.MaxValue };
+        var fromEnd = new ImageRepository(context) { DeepPageOffset = 0 };
+
+        foreach (var sort in new[] { "title", "date", "updated_at", "created_at" })
+        foreach (var direction in new[] { Cove.Core.Enums.SortDirection.Asc, Cove.Core.Enums.SortDirection.Desc })
+        foreach (var skipCount in new[] { true, false })
+        foreach (var filter in new[] { null, new ImageFilter { Organized = false } })
+        for (var page = 1; page <= 4; page++)
+        {
+            var find = new FindFilter { Page = page, PerPage = 3, Sort = sort, Direction = direction, SkipCount = skipCount };
+            var expected = await fromStart.FindAsync(filter, find, ct);
+            var actual = await fromEnd.FindAsync(filter, find, ct);
+
+            Assert.Equal(page switch { 1 or 2 => 3, 3 => 2, _ => 0 }, expected.Items.Count);
+            Assert.Equal(expected.Items.Select(image => image.Id), actual.Items.Select(image => image.Id));
+            Assert.Equal(expected.TotalCount, actual.TotalCount);
+        }
     }
 
     // Undated images, galleries and groups count as the oldest, as videos do: first from oldest, last from

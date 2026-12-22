@@ -13,8 +13,7 @@ namespace Cove.Data.Migrations
             // Image, gallery and group date sorts treat undated rows as the oldest by ordering on
             // COALESCE(date, '-infinity'), as video date sorts do. No plain index can serve that key, so without
             // these PostgreSQL scans and sorts the whole table for every page. They serve the first page in both
-            // directions.
-            migrationBuilder.Sql("CREATE INDEX \"IX_images_Date_undated_first\" ON \"images\" (COALESCE(\"Date\", '-infinity'::date), \"Id\");");
+            // directions. The images index is built by CoverImageDateSortIndex, which also stores the date in it.
             migrationBuilder.Sql("CREATE INDEX \"IX_galleries_Date_undated_first\" ON \"galleries\" (COALESCE(\"Date\", '-infinity'::date), \"Id\");");
             migrationBuilder.Sql("CREATE INDEX \"IX_groups_Date_undated_first\" ON \"groups\" (COALESCE(\"Date\", '-infinity'::date), \"Id\");");
         }

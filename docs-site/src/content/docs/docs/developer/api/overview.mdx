@@ -112,7 +112,7 @@ Common paginated responses return `items`, `totalCount`, `page`, and `perPage`:
 
 Do not assume every list uses the same maximum `perPage` or sort vocabulary. Some specialized endpoints return a `hasMore` value or a resource-specific response instead of `totalCount`.
 
-Counting every match is the most expensive part of a broad search, so the video and image lists can skip it. Pass `skipCount=true` to `GET /api/videos` or `GET /api/images`, or `"skipCount": true` in the `findFilter` of `POST /api/videos/find` or `POST /api/images/find`, when you already have the total, for example from `POST /api/videos/aggregate` or `POST /api/images/aggregate`. The response then reports `totalCount` as `-1` unless the request still needed a count, such as one with `perPage` set to `0`. Other lists ignore `skipCount` and always count.
+Counting every match is the most expensive part of a broad search, so the video and image lists can skip it. Pass `skipCount=true` to `GET /api/videos` or `GET /api/images`, or `"skipCount": true` in the `findFilter` of `POST /api/videos/find` or `POST /api/images/find`, when you already have the total, for example from `POST /api/videos/aggregate` or `POST /api/images/aggregate`. The response then reports `totalCount` as `-1` unless the request still needed a count, such as one with `perPage` set to `0`. An image list may still count for a page deep in the list, and reports `-1` there too. Other lists ignore `skipCount` and always count.
 
 ## Advanced filtering
 

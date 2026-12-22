@@ -77,6 +77,27 @@ public sealed class ListCountTests
         Assert.DoesNotContain(commands.Texts, text => text.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
     }
 
+    // Only a page that may be past the middle needs the total to choose the end to read from.
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public async Task UncountedDeepImagePage_CountsOnlyWhenItMayBePastTheMiddle(int page, bool counts)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var commands = new CommandRecorder();
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext(options => options.AddInterceptors(commands));
+        db.Images.AddRange(Enumerable.Range(0, 10).Select(_ => new Image()));
+        await db.SaveChangesAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("ANALYZE images", ct);
+
+        var result = await new ImageRepository(db) { DeepPageOffset = 0 }
+            .FindAsync(null, new FindFilter { Page = page, PerPage = 3, Sort = "date", SkipCount = true }, ct);
+
+        Assert.Equal(3, result.Items.Count);
+        Assert.Equal(counts, commands.Texts.Any(text => text.Contains("COUNT(", StringComparison.OrdinalIgnoreCase)));
+    }
+
     // The read scope of a restricted user replaces the authorization function that the query filter runs for each
     // image. Sorting the matches must not bring it back; only loading the page's own images runs it.
     [Fact]

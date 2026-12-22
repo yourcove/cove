@@ -2445,6 +2445,13 @@ public class ImageRepository : IImageRepository
     /// </summary>
     internal int FilterFirstLimit { get; init; } = 20_000;
 
+    /// <summary>
+    /// From this offset on, a page past the middle of the list is read from the end of the sort's index, so it
+    /// skips the images after it instead of the many more before it. That needs the total, so a request that did
+    /// not ask for one may still count.
+    /// </summary>
+    internal int DeepPageOffset { get; init; } = 10_000;
+
     private static readonly System.Linq.Expressions.Expression<Func<Image, string?>> DisplayTitleSelector = image =>
         image.Title != null && image.Title != ""
             ? image.Title
@@ -2672,18 +2679,33 @@ public class ImageRepository : IImageRepository
             ? FindFilter.UncountedTotal
             : matchCount ?? await filterQuery.AsNoTracking().CountAsync(ct);
 
+        var unsortedQuery = filterQuery;
         filterQuery = sortClauses.Count > 1
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
         if (!hasExplicitSort || FullTextSearchHelpers.IsRelevanceSort(sort))
             filterQuery = ApplyImageRelevanceOrdering(filterQuery, findFilter?.Q);
 
-        var page = findFilter?.Page ?? 1;
-        var pagedIds = await filterQuery
-            .Skip((page - 1) * perPage)
-            .Take(perPage)
-            .Select(i => i.Id)
-            .ToListAsync(ct);
+        var skip = ((findFilter?.Page ?? 1) - 1) * perPage;
+        // Only these orders are sure to be unique, as they end with the id, and cheap to read backwards.
+        var readsBackwards = hasExplicitSort && sortClauses.Count <= 1
+            && (sort is "date" or "title" or "updated_at" or "created_at")
+            && skip >= DeepPageOffset;
+        var matches = totalCount != FindFilter.UncountedTotal ? totalCount : matchCount;
+        if (readsBackwards && matches is null && (isFiltered || !await IsWellBeforeTheMiddleOfAllImagesAsync(skip, ct)))
+            matches = await unsortedQuery.AsNoTracking().CountAsync(ct);
+        List<int> pagedIds;
+        if (readsBackwards && matches is int total && skip > total / 2)
+        {
+            var take = Math.Clamp(total - skip, 0, perPage);
+            if (take == 0) return (Array.Empty<Image>(), totalCount);
+            pagedIds = await filterQuery.Reverse().Skip(total - skip - take).Take(take).Select(i => i.Id).ToListAsync(ct);
+            pagedIds.Reverse();
+        }
+        else
+        {
+            pagedIds = await filterQuery.Skip(skip).Take(perPage).Select(i => i.Id).ToListAsync(ct);
+        }
 
         if (pagedIds.Count == 0)
             return (Array.Empty<Image>(), totalCount);
@@ -2716,6 +2738,16 @@ public class ImageRepository : IImageRepository
             expression = source;
         }
         return false;
+    }
+
+    // PostgreSQL's stored row estimate saves a count for pages it clearly places in the first half. It only
+    // decides which end to read from, so an outdated estimate cannot change the page.
+    private async Task<bool> IsWellBeforeTheMiddleOfAllImagesAsync(int skip, CancellationToken ct)
+    {
+        var estimates = await _db.Database
+            .SqlQuery<double>($"SELECT reltuples::double precision AS \"Value\" FROM pg_class WHERE oid = to_regclass('images')")
+            .ToListAsync(ct);
+        return estimates.Count == 1 && skip < estimates[0] * 0.4;
     }
 
     public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)

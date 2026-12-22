@@ -16,6 +16,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 - Fixed: sorting the **Images** list by title no longer orders every image in the library before it shows the first page. An untitled image now sorts under the file name in its first path in both directions; an untitled image with several differently named files can move, because before it used the first file name from A to Z and the last from Z to A. In a multi-column sort that starts with title, images with neither a title nor a file now come last from Z to A too.
 - Fixed: the **Images** list no longer counts the whole library again on every page. It takes its total from the request that adds up the file sizes, which runs once for each search and filter, so on a large library moving between pages no longer waits for a count. `GET /api/images` and `POST /api/images/find` accept `skipCount`, as the video list does.
 - Fixed: the **Images** list no longer slows down when a filter that matches up to 20,000 images, such as one studio, is sorted by date or title. PostgreSQL could read most of the library to find them.
+- Fixed: the last pages of a large **Images** list open much faster when it is sorted by date, title, updated or created. Cove now reads a page past the middle of the list from its end, and counts the matches first when it has to find the middle. Pages near the middle still take longer than the first and last ones.
 
 ## [1.9.0] - 2026-12-20
 
