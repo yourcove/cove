@@ -242,8 +242,8 @@ public static class FullTextSearchHelpers
         IQueryable<T> query,
         string? search,
         Expression<Func<T, string?>> titleSelector,
-        IReadOnlyList<IQueryable<int>>? candidatePriorityIds = null,
-        IReadOnlyList<Expression<Func<T, string?>>>? phraseSelectors = null)
+        IReadOnlyList<Expression<Func<T, string?>>>? phraseSelectors = null,
+        IReadOnlyList<Expression<Func<T, bool>>>? candidatePriorities = null)
         where T : BaseEntity
     {
         var normalized = Normalize(search);
@@ -290,20 +290,30 @@ public static class FullTextSearchHelpers
                 .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)));
         }
 
-        foreach (var priorityIds in candidatePriorityIds ?? [])
+        foreach (var priority in candidatePriorities ?? [])
         {
-            ordered = prefixQuery is null
-                ? ordered.ThenByDescending(entity => priorityIds.Contains(entity.Id))
-                : ordered.ThenByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                    .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)) == 0
-                        ? priorityIds.Contains(entity.Id)
-                        : false);
+            if (prefixQuery is null)
+            {
+                ordered = ordered.ThenByDescending(priority);
+                continue;
+            }
+
+            Expression<Func<T, bool>> unranked = entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)) == 0;
+            var body = new ParameterReplacer(priority.Parameters[0], unranked.Parameters[0]).Visit(priority.Body)!;
+            ordered = ordered.ThenByDescending(Expression.Lambda<Func<T, bool>>(
+                Expression.Condition(unranked.Body, body, Expression.Constant(false)), unranked.Parameters));
         }
 
         return ordered
             .ThenByDescending(entity => entity.UpdatedAt)
             .ThenBy(entity => entity.Id);
     }
+
+    internal static Expression<Func<T, bool>> Or<T>(Expression<Func<T, bool>> first, Expression<Func<T, bool>> second)
+        => Expression.Lambda<Func<T, bool>>(
+            Expression.OrElse(first.Body, new ParameterReplacer(second.Parameters[0], first.Parameters[0]).Visit(second.Body)!),
+            first.Parameters);
 
     private static string? Normalize(string? search)
     {
@@ -318,7 +328,7 @@ public static class FullTextSearchHelpers
     /// the prefix operator (<c>:*</c>), and combined with AND so every token must match.
     /// Returns <c>null</c> when no usable tokens remain.
     /// </summary>
-    private static string? BuildPrefixQuery(string search)
+    internal static string? BuildPrefixQuery(string search)
     {
         var builder = new StringBuilder();
         var token = new StringBuilder();
