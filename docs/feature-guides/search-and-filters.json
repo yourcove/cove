@@ -50,6 +50,10 @@
           "text": "The search field on a content page is scoped to that content type. It can match titles, descriptions, tags and their aliases, performers and their aliases, and studios."
         },
         {
+          "type": "paragraph",
+          "text": "To find an exact phrase, put it in double quotes. For example, \"harbor at night\" finds items that have these complete words together and in this order. Without the quotes, each word can match in a different place. You can add more words after the phrase, such as \"harbor at night\" boat."
+        },
+        {
           "type": "links",
           "items": [
             {

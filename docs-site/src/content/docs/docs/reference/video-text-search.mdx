@@ -62,6 +62,21 @@ There is also a file-path fallback: a video matches when every distinct query te
 
 If the input contains no letters or digits, text search does not narrow the candidate set.
 
+### Quoted phrases
+
+Put words in double quotes to match them as a phrase. The complete words must occur in the same order, next to each other, in one place: the indexed text, one related name or alias, or one attached file path. A quoted word does not match the start of a longer word. In names and paths, any punctuation can separate the words.
+
+| Query | Matches | Does not match |
+| --- | --- | --- |
+| **"harbor at night"** | The description "Filmed in the harbor at night." or the file name `harbor_at_night.mp4` | A title with **night** and a performer alias with **harbor**, or the description "harbor at nightfall" |
+| **"harbor at night" jo** | The same phrase, and a word that starts with **jo** in the text or **jo** in a related name | The phrase without **jo** |
+
+A query can contain more than one phrase. Every phrase and every term outside the quotes must match. On the **Videos** page, each can come from a different source. A quote without a closing quote has no effect.
+
+In the indexed text, type punctuation between two words that have no space between them. The phrase **"a well-known harbor"** matches the text "a well-known harbor", but **"a well known harbor"** does not. Slashes and periods work in the same way. In a very long text, such as the captions of a long video, Cove can miss a phrase far from the start or one with a very frequent word. **OR**, **NOT**, and a minus sign before a word are not operators.
+
+The search fields on the other content pages and **Search all…** also match quoted phrases, in the values that each one searches. There, a phrase and the other terms must match in the indexed text of the item, in the same related name, or in the same path. The **Segments** page and the search inside a group do not support quoted phrases. In the rules of a dynamic group, only the search for videos and images supports them.
+
 ## Values that require filters
 
 | Not searched directly | Use instead |
@@ -90,14 +105,14 @@ Cove adds the following points and places the highest-scoring videos first:
 
 | Evidence | Points |
 | --- | --- |
-| Title equals the complete trimmed query, without regard to case | 100 |
+| Title equals the complete trimmed query, without regard to case or to the quotes around a phrase | 100 |
 | Title or studio code contains the complete query, or the complete title occurs as a space-delimited phrase in the query | 40 |
 | Description or director contains the complete trimmed query as a contiguous phrase | 4 |
 | Query term belongs to a related name or alias whose complete wording occurs in the query | 20 per distinct term |
 | Query term partially matches a related name or alias, with no exact related match for that term | 8 per distinct term |
 | Indexed video-text match | 8, 2, or 1 per distinct term, as listed above |
 
-The title bonuses can both apply. Exact related matches recognize multiword names and aliases; punctuation separates their words. Each term receives at most one relationship contribution and one indexed-text contribution. Extra aliases, overlapping tags, or repeated text do not multiply those contributions. A file-path fallback match receives no separate bonus.
+The title bonuses can both apply. Exact related matches recognize multiword names and aliases; punctuation separates their words. A quoted phrase counts as one term. Each term receives at most one relationship contribution and one indexed-text contribution. Extra aliases, overlapping tags, or repeated text do not multiply those contributions. A file-path fallback match receives no separate bonus.
 
 For example, two videos with the same title and the same first tag receive the same points for that evidence. If a second search term matches another tag on one video but only its description on the other, the video with the second tag ranks higher. Descriptions are searched literally: a phrase denying an occurrence still text-matches, but contributes fewer points than a confirmed tag.
 
