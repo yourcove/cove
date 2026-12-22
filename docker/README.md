@@ -131,6 +131,7 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__FfmpegPath` | auto-detected | Custom FFmpeg binary path; overrides `ffmpegPath` and `ffprobePath` in `cove-config.json` |
 | `COVE__FfprobePath` | next to FFmpeg | Custom FFprobe binary path; overrides `ffprobePath` in `cove-config.json` |
 | `COVE__Auth__Enabled` | `false` | Enable authentication |
+| `COVE__Auth__KnownProxies__0` | — | Address or CIDR range of a trusted reverse proxy; use `__1`, `__2` and so on for more. Proxies on private addresses are trusted without it, but list each proxy that sits in front of another one |
 | `COVE__Telemetry__Logs__Enabled` | `false` | Export logs over OTLP |
 | `COVE__Telemetry__Traces__Enabled` | `false` | Export request traces over OTLP |
 | `COVE__Telemetry__Metrics__Enabled` | `false` | Export metrics over OTLP |
