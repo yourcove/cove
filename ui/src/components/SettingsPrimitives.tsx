@@ -83,8 +83,8 @@ const fieldDescriptionFallbacks: Record<string, string> = {
   "Allow Research to create new tags": "Lets Research create tag records when applying metadata.",
   Host: "Network interface the Cove API binds to after restart.",
   Port: "HTTP port the Cove API listens on after restart.",
-  "FFmpeg path": "Optional absolute path to the FFmpeg executable.",
-  "FFprobe path": "Optional absolute path to the FFprobe executable.",
+  "FFmpeg path": "The FFmpeg executable that Cove runs.",
+  "FFprobe path": "The FFprobe executable that Cove runs.",
   "Max transcode size": "Maximum output size used for generated transcodes.",
   "Max streaming transcode size": "Maximum output size used for live streaming transcodes.",
   "Hardware acceleration": "Hardware acceleration backend passed to FFmpeg transcode jobs.",
@@ -223,6 +223,20 @@ export function TextField({
         onBlur={onBlur}
         placeholder={placeholder}
         className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
+      />
+    </SettingsField>
+  );
+}
+
+export function ReadOnlyField({ label, value, placeholder }: { label: string; value: string; placeholder?: string }) {
+  return (
+    <SettingsField label={label}>
+      <input
+        type="text"
+        readOnly
+        value={value}
+        placeholder={placeholder}
+        className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-secondary focus:border-accent focus:outline-none"
       />
     </SettingsField>
   );

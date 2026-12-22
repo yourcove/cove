@@ -114,6 +114,7 @@ import {
   SelectField,
   TaskCard,
   TextAreaField,
+  ReadOnlyField,
   TextField,
 } from "../components/SettingsPrimitives";
 import {
@@ -2667,19 +2668,17 @@ export function SettingsPage() {
                   description="FFmpeg binaries, frame extraction, hardware acceleration, and transcode options."
                 >
                   <div className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-2">
-                      <TextField
-                        label="FFmpeg path"
-                        value={draft.ffmpegPath ?? ""}
-                        onChange={(value) => updateDraft((d) => ({ ...d, ffmpegPath: value || undefined }))}
-                        placeholder="C:\\ffmpeg\\bin\\ffmpeg.exe"
-                      />
-                      <TextField
-                        label="FFprobe path"
-                        value={draft.ffprobePath ?? ""}
-                        onChange={(value) => updateDraft((d) => ({ ...d, ffprobePath: value || undefined }))}
-                        placeholder="C:\\ffmpeg\\bin\\ffprobe.exe"
-                      />
+                    <div>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <ReadOnlyField label="FFmpeg path" value={draft.ffmpegPath ?? ""} placeholder="Not found" />
+                        <ReadOnlyField label="FFprobe path" value={draft.ffprobePath ?? ""} placeholder="Not found" />
+                      </div>
+                      <p className="mt-1 text-xs text-secondary">
+                        Cove finds FFmpeg when it starts. To use another build, set the <code>COVE__FfmpegPath</code>{" "}
+                        and <code>COVE__FfprobePath</code> environment variables on the server, or edit{" "}
+                        <code>ffmpegPath</code> and <code>ffprobePath</code> in <code>cove-config.json</code>. In that
+                        file, write Windows paths with forward slashes. Then restart Cove.
+                      </p>
                     </div>
                     <div>
                       <SelectField
