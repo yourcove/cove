@@ -2755,6 +2755,7 @@ export interface CoveConfig {
   previewPreset: string;
   previewAudio: string;
   logLevel: string;
+  /** Read-only: the server ignores changes to the ffmpeg and ffprobe paths. */
   ffmpegPath?: string;
   ffprobePath?: string;
   interface: InterfaceConfig;

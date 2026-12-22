@@ -1707,7 +1707,9 @@ public record CoveConfigDto
     public List<DownloaderPathOverrideDto> DownloaderPathOverrides { get; init; } = [];
     public List<DownloaderSiteCredentialDto> DownloaderSiteCredentials { get; init; } = [];
     public bool CalculateMd5 { get; init; }
+    /// <summary>The ffmpeg Cove runs. Read-only: a settings save or config restore ignores it.</summary>
     public string? FfmpegPath { get; init; }
+    /// <summary>The ffprobe Cove runs. Read-only: a settings save or config restore ignores it.</summary>
     public string? FfprobePath { get; init; }
     public int MaxStreamingTranscodeSize { get; init; }
     // Unified hardware-acceleration policy: "off" | "auto" | "nvenc" | "qsv" | "vaapi" | "amf" | "videotoolbox".

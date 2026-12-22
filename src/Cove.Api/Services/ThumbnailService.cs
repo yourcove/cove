@@ -2106,7 +2106,7 @@ public class ThumbnailService(
 
     /// <summary>Get the H.264 encoder to use for generation, honoring the configured hardware
     /// acceleration preference. The probe result is cached, but the cache is keyed on the
-    /// relevant settings (ffmpeg path + hardware-acceleration mode) so changing those in
+    /// ffmpeg path and the hardware-acceleration mode, so changing the mode in
     /// Settings takes effect immediately, without restarting Cove.</summary>
     private string GetH264Encoder()
     {

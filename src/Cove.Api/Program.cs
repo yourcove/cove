@@ -91,6 +91,18 @@ static int? ReadSavedDatabaseCacheMb(string configPath)
     }
 }
 
+static void ApplySavedFfmpegPaths(CoveConfiguration config, string configPath)
+{
+    try
+    {
+        SavedFfmpegPaths.TryRead(configPath)?.ApplyAtStartup(config);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // The settings file is loaded and reported in full after startup; ffmpeg is detected instead.
+    }
+}
+
 static string GenerateJwtSecret()
     => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -328,6 +340,8 @@ try
         .Select(CoveDefaultPaths.ResolveDataPath)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
+    if (!isTestHarness)
+        ApplySavedFfmpegPaths(coveCfgInstance, Path.Combine(CoveDefaultPaths.GetDataRoot(), "cove-config.json"));
     builder.Services.AddSingleton(coveCfgInstance);
     builder.Services.AddSingleton<IFileManagerLauncher, FileManagerLauncher>();
 

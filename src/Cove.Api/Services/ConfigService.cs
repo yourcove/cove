@@ -8,7 +8,7 @@ namespace Cove.Api.Services;
 /// <summary>
 /// Persists user-editable configuration to a JSON file alongside the app.
 /// The config file is loaded at startup and merged with appsettings.json,
-/// with the user config taking precedence.
+/// with the user config taking precedence, except for the ffmpeg paths (see <see cref="SavedFfmpegPaths"/>).
 /// </summary>
 public class ConfigService
 {
@@ -23,6 +23,8 @@ public class ConfigService
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
     private readonly SemaphoreSlim _lock = new(1, 1);
+    // The paths last read from the file, so a save does not lose them when a hand edit left it malformed.
+    private SavedFfmpegPaths _savedFfmpegPaths = SavedFfmpegPaths.None;
 
     public ConfigService(CoveConfiguration config, ILogger<ConfigService> logger)
         : this(config, logger, Path.Combine(CoveDefaultPaths.GetDataRoot(), "cove-config.json"))
@@ -467,7 +469,10 @@ public class ConfigService
 
     private async Task PersistCurrentConfigAsync()
     {
-        var json = JsonSerializer.Serialize(GetConfig(), _jsonOpts);
+        // The live ffmpeg paths can come from detection or startup configuration. The file keeps its own.
+        _savedFfmpegPaths = SavedFfmpegPaths.TryRead(_configPath) ?? _savedFfmpegPaths;
+        var config = GetConfig() with { FfmpegPath = _savedFfmpegPaths.Ffmpeg, FfprobePath = _savedFfmpegPaths.Ffprobe };
+        var json = JsonSerializer.Serialize(config, _jsonOpts);
         await File.WriteAllTextAsync(_configPath, json);
         _logger.LogInformation("Configuration saved to {Path}", _configPath);
     }
@@ -569,8 +574,8 @@ public class ConfigService
             .ToList();
         cfg.DownloaderSiteCredentials = BuildDownloaderSiteCredentials(dto.DownloaderSiteCredentials ?? [], cfg.DownloaderSiteCredentials);
         cfg.CalculateMd5 = dto.CalculateMd5;
-        cfg.FfmpegPath = string.IsNullOrWhiteSpace(dto.FfmpegPath) ? null : dto.FfmpegPath;
-        cfg.FfprobePath = string.IsNullOrWhiteSpace(dto.FfprobePath) ? null : dto.FfprobePath;
+        // FfmpegPath and FfprobePath are not applied: they choose which program Cove runs, so they are
+        // settled at startup (see SavedFfmpegPaths) and no API caller can change them.
         cfg.MaxStreamingTranscodeSize = dto.MaxStreamingTranscodeSize;
         // Unified hardware acceleration. Use the new field when present; otherwise migrate the legacy
         // EnableFfmpegHwAccel + TranscodeHardwareAcceleration pair from an older saved config.
