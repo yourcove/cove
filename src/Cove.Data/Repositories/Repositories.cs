@@ -2443,7 +2443,8 @@ public class ImageRepository : IImageRepository
     /// first and sorts only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
     /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
     /// library. Broader filters keep that walk: it usually meets a match soon, and finding all of their matches first
-    /// can mean reading every image. Tests lower the limit to reach both paths.
+    /// can mean reading every image. A search whose path matches are resolved to ids finds its matches through indexes,
+    /// so its limit is <see cref="PathSubqueryThreshold"/> when that is higher. Tests lower the limits to reach both paths.
     /// </summary>
     internal int FilterFirstLimit { get; init; } = 20_000;
 
@@ -2528,12 +2529,12 @@ public class ImageRepository : IImageRepository
     /// resolved to ids first, so the condition reads only the image row. Collecting the ids of every match in a
     /// subquery made PostgreSQL look up the matching images one at a time, hundreds of thousands for a common word.
     /// </summary>
-    internal async Task<IQueryable<Image>> ApplyImageSearchAsync(IQueryable<Image> query, string? search, CancellationToken ct)
+    internal async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex)> ApplyImageSearchAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
         var normalized = search?.Trim();
         var prefixQuery = string.IsNullOrWhiteSpace(normalized) ? null : FullTextSearchHelpers.BuildPrefixQuery(normalized);
         if (prefixQuery is null)
-            return query;
+            return (query, false);
 
         // Tags and performers are read through their query filters, so a name the caller may not see matches nothing.
         var lower = normalized!.ToLowerInvariant();
@@ -2553,11 +2554,12 @@ public class ImageRepository : IImageRepository
         var pathImageIds = await FilesWithPathMatching(tokens).OrderBy(_ => 1).Select(file => file.ImageId!.Value)
             .Take(PathSubqueryThreshold + 1).ToArrayAsync(ct);
 
-        return query.Where(FullTextSearchHelpers.Or<Image>(
+        var pathsResolved = pathImageIds.Length <= PathSubqueryThreshold;
+        return (query.Where(FullTextSearchHelpers.Or<Image>(
             image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", prefixQuery))
                 || image.TagIds.Any(id => tagIds.Contains(id))
                 || image.PerformerIds.Any(id => performerIds.Contains(id)),
-            pathImageIds.Length <= PathSubqueryThreshold ? image => pathImageIds.Contains(image.Id) : PathOfOneFileMatches(tokens)));
+            pathsResolved ? image => pathImageIds.Contains(image.Id) : PathOfOneFileMatches(tokens))), pathsResolved);
     }
 
     internal async Task<IQueryable<Image>> ApplyImageRelevanceOrderingAsync(IQueryable<Image> query, string? search, CancellationToken ct)
@@ -2619,9 +2621,10 @@ public class ImageRepository : IImageRepository
             _db.ImageFiles.Where(file => file.ImageId != null),
             (files, token) => files.Where(file => file.Path.ToLower().Contains(token)));
 
-    private async Task<IQueryable<Image>> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct)
+    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
+        var findsMatchesByIndex = false;
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -2654,15 +2657,15 @@ public class ImageRepository : IImageRepository
         // Build filter query once (lightweight, no includes)
         var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
         filterQuery = ApplyImageFilters(filterQuery, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
-        filterQuery = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
+        (filterQuery, findsMatchesByIndex) = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
 
-        return await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct);
+        return (await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct), findsMatchesByIndex);
     }
 
     public async Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var filterQuery = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, findsMatchesByIndex) = await BuildFilteredQueryAsync(filter, findFilter, ct);
 
         var perPage = findFilter?.PerPage ?? 25;
 
@@ -2688,10 +2691,11 @@ public class ImageRepository : IImageRepository
         // sort's index through the whole library looking for the few images that match.
         if (isFiltered && (sort is "date" or "title" or "path" || !string.IsNullOrWhiteSpace(findFilter?.Q)))
         {
+            var limit = findsMatchesByIndex ? Math.Max(FilterFirstLimit, PathSubqueryThreshold) : FilterFirstLimit;
             // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
             // The constant only tells EF Core that the missing order is intended.
-            var matchingIds = await filterQuery.AsNoTracking().OrderBy(_ => 1).Select(image => image.Id).Take(FilterFirstLimit + 1).ToListAsync(ct);
-            if (matchingIds.Count <= FilterFirstLimit)
+            var matchingIds = await filterQuery.AsNoTracking().OrderBy(_ => 1).Select(image => image.Id).Take(limit + 1).ToListAsync(ct);
+            if (matchingIds.Count <= limit)
             {
                 matchCount = matchingIds.Count;
                 // The matches are already authorized. Where the read scope replaced the per-row filter, it stays replaced.
@@ -2783,7 +2787,7 @@ public class ImageRepository : IImageRepository
         using var relativeDates = RelativeDateEvaluation.Begin();
         // Same filtering and ordering as FindAsync, but the ids never leave the lightweight query: no count,
         // no offset and no entity load, so selecting every match costs one projection instead of N pages.
-        var filterQuery = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, _) = await BuildFilteredQueryAsync(filter, findFilter, ct);
 
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2807,7 +2811,7 @@ public class ImageRepository : IImageRepository
     public async Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (query, _) = await BuildFilteredQueryAsync(filter, findFilter, ct);
 
         return await query.AsNoTracking()
             .GroupBy(_ => 1)

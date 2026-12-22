@@ -26,7 +26,7 @@ public sealed class FullTextSearchQueryShapeTests
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var repository = new ImageRepository(db) { PathSubqueryThreshold = pathThreshold };
-        var query = await repository.ApplyImageSearchAsync(db.Images, "blue", TestContext.Current.CancellationToken);
+        var query = (await repository.ApplyImageSearchAsync(db.Images, "blue", TestContext.Current.CancellationToken)).Query;
         var sql = query.Select(image => image.Id).ToQueryString();
 
         Assert.Single(await query.ToArrayAsync(TestContext.Current.CancellationToken));
@@ -56,7 +56,7 @@ public sealed class FullTextSearchQueryShapeTests
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var repository = new ImageRepository(db) { PathSubqueryThreshold = pathThreshold };
-        var query = await repository.ApplyImageSearchAsync(db.Images, "BLUE sky", TestContext.Current.CancellationToken);
+        var query = (await repository.ApplyImageSearchAsync(db.Images, "BLUE sky", TestContext.Current.CancellationToken)).Query;
 
         Assert.Equal(["both in one of two", "one file"], await query.OrderBy(image => image.Title).Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken));
     }
@@ -170,14 +170,14 @@ public sealed class FullTextSearchQueryShapeTests
 
         var imageBase = db.Images.AsNoTracking().Where(image => image.Title != "Unrelated");
         var repository = new ImageRepository(db) { PathSubqueryThreshold = pathThreshold };
-        var query = await repository.ApplyImageSearchAsync(imageBase, "needle", TestContext.Current.CancellationToken);
+        var query = (await repository.ApplyImageSearchAsync(imageBase, "needle", TestContext.Current.CancellationToken)).Query;
 
         var titles = await query.OrderBy(image => image.Title).Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(["Needle title", "Path relation", "Performer relation", "Tag alias relation", "Tag relation"], titles);
 
-        var restricted = await repository.ApplyImageSearchAsync(
-            db.Images.Where(image => image.Title == "Unrelated"), "needle", TestContext.Current.CancellationToken);
+        var restricted = (await repository.ApplyImageSearchAsync(
+            db.Images.Where(image => image.Title == "Unrelated"), "needle", TestContext.Current.CancellationToken)).Query;
         Assert.Empty(await restricted.ToArrayAsync(TestContext.Current.CancellationToken));
     }
 
@@ -200,7 +200,7 @@ public sealed class FullTextSearchQueryShapeTests
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var repository = new ImageRepository(db);
-        var candidates = await repository.ApplyImageSearchAsync(db.Images.AsNoTracking(), "needle", TestContext.Current.CancellationToken);
+        var candidates = (await repository.ApplyImageSearchAsync(db.Images.AsNoTracking(), "needle", TestContext.Current.CancellationToken)).Query;
         var ordered = await repository.ApplyImageRelevanceOrderingAsync(candidates, "needle", TestContext.Current.CancellationToken);
 
         var titles = await ordered.Select(image => image.Title!).ToArrayAsync(TestContext.Current.CancellationToken);

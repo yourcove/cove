@@ -242,7 +242,6 @@ public static class FullTextSearchHelpers
         IQueryable<T> query,
         string? search,
         Expression<Func<T, string?>> titleSelector,
-        IReadOnlyList<IQueryable<int>>? candidatePriorityIds = null,
         IReadOnlyList<Expression<Func<T, string?>>>? phraseSelectors = null,
         IReadOnlyList<Expression<Func<T, bool>>>? candidatePriorities = null)
         where T : BaseEntity
@@ -289,16 +288,6 @@ public static class FullTextSearchHelpers
         {
             ordered = ordered.ThenByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
                 .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)));
-        }
-
-        foreach (var priorityIds in candidatePriorityIds ?? [])
-        {
-            ordered = prefixQuery is null
-                ? ordered.ThenByDescending(entity => priorityIds.Contains(entity.Id))
-                : ordered.ThenByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                    .Rank(EF.Functions.ToTsQuery(SearchConfig, prefixQuery)) == 0
-                        ? priorityIds.Contains(entity.Id)
-                        : false);
         }
 
         foreach (var priority in candidatePriorities ?? [])

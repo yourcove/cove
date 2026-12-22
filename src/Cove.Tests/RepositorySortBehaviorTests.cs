@@ -800,14 +800,14 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.StartsWith("Index Only Scan Backward using \"IX_images_Date_undated_first\"", plan, StringComparison.Ordinal);
     }
 
-    // A search finds up to FilterFirstLimit matches before it sorts, whatever the sort. Both paths, with the path
-    // matches sent as ids or tested on each image's row, return the same pages and total.
+    // A search finds its matches before it sorts, whatever the sort, up to FilterFirstLimit or, with the path matches
+    // resolved to ids, up to PathSubqueryThreshold. Every route returns the same pages and total.
     [Theory]
     [InlineData("path", 0, 0)]
     [InlineData("path", 0, 100_000)]
     [InlineData("path", 20_000, 0)]
     [InlineData("path", 20_000, 100_000)]
-    [InlineData("created_at", 0, 100_000)]
+    [InlineData("created_at", 0, 0)]
     [InlineData("created_at", 20_000, 100_000)]
     public async Task SearchedImageSorts_ReturnTheSamePagesWhetherOrNotMatchesAreFoundFirst(string sort, int limit, int pathThreshold)
     {
@@ -880,6 +880,31 @@ public class RepositorySortBehaviorTests : IAsyncLifetime
         Assert.Equal(expected, await Titles(limit: 0, pathThreshold: 0));
         Assert.Equal(expected, await Titles(limit: 20_000, pathThreshold: 100_000));
         Assert.Equal(expected, await Titles(limit: 20_000, pathThreshold: 0));
+    }
+
+    // One path match is resolved to an id, but the tag matches exceed both limits, so the list is read in its order.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(100_000)]
+    public async Task SearchedImages_WithFewPathsAndManyTagMatches_KeepTheirOrder(int pathThreshold)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var context = CreateContext();
+        var tag = new Tag { Name = "Needle" };
+        Image At(string title, int day) => new() { Title = title, CreatedAt = new DateTime(2024, 1, day, 0, 0, 0, DateTimeKind.Utc) };
+        var byPath = At("b", 2);
+        byPath.Files.Add(new ImageFile { Basename = "needle.jpg", ParentFolder = new Folder { Path = "/library" }, Format = "jpg" });
+        var tagged = new[] { At("c", 3), At("a", 1), At("d", 4) };
+        foreach (var image in tagged)
+            image.ImageTags.Add(new ImageTag { Tag = tag });
+        context.Images.AddRange([byPath, .. tagged, At("other", 5)]);
+        await context.SaveChangesAsync(ct);
+
+        var (items, total) = await new ImageRepository(context) { FilterFirstLimit = 1, PathSubqueryThreshold = pathThreshold }
+            .FindAsync(null, new FindFilter { Q = "needle", Page = 1, PerPage = 3, Sort = "created_at" }, ct);
+
+        Assert.Equal(["a", "b", "c"], items.Select(image => image.Title));
+        Assert.Equal(4, total);
     }
 
     // A filtered date or title sort finds up to FilterFirstLimit matches before it sorts. Both paths return the
