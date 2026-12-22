@@ -580,7 +580,6 @@ describe("Audio queue playback", () => {
   afterEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
-    mockAudios.get.mockReset();
   });
 
   it("starts the next audio when one ends and auto-advance is on", async () => {
@@ -791,8 +790,6 @@ describe("Text queue", () => {
   afterEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
-    mockTexts.get.mockReset();
-    mockTexts.content.mockReset();
   });
 
   it("moves through the queue with the buttons and stops at its ends", async () => {
