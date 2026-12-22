@@ -186,7 +186,7 @@ describe("useVideoQueueNavigation", () => {
 
     expect(await discarded).toBeNull();
     expect(queryPage.mock.calls.map(([filter]) => filter.page)).toEqual([2, 2, 3]);
-    expect(result.current.queue.queue?.videoIds).toEqual([10, 20, 30, 40, 50, 60]);
+    expect(result.current.queue.queue?.itemIds).toEqual([10, 20, 30, 40, 50, 60]);
     expect(result.current.queue.currentId).toBe(50);
     expect(result.current.queue.currentPosition).toBe(5);
   });

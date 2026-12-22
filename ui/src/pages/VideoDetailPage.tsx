@@ -35,7 +35,6 @@ import {
   Clapperboard,
   FolderOpen,
   Layers,
-  List,
   RefreshCw,
   Camera,
   Image,
@@ -43,7 +42,6 @@ import {
   ExternalLink,
   AlertTriangle,
   Download,
-  X,
   Sparkles,
   Volume2,
   Scissors,
@@ -75,7 +73,8 @@ import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
 import { InteractiveRating } from "../components/Rating";
 import { VideoSegmentsPanel } from "../components/VideoSegmentsPanel";
 import { type SegmentFilterState, type SegmentFilterContext, EMPTY_SEGMENT_FILTER } from "../components/segmentFilter";
-import { useVideoQueue, type VideoQueueItem } from "../state/VideoQueueContext";
+import { MediaQueuePanel, MediaQueueToggle } from "../components/MediaQueuePanel";
+import { useVideoQueue } from "../state/VideoQueueContext";
 import { useAppConfig } from "../state/AppConfigContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { extensionTabIcon } from "../extensions/extensionIcon";
@@ -138,7 +137,6 @@ import { applyFormFields, untouchedFieldUpdates, type FormFieldSetters } from ".
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { PlaybackSessionCard } from "../components/PlaybackSessionCard";
 import type { CutRange } from "../utils/videoCut";
-import { LoadedImage } from "../components/LoadedImage";
 
 function directorVideosRoute(director: string) {
   return {
@@ -207,104 +205,6 @@ interface Props {
   onNavigate: (r: any) => void;
 }
 
-function VideoQueuePanel({
-  items,
-  currentId,
-  autoplay,
-  onNavigate,
-  onClose,
-  onClear,
-  onToggleAutoplay,
-}: {
-  items: VideoQueueItem[];
-  currentId: number;
-  autoplay: boolean;
-  onNavigate: (videoId: number, index: number) => void;
-  onClose: () => void;
-  onClear: () => void;
-  onToggleAutoplay: () => void;
-}) {
-  return (
-    <div className="max-h-72 flex-shrink-0 overflow-hidden border-t border-border bg-[#161616] text-white shadow-[0_-8px_24px_rgba(0,0,0,0.28)]">
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-        <div>
-          <div className="text-sm font-semibold">Play Selected Queue</div>
-          <div className="text-xs text-white/50">
-            {items.length} video{items.length === 1 ? "" : "s"}
-          </div>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleAutoplay}
-            className={[
-              "rounded px-2 py-1 text-xs",
-              autoplay ? "bg-accent/20 text-accent" : "text-white/60 hover:bg-white/10 hover:text-white",
-            ].join(" ")}
-          >
-            Auto
-          </button>
-          <button
-            type="button"
-            onClick={onClear}
-            className="rounded px-2 py-1 text-xs text-white/60 hover:bg-white/10 hover:text-white"
-          >
-            Clear
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
-            aria-label="Close queue panel"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-      <div className="max-h-56 overflow-y-auto p-2">
-        <div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
-          {items.map((item, index) => {
-            const active = item.id === currentId;
-            return (
-              <button
-                key={`${item.id}-${index}`}
-                type="button"
-                onClick={() => onNavigate(item.id, index)}
-                className={[
-                  "flex min-w-0 items-center gap-2 rounded border p-1.5 text-left transition",
-                  active
-                    ? "border-accent bg-accent/15"
-                    : "border-white/10 bg-white/[0.03] hover:border-accent/50 hover:bg-white/[0.06]",
-                ].join(" ")}
-              >
-                {item.imagePath ? (
-                  <LoadedImage
-                    src={item.imagePath}
-                    alt=""
-                    className="h-10 w-16 shrink-0 rounded object-cover bg-black"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="flex h-10 w-16 shrink-0 items-center justify-center rounded bg-black/40 text-white/35">
-                    <Clapperboard className="h-4 w-4" />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-white">{item.title || `Video ${item.id}`}</div>
-                  <div className="mt-0.5 truncate text-[10px] text-white/45">
-                    {index + 1}
-                    {active ? " · Now playing" : item.subtitle ? ` · ${item.subtitle}` : ""}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 type TabKey = "details" | "segments" | "filters" | "file-info" | "edit" | "history" | string;
 
 export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onNavigate }: Props) {
@@ -342,7 +242,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     goPrevious,
     goNext,
     clearQueue,
-    removeVideo: removeVideoFromQueue,
+    removeItem: removeVideoFromQueue,
     autoplay: queueAutoplay,
     toggleAutoplay,
   } = useVideoQueue();
@@ -532,7 +432,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         stillShowingDeleted() &&
         queueCurrentId === videoId &&
         hasNext &&
-        (queueNextId != null || (queue?.videoIds.length ?? 0) > 1);
+        (queueNextId != null || (queue?.itemIds.length ?? 0) > 1);
       // The deleted video leaves the queue first, so Previous and the position count no longer include it. That
       // moves the queue onto the following video when it is loaded. When it is not, the queue rests on the one
       // before, and goNext loads the next page onto the deleted video's place; the total that page reports
@@ -787,7 +687,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       return;
     }
 
-    const nextIndex = queue.videoIds.indexOf(id);
+    const nextIndex = queue.itemIds.indexOf(id);
     if (nextIndex >= 0) {
       goToIndex(nextIndex);
     }
@@ -1008,21 +908,12 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       ) : null}
 
       {queueLength > 1 ? (
-        <button
-          type="button"
-          onClick={() => setShowQueuePanel((value) => !value)}
-          className={[
-            "inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs transition",
-            showQueuePanel ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground",
-          ].join(" ")}
-          title="Show selected queue"
-          aria-pressed={showQueuePanel}
-        >
-          <List className="h-4 w-4" />
-          <span>
-            {currentPosition}/{queueLength}
-          </span>
-        </button>
+        <MediaQueueToggle
+          open={showQueuePanel}
+          position={currentPosition}
+          length={queueLength}
+          onToggle={() => setShowQueuePanel((value) => !value)}
+        />
       ) : null}
 
       <div className="relative" ref={opsMenuRef}>
@@ -1425,7 +1316,9 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         />
       ) : null}
       {showQueuePanel && queueLength > 0 ? (
-        <VideoQueuePanel
+        <MediaQueuePanel
+          itemLabel="video"
+          placeholderIcon={<Clapperboard className="h-4 w-4" />}
           items={queueItems}
           currentId={id}
           autoplay={queueAutoplay}
