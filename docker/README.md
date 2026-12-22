@@ -138,7 +138,7 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__Telemetry__ServiceName` | `cove` | Service name reported to the telemetry backend |
 | `COVE__TranscodeHardwareAcceleration` | `none` | Hardware accel: `none`, `nvenc`, `vaapi`, `qsv` |
 
-Saved settings take precedence: once Cove has written `cove-config.json` to `/config`, the values in that file replace those of the environment variables for every setting it contains.
+Except for the FFmpeg and FFprobe paths, saved settings take precedence: once Cove has written `cove-config.json` to `/config`, the values in that file replace those of the environment variables for every setting it contains.
 
 ### Reverse proxies
 
