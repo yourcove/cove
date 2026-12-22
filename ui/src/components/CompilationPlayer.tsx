@@ -884,12 +884,14 @@ export function CompilationPlayer({
                           </span>
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">
+                          <span className="block truncate text-sm font-medium" title={getItemTitle(manifestItem)}>
                             {index + 1}. {getItemTitle(manifestItem)}
                           </span>
                           <span className="sr-only">{getItemTypeLabel(manifestItem)}</span>
                           {subtitle ? (
-                            <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span>
+                            <span className="mt-0.5 block truncate text-xs text-muted" title={subtitle}>
+                              {subtitle}
+                            </span>
                           ) : null}
                         </span>
                       </button>

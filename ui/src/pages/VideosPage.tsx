@@ -1395,8 +1395,14 @@ function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate:
         </div>
       </div>
       <div className="border-t border-border/50 px-2.5 py-2">
-        <p className="line-clamp-2 text-sm font-semibold text-foreground group-hover:text-accent">{group.name}</p>
-        {group.studioName ? <p className="mt-1 truncate text-xs text-muted">{group.studioName}</p> : null}
+        <p className="line-clamp-2 text-sm font-semibold text-foreground group-hover:text-accent" title={group.name}>
+          {group.name}
+        </p>
+        {group.studioName ? (
+          <p className="mt-1 truncate text-xs text-muted" title={group.studioName}>
+            {group.studioName}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -1488,7 +1494,9 @@ function VideoWallCard({
       />
       {showTitle ? (
         <div className="absolute bottom-0 left-0 right-0 p-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-          <p className="text-xs text-white font-medium truncate">{title}</p>
+          <p className="text-xs text-white font-medium truncate" title={title}>
+            {title}
+          </p>
         </div>
       ) : null}
       {duration > 0 && (
@@ -1949,7 +1957,9 @@ function VideoVerticalViewerCard({
             {video.date ? <span>{video.date}</span> : null}
             <span>{feedVideoSource === "video" ? "Full video" : "Preview clip"}</span>
           </div>
-          <p className="mt-1 line-clamp-2 text-base font-semibold leading-tight sm:text-lg">{title}</p>
+          <p className="mt-1 line-clamp-2 text-base font-semibold leading-tight sm:text-lg" title={title}>
+            {title}
+          </p>
           <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-white/85">
             {video.performers.slice(0, 3).map((performer) => (
               <span key={performer.id}>@{performer.name}</span>

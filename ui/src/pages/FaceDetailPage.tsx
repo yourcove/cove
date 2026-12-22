@@ -1254,6 +1254,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         imageAlt={title}
         imageFallback={<Fingerprint className="h-14 w-14" />}
         title={titleWithProvenance}
+        titleText={title}
         counts={[
           {
             key: "appearances",
@@ -1578,7 +1579,9 @@ function FaceCandidateRow({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground">{title}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={title}>
+          {title}
+        </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-secondary">
           {face.performerId && face.performerName ? (
             <span className="inline-flex items-center gap-1 text-accent">
@@ -1764,7 +1767,10 @@ function FacePerformerChip({
   const content = (
     <>
       <Link2 className="h-3.5 w-3.5 shrink-0" />
-      <span className="sr-only">Linked to</span> <span className="min-w-0 truncate">{name}</span>
+      <span className="sr-only">Linked to</span>{" "}
+      <span className="min-w-0 truncate" title={name}>
+        {name}
+      </span>
     </>
   );
   return (

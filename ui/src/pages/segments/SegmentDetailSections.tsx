@@ -46,7 +46,9 @@ export function EntityLink({
     return (
       <span className="inline-flex min-w-0 items-center gap-1.5">
         {icon}
-        <span className="truncate">{label}</span>
+        <span className="truncate" title={label}>
+          {label}
+        </span>
       </span>
     );
   }
@@ -57,7 +59,9 @@ export function EntityLink({
       className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-left text-accent hover:underline"
     >
       {icon}
-      <span className="truncate">{label}</span>
+      <span className="truncate" title={label}>
+        {label}
+      </span>
     </a>
   );
 }
@@ -158,14 +162,16 @@ export function NearbySection({ groups }: { groups: NearbyGroup[] }) {
                       {item.icon}
                       {item.suggested ? (
                         <>
-                          <span aria-hidden className="truncate text-foreground">
+                          <span aria-hidden className="truncate text-foreground" title={item.title}>
                             {item.title}
                           </span>
                           <SuggestedNameMarker />
                           <span className="sr-only">{`${item.title} (suggested)`}</span>
                         </>
                       ) : (
-                        <span className="truncate text-foreground">{item.title}</span>
+                        <span className="truncate text-foreground" title={item.title}>
+                          {item.title}
+                        </span>
                       )}
                     </span>
                     <span className="shrink-0 text-xs text-secondary">

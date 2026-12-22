@@ -381,9 +381,10 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
         imageFallback={<UserRound className="h-20 w-20 text-muted/50" />}
         title={
           <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="name">
-            {performer.name}
+            <span className="min-w-0 truncate">{performer.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={performer.name}
         subtitle={
           performer.disambiguation ? (
             <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="disambiguation">
@@ -930,7 +931,9 @@ function SimilarPerformerAttributeCard({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold text-foreground">{match.performer.name}</div>
+        <div className="truncate text-sm font-semibold text-foreground" title={match.performer.name}>
+          {match.performer.name}
+        </div>
         {match.performer.country ? <div className="mt-1 text-xs text-secondary">{match.performer.country}</div> : null}
         <div className="mt-2 flex flex-wrap gap-1">
           {match.reasons.map((reason) => (
@@ -1166,7 +1169,9 @@ function SimilarPerformerFaceCard({ match, onNavigate }: { match: PerformerFaceM
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-foreground">{match.performerName}</div>
+          <div className="truncate text-sm font-semibold text-foreground" title={match.performerName}>
+            {match.performerName}
+          </div>
           <div className="mt-1 text-xs text-secondary">Best face distance {match.bestDistance.toFixed(3)}</div>
           <div className="mt-1 text-xs text-muted">
             Matched via {match.matchingFaceIds.length} face{match.matchingFaceIds.length === 1 ? "" : "s"}

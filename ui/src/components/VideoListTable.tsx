@@ -351,13 +351,17 @@ function CompilationRow({
                 onNavigate({ page: "compilation", id: group.id }),
               )}
               className="min-w-0 truncate text-left font-medium text-foreground transition-colors hover:text-accent"
+              title={group.name}
             >
               {group.name}
             </a>
             <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-accent">
               Compilation
             </span>
-            <span className="truncate text-xs text-secondary">
+            <span
+              className="truncate text-xs text-secondary"
+              title={[group.studioName, group.date].filter(Boolean).join(" · ")}
+            >
               {[group.studioName, group.date].filter(Boolean).join(" · ")}
             </span>
           </div>

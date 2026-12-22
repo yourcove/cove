@@ -3,6 +3,22 @@ import type { Route } from "../router/location";
 import { createContext, useContext, type MouseEventHandler, type ReactNode } from "react";
 import { toggleOptionsFromEvent, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
 
+/**
+ * The overlay takes the pointer for the whole card, so the browser never shows the tooltips of the text
+ * below it. Copy the tooltip of the element under the pointer to the link.
+ */
+function syncTooltipFromCard(link: HTMLAnchorElement, x: number, y: number) {
+  const card = link.parentElement;
+  const covered = document.elementsFromPoint?.(x, y).find((element) => element !== link);
+  const labelled = covered?.closest("[title]");
+  const tooltip = labelled && labelled !== card && card?.contains(labelled) ? labelled.getAttribute("title") : null;
+  if (!tooltip) {
+    link.removeAttribute("title");
+  } else if (link.getAttribute("title") !== tooltip) {
+    link.setAttribute("title", tooltip);
+  }
+}
+
 export function RouteCardLinkOverlay({
   route,
   onClick,
@@ -30,8 +46,14 @@ export function RouteCardLinkOverlay({
     <a
       {...linkProps}
       aria-label={label}
-      onMouseMove={onMouseMove}
-      onMouseLeave={onMouseLeave}
+      onMouseMove={(event) => {
+        syncTooltipFromCard(event.currentTarget, event.clientX, event.clientY);
+        onMouseMove?.(event);
+      }}
+      onMouseLeave={(event) => {
+        event.currentTarget.removeAttribute("title");
+        onMouseLeave?.(event);
+      }}
       className="absolute inset-0 z-[1]"
       style={
         selectionSafeZone ? { clipPath: "polygon(42px 0, 100% 0, 100% 100%, 0 100%, 0 42px, 42px 42px)" } : undefined

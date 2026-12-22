@@ -1863,6 +1863,7 @@ export function DetailsTab({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-accent hover:underline text-sm block truncate"
+                      title={url}
                     >
                       {url}
                     </a>

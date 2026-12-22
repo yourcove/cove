@@ -445,9 +445,10 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
         imageFallback={<ImageIcon className="h-14 w-14" />}
         title={
           <FieldProvenanceHover fieldProvenance={gallery.fieldProvenance} fieldKey="title">
-            {galleryTitle}
+            <span className="min-w-0 truncate">{galleryTitle}</span>
           </FieldProvenanceHover>
         }
+        titleText={galleryTitle}
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
             {gallery.date ? (

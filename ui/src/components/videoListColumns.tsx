@@ -123,6 +123,7 @@ function InlineRouteLink({
     <a
       {...createNestedRouteLinkProps<HTMLAnchorElement>(route, () => onNavigate(route))}
       className={`inline-block max-w-full truncate align-bottom text-left text-secondary transition-colors hover:text-accent ${className ?? ""}`}
+      title={label}
     >
       {label}
     </a>
@@ -196,7 +197,12 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
     cellClassName: TEXT_CELL,
     render: (video, _engagement, context) => {
       if (!video.studioName) return null;
-      if (video.studioId == null) return <span className="truncate">{video.studioName}</span>;
+      if (video.studioId == null)
+        return (
+          <span className="truncate" title={video.studioName}>
+            {video.studioName}
+          </span>
+        );
       const studioId = video.studioId;
       return (
         <InlineRouteLink

@@ -372,9 +372,10 @@ export function TagDetailPage({ id, onNavigate }: Props) {
         imageFallback={<TagIcon className="h-14 w-14 text-accent" />}
         title={
           <FieldProvenanceHover fieldProvenance={tag.fieldProvenance} fieldKey="name">
-            {tag.name}
+            <span className="min-w-0 truncate">{tag.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={tag.name}
         sortName={
           tag.sortName && tag.sortName !== tag.name ? (
             <FieldProvenanceHover fieldProvenance={tag.fieldProvenance} fieldKey="sortName">

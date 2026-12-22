@@ -367,9 +367,10 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
         imageFallback={<Building2 className="h-14 w-14 text-accent" />}
         title={
           <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="name">
-            {studio.name}
+            <span className="min-w-0 truncate">{studio.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={studio.name}
         subtitle={
           studio.parentName && studio.parentId ? (
             canReadEntity("studio", hasPermission) ? (
@@ -485,7 +486,9 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
                       className="inline-flex max-w-xs items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs text-accent hover:border-accent/60 hover:text-accent-hover"
                     >
                       <LinkIcon className="h-3 w-3 flex-shrink-0" />
-                      <span className="truncate">{formatUrlHost(url)}</span>
+                      <span className="truncate" title={url}>
+                        {formatUrlHost(url)}
+                      </span>
                     </a>
                   ))}
                 </div>
@@ -840,7 +843,11 @@ function StudioMetadataServerPanel({
                           )}
                           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                             <span>ID {match.id}</span>
-                            {match.urls[0] && <span className="truncate">{match.urls[0]}</span>}
+                            {match.urls[0] && (
+                              <span className="truncate" title={match.urls[0]}>
+                                {match.urls[0]}
+                              </span>
+                            )}
                           </div>
                           {match.aliases.length > 0 && (
                             <p className="mt-2 text-xs text-secondary">Aliases: {match.aliases.join(", ")}</p>

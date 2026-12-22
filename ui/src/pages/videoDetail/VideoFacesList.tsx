@@ -270,7 +270,9 @@ function PersonEntry({
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-foreground hover:text-accent hover:underline"
                   >
                     <FaceCrop face={entry.face} className="h-8 w-8" />
-                    <span className="min-w-0 truncate">{label}</span>
+                    <span className="min-w-0 truncate" title={label}>
+                      {label}
+                    </span>
                   </a>
                   <span className="shrink-0 tabular-nums text-secondary" title={detections}>
                     <span aria-hidden>{entry.detectionCount}×</span>
