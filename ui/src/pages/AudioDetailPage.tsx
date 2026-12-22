@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Clapperboard,
@@ -53,6 +53,10 @@ import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { AudioEditPanel } from "./AudioEditPanel";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { LoadedImage } from "../components/LoadedImage";
+import { MediaQueuePanel, MediaQueueToggle } from "../components/MediaQueuePanel";
+import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
+import { useAudioQueue } from "../state/AudioQueueContext";
+import { normalizeStoredResumeTime } from "../utils/playbackResume";
 
 const MediaScrapeDialog = lazy(() =>
   import("../components/MediaScrapeDialog").then((module) => ({ default: module.MediaScrapeDialog })),
@@ -82,8 +86,34 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
   } = useQuery({
     queryKey: ["audio", id],
     queryFn: () => audios.get(id),
+    // Keep the previous audio on screen while the next one loads, as the video page does. Moving through a queue
+    // otherwise drops to the loading skeleton, which unmounts the player between items.
+    placeholderData: keepPreviousData,
   });
-  const audioLoadError = getLoadError(audio, audioError);
+  const audioLoadError = getLoadError(audio?.id === id ? audio : undefined, audioError);
+  const {
+    queue,
+    currentId: queueCurrentId,
+    hasPrev,
+    hasNext,
+    nextId: queueNextId,
+    currentPosition,
+    queueLength,
+    queueItems,
+    goToIndex,
+    goPrevious,
+    goNext,
+    clearQueue,
+    removeItem: removeAudioFromQueue,
+    autoplay: queueAutoplay,
+    toggleAutoplay,
+  } = useAudioQueue();
+  const [showQueuePanel, setShowQueuePanel] = useState(false);
+  // The audio to start as soon as it opens, because the queue moved to it during playback.
+  const [playOnOpenId, setPlayOnOpenId] = useState<number | null>(null);
+  const playingRef = useRef(false);
+  // The audio a queue move is still loading to play. Unlike playOnOpenId it survives the pause that ends a track.
+  const loadingToPlayRef = useRef<number | null>(null);
   const { hasPermission, user } = useAuth();
   const { engagementById: performerEngagement } = useEntityEngagementBatch(
     "performer",
@@ -97,7 +127,27 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
   const [showScrapeDialog, setShowScrapeDialog] = useState(false);
   const [showDownloadDialog, setShowDownloadDialog] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
+  const [prevId, setPrevId] = useState(id);
+  if (id !== prevId) {
+    setPrevId(id);
+    // The queue can move on by itself, so no open dialog may carry over and act on the next audio.
+    setConfirmDelete(false);
+    setCoverOpen(false);
+    setShowScrapeDialog(false);
+    setShowDownloadDialog(false);
+    setShowGenerate(false);
+    if (playOnOpenId !== id) setPlayOnOpenId(null);
+  }
   const opsMenuRef = useRef<HTMLDivElement>(null);
+  // The audio this page shows right now, or null once it has unmounted, so that a delete still finishing can tell
+  // whether the user has since moved on and must not be navigated away.
+  const shownAudioIdRef = useRef<number | null>(id);
+  useEffect(() => {
+    shownAudioIdRef.current = id;
+    return () => {
+      shownAudioIdRef.current = null;
+    };
+  }, [id]);
   const canReadAudio = canReadEntity("audio", hasPermission);
   const canWriteAudio = canWriteEntity("audio", hasPermission);
   const canDeleteAudio = canDeleteEntity("audio", hasPermission);
@@ -125,30 +175,66 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
     fallbackRating: undefined,
   });
   const updateAudioMut = useMutation({
-    mutationFn: (data: { organized?: boolean }) => audios.update(id, data),
-    onSuccess: (updatedAudio) => {
-      queryClient.setQueryData(["audio", id], updatedAudio);
+    // As with the delete below, the queue may show another audio by the time the reply arrives.
+    mutationFn: ({ audioId, organized }: { audioId: number; organized: boolean }) =>
+      audios.update(audioId, { organized }),
+    onSuccess: (updatedAudio, { audioId }) => {
+      queryClient.setQueryData(["audio", audioId], updatedAudio);
       queryClient.invalidateQueries({ queryKey: ["audios"] });
     },
   });
   const deleteAudioMut = useMutation({
     meta: { suppressGlobalError: true },
-    mutationFn: (options?: { deleteFile?: boolean; deleteGenerated?: boolean }) => audios.delete(id, options),
-    onSuccess: () => {
+    // The audio travels with the mutation: onSuccess sees the latest render, which may be of another audio.
+    mutationFn: ({
+      audioId,
+      options,
+    }: {
+      audioId: number;
+      options?: { deleteFile?: boolean; deleteGenerated?: boolean };
+    }) => audios.delete(audioId, options),
+    onSuccess: async (_result, { audioId }) => {
       queryClient.invalidateQueries({ queryKey: ["audios"] });
-      goToOrigin();
+      const stillShowingDeleted = () => shownAudioIdRef.current === audioId;
+      // As on the video page: in a queue, deleting moves on to the next audio. Not when the deleted audio is the only
+      // one loaded, because taking it out ends the queue.
+      const advance =
+        stillShowingDeleted() &&
+        queueCurrentId === audioId &&
+        hasNext &&
+        (queueNextId != null || (queue?.itemIds.length ?? 0) > 1);
+      // The deleted audio leaves the queue first. That moves the queue onto the following audio when it is loaded;
+      // when it is not, goNext loads the next page onto the deleted audio's place.
+      removeAudioFromQueue(audioId);
+      if (!stillShowingDeleted()) return;
+      const nextAudioId = advance ? (queueNextId ?? (await goNext())) : null;
+      // The user may have moved on while the next page loaded.
+      if (!stillShowingDeleted()) return;
+      setConfirmDelete(false);
+      if (nextAudioId == null) {
+        goToOrigin();
+        return;
+      }
+      if (playingRef.current) setPlayOnOpenId(nextAudioId);
+      // The next audio takes the deleted one's history entry, so browser Back does not return to it.
+      const nextRoute: Route = { page: "audio", id: nextAudioId };
+      navigateToUrl(buildRouteUrl(nextRoute), {
+        state: nextRoute,
+        replace: true,
+        onNavigated: () => window.scrollTo(0, 0),
+      });
     },
   });
   const incrementLikeMut = useMutation({
-    mutationFn: () => audios.incrementLike(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["audio", id] });
-      queryClient.invalidateQueries({ queryKey: ["engagement", "audio", id] });
-      queryClient.invalidateQueries({ queryKey: ["audio", id, "history"] });
+    mutationFn: (audioId: number) => audios.incrementLike(audioId),
+    onSuccess: (_result, audioId) => {
+      queryClient.invalidateQueries({ queryKey: ["audio", audioId] });
+      queryClient.invalidateQueries({ queryKey: ["engagement", "audio", audioId] });
+      queryClient.invalidateQueries({ queryKey: ["audio", audioId, "history"] });
     },
   });
   const revealFileMutation = useMutation({ mutationFn: (fileId: number) => fileOps.reveal(fileId) });
-  const rescanAudioMut = useMutation({ mutationFn: () => audios.rescan(id) });
+  const rescanAudioMut = useMutation({ mutationFn: (audioId: number) => audios.rescan(audioId) });
   const canRevealFiles =
     typeof window !== "undefined" && ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
   const canDownloadAudio =
@@ -226,6 +312,65 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showOpsMenu]);
 
+  // Follow the page when it reaches a queued audio some other way, such as browser Back.
+  useEffect(() => {
+    if (!queue || queueCurrentId === id) return;
+    const nextIndex = queue.itemIds.indexOf(id);
+    if (nextIndex >= 0) goToIndex(nextIndex);
+  }, [goToIndex, id, queue, queueCurrentId]);
+
+  // Replacing the source stops the player without a pause event, so what was playing before no longer counts.
+  const loadedAudioId = audio?.id;
+  useEffect(() => {
+    playingRef.current = false;
+    loadingToPlayRef.current = null;
+  }, [loadedAudioId]);
+
+  const queueSyncedToAudio = queueCurrentId === id;
+  const openQueuedAudio = useCallback(
+    (audioId: number, play: boolean) => {
+      setPlayOnOpenId(play ? audioId : null);
+      loadingToPlayRef.current = play ? audioId : null;
+      onNavigate({ page: "audio", id: audioId });
+    },
+    [onNavigate],
+  );
+  // Moving by hand keeps playing when something was playing, or was about to.
+  const isPlaybackActive = useCallback(() => playingRef.current || playOnOpenId === id, [id, playOnOpenId]);
+  const navigatePreviousAudio = useCallback(async () => {
+    const play = isPlaybackActive();
+    const targetId = await goPrevious();
+    if (targetId != null) openQueuedAudio(targetId, play);
+  }, [goPrevious, isPlaybackActive, openQueuedAudio]);
+  const navigateNextAudio = useCallback(
+    async (play = isPlaybackActive()) => {
+      const targetId = await goNext();
+      if (targetId != null) openQueuedAudio(targetId, play);
+    },
+    [goNext, isPlaybackActive, openQueuedAudio],
+  );
+  const audioKeyboardShortcuts = useMemo(
+    () => [
+      {
+        id: "detail.previous",
+        key: "[",
+        description: "Open previous audio",
+        handler: () => {
+          if (queueSyncedToAudio && hasPrev) void navigatePreviousAudio();
+        },
+      },
+      {
+        id: "detail.next",
+        key: "]",
+        description: "Open next audio",
+        handler: () => {
+          if (queueSyncedToAudio && hasNext) void navigateNextAudio();
+        },
+      },
+    ],
+    [hasNext, hasPrev, navigateNextAudio, navigatePreviousAudio, queueSyncedToAudio],
+  );
+
   if (isLoading) {
     return <DetailSkeleton />;
   }
@@ -264,6 +409,30 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
   const audioPageVisitCount = audioEngagement?.pageVisitCount ?? 0;
   const audioLikeCount = audioEngagement?.likeCount ?? 0;
 
+  const resumeTime = normalizeStoredResumeTime(
+    // While the next audio loads, the engagement is already its own and not that of the audio still on screen.
+    audio.id === id ? audioEngagement?.resumeTime : undefined,
+    audio.maxDuration || primaryFile?.duration,
+  );
+  const queuePlayback = {
+    autostart: playOnOpenId === audio.id,
+    onPlaybackStateChange: (playing: boolean) => {
+      playingRef.current = playing;
+    },
+    onPause: () => setPlayOnOpenId(null),
+    onEnded: () => {
+      queryClient.invalidateQueries({ queryKey: ["engagement", "audio", audio.id] });
+      if (audio.id !== id) {
+        // It played to its end while the audio chosen next was still loading: that one carries on.
+        if (loadingToPlayRef.current === id) setPlayOnOpenId(id);
+        return;
+      }
+      if (queueAutoplay && queueSyncedToAudio && hasNext) void navigateNextAudio(true);
+    },
+    onPrev: queueSyncedToAudio && hasPrev ? () => void navigatePreviousAudio() : undefined,
+    onNext: queueSyncedToAudio && hasNext ? () => void navigateNextAudio() : undefined,
+  };
+
   const audioMedia = !canStreamAudio ? (
     <div className="flex h-full min-h-[20rem] items-center justify-center rounded-[2rem] border border-dashed border-border bg-card/70 text-sm text-muted">
       Playback is unavailable with your current permissions.
@@ -275,12 +444,12 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
           streamUrl={audios.streamUrl(audio.id)}
           format={primaryFile.format}
           duration={audio.maxDuration || primaryFile.duration}
-          resumeTime={audioEngagement?.resumeTime}
+          resumeTime={resumeTime}
           resumeTimeLoaded={audioEngagementLoaded}
           videoId={audio.id}
           trackingEnabled={trackAudioActivity}
           playbackTracking={{ hostType: "audio", hostId: audio.id, surface: "detail", scopeKey: `audio:${audio.id}` }}
-          onEnded={() => queryClient.invalidateQueries({ queryKey: ["engagement", "audio", audio.id] })}
+          {...queuePlayback}
         />
       </div>
     ) : (
@@ -290,7 +459,13 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
             <LoadedImage
               src={audio.imagePath}
               alt={`${displayTitle} cover`}
-              className="max-h-[min(52vh,34rem)] max-w-[min(54vw,42rem)] rounded-lg border border-border bg-card object-contain shadow-lg"
+              className={[
+                "max-w-[min(54vw,42rem)] rounded-lg border border-border bg-card object-contain shadow-lg",
+                // The open queue panel takes its height from the cover.
+                showQueuePanel && queueLength > 0
+                  ? "max-h-[min(52vh,34rem)] lg:max-h-[max(5rem,min(calc(100vh-37rem),34rem))]"
+                  : "max-h-[min(52vh,34rem)]",
+              ].join(" ")}
             />
           ) : (
             <div className="flex h-32 w-32 items-center justify-center rounded-lg border border-border bg-card text-accent shadow-sm">
@@ -306,10 +481,10 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
             subtitle={subtitleText}
             coverUrl={audio.imagePath}
             duration={audio.maxDuration || primaryFile.duration}
-            resumeTime={audioEngagement?.resumeTime}
+            resumeTime={resumeTime}
             trackingEnabled={trackAudioActivity}
             playbackTracking={{ hostType: "audio", hostId: audio.id, surface: "detail", scopeKey: `audio:${audio.id}` }}
-            onEnded={() => queryClient.invalidateQueries({ queryKey: ["engagement", "audio", audio.id] })}
+            {...queuePlayback}
           />
         </div>
       </div>
@@ -339,7 +514,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
           aspectRatio="1/1"
         />
       ) : null}
-      <GenerateDialog open={showGenerate} onClose={() => setShowGenerate(false)} audioIds={[id]} />
+      <GenerateDialog open={showGenerate} onClose={() => setShowGenerate(false)} audioIds={[audio.id]} />
       <MediaDetailLayout
         title={
           <FieldProvenanceHover fieldProvenance={audio.fieldProvenance} fieldKey="title">
@@ -362,13 +537,39 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
         headerImage={
           <StudioHeaderImage studioId={audio.studioId} studioName={audio.studioName} onNavigate={onNavigate} />
         }
-        media={audioMedia}
+        media={
+          <div className="flex h-full min-h-0 w-full flex-col">
+            <div className="min-h-0 flex-1">{audioMedia}</div>
+            {showQueuePanel && queueLength > 0 ? (
+              <MediaQueuePanel
+                itemLabel="audio"
+                placeholderIcon={<FileAudio className="h-4 w-4" />}
+                items={queueItems}
+                currentId={id}
+                autoplay={queueAutoplay}
+                onClose={() => setShowQueuePanel(false)}
+                onClear={() => {
+                  clearQueue();
+                  setShowQueuePanel(false);
+                }}
+                onToggleAutoplay={toggleAutoplay}
+                onNavigate={(audioId, index) => {
+                  if (audioId === id) return;
+                  const play = isPlaybackActive();
+                  goToIndex(index);
+                  openQueuedAudio(audioId, play);
+                }}
+              />
+            ) : null}
+          </div>
+        }
         mediaAspectRatio={primaryFile?.hasVideoTrack ? "video" : "auto"}
         mediaFullBleed={primaryFile?.hasVideoTrack ?? false}
         mediaSticky={false}
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={(key) => setActiveTab(key as AudioTab)}
+        keyboardShortcuts={audioKeyboardShortcuts}
         engagement={{
           bookmarkHost: { hostType: "audio", hostId: audio.id },
           primaryContent: (
@@ -387,7 +588,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
               value: audioLikeCount,
               icon: <ThumbsUp className={["h-4 w-4", audioLikeCount > 0 ? "fill-accent text-accent" : ""].join(" ")} />,
               title: "Likes",
-              onClick: canEngageAudio ? () => incrementLikeMut.mutate() : undefined,
+              onClick: canEngageAudio ? () => incrementLikeMut.mutate(audio.id) : undefined,
               active: audioLikeCount > 0,
             },
           ],
@@ -398,7 +599,8 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
               <button
                 type="button"
                 onClick={() => {
-                  if (!updateAudioMut.isPending) updateAudioMut.mutate({ organized: !audio.organized });
+                  if (!updateAudioMut.isPending)
+                    updateAudioMut.mutate({ audioId: audio.id, organized: !audio.organized });
                 }}
                 disabled={updateAudioMut.isPending}
                 className={`inline-flex items-center justify-center rounded p-1 transition ${audio.organized ? "bg-green-600 text-white" : "text-secondary hover:bg-card hover:text-foreground"} ${updateAudioMut.isPending ? "cursor-not-allowed opacity-60" : ""}`}
@@ -413,6 +615,14 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
               >
                 <Check className="h-4 w-4" />
               </span>
+            ) : null}
+            {queueLength > 1 ? (
+              <MediaQueueToggle
+                open={showQueuePanel}
+                position={currentPosition}
+                length={queueLength}
+                onToggle={() => setShowQueuePanel((value) => !value)}
+              />
             ) : null}
             {canStreamAudio ? (
               <a
@@ -481,7 +691,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
                     <button
                       type="button"
                       onClick={() => {
-                        rescanAudioMut.mutate();
+                        rescanAudioMut.mutate(audio.id);
                         setShowOpsMenu(false);
                       }}
                       disabled={rescanAudioMut.isPending}
@@ -528,7 +738,7 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
           title="Delete Audio"
           message={`Delete "${displayTitle}"? This cannot be undone.`}
           confirmLabel={deleteAudioMut.isPending ? "Deleting..." : "Delete Audio"}
-          onConfirm={(options) => deleteAudioMut.mutate(options)}
+          onConfirm={(options) => deleteAudioMut.mutate({ audioId: audio.id, options })}
           onCancel={() => {
             deleteAudioMut.reset();
             setConfirmDelete(false);
@@ -754,7 +964,9 @@ export function AudioDetailPage({ id, onNavigate }: Props) {
             />
           ) : null}
 
-          {activeTab === "edit" ? <AudioEditPanel audio={audio} onSaved={() => setActiveTab("details")} /> : null}
+          {activeTab === "edit" ? (
+            <AudioEditPanel key={audio.id} audio={audio} onSaved={() => setActiveTab("details")} />
+          ) : null}
         </MediaDetailLayout.Content>
       </MediaDetailLayout>
       {showScrapeDialog ? (

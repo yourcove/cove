@@ -82,6 +82,8 @@ interface ScraperEntityTaggerProps<T extends ScraperEntityItem> {
   getTitle: (item: T) => string;
   getImageUrl?: (item: T) => string | undefined;
   getRoute?: (item: T) => Route;
+  /** Opens an item in place of the default navigation. */
+  onNavigate?: (route: Route) => void;
   queryKey: string;
 }
 
@@ -466,6 +468,7 @@ export function ScraperEntityTagger<T extends ScraperEntityItem>({
   getTitle,
   getImageUrl,
   getRoute,
+  onNavigate,
   queryKey,
 }: ScraperEntityTaggerProps<T>) {
   const queryClient = useQueryClient();
@@ -636,6 +639,7 @@ export function ScraperEntityTagger<T extends ScraperEntityItem>({
             title={getTitle(item)}
             imageUrl={getImageUrl?.(item) ?? item.imagePath ?? item.frontImagePath ?? undefined}
             route={getRoute?.(item)}
+            onNavigate={onNavigate}
             state={searchStates[item.id]}
             query={getQuery(item)}
             preferences={preferences}
@@ -660,6 +664,7 @@ function ScraperEntityTaggerRow({
   title,
   imageUrl,
   route,
+  onNavigate,
   state,
   query,
   preferences,
@@ -677,6 +682,7 @@ function ScraperEntityTaggerRow({
   title: string;
   imageUrl?: string;
   route?: Route;
+  onNavigate?: (route: Route) => void;
   state?: SearchState;
   query: string;
   preferences: ScrapeApplyPreferences;
@@ -720,7 +726,9 @@ function ScraperEntityTaggerRow({
     ...DEFAULT_COLLECTION_MODES,
   });
   const queryClient = useQueryClient();
-  const itemLinkProps = route ? createNestedRouteLinkProps<HTMLAnchorElement>(route) : undefined;
+  const itemLinkProps = route
+    ? createNestedRouteLinkProps<HTMLAnchorElement>(route, onNavigate && (() => onNavigate(route)))
+    : undefined;
 
   // Start the field and list choices over from the plan whenever another result is chosen (starting with the
   // first render). An item changed elsewhere meanwhile keeps them. The tag and performer

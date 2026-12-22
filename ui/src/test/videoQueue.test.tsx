@@ -4,6 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 import { VideoQueueProvider, useVideoQueue } from "../state/VideoQueueContext";
 
 describe("video queues", () => {
+  it("restores a queue stored before the ids were renamed", () => {
+    sessionStorage.setItem("cove-video-queue", JSON.stringify({ videoIds: [10, 20], currentIndex: 1, autoplay: true }));
+    const wrapper = ({ children }: { children: ReactNode }) => <VideoQueueProvider>{children}</VideoQueueProvider>;
+    const { result } = renderHook(() => useVideoQueue(), { wrapper });
+    expect(result.current.queue?.itemIds).toEqual([10, 20]);
+    expect(result.current.currentId).toBe(20);
+  });
+
   it("uses the configured autoplay default for a new queue", () => {
     const wrapper = ({ children }: { children: ReactNode }) => <VideoQueueProvider>{children}</VideoQueueProvider>;
     const { result } = renderHook(() => useVideoQueue(), { wrapper });
@@ -30,7 +38,7 @@ describe("video queues", () => {
 
     expect(targetId).toBe(30);
     expect(result.current.currentId).toBe(30);
-    expect(result.current.queue?.videoIds).toEqual([10, 20, 30, 40]);
+    expect(result.current.queue?.itemIds).toEqual([10, 20, 30, 40]);
     expect(loadNext).toHaveBeenCalledOnce();
   });
 
@@ -71,7 +79,7 @@ describe("video queues", () => {
     });
 
     expect(await pending).toBeNull();
-    expect(result.current.queue?.videoIds).toEqual([90, 100]);
+    expect(result.current.queue?.itemIds).toEqual([90, 100]);
     expect(result.current.currentId).toBe(90);
   });
 
@@ -98,7 +106,7 @@ describe("video queues", () => {
     });
 
     expect(await pending).toBeNull();
-    expect(result.current.queue?.videoIds).toEqual([10, 20]);
+    expect(result.current.queue?.itemIds).toEqual([10, 20]);
     expect(result.current.currentId).toBe(10);
   });
 
@@ -147,7 +155,7 @@ describe("video queues", () => {
       await discarded;
     });
     expect(await discarded).toBeNull();
-    expect(result.current.queue?.videoIds).toEqual([10, 20, 30, 40]);
+    expect(result.current.queue?.itemIds).toEqual([10, 20, 30, 40]);
     expect(result.current.currentId).toBe(30);
   });
 
@@ -176,7 +184,7 @@ describe("video queues", () => {
       await discarded;
     });
     expect(await discarded).toBeNull();
-    expect(result.current.queue?.videoIds).toEqual([90, 100, 110]);
+    expect(result.current.queue?.itemIds).toEqual([90, 100, 110]);
     expect(result.current.currentId).toBe(110);
   });
 
@@ -202,7 +210,7 @@ describe("video queues", () => {
     expect(loadNext).toHaveBeenCalledOnce();
     expect(await first).toBe(30);
     expect(await second).toBeNull();
-    expect(result.current.queue?.videoIds).toEqual([10, 20, 30]);
+    expect(result.current.queue?.itemIds).toEqual([10, 20, 30]);
   });
 
   it("does not load the previous page while the next page is loading", async () => {
@@ -227,7 +235,7 @@ describe("video queues", () => {
 
     expect(loadPrevious).not.toHaveBeenCalled();
     expect(await previous).toBeNull();
-    expect(result.current.queue?.videoIds).toEqual([10, 30]);
+    expect(result.current.queue?.itemIds).toEqual([10, 30]);
   });
 
   it.each(["resolves", "fails"] as const)(
@@ -286,7 +294,7 @@ describe("video queues", () => {
       expect(await retry).toBe(30);
       expect(await repeat).toBeNull();
       expect(loadNext).toHaveBeenCalledTimes(2);
-      expect(result.current.queue?.videoIds).toEqual([10, 20, 30, 40]);
+      expect(result.current.queue?.itemIds).toEqual([10, 20, 30, 40]);
     },
   );
 
@@ -303,9 +311,9 @@ describe("video queues", () => {
       );
 
       act(() => void result.current.goNext());
-      act(() => result.current.removeVideo(10));
+      act(() => result.current.removeItem(10));
 
-      expect(result.current.queue?.videoIds).toEqual([20, 30]);
+      expect(result.current.queue?.itemIds).toEqual([20, 30]);
       expect(result.current.currentId).toBe(20);
       expect(result.current.prevId).toBeNull();
       expect(result.current.currentPosition).toBe(41);
@@ -317,7 +325,7 @@ describe("video queues", () => {
       const { result } = renderHook(() => useVideoQueue(), { wrapper });
       act(() => result.current.setQueue([10, 20, 30], 20));
 
-      act(() => result.current.removeVideo(20));
+      act(() => result.current.removeItem(20));
 
       expect(result.current.currentId).toBe(30);
       expect(result.current.prevId).toBe(10);
@@ -327,7 +335,7 @@ describe("video queues", () => {
       const { result } = renderHook(() => useVideoQueue(), { wrapper });
       act(() => result.current.setQueue([10, 20, 30], 30));
 
-      act(() => result.current.removeVideo(30));
+      act(() => result.current.removeItem(30));
 
       expect(result.current.currentId).toBe(20);
       expect(result.current.hasNext).toBe(false);
@@ -338,7 +346,7 @@ describe("video queues", () => {
       act(() => result.current.setQueue([10, 20], 10));
       const before = result.current.queue;
 
-      act(() => result.current.removeVideo(99));
+      act(() => result.current.removeItem(99));
 
       expect(result.current.queue).toBe(before);
     });
@@ -347,7 +355,7 @@ describe("video queues", () => {
       const { result } = renderHook(() => useVideoQueue(), { wrapper });
       act(() => result.current.setQueue([10], 10));
 
-      act(() => result.current.removeVideo(10));
+      act(() => result.current.removeItem(10));
 
       expect(result.current.queue).toBeNull();
     });
@@ -357,7 +365,7 @@ describe("video queues", () => {
       const loadPrevious = vi.fn().mockResolvedValue({ items: [{ id: 5 }], hasMore: false });
       act(() => result.current.setQueue([10], 10, undefined, { startIndex: 40, totalCount: 41, loadPrevious }));
 
-      act(() => result.current.removeVideo(10));
+      act(() => result.current.removeItem(10));
 
       expect(result.current.queue).toBeNull();
       expect(result.current.queueLength).toBe(0);
@@ -371,7 +379,7 @@ describe("video queues", () => {
 
       // The page calls the goNext it rendered with, from before the removal.
       const { goNext } = result.current;
-      act(() => result.current.removeVideo(20));
+      act(() => result.current.removeItem(20));
       expect(result.current.currentId).toBe(10);
       expect(result.current.queueLength).toBe(3);
       let targetId: number | null = null;
@@ -380,7 +388,7 @@ describe("video queues", () => {
       });
 
       expect(targetId).toBe(30);
-      expect(result.current.queue?.videoIds).toEqual([10, 30, 40]);
+      expect(result.current.queue?.itemIds).toEqual([10, 30, 40]);
       expect(result.current.currentId).toBe(30);
       expect(result.current.currentPosition).toBe(2);
       expect(result.current.queueLength).toBe(3);
@@ -402,14 +410,14 @@ describe("video queues", () => {
       act(() => {
         pending = result.current.goNext();
       });
-      act(() => result.current.removeVideo(20));
+      act(() => result.current.removeItem(20));
       resolveLoad({ items: [{ id: 30 }, { id: 40 }], hasMore: false });
       await act(async () => {
         await pending;
       });
 
       expect(await pending).toBeNull();
-      expect(result.current.queue?.videoIds).toEqual([10]);
+      expect(result.current.queue?.itemIds).toEqual([10]);
       expect(result.current.currentId).toBe(10);
     });
   });
@@ -435,7 +443,7 @@ describe("video queues", () => {
         await pending;
         result.current.setQueue([90, 100], direction === "next" ? 100 : 90, undefined, { [loaderKey]: newLoader });
       });
-      expect(result.current.queue?.videoIds).toEqual([90, 100]);
+      expect(result.current.queue?.itemIds).toEqual([90, 100]);
 
       let targetId: number | null = null;
       await act(async () => {

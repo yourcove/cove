@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  FastForward,
   Gauge,
   Headphones,
   MonitorPlay,
   Pause,
   Play,
+  Rewind,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -357,6 +359,8 @@ export function AudioPlayer({
   onPlaybackStateChange,
   onSeekRegister,
   onEnded,
+  onPrev,
+  onNext,
   clip,
 }: {
   streamUrl: string;
@@ -376,6 +380,8 @@ export function AudioPlayer({
   onPlaybackStateChange?: (playing: boolean) => void;
   onSeekRegister?: (fn: (time: number) => void) => void;
   onEnded?: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
   clip?: { start: number; end?: number | null; loop?: boolean };
 }) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -433,6 +439,15 @@ export function AudioPlayer({
     return Number.isFinite(parsed) ? clamp(Math.round(parsed), -12, 12) : 0;
   });
   const [remotePlaybackAvailable, setRemotePlaybackAvailable] = useState(false);
+  const [previousStreamUrl, setPreviousStreamUrl] = useState(streamUrl);
+  if (previousStreamUrl !== streamUrl) {
+    // A new source stops the element without a pause event, so the controls would go on showing the old one playing.
+    setPreviousStreamUrl(streamUrl);
+    setPlaying(false);
+    setCurrentTime(0);
+    setBuffered(0);
+    setMeasuredDuration(duration);
+  }
   const nativeAudioOutput = useMemo(() => shouldUseNativeAudioOutput(), []);
 
   const trackingTarget = useMemo<PlaybackTrackingTarget | null>(() => {
@@ -644,6 +659,14 @@ export function AudioPlayer({
     audio.dataset.pitchShiftSemitones = String(pitchSemitones);
     audio.dataset.pitchShiftActive = graph && pitchSemitones !== 0 ? "true" : "false";
   }, [disposePitchGraph, ensurePitchGraph, nativeAudioOutput, pitchSemitones, rate]);
+
+  // The player stays mounted when a queue moves on, because mobile browsers let only an element the user has already
+  // started play the next audio on its own. The listened interval belongs to the old source: the tracking effects above
+  // record it while cleaning up, so it is dropped here before it can be counted for the new one.
+  useEffect(() => {
+    intervalStart.current = null;
+    resumeAppliedRef.current = null;
+  }, [streamUrl]);
 
   useEffect(() => {
     clipEndedHandled.current = false;
@@ -965,6 +988,17 @@ export function AudioPlayer({
           </div>
 
           <div className="flex items-center justify-center gap-2">
+            {onPrev ? (
+              <button
+                type="button"
+                onClick={onPrev}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-background/80 text-foreground transition hover:border-accent hover:text-accent"
+                title="Previous audio"
+                aria-label="Previous audio"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => seekBy(-skipSeconds)}
@@ -972,7 +1006,7 @@ export function AudioPlayer({
               title={`Back ${skipSeconds} seconds`}
               aria-label={`Back ${skipSeconds} seconds`}
             >
-              <SkipBack className="h-4 w-4" />
+              <Rewind className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -990,8 +1024,19 @@ export function AudioPlayer({
               title={`Forward ${skipSeconds} seconds`}
               aria-label={`Forward ${skipSeconds} seconds`}
             >
-              <SkipForward className="h-4 w-4" />
+              <FastForward className="h-4 w-4" />
             </button>
+            {onNext ? (
+              <button
+                type="button"
+                onClick={onNext}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-background/80 text-foreground transition hover:border-accent hover:text-accent"
+                title="Next audio"
+                aria-label="Next audio"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+            ) : null}
           </div>
 
           <div className="flex items-center justify-center gap-2 xl:justify-end">

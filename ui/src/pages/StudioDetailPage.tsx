@@ -74,7 +74,11 @@ import { CoverImageDialog } from "../components/CoverImageDialog";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { StudioMetadataTaggerDialog } from "../components/MetadataTaggerDialog";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
-import { ContextualImageListView, ContextualVideoListView } from "../components/ContextualMediaListViews";
+import {
+  ContextualAudioListView,
+  ContextualImageListView,
+  ContextualVideoListView,
+} from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import {
   AUDIO_CRITERIA,
@@ -1369,6 +1373,21 @@ function StudioAudiosPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "audios",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      audios.findFiltered({
+        findFilter: nextFilter,
+        ...splitFilterExpression(
+          withRequiredMultiId(
+            objectFilter as AudioFilterCriteria,
+            "studiosCriterion",
+            studioId,
+            includeSubStudios ? -1 : undefined,
+          ),
+        ),
+      }),
+    [includeSubStudios, objectFilter, studioId],
+  );
   const {
     data,
     isLoading,
@@ -1382,18 +1401,7 @@ function StudioAudiosPanel({
   } = useDetailListQuery<Audio>({
     queryKey: ["studio-audios", studioId, includeSubStudios, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      audios.findFiltered({
-        findFilter: nextFilter,
-        ...splitFilterExpression(
-          withRequiredMultiId(
-            objectFilter as AudioFilterCriteria,
-            "studiosCriterion",
-            studioId,
-            includeSubStudios ? -1 : undefined,
-          ),
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1473,9 +1481,11 @@ function StudioAudiosPanel({
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="audios"
+      <ContextualAudioListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}

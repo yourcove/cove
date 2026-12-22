@@ -10,6 +10,7 @@ import { prefetchDashboardPage } from "../pages/dashboardPageQuery";
 import { navigateToUrl } from "../router/location";
 import type { Route } from "../router/location";
 import { RouteRegistryProvider } from "../router/RouteRegistry";
+import { AudioQueueProvider, useAudioQueue } from "../state/AudioQueueContext";
 import { VideoQueueProvider, useVideoQueue } from "../state/VideoQueueContext";
 
 const { state, mocks } = vi.hoisted(() => ({
@@ -87,6 +88,7 @@ const { state, mocks } = vi.hoisted(() => ({
     imagesFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     textGet: vi.fn(async (id: number): Promise<any> => ({ id, title: `Text #${id}` })),
     videosFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
+    audiosFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     performersFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     segmentSpansSearch: vi.fn(async (_request?: any): Promise<any> => ({
       items: [],
@@ -130,6 +132,7 @@ vi.mock("../api/client", () => ({
     thumbnailUrl: (id: number) => `/api/images/${id}/thumbnail`,
     imageUrl: (id: number) => `/api/images/${id}/image`,
   },
+  audios: { find: mocks.audiosFind, findFiltered: vi.fn() },
   texts: { get: mocks.textGet },
   entityImages: { segmentCoverUrl: (id: number) => `/api/segments/${id}/cover` },
   groups: {
@@ -642,6 +645,48 @@ describe("HomePage dashboards", () => {
     expect(await screen.findByText("Embedded video")).toBeInTheDocument();
     expect(mocks.view).toHaveBeenCalledTimes(1);
     expect(mocks.savedFilterGet).not.toHaveBeenCalled();
+  });
+
+  it("queues the audios of a saved-filter row", async () => {
+    mocks.viewSavedFilters = [
+      { id: 5, name: "Audio filter", mode: "audios", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+    ];
+    mocks.audiosFind.mockResolvedValue({
+      items: [101, 102].map((id) => ({ id, title: `Audio ${id}`, files: [], tags: [], performers: [] })),
+      totalCount: 2,
+    });
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "saved",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Saved",
+        configuration: { source: "saved", savedFilterId: 5 },
+      },
+    ]);
+    const onNavigate = vi.fn();
+    function Position() {
+      const { currentPosition, queueLength } = useAudioQueue();
+      return <output>{`Audio queue ${currentPosition}/${queueLength}`}</output>;
+    }
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })}
+      >
+        <RouteRegistryProvider>
+          <ConfirmationProvider>
+            <AudioQueueProvider>
+              <HomePage onNavigate={onNavigate} />
+              <Position />
+            </AudioQueueProvider>
+          </ConfirmationProvider>
+        </RouteRegistryProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByText("Audio 102"));
+    expect(screen.getByText("Audio queue 2/2")).toBeInTheDocument();
+    expect(onNavigate).toHaveBeenCalledWith({ page: "audio", id: 102 });
   });
 
   it("joins a dashboard prefetch that sign-in started instead of loading the dashboard again", async () => {

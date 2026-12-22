@@ -1,11 +1,12 @@
 import { useCallback } from "react";
-import type { FindFilter, Image, PaginatedResponse, Video } from "../api/types";
+import type { Audio, FindFilter, Image, PaginatedResponse, Video } from "../api/types";
 import { images } from "../api/client";
 import { canReadEntity } from "../auth/visibility";
 import { useAuth } from "../auth/AuthContext";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { getImageDisplayTitle } from "../utils/imageDisplay";
 import { usePaginatedImageLightbox } from "../hooks/usePaginatedImageLightbox";
+import { useAudioQueueNavigation } from "../hooks/useAudioQueueNavigation";
 import { useVideoQueueNavigation } from "../hooks/useVideoQueueNavigation";
 import { Lightbox, type LightboxImage } from "./Lightbox";
 import { RelatedEntityListView, type RelatedEntityListViewProps } from "./RelatedEntityListView";
@@ -38,6 +39,28 @@ export function ContextualVideoListView({
     onNavigate,
   });
   return <RelatedEntityListView entityType="videos" items={items} onNavigate={navigateFromList} {...listProps} />;
+}
+
+type ContextualAudioListViewProps = ContextualListProps<Audio> &
+  Omit<RelatedEntityListViewProps<Audio>, "entityType" | "items" | "onNavigate">;
+
+export function ContextualAudioListView({
+  items,
+  filter,
+  totalCount,
+  queryPage,
+  onNavigate,
+  ...listProps
+}: ContextualAudioListViewProps) {
+  const { navigateFromList } = useAudioQueueNavigation({
+    items,
+    filter,
+    totalCount,
+    infinitePageSize: listProps.infinitePageSize,
+    queryPage,
+    onNavigate,
+  });
+  return <RelatedEntityListView entityType="audios" items={items} onNavigate={navigateFromList} {...listProps} />;
 }
 
 type ContextualImageListViewProps = ContextualListProps<Image> &
