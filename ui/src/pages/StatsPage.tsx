@@ -43,7 +43,7 @@ interface MetricCardProps {
 
 const estimateExplanation =
   "PostgreSQL's row estimate, rounded. Counting this table exactly takes seconds on large libraries; " +
-  "the estimate follows the table's current size and is usually within a few percent.";
+  "the estimate follows the table's current size but can be off by 10% or more after many rows change.";
 
 /** The counts the header's total adds up. */
 const totalEntityCounts: StatsEstimableCount[] = [
