@@ -11,6 +11,7 @@ import { navigateToUrl } from "../router/location";
 import type { Route } from "../router/location";
 import { RouteRegistryProvider } from "../router/RouteRegistry";
 import { AudioQueueProvider, useAudioQueue } from "../state/AudioQueueContext";
+import { TextQueueProvider, useTextQueue } from "../state/TextQueueContext";
 import { VideoQueueProvider, useVideoQueue } from "../state/VideoQueueContext";
 
 const { state, mocks } = vi.hoisted(() => ({
@@ -89,6 +90,7 @@ const { state, mocks } = vi.hoisted(() => ({
     textGet: vi.fn(async (id: number): Promise<any> => ({ id, title: `Text #${id}` })),
     videosFindFiltered: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     audiosFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
+    textsFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     performersFind: vi.fn(async (_request?: any): Promise<any> => ({ items: [], totalCount: 0 })),
     segmentSpansSearch: vi.fn(async (_request?: any): Promise<any> => ({
       items: [],
@@ -133,7 +135,7 @@ vi.mock("../api/client", () => ({
     imageUrl: (id: number) => `/api/images/${id}/image`,
   },
   audios: { find: mocks.audiosFind, findFiltered: vi.fn() },
-  texts: { get: mocks.textGet },
+  texts: { get: mocks.textGet, find: mocks.textsFind, findFiltered: vi.fn() },
   entityImages: { segmentCoverUrl: (id: number) => `/api/segments/${id}/cover` },
   groups: {
     find: mocks.groupsFind,
@@ -687,6 +689,48 @@ describe("HomePage dashboards", () => {
     fireEvent.click(await screen.findByText("Audio 102"));
     expect(screen.getByText("Audio queue 2/2")).toBeInTheDocument();
     expect(onNavigate).toHaveBeenCalledWith({ page: "audio", id: 102 });
+  });
+
+  it("queues the texts of a saved-filter row", async () => {
+    mocks.viewSavedFilters = [
+      { id: 5, name: "Text filter", mode: "texts", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
+    ];
+    mocks.textsFind.mockResolvedValue({
+      items: [101, 102].map((id) => ({ id, title: `Text ${id}`, files: [], tags: [], performers: [] })),
+      totalCount: 2,
+    });
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "saved",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Saved",
+        configuration: { source: "saved", savedFilterId: 5 },
+      },
+    ]);
+    const onNavigate = vi.fn();
+    function Position() {
+      const { currentPosition, queueLength } = useTextQueue();
+      return <output>{`Text queue ${currentPosition}/${queueLength}`}</output>;
+    }
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })}
+      >
+        <RouteRegistryProvider>
+          <ConfirmationProvider>
+            <TextQueueProvider>
+              <HomePage onNavigate={onNavigate} />
+              <Position />
+            </TextQueueProvider>
+          </ConfirmationProvider>
+        </RouteRegistryProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByText("Text 102"));
+    expect(screen.getByText("Text queue 2/2")).toBeInTheDocument();
+    expect(onNavigate).toHaveBeenCalledWith({ page: "text", id: 102 });
   });
 
   it("joins a dashboard prefetch that sign-in started instead of loading the dashboard again", async () => {

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioDetailPage } from "../pages/AudioDetailPage";
 import { TextDetailPage } from "../pages/TextDetailPage";
 import { AudioQueueProvider, useAudioQueue } from "../state/AudioQueueContext";
+import { TextQueueProvider, useTextQueue } from "../state/TextQueueContext";
 
 const {
   mockAudios,
@@ -33,6 +34,7 @@ const {
   mockTexts: {
     get: vi.fn(),
     update: vi.fn(),
+    delete: vi.fn(),
     incrementLike: vi.fn(),
     content: vi.fn(),
     fileUrl: vi.fn((id: number) => `/api/texts/${id}/file`),
@@ -240,7 +242,9 @@ function renderWithQueryClient(ui: React.ReactNode) {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <AudioQueueProvider>{ui}</AudioQueueProvider>
+      <AudioQueueProvider>
+        <TextQueueProvider>{ui}</TextQueueProvider>
+      </AudioQueueProvider>
     </QueryClientProvider>,
   );
 }
@@ -401,6 +405,18 @@ describe("Audio and text detail pages", () => {
 
     await waitFor(() => expect(screen.getByTitle("Organized")).toBeInTheDocument());
     expect(screen.getByDisplayValue("Unsaved draft")).toBeInTheDocument();
+  });
+
+  it("shows the word and page counts of a text once, in its details", async () => {
+    mockTexts.get.mockResolvedValue(buildText());
+    mockTexts.content.mockResolvedValue({ format: "md", renderMode: "markdown", content: "Notes" });
+
+    renderWithQueryClient(<TextDetailPage id={22} onNavigate={vi.fn()} />);
+
+    expect(await screen.findByText("Words")).toBeInTheDocument();
+    expect(screen.getByText("Pages")).toBeInTheDocument();
+    expect(screen.getAllByText(Intl.NumberFormat().format(1200))).toHaveLength(1);
+    expect(screen.getAllByText("4")).toHaveLength(1);
   });
 
   it("saves only the text fields the user changed", async () => {
@@ -564,7 +580,6 @@ describe("Audio queue playback", () => {
   afterEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
-    mockAudios.get.mockReset();
   });
 
   it("starts the next audio when one ends and auto-advance is on", async () => {
@@ -732,5 +747,245 @@ describe("Audio queue playback", () => {
     await deleteShownAudio();
     await waitFor(() => expect(mockGoToOrigin).toHaveBeenCalled());
     expect(mockNavigateToUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe("Text queue", () => {
+  const titles: Record<number, string> = { 22: "First text", 23: "Second text", 24: "Third text" };
+
+  function QueuedTextPage({ ids, openId }: { ids: number[]; openId: number }) {
+    const [id, setId] = useState(openId);
+    const { setQueue } = useTextQueue();
+    useEffect(() => setQueue(ids, openId), [ids, openId, setQueue]);
+    // navigateToUrl is how the page replaces a deleted text's history entry.
+    useEffect(() => {
+      mockNavigateToUrl.mockImplementation((url: string) => setId(Number(url.split("/").at(-1))));
+    }, []);
+    return (
+      <>
+        <button onClick={() => setId(22)}>Open 22</button>
+        <TextDetailPage id={id} onNavigate={(route) => setId(route.id)} />
+      </>
+    );
+  }
+
+  async function renderQueue(ids = [22, 23, 24], openId = 22) {
+    mockTexts.get.mockImplementation(async (id: number) => buildText({ id, title: titles[id], organized: false }));
+    mockTexts.content.mockImplementation(async (id: number) => ({
+      content: `Body of ${titles[id]}`,
+      format: "txt",
+      renderMode: "plain",
+    }));
+    mockTexts.delete.mockResolvedValue(undefined);
+    renderWithQueryClient(<QueuedTextPage ids={ids} openId={openId} />);
+    await screen.findByText(`Body of ${titles[openId]}`);
+  }
+
+  async function deleteCurrent() {
+    fireEvent.click(screen.getByTitle("More actions"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Text" }));
+  }
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  it("moves through the queue with the buttons and stops at its ends", async () => {
+    await renderQueue([22, 23]);
+    expect(screen.getByRole("button", { name: "Previous text" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next text" }));
+
+    expect(await screen.findByText("Body of Second text")).toBeInTheDocument();
+    expect(screen.getByTitle("Show selected queue")).toHaveTextContent("2/2");
+    expect(screen.getByRole("button", { name: "Next text" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous text" }));
+    expect(await screen.findByText("Body of First text")).toBeInTheDocument();
+  });
+
+  it("follows the page when it goes back to a queued text", async () => {
+    await renderQueue();
+    fireEvent.click(screen.getByRole("button", { name: "Next text" }));
+    await screen.findByText("Body of Second text");
+    fireEvent.click(screen.getByRole("button", { name: "Open 22" }));
+    await screen.findByText("Body of First text");
+    expect(screen.getByTitle("Show selected queue")).toHaveTextContent("1/3");
+  });
+
+  it("opens a text chosen in the queue panel, which has no auto-advance, and clears the queue", async () => {
+    await renderQueue();
+    fireEvent.click(screen.getByTitle("Show selected queue"));
+    expect(screen.getByText("Reading Queue")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Auto" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Text 24/ }));
+    await screen.findByText("Body of Third text");
+    expect(screen.getByTitle("Show selected queue")).toHaveTextContent("3/3");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByTitle("Show selected queue")).not.toBeInTheDocument();
+  });
+
+  it("acts on the text on screen while the next one loads", async () => {
+    await renderQueue();
+    let saved!: () => void;
+    let load!: () => void;
+    mockTexts.update.mockImplementation(
+      (id: number) =>
+        new Promise((resolve) => (saved = () => resolve(buildText({ id, title: titles[id], organized: true })))),
+    );
+    mockTexts.incrementLike.mockResolvedValue(1);
+    mockTexts.get.mockImplementation(
+      (id: number) =>
+        new Promise((resolve) => (load = () => resolve(buildText({ id, title: titles[id], organized: false })))),
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Next text" })));
+    expect(screen.getByText("Body of First text")).toBeInTheDocument();
+    const loadSecond = load;
+
+    fireEvent.click(screen.getByRole("button", { name: "Likes" }));
+    fireEvent.click(screen.getByTitle("Mark organized"));
+    await waitFor(() => expect(mockTexts.update).toHaveBeenCalledWith(22, { organized: true }));
+    expect(mockTexts.incrementLike).toHaveBeenCalledWith(22);
+
+    await act(async () => loadSecond());
+    await screen.findByText("Body of Second text");
+    await act(async () => {
+      saved();
+      // Let the reply reach the cache and the page before looking.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByText("Body of Second text")).toBeInTheDocument();
+    expect(screen.getByTitle("Mark organized")).toBeInTheDocument();
+  });
+
+  it("counts the time each text was open for that text", async () => {
+    await renderQueue();
+    fireEvent.click(screen.getByRole("button", { name: "Next text" }));
+    await screen.findByText("Body of Second text");
+    expect(mockPlayback.recordIntervals).toHaveBeenCalledTimes(1);
+    expect(mockPlayback.recordIntervals).toHaveBeenCalledWith(
+      expect.objectContaining({ hostType: "text", hostId: 22, state: "ended" }),
+    );
+  });
+
+  it("moves on to the next text after deleting the current one", async () => {
+    await renderQueue();
+    await deleteCurrent();
+    expect(await screen.findByText("Body of Second text")).toBeInTheDocument();
+    expect(mockTexts.delete).toHaveBeenCalledWith(22, expect.anything());
+    expect(mockNavigateToUrl).toHaveBeenCalledWith("/text/23", expect.objectContaining({ replace: true }));
+    expect(screen.getByTitle("Show selected queue")).toHaveTextContent("1/2");
+    expect(mockGoToOrigin).not.toHaveBeenCalled();
+  });
+
+  /** Presses Next and leaves the next text loading; returns the function that lets it arrive. */
+  async function startNext() {
+    let load!: () => void;
+    mockTexts.get.mockImplementation(
+      (id: number) => new Promise((resolve) => (load = () => resolve(buildText({ id, title: titles[id] })))),
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Next text" })));
+    return load;
+  }
+
+  it("closes a delete dialog opened for the text on screen when the next one arrives", async () => {
+    await renderQueue();
+    const load = await startNext();
+    fireEvent.click(screen.getByTitle("More actions"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByText(/Delete "First text"/)).toBeInTheDocument();
+
+    await act(async () => load());
+    await screen.findByText("Body of Second text");
+    expect(screen.queryByText(/This cannot be undone/)).not.toBeInTheDocument();
+  });
+
+  it("deletes the text on screen while the next one loads, and stays with the next one", async () => {
+    await renderQueue();
+    const load = await startNext();
+    await deleteCurrent();
+    await waitFor(() => expect(mockTexts.delete).toHaveBeenCalledWith(22, expect.anything()));
+    await waitFor(() => expect(screen.queryByText(/This cannot be undone/)).not.toBeInTheDocument());
+
+    await act(async () => load());
+    await screen.findByText("Body of Second text");
+    expect(mockTexts.delete).toHaveBeenCalledTimes(1);
+    expect(mockGoToOrigin).not.toHaveBeenCalled();
+    expect(mockNavigateToUrl).not.toHaveBeenCalled();
+  });
+
+  it("keeps the next text's edit form open when the save of the previous one finishes", async () => {
+    await renderQueue();
+    let saved!: () => void;
+    mockTexts.update.mockImplementation(
+      () => new Promise((resolve) => (saved = () => resolve(buildText({ title: "Renamed" })))),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Edit" }));
+    fireEvent.change(screen.getByDisplayValue("First text"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mockTexts.update).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Next text" }));
+    fireEvent.change(await screen.findByDisplayValue("Second text"), { target: { value: "Unsaved draft" } });
+    await act(async () => {
+      saved();
+      // Let the reply reach the page before looking.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByDisplayValue("Unsaved draft")).toBeInTheDocument();
+  });
+
+  it("does not open the next text once the user has left while its list page loads", async () => {
+    let answer!: () => void;
+    const onNavigate = vi.fn();
+    mockTexts.get.mockImplementation(async (id: number) => buildText({ id, title: titles[id] }));
+    mockTexts.content.mockResolvedValue({ content: "Body", format: "txt", renderMode: "plain" });
+    function LeavablePage() {
+      const [open, setOpen] = useState(true);
+      const { setQueue } = useTextQueue();
+      useEffect(
+        () =>
+          setQueue([22], 22, undefined, {
+            startIndex: 0,
+            totalCount: 2,
+            loadNext: () =>
+              new Promise((resolve) => {
+                answer = () => resolve({ items: [{ id: 23 }], hasMore: false, totalCount: 2 });
+              }),
+          }),
+        [setQueue],
+      );
+      return (
+        <>
+          <button onClick={() => setOpen(false)}>Leave</button>
+          {open ? <TextDetailPage id={22} onNavigate={onNavigate} /> : null}
+        </>
+      );
+    }
+    renderWithQueryClient(<LeavablePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("moves with the [ and ] keys", async () => {
+    await renderQueue();
+    fireEvent.keyDown(document, { key: "]" });
+    expect(await screen.findByText("Body of Second text")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "[" });
+    expect(await screen.findByText("Body of First text")).toBeInTheDocument();
+  });
+
+  it("leaves the page after deleting the last queued text", async () => {
+    await renderQueue([22, 23], 23);
+    await deleteCurrent();
+    await waitFor(() => expect(mockGoToOrigin).toHaveBeenCalled());
   });
 });

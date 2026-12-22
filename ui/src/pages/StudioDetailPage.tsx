@@ -77,6 +77,7 @@ import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import {
   ContextualAudioListView,
   ContextualImageListView,
+  ContextualTextListView,
   ContextualVideoListView,
 } from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
@@ -1532,6 +1533,19 @@ function StudioTextsPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "texts",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      texts.findFiltered({
+        findFilter: nextFilter,
+        objectFilter: withRequiredMultiId(
+          objectFilter as TextFilterCriteria,
+          "studiosCriterion",
+          studioId,
+          includeSubStudios ? -1 : undefined,
+        ),
+      }),
+    [includeSubStudios, objectFilter, studioId],
+  );
   const {
     data,
     isLoading,
@@ -1545,16 +1559,7 @@ function StudioTextsPanel({
   } = useDetailListQuery<TextDocument>({
     queryKey: ["studio-texts", studioId, includeSubStudios, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      texts.findFiltered({
-        findFilter: nextFilter,
-        objectFilter: withRequiredMultiId(
-          objectFilter as TextFilterCriteria,
-          "studiosCriterion",
-          studioId,
-          includeSubStudios ? -1 : undefined,
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1595,6 +1600,7 @@ function StudioTextsPanel({
           onDone={selectNone}
           textItems={items}
           downloadItems={items}
+          onNavigate={onNavigate}
           removeFromParent={{ type: "studio", id: studioId }}
         />
       }
@@ -1632,9 +1638,11 @@ function StudioTextsPanel({
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="texts"
+      <ContextualTextListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}

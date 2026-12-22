@@ -3,6 +3,12 @@ import { List, X } from "lucide-react";
 import type { MediaQueueItem } from "../state/useMediaQueueState";
 import { LoadedImage } from "./LoadedImage";
 
+const PANEL_LABELS = {
+  video: { heading: "Play Selected Queue", fallbackTitle: "Video", current: "Now playing" },
+  audio: { heading: "Play Selected Queue", fallbackTitle: "Audio", current: "Now playing" },
+  text: { heading: "Reading Queue", fallbackTitle: "Text", current: "Now reading" },
+};
+
 /** The detail page button that shows the position in the queue and opens the queue panel. */
 export function MediaQueueToggle({
   open,
@@ -34,7 +40,7 @@ export function MediaQueueToggle({
   );
 }
 
-/** The list of queued items under the player, with the auto-advance switch. */
+/** The list of queued items, with the auto-advance switch for media that plays. */
 export function MediaQueuePanel({
   itemLabel,
   placeholderIcon,
@@ -46,39 +52,43 @@ export function MediaQueuePanel({
   onClear,
   onToggleAutoplay,
 }: {
-  /** What the queue holds, in lowercase singular: "video" or "audio". */
-  itemLabel: "video" | "audio";
+  /** What the queue holds, in lowercase singular: "video", "audio" or "text". */
+  itemLabel: keyof typeof PANEL_LABELS;
   /** Shown for an item without an image. */
   placeholderIcon: ReactNode;
   items: MediaQueueItem[];
   currentId: number;
-  autoplay: boolean;
+  autoplay?: boolean;
   onNavigate: (id: number, index: number) => void;
   onClose: () => void;
   onClear: () => void;
-  onToggleAutoplay: () => void;
+  /** Omitted for media that does not play, which hides the switch. */
+  onToggleAutoplay?: () => void;
 }) {
+  const labels = PANEL_LABELS[itemLabel];
   return (
     <div className="max-h-72 flex-shrink-0 overflow-hidden border-t border-border bg-[#161616] text-white shadow-[0_-8px_24px_rgba(0,0,0,0.28)]">
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
         <div>
-          <div className="text-sm font-semibold">Play Selected Queue</div>
+          <div className="text-sm font-semibold">{labels.heading}</div>
           <div className="text-xs text-white/50">
             {items.length} {itemLabel}
             {items.length === 1 ? "" : "s"}
           </div>
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleAutoplay}
-            className={[
-              "rounded px-2 py-1 text-xs",
-              autoplay ? "bg-accent/20 text-accent" : "text-white/60 hover:bg-white/10 hover:text-white",
-            ].join(" ")}
-          >
-            Auto
-          </button>
+          {onToggleAutoplay ? (
+            <button
+              type="button"
+              onClick={onToggleAutoplay}
+              className={[
+                "rounded px-2 py-1 text-xs",
+                autoplay ? "bg-accent/20 text-accent" : "text-white/60 hover:bg-white/10 hover:text-white",
+              ].join(" ")}
+            >
+              Auto
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onClear}
@@ -127,13 +137,13 @@ export function MediaQueuePanel({
                 <div className="min-w-0 flex-1">
                   <div
                     className="truncate text-xs font-medium text-white"
-                    title={item.title || `${itemLabel === "audio" ? "Audio" : "Video"} ${item.id}`}
+                    title={item.title || `${labels.fallbackTitle} ${item.id}`}
                   >
-                    {item.title || `${itemLabel === "audio" ? "Audio" : "Video"} ${item.id}`}
+                    {item.title || `${labels.fallbackTitle} ${item.id}`}
                   </div>
                   <div className="mt-0.5 truncate text-[10px] text-white/45">
                     {index + 1}
-                    {active ? " · Now playing" : item.subtitle ? ` · ${item.subtitle}` : ""}
+                    {active ? ` · ${labels.current}` : item.subtitle ? ` · ${item.subtitle}` : ""}
                   </div>
                 </div>
               </button>

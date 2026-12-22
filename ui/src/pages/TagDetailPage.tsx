@@ -88,6 +88,7 @@ import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import {
   ContextualAudioListView,
   ContextualImageListView,
+  ContextualTextListView,
   ContextualVideoListView,
 } from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
@@ -1404,6 +1405,19 @@ function TagTextsPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "texts",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      texts.findFiltered({
+        findFilter: nextFilter,
+        objectFilter: withRequiredMultiId(
+          objectFilter as TextFilterCriteria,
+          "tagsCriterion",
+          tagId,
+          includeSubTags ? -1 : undefined,
+        ),
+      }),
+    [includeSubTags, objectFilter, tagId],
+  );
   const {
     data,
     isLoading,
@@ -1417,16 +1431,7 @@ function TagTextsPanel({
   } = useDetailListQuery<TextDocument>({
     queryKey: ["tag-texts", tagId, objectFilter, includeSubTags],
     filter,
-    queryFn: (nextFilter) =>
-      texts.findFiltered({
-        findFilter: nextFilter,
-        objectFilter: withRequiredMultiId(
-          objectFilter as TextFilterCriteria,
-          "tagsCriterion",
-          tagId,
-          includeSubTags ? -1 : undefined,
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1462,6 +1467,7 @@ function TagTextsPanel({
           onDone={selectNone}
           textItems={items}
           downloadItems={items}
+          onNavigate={onNavigate}
           removeFromParent={{ type: "tag", id: tagId }}
         />
       }
@@ -1490,9 +1496,11 @@ function TagTextsPanel({
       empty={<EmptyPanel icon={<FileText className="h-12 w-12" />} message="No texts with this tag" />}
     >
       <>
-        <RelatedEntityListView
-          entityType="texts"
+        <ContextualTextListView
           items={items}
+          filter={filter}
+          totalCount={data.totalCount}
+          queryPage={queryPage}
           displayMode={displayMode}
           zoomLevel={zoomLevel}
           selectedIds={selectedIds}
