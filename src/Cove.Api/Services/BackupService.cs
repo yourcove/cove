@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Cove.Core.Interfaces;
 using Cove.Core.DTOs;
@@ -171,11 +172,25 @@ public class BackupService(
         var dest = ConfigSourcePath;
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
 
+        // The caller names the file, so it must not choose which ffmpeg Cove runs after a restart.
+        var savedPaths = SavedFfmpegPaths.TryRead(dest);
+        if (savedPaths is null)
+            logger.LogWarning("{Path} is malformed, so the restore cannot keep its FFmpeg and FFprobe paths; set them again if you use a custom build", dest);
+        string restored;
+        try
+        {
+            restored = (savedPaths ?? SavedFfmpegPaths.None).ReplaceIn(await File.ReadAllTextAsync(backupPath, ct));
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Config file is not valid Cove config JSON: {backupPath}", ex);
+        }
+
         // Snapshot the current config (if any) before overwriting so the user can revert.
         if (File.Exists(dest))
             await CreateConfigBackupAsync("pre_restore", ct);
 
-        File.Copy(backupPath, dest, overwrite: true);
+        await File.WriteAllTextAsync(dest, restored, ct);
         logger.LogInformation("Config restored from {Path}", backupPath);
     }
 

@@ -128,7 +128,8 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__Postgres__ConnectionString` | — | PostgreSQL connection string; the target database must have pgvector available |
 | `COVE__GeneratedPath` | `/generated` | Path for thumbnails/previews |
 | `COVE__CachePath` | `/cache` | Temporary cache path |
-| `COVE__FfmpegPath` | auto-detected | Custom FFmpeg binary path |
+| `COVE__FfmpegPath` | auto-detected | Custom FFmpeg binary path; overrides `ffmpegPath` and `ffprobePath` in `cove-config.json` |
+| `COVE__FfprobePath` | next to FFmpeg | Custom FFprobe binary path; overrides `ffprobePath` in `cove-config.json` |
 | `COVE__Auth__Enabled` | `false` | Enable authentication |
 | `COVE__Telemetry__Logs__Enabled` | `false` | Export logs over OTLP |
 | `COVE__Telemetry__Traces__Enabled` | `false` | Export request traces over OTLP |

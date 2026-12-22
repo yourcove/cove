@@ -35,24 +35,26 @@ public class FfmpegManagerService(CoveConfiguration config, ILogger<FfmpegManage
     private static string ManagedDir => CoveDefaultPaths.GetDataSubdirectory("ffmpeg");
 
     private static string FfmpegExe  => FfmpegExecutableLocator.FfmpegFileName;
-    private static string FfprobeExe => FfmpegExecutableLocator.FfprobeFileName;
 
     public async Task StartAsync(CancellationToken ct)
     {
-        // 1. Explicitly configured path — trust the user, skip download logic.
+        // 1. Path configured by the operator — trust it, skip download logic.
         if (!string.IsNullOrEmpty(config.FfmpegPath) && File.Exists(config.FfmpegPath))
         {
             logger.LogInformation("FFmpeg configured at {Path}", config.FfmpegPath);
-            EnsureFfprobePath(Path.GetDirectoryName(config.FfmpegPath)!);
+            SetFfprobePath();
             return;
         }
+
+        WarnIfMissing("FFmpeg", config.FfmpegPath);
+        config.FfmpegPath = null;
 
         // 2. In PATH — use it but don't try to replace it.
         var pathResult = FfmpegExecutableLocator.FindOnPath(FfmpegExe);
         if (pathResult != null)
         {
             config.FfmpegPath = pathResult;
-            EnsureFfprobePath(Path.GetDirectoryName(pathResult)!);
+            SetFfprobePath();
             logger.LogInformation("FFmpeg found in PATH at {Path}", pathResult);
             return;
         }
@@ -65,7 +67,7 @@ public class FfmpegManagerService(CoveConfiguration config, ILogger<FfmpegManage
         if (File.Exists(managedFfmpeg))
         {
             config.FfmpegPath = managedFfmpeg;
-            EnsureFfprobePath(ManagedDir);
+            SetFfprobePath();
             logger.LogInformation("FFmpeg found at managed location {Path}", managedFfmpeg);
             return;
         }
@@ -76,27 +78,30 @@ public class FfmpegManagerService(CoveConfiguration config, ILogger<FfmpegManage
         {
             await DownloadFfmpegAsync(ct);
             config.FfmpegPath = managedFfmpeg;
-            EnsureFfprobePath(ManagedDir);
+            SetFfprobePath();
             logger.LogInformation("FFmpeg downloaded to {Path}", ManagedDir);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
                 "Failed to download FFmpeg — transcoding and thumbnail generation will be unavailable. " +
-                "Install FFmpeg manually or set Cove.FfmpegPath in configuration.");
+                "Install FFmpeg manually or set COVE__FfmpegPath, then restart Cove.");
         }
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
 
-    private void EnsureFfprobePath(string directory)
+    // Call after FfmpegPath is set: the ffprobe beside it is preferred over one on PATH.
+    private void SetFfprobePath()
     {
-        if (!string.IsNullOrEmpty(config.FfprobePath) && File.Exists(config.FfprobePath))
-            return;
+        WarnIfMissing("FFprobe", config.FfprobePath);
+        config.FfprobePath = FfmpegExecutableLocator.FindFfprobe(config);
+    }
 
-        var probe = Path.Combine(directory, FfprobeExe);
-        if (File.Exists(probe))
-            config.FfprobePath = probe;
+    private void WarnIfMissing(string tool, string? configuredPath)
+    {
+        if (!string.IsNullOrWhiteSpace(configuredPath) && !File.Exists(configuredPath))
+            logger.LogWarning("The configured {Tool} path {Path} does not exist; Cove will look for another copy", tool, configuredPath);
     }
 
     private async Task DownloadFfmpegAsync(CancellationToken ct)

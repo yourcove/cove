@@ -502,13 +502,24 @@ public class SystemController(
         // Update settings (including automatic updates) belong to system.update and are saved through
         // PUT /api/updates/settings, and File Health settings through PUT /api/file-health/settings. Ignoring them
         // here also stops a stale settings page from reverting them.
+        // The ffmpeg and ffprobe paths choose which program Cove runs, so the config service ignores them too.
+        if (IsChangedPath(config.FfmpegPath, coveConfiguration.FfmpegPath)
+            || IsChangedPath(config.FfprobePath, coveConfiguration.FfprobePath))
+        {
+            logger.LogWarning(
+                "Ignored a change to the FFmpeg or FFprobe path in a settings save; edit cove-config.json or set COVE__FfmpegPath and COVE__FfprobePath, then restart Cove");
+        }
+
         await configService.SaveConfigAsync(config with { Updates = null, FileHealth = null });
         return Ok(WithoutStoredPasswords(configService.GetConfig()));
     }
 
+    private static bool IsChangedPath(string? submitted, string? current)
+        => !string.IsNullOrWhiteSpace(submitted) && !string.Equals(submitted, current, StringComparison.Ordinal);
+
     /// <summary>Returns the host ffmpeg's verified hardware-acceleration capabilities so the settings UI
     /// can offer only accelerators that actually work. Probed once per ffmpeg binary and cached; pass
-    /// ?refresh=true to re-probe (e.g. after changing the ffmpeg path).</summary>
+    /// ?refresh=true to re-probe (e.g. after replacing the ffmpeg binary).</summary>
     [HttpGet("ffmpeg-capabilities")]
     [RequiresPermission(Permissions.SystemRead)]
     public ActionResult<FfmpegCapabilities> GetFfmpegCapabilities([FromQuery] bool refresh = false)
