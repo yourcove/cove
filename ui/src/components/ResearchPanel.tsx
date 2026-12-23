@@ -1,0 +1,281 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Loader2, RefreshCw } from "lucide-react";
+import { jobs } from "../api/client";
+import type { ResearchBin } from "../api/types";
+import { ResearchIcon } from "./ResearchIcon";
+import {
+  RESEARCH_BINS,
+  activeResearchBin,
+  binCount,
+  nextReviewBin,
+  withResearchBin,
+  type ResearchBinDefinition,
+} from "./researchBins";
+
+interface StoredResult {
+  runId: string;
+}
+
+interface ResearchPanelProps<TItem extends { id: number }, TResult extends StoredResult> {
+  /** What an item is, in the singular and plural: "video", "videos". */
+  noun: [string, string];
+  /** The type its Research job has in the job list. */
+  jobType: string;
+  items: TItem[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  /** Identifies the list the items came from; a new value is a new list. */
+  listKey: string;
+  /** The items belong to `listKey`, not to the list before it. */
+  ready: boolean;
+  objectFilter: Record<string, unknown>;
+  onObjectFilterChange: (objectFilter: Record<string, unknown>) => void;
+  /** Query key and request for the bin counts; absent where the list cannot be counted. */
+  bins?: { key: readonly unknown[]; load: () => Promise<ResearchBin[]> };
+  results: { key: string; load: (ids: number[]) => Promise<TResult[]>; itemId: (result: TResult) => number };
+  canStart: boolean;
+  /** The dialog a run is started from. */
+  renderDialog: (props: { onClose: () => void; onStarted: (run: { jobId: string }) => void }) => ReactNode;
+  children: (items: TItem[], results: TResult[]) => ReactNode;
+}
+
+const buttonClass =
+  "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
+const primaryClass = `${buttonClass} bg-accent text-white hover:bg-accent-hover`;
+const secondaryClass = `${buttonClass} border border-border bg-input text-secondary hover:text-foreground`;
+
+/**
+ * The Research view of a list: start a run, see the latest stored result of every item by kind, and
+ * review a page of them. It asks no metadata server on its own.
+ */
+export function ResearchPanel<TItem extends { id: number }, TResult extends StoredResult>({
+  noun: [singular, plural],
+  jobType,
+  items,
+  totalCount,
+  page,
+  pageSize,
+  onPageChange,
+  listKey,
+  ready,
+  objectFilter,
+  onObjectFilterChange,
+  bins,
+  results,
+  canStart,
+  renderDialog,
+  children,
+}: ResearchPanelProps<TItem, TResult>) {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [startedJobId, setStartedJobId] = useState<string>();
+  const named = (value: number) => `${value.toLocaleString()} ${value === 1 ? singular : plural}`;
+
+  const { data: activeJobs } = useQuery({
+    queryKey: ["jobs"],
+    queryFn: jobs.list,
+    refetchInterval: (query) => (query.state.data?.some((job) => job.type === jobType) ? 3000 : false),
+  });
+  const { data: jobHistory } = useQuery({
+    queryKey: ["jobs-history"],
+    queryFn: jobs.history,
+    enabled: startedJobId != null,
+  });
+  const running = activeJobs?.find(
+    (job) => job.type === jobType && (job.status === "running" || job.status === "pending"),
+  );
+  const finished = startedJobId ? jobHistory?.find((job) => job.id === startedJobId) : undefined;
+
+  const { data: binCounts, isError: binsFailed } = useQuery({
+    queryKey: ["videos", "research-bins", ...(bins?.key ?? [])],
+    queryFn: () => bins!.load(),
+    enabled: bins != null,
+    placeholderData: (previous) => previous,
+  });
+  const active = activeResearchBin(objectFilter);
+  const waiting = RESEARCH_BINS.filter((bin) => bin.review).reduce((sum, bin) => sum + binCount(bin, binCounts), 0);
+  const next = nextReviewBin(binCounts, active);
+  const chooseBin = (bin: ResearchBinDefinition | undefined) =>
+    onObjectFilterChange(withResearchBin(objectFilter, bin));
+
+  // The rows a person is reviewing are a snapshot: an apply that takes a row out of the filter, or a run
+  // that stores new results, changes the list behind them but never the rows. They ask for the new ones.
+  const [shown, setShown] = useState<{ key: string; version: number; items: TItem[]; results: TResult[] }>();
+  const rows = shown?.key === listKey ? shown : undefined;
+  // The shown rows are asked about too: a run can store a result that takes them out of the filter.
+  const ids = useMemo(
+    () => [...new Set([...items, ...(rows?.items ?? [])].map((item) => item.id))],
+    [items, rows?.items],
+  );
+  const stored = useQuery({
+    queryKey: ["videos", results.key, ids],
+    queryFn: () => results.load(ids),
+    enabled: ready && ids.length > 0,
+  });
+  const latest = ids.length === 0 ? (ready ? NOTHING : undefined) : (stored.data as TResult[] | undefined);
+  if (ready && latest && shown?.key !== listKey)
+    setShown({ key: listKey, version: (shown?.version ?? 0) + 1, items, results: latest as TResult[] });
+  const show = (nextItems: TItem[]) => {
+    if (!latest) return;
+    const wanted = new Set(nextItems.map((item) => item.id));
+    const nextResults = (latest as TResult[]).filter((result) => wanted.has(results.itemId(result)));
+    setShown({ key: listKey, version: (shown?.version ?? 0) + 1, items: nextItems, results: nextResults });
+  };
+  const shownIds = new Set(rows?.items.map((item) => item.id));
+  const shownRuns = new Map(rows?.results.map((result) => [results.itemId(result), result.runId]));
+  const newResults =
+    rows != null &&
+    (latest ?? NOTHING).some(
+      (result) =>
+        shownIds.has(results.itemId(result as TResult)) &&
+        shownRuns.get(results.itemId(result as TResult)) !== (result as TResult).runId,
+    );
+  const unseen = rows ? items.filter((item) => !shownIds.has(item.id)).length : 0;
+  const liveItems = new Map(items.map((item) => [item.id, item]));
+
+  const nextStep = !rows
+    ? undefined
+    : unseen > 0
+      ? { label: `Show the next ${named(unseen)}`, run: () => show(items) }
+      : pageSize > 0 && totalCount > page * pageSize
+        ? { label: "Next page", run: () => onPageChange(page + 1) }
+        : totalCount > 0 && items.length === 0 && page > 1
+          ? { label: `Show the ${named(totalCount)} left`, run: () => onPageChange(1) }
+          : next && active?.review
+            ? {
+                label: `Review ${next.label} (${binCount(next, binCounts).toLocaleString()})`,
+                run: () => chooseBin(next),
+              }
+            : undefined;
+
+  return (
+    <div>
+      <section aria-label="Research" className="space-y-3 border-b border-border bg-surface px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto flex items-center gap-2 text-sm font-semibold text-foreground">
+            <ResearchIcon className="h-5 w-5 text-accent" />
+            Research
+          </h2>
+          {waiting > 0 && next && !active?.review && (
+            <button type="button" onClick={() => chooseBin(next)} className={primaryClass}>
+              Review waiting matches ({waiting.toLocaleString()})
+            </button>
+          )}
+          {canStart && (
+            <button
+              type="button"
+              onClick={() => setDialogOpen(true)}
+              className={waiting > 0 ? secondaryClass : primaryClass}
+            >
+              Start Research…
+            </button>
+          )}
+        </div>
+
+        {running ? (
+          <div role="status" className="text-xs text-secondary">
+            <p className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              {running.status === "pending"
+                ? "This run waits for another job to finish."
+                : running.unitsTotal
+                  ? `This run: ${(running.unitsCompleted ?? 0).toLocaleString()} of ${named(running.unitsTotal)} researched.`
+                  : "This run has started."}
+            </p>
+          </div>
+        ) : finished ? (
+          <p role="status" className="text-xs text-secondary">
+            This run {finished.status === "completed" ? "finished" : finished.status}
+            {finished.summary || finished.error ? `: ${finished.summary ?? finished.error}` : "."}
+          </p>
+        ) : null}
+
+        {bins ? (
+          <div>
+            <p id="research-bins-label" className="mb-1.5 text-xs text-muted">
+              Latest result of each {singular} in this list, from all runs
+            </p>
+            <div role="group" aria-labelledby="research-bins-label" className="flex flex-wrap gap-1.5">
+              {RESEARCH_BINS.map((bin) => {
+                const pressed = active?.id === bin.id;
+                return (
+                  <button
+                    key={bin.id}
+                    type="button"
+                    aria-pressed={pressed}
+                    title={bin.title}
+                    onClick={() => chooseBin(pressed ? undefined : bin)}
+                    className={`rounded border px-2.5 py-1 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
+                      pressed
+                        ? "border-accent bg-accent/15 text-foreground"
+                        : "border-border bg-input text-secondary hover:text-foreground"
+                    }`}
+                  >
+                    {bin.label}{" "}
+                    <span className="font-semibold tabular-nums">
+                      {binCounts ? binCount(bin, binCounts).toLocaleString() : "…"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {binsFailed && <p className="mt-1.5 text-xs text-red-400">The results could not be counted.</p>}
+          </div>
+        ) : (
+          <p className="text-xs text-muted">Results cannot be counted for a visual search.</p>
+        )}
+      </section>
+
+      {newResults && (
+        <div role="status" className="flex items-center gap-3 border-b border-border bg-accent/10 px-4 py-2 text-xs">
+          <span className="text-secondary">
+            Newer results have been stored for {plural} on this page. The rows below still show the earlier ones.
+          </span>
+          <button type="button" onClick={() => show(rows?.items ?? items)} className={secondaryClass}>
+            <RefreshCw className="h-3.5 w-3.5" /> Show newer results
+          </button>
+        </div>
+      )}
+
+      {stored.isError ? (
+        <p role="alert" className="px-4 py-8 text-center text-sm text-red-400">
+          The stored results could not be loaded.
+        </p>
+      ) : !rows ? (
+        <p className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading stored results…
+        </p>
+      ) : rows.items.length === 0 ? (
+        <p className="px-4 py-12 text-center text-sm text-secondary">
+          {active?.id === "link"
+            ? `No links are in question. This is only for ${plural} that already have a link: a run lists one here when the evidence points to another record.`
+            : active
+              ? `No ${plural} in this list have this result.`
+              : `No ${plural} match the filters.`}
+        </p>
+      ) : (
+        <div key={rows.version}>
+          {children(
+            rows.items.map((item) => liveItems.get(item.id) ?? item),
+            rows.results,
+          )}
+        </div>
+      )}
+
+      {nextStep && (
+        <div className="flex justify-end border-t border-border px-4 py-3">
+          <button type="button" onClick={nextStep.run} className={secondaryClass}>
+            {nextStep.label} <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {dialogOpen &&
+        renderDialog({ onClose: () => setDialogOpen(false), onStarted: (run) => setStartedJobId(run.jobId) })}
+    </div>
+  );
+}
+
+const NOTHING: never[] = [];

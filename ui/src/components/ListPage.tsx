@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ResearchIcon } from "./ResearchIcon";
 import { ViewInVrButton } from "./ViewInVrButton";
 import type { VrListSource } from "../vr/vrListRegistry";
 import {
@@ -100,7 +101,7 @@ import { MultiSortControl } from "./MultiSortControl";
 import { getWallColumnCountFromSizeLevel, getWallSizeLevelFromColumnCount, WallSizeControl } from "./WallSizeControl";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 
-export type DisplayMode = "grid" | "list" | "wall" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
+export type DisplayMode = "grid" | "list" | "wall" | "research" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
 
 export interface ListPageProps {
   title: string;
@@ -637,6 +638,16 @@ export function ListPage({
                   },
                 ]
               : []),
+            ...(availableDisplayModes.includes("research")
+              ? [
+                  {
+                    id: "list.view.research",
+                    keys: "v r",
+                    surface: "list" as const,
+                    action: () => onDisplayModeChange("research"),
+                  },
+                ]
+              : []),
             ...(availableDisplayModes.includes("tagger")
               ? [
                   {
@@ -919,6 +930,15 @@ export function ListPage({
                       title="Wall"
                     >
                       <Grid3X3 className="size-4" />
+                    </button>
+                  )}
+                  {availableDisplayModes.includes("research") && (
+                    <button
+                      onClick={() => onDisplayModeChange("research")}
+                      className={`${toolbarIconButtonClass} ${displayMode === "research" ? "bg-background/60 text-accent shadow-sm" : ""}`}
+                      title="Research"
+                    >
+                      <ResearchIcon className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("tagger") && (
