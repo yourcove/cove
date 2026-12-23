@@ -203,7 +203,11 @@ public sealed class MetadataOperationsApiTests(
         var video = await AsUser().CreateVideoAsync($"Scoped file clean {Guid.NewGuid():N}", TestContext.Current.CancellationToken);
         var selectedDirectory = $"selected-{Guid.NewGuid():N}";
         var selectedPath = AsTestFileSystem().CreateLibraryNestedFile(Path.Combine(selectedDirectory, "missing.mp4"), [1]);
-        var retainedPath = AsTestFileSystem().CreateLibraryNestedFile(Path.Combine($"retained-{Guid.NewGuid():N}", "missing.mp4"), [2]);
+        var retainedDirectory = $"retained-{Guid.NewGuid():N}";
+        var retainedPath = AsTestFileSystem().CreateLibraryNestedFile(Path.Combine(retainedDirectory, "missing.mp4"), [2]);
+        // Clean skips an empty folder as an unplugged drive, so each folder keeps a file.
+        AsTestFileSystem().CreateLibraryNestedFile(Path.Combine(selectedDirectory, "live.mp4"), [3]);
+        AsTestFileSystem().CreateLibraryNestedFile(Path.Combine(retainedDirectory, "live.mp4"), [4]);
         var selectedFileId = await AsDbUser().CreateOwnedFileAsync(EntityKinds.Video, video.Id, selectedPath, TestContext.Current.CancellationToken);
         var retainedFileId = await AsDbUser().CreateOwnedFileAsync(EntityKinds.Video, video.Id, retainedPath, TestContext.Current.CancellationToken);
         File.Delete(selectedPath);

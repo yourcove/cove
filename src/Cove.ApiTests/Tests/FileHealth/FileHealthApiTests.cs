@@ -24,6 +24,7 @@ public sealed class FileHealthApiTests(
         catalog.Checks.Select(check => check.Id).Should().Contain([MissingFiles, "unreadable-media", "missing-assets"]);
         catalog.Checks.Single(check => check.Id == MissingFiles).SupportedFixes.Should().Contain("remove-record");
         catalog.Fixes.Single(fix => fix.Id == "remove-record").Destructive.Should().BeTrue();
+        catalog.Fixes.Single(fix => fix.Id == "confirm-folder-removed").Destructive.Should().BeTrue();
         catalog.Fixes.Single(fix => fix.Id == "relink-manually").RequiresInput.Should().BeTrue();
     }
 
@@ -246,6 +247,7 @@ public sealed class FileHealthApiTests(
     [Fact]
     [CoversEndpoint("POST", "/api/file-health/runs")]
     [CoversEndpoint("POST", "/api/file-health/fixes/remove-record")]
+    [CoversEndpoint("POST", "/api/file-health/fixes/confirm-folder-removed")]
     [CoversEndpoint("POST", "/api/file-health/fixes/{fixId}")]
     public async Task GivenATokenWithoutLibraryPermissions_WhenMutating_ThenRequestsAreForbidden()
     {
@@ -257,6 +259,7 @@ public sealed class FileHealthApiTests(
         await reader.GetFileHealthCatalogAsync(ct);
         await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/runs", HttpStatusCode.Forbidden, new FileHealthRunRequest([MissingFiles]), ct);
         await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/remove-record", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
+        await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/confirm-folder-removed", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
         // The generic route needs the fix's own permission even when the caller can run jobs.
         await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/ignore", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
         await reader.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/nope", HttpStatusCode.NotFound, new FileHealthFixRequest([1]), ct);
@@ -328,6 +331,7 @@ public sealed class FileHealthApiTests(
             await scoped.Client.AssertResponseAsync(path, HttpStatusCode.Forbidden, ct);
         await scoped.Client.AssertResponseAsync(HttpMethod.Post, "/api/file-health/issues/1/ignore", HttpStatusCode.Forbidden, cancellationToken: ct);
         await scoped.Client.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/remove-record", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
+        await scoped.Client.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/confirm-folder-removed", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
         await scoped.Client.AssertResponseAsync(HttpMethod.Post, "/api/file-health/fixes/ignore", HttpStatusCode.Forbidden, new FileHealthFixRequest([1]), ct);
         await scoped.Client.AssertResponseAsync(HttpMethod.Post, "/api/file-health/runs", HttpStatusCode.Forbidden, new FileHealthRunRequest([MissingFiles]), ct);
 

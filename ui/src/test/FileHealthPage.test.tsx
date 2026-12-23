@@ -343,6 +343,41 @@ describe("FileHealthPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Remove record: 1 queued");
   });
 
+  it("lets a user without job access confirm that an offline folder was removed", async () => {
+    auth.denied.add("jobs.run");
+    mocks.catalog.mockResolvedValue({
+      ...catalog,
+      fixes: [
+        ...catalog.fixes,
+        { ...catalog.fixes[1], id: "confirm-folder-removed", displayName: "Folder was removed" },
+      ],
+    });
+    mocks.listIssues.mockResolvedValue(
+      page([
+        issue({
+          id: 4,
+          entityKind: "library-path",
+          entityId: 0,
+          fileId: 0,
+          entityTitle: undefined,
+          code: "library-path-offline",
+          path: "/library/drive",
+          applicableFixes: ["re-probe", "confirm-folder-removed", "ignore"],
+        }),
+      ]),
+    );
+    renderPage();
+    const [row] = await screen.findAllByTestId("health-issue");
+    expect(within(row).getByRole("button", { name: "Check again" })).toBeDisabled();
+    fireEvent.click(within(row).getByRole("button", { name: "Folder was removed" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Folder was removed" }));
+    await waitFor(() =>
+      expect(mocks.applyFix).toHaveBeenCalledWith("confirm-folder-removed", { issueIds: [4], input: undefined }),
+    );
+  });
+
   it("offers only Restore for an ignored issue", async () => {
     mocks.listIssues.mockResolvedValue(page([issue({ id: 9, status: "ignored", ignoredAt: "2026-09-18T00:00:00Z" })]));
     renderPage();

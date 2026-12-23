@@ -37,6 +37,7 @@ import {
   ENTITY_KIND_LABELS,
   isCheckEnabled,
   PAGE_SIZES,
+  CONFIRM_FOLDER_REMOVED_FIX,
   RELINK_FIX,
   REMOVE_RECORD_FIX,
   UNREADABLE_MEDIA_CHECK,
@@ -341,9 +342,10 @@ export function FileHealthPage({ onNavigate }: Props) {
     const fix = fixes.get(fixId);
     if (!fix) return false;
     if (fix.id === RELINK_FIX && !canReadFiles) return false;
-    // Remove record has its own route gated only by its permission; every other fix goes through the
-    // jobs-gated fixes route as well.
-    if (fix.id === REMOVE_RECORD_FIX) return hasPermission(fix.requiredPermission);
+    // The fixes that delete records have their own routes gated only by their permission; every other fix goes through
+    // the jobs-gated fixes route as well.
+    if (fix.id === REMOVE_RECORD_FIX || fix.id === CONFIRM_FOLDER_REMOVED_FIX)
+      return hasPermission(fix.requiredPermission);
     return hasPermission("jobs.run") && hasPermission(fix.requiredPermission);
   };
 
