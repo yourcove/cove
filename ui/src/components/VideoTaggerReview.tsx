@@ -72,7 +72,6 @@ export interface TaggerReviewInput {
    * has), each with the note it shows instead; those rows cannot be changed meanwhile.
    */
   relationsWaiting?: Partial<Record<"studio" | TaggerRelationshipKey, WaitingNoteState>>;
-  showStudio: boolean;
   /** The scraped studio is not in the library. False while that is not known yet. */
   studioIsNew?: boolean;
   /** A new studio is created when chosen: the tagger creates missing studios, or the person chose to. */
@@ -88,8 +87,6 @@ export interface TaggerReviewInput {
   onLinkStudio?: (studio: EntityReferenceOption, rememberAlias: boolean) => Promise<void>;
   linkingStudio?: boolean;
   onLinkingStudioChange?: (linking: boolean) => void;
-  showTags: boolean;
-  showPerformers: boolean;
   /**
    * The tagger creates missing tags or performers by default, so a new one that is not chosen was taken
    * out on purpose (left out) rather than only offered. Off when absent, as for a new tagger config.
@@ -856,7 +853,7 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     targetValues.image = video.imagePath || videos.screenshotUrl(video.id, video.updatedAt);
     selection.image = input.imageReplace ? "source" : "target";
   }
-  if (result.studioName && input.showStudio) {
+  if (result.studioName) {
     const scrapedStudio = result.studioName;
     const matchName = input.studioMatchName;
     // A new studio that will not be created is not set by the server, so the row cannot say it is.
@@ -987,26 +984,21 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     targetValues[key] = current;
     selection[key] = relationshipSelection(mode, current, included, edits);
   };
-  // Always present when the collection is on, as in the edit form: there is something to add even
-  // when neither side has an item yet.
-  if (input.showPerformers) {
-    const performers = performerItems(input);
-    relationship(
-      "performers",
-      "Performers",
-      "performer",
-      "Search performers...",
-      performers.current,
-      performers.incoming,
-      performers.included,
-      input.performerEdits,
-      performers.choiceKeys,
-    );
-  }
-  if (input.showTags) {
-    const tags = tagItems(input);
-    relationship("tags", "Tags", "tag", "Search tags...", tags.current, tags.incoming, tags.included, input.tagEdits);
-  }
+  // Always present, as in the edit form: there is something to add even when neither side has an item yet.
+  const performers = performerItems(input);
+  relationship(
+    "performers",
+    "Performers",
+    "performer",
+    "Search performers...",
+    performers.current,
+    performers.incoming,
+    performers.included,
+    input.performerEdits,
+    performers.choiceKeys,
+  );
+  const tags = tagItems(input);
+  relationship("tags", "Tags", "tag", "Search tags...", tags.current, tags.incoming, tags.included, input.tagEdits);
 
   const source: DiffRecord = {
     label: `From ${input.sourceName}`,

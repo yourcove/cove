@@ -37,6 +37,7 @@ export function MetadataDiffSummary({
   value,
   onChange,
   disabled = false,
+  tickable = false,
 }: {
   fields: DiffField[];
   source: DiffRecord;
@@ -44,12 +45,28 @@ export function MetadataDiffSummary({
   value: DiffSelection;
   onChange: (value: DiffSelection) => void;
   disabled?: boolean;
+  /**
+   * Every row that the incoming side could change starts with a tick for whether it does, instead of a
+   * choice between the two values. A list is ticked unless its preset keeps only the kept side.
+   */
+  tickable?: boolean;
 }) {
   const instanceId = useId();
   const incoming = source.sentenceLabel ?? source.label.toLowerCase();
   const kept = target.sentenceLabel ?? target.label.toLowerCase();
   const rows: ReactNode[] = [];
   const unchanged: string[] = [];
+  const tick = (field: DiffField, checked: boolean, onTick: (checked: boolean) => void) => (
+    <input
+      type="checkbox"
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onTick(event.target.checked)}
+      aria-label={`Bring in ${field.label}`}
+      title={`Bring in ${field.label} from ${incoming}`}
+      className="h-4 w-4 cursor-pointer rounded border-border accent-accent disabled:cursor-default disabled:opacity-60"
+    />
+  );
 
   for (const field of fields) {
     if (field.waiting) {
@@ -86,16 +103,30 @@ export function MetadataDiffSummary({
       }
       const renderItem = field.renderItem ?? field.render ?? renderDiffValue;
       const created = added.filter(isNew).length;
+      const setMode = field.onModeSelect;
+      const ticked = field.activeMode !== "target";
+      const skipped = tickable && !ticked && notAdded.length > 0;
       const counts = [
         added.length + extra.length
           ? `${added.length + extra.length} added${created ? ` (${created} new)` : ""}`
           : null,
         removed.length ? `${removed.length} removed` : null,
-        leftOut.length ? `${leftOut.length} left out` : null,
-        notInLibrary.length ? `${notInLibrary.length} not in your library` : null,
+        skipped ? "not brought in" : null,
+        leftOut.length && !skipped ? `${leftOut.length} left out` : null,
+        notInLibrary.length && !skipped ? `${notInLibrary.length} not in your library` : null,
       ].filter(Boolean);
       rows.push(
-        <SummaryRow key={field.key} tone={changes ? "ok" : "same"} label={field.label} how={counts.join(" · ")}>
+        <SummaryRow
+          key={field.key}
+          tone={changes ? "ok" : "same"}
+          label={field.label}
+          how={counts.join(" · ")}
+          tick={
+            tickable && setMode && items.some((item) => item.inSource)
+              ? tick(field, ticked, (checked) => setMode(checked ? "combined" : "target"))
+              : undefined
+          }
+        >
           <span className="flex flex-wrap items-center gap-1">
             {added.map((item) => (
               <Chip key={item.id} state={isNew(item) ? "new" : "added"}>
@@ -137,7 +168,8 @@ export function MetadataDiffSummary({
       continue;
     }
     const render = field.render ?? renderDiffValue;
-    const provenance = target.provenance?.[field.key];
+    // The server stores provenance field keys lowercased.
+    const provenance = target.provenance?.[field.key] ?? target.provenance?.[field.key.toLowerCase()];
     const keepLabel = status === "conflict" || status === "keptOnly" ? `Keep ${kept}` : "Keep empty";
     // An incoming value the library lacks is only offered, the way a new list item is: it takes the
     // explicit create action in the full rows to land, as a new tag or performer is decided there too.
@@ -153,6 +185,33 @@ export function MetadataDiffSummary({
         >
           <span className="text-muted">
             <ScalarValue value={source.values[field.key]} render={(value) => render(value, "source")} />
+          </span>
+        </SummaryRow>,
+      );
+      continue;
+    }
+    if (tickable) {
+      const ticked = chosen === "source";
+      rows.push(
+        <SummaryRow
+          key={field.key}
+          tone={ticked ? "ok" : status === "conflict" ? "warn" : "same"}
+          label={field.label}
+          how={
+            ticked
+              ? (status === "filled" ? "fills empty" : `replaces ${kept}`) +
+                (field.sourceIsNew ? " · new, will be created" : "")
+              : [provenance, status === "conflict" ? `keeping ${kept}` : "keeping empty"].filter(Boolean).join(" · ")
+          }
+          tick={tick(field, ticked, (checked) => onChange({ ...value, [field.key]: checked ? "source" : "target" }))}
+        >
+          {!ticked && status === "conflict" ? (
+            <ScalarValue value={target.values[field.key]} render={(shown) => render(shown, "target")} />
+          ) : null}
+          {/* What is not brought in stays in view, so ticking it is never a guess. */}
+          <span className={ticked ? undefined : "flex min-w-0 gap-1.5 text-xs text-muted"}>
+            {ticked ? null : <span className="shrink-0">{incoming}:</span>}
+            <ScalarValue value={source.values[field.key]} render={(shown) => render(shown, "source")} />
           </span>
         </SummaryRow>,
       );
@@ -239,12 +298,15 @@ function SummaryRow({
   label,
   how,
   action,
+  tick,
   children,
 }: {
   tone: "ok" | "warn" | "same" | "wait";
   label: string;
   how?: string;
   action?: ReactNode;
+  /** Stands in the icon's place. */
+  tick?: ReactNode;
   children: ReactNode;
 }) {
   const icon =
@@ -266,9 +328,11 @@ function SummaryRow({
       data-tone={tone}
       className="grid grid-cols-[18px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 px-3 py-1.5 text-[13px] md:grid-cols-[18px_88px_minmax(0,1fr)_auto]"
     >
-      <span className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-full ${iconClass}`}>
-        {icon}
-      </span>
+      {tick ?? (
+        <span className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-full ${iconClass}`}>
+          {icon}
+        </span>
+      )}
       <span className={`text-xs ${tone === "same" || tone === "wait" ? "text-muted" : "text-secondary"}`}>{label}</span>
       <span className="col-start-2 min-w-0 md:col-start-3">{children}</span>
       {how || action ? (

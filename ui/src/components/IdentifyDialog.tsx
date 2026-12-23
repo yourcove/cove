@@ -7,6 +7,15 @@ import { AlertTriangle, X, Loader2, ChevronDown, ChevronUp, Info } from "lucide-
 import { ResearchIcon } from "./ResearchIcon";
 import { SourceOrderList } from "./SourceOrderList";
 import { ResearchScopeChoice, useResearchRunScope, type ResearchScope } from "./ResearchRunScope";
+import { FieldsToBringInList } from "./FieldsToBringInList";
+import {
+  FIELDS_TO_BRING_IN,
+  sameFieldsToBringIn,
+  saveFieldsToBringIn,
+  useFieldsToBringIn,
+  type FieldsToBringIn,
+  type FieldToBringIn,
+} from "./fieldsToBringIn";
 import {
   PERFORMER_GENDER_OPTIONS,
   buildAllowedGenderKeys,
@@ -33,24 +42,17 @@ interface Props {
   onStarted?: (run: { jobId: string }) => void;
 }
 
-const METADATA_FIELD_OPTIONS: { key: string; label: string }[] = [
-  { key: "title", label: "Title" },
-  { key: "code", label: "Code" },
-  { key: "details", label: "Details" },
-  { key: "director", label: "Director" },
-  { key: "date", label: "Date" },
-  { key: "productionDate", label: "Production Date" },
-  { key: "urls", label: "URLs" },
-  { key: "studio", label: "Studio" },
-  { key: "performers", label: "Performers" },
-  { key: "tags", label: "Tags" },
-];
+// How a ticked field treats a value that the video already has. The cover has no such choice.
+const LIST_FIELDS = new Set<FieldToBringIn>(["performers", "tags", "urls"]);
 
-function buildFieldStrategies(saved: Record<string, FieldStrategy>): Record<string, FieldStrategy> {
-  return Object.fromEntries(METADATA_FIELD_OPTIONS.map((field) => [field.key, saved[field.key] ?? "merge"])) as Record<
-    string,
-    FieldStrategy
-  >;
+/** What a run sends: an unticked field is left alone, for every source. */
+function runFieldStrategies(fields: FieldsToBringIn, existing: Record<string, FieldStrategy>) {
+  return Object.fromEntries(
+    FIELDS_TO_BRING_IN.filter(({ key }) => key !== "image").map(({ key }) => [
+      key,
+      !fields[key] ? "ignore" : existing[key] === "overwrite" ? "overwrite" : "merge",
+    ]),
+  ) as Record<string, FieldStrategy>;
 }
 
 const DEFAULT_IDENTIFY_DEFAULTS = {
@@ -130,16 +132,17 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
   const researchesNamedVideos = list != null || videoIds != null;
 
   const [showOptions, setShowOptions] = useState(false);
-  const [setCoverImage, setSetCoverImage] = useState(saved.setCoverImage);
+  const defaultFields = useFieldsToBringIn();
+  const [fields, setFields] = useState(defaultFields);
   const [setOrganized, setSetOrganized] = useState(saved.markOrganized);
   const [minConfidence, setMinConfidence] = useState<number | undefined>(saved.minConfidence);
   const [skipSingleNamePerformers, setSkipSingleNamePerformers] = useState(saved.skipSingleNamePerformers);
   const [createTags, setCreateTags] = useState(saved.createTags ?? identifyDefaults.createTags);
   const [createPerformers, setCreatePerformers] = useState(saved.createPerformers ?? identifyDefaults.createPerformers);
   const [createStudios, setCreateStudios] = useState(saved.createStudios ?? identifyDefaults.createStudios);
-  const [fieldStrategies, setFieldStrategies] = useState<Record<string, FieldStrategy>>(() =>
-    buildFieldStrategies(saved.fieldStrategies),
-  );
+  const [fieldStrategies, setFieldStrategies] = useState<Record<string, FieldStrategy>>(() => ({
+    ...saved.fieldStrategies,
+  }));
   const [performerGenders, setPerformerGenders] = useState<string[]>(() => [...saved.performerGenders]);
 
   // Reset the sources and options to the last-used ones whenever the dialog opens or its inputs change
@@ -171,14 +174,15 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
       setSaved(last);
       if (!resetKey.open) setDryRun(!last.applyByDefault);
       setSources(applySavedSources(buildIdentifySources(metadataServers, scrapers), last.sources));
-      setSetCoverImage(last.setCoverImage);
       setSetOrganized(last.markOrganized);
       setMinConfidence(last.minConfidence);
       setSkipSingleNamePerformers(last.skipSingleNamePerformers);
       setCreateTags(last.createTags ?? defaultCreateTags);
       setCreatePerformers(last.createPerformers ?? defaultCreatePerformers);
       setCreateStudios(last.createStudios ?? defaultCreateStudios);
-      setFieldStrategies(buildFieldStrategies(last.fieldStrategies));
+      // Only on opening: a list of scrapers that arrives late must not undo a tick already changed.
+      if (!resetKey.open) setFields(defaultFields);
+      setFieldStrategies({ ...last.fieldStrategies });
       setPerformerGenders([...last.performerGenders]);
     }
   }
@@ -193,7 +197,6 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     mutationFn: () => {
       saveIdentifyPreferences({
         sources: rememberedSources(sources, saved.sources),
-        setCoverImage,
         markOrganized: setOrganized,
         skipSingleNamePerformers,
         applyByDefault: saved.applyByDefault,
@@ -209,14 +212,14 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
         sources: enabledSources.length > 0 ? enabledSources : undefined,
         videoIds: researchesNamedVideos ? run.videoIds : undefined,
         dryRun: dryRun || undefined,
-        setCoverImage,
+        setCoverImage: fields.image,
         markOrganized: setOrganized,
         skipSingleNamePerformers,
         minConfidence,
         createTags,
         createPerformers,
         createStudios,
-        fieldStrategies,
+        fieldStrategies: runFieldStrategies(fields, fieldStrategies),
         // Omitted while every option is checked, so a gender outside this list is kept rather than
         // filtered out by an allow-list that only knows the seven the dialog shows.
         performerGenders: buildAllowedGenderKeys(performerGenders) ? performerGenders : undefined,
@@ -390,6 +393,43 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             )}
           </div>
 
+          {/* Fields */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-medium text-foreground">Fields to bring in</h3>
+              {sameFieldsToBringIn(fields, defaultFields) ? null : (
+                <button
+                  type="button"
+                  onClick={() => saveFieldsToBringIn(fields)}
+                  className="text-xs text-accent hover:underline"
+                >
+                  Save as default
+                </button>
+              )}
+            </div>
+            <FieldsToBringInList
+              value={fields}
+              onChange={setFields}
+              renderOption={(key, label) =>
+                key === "image" ? null : (
+                  <select
+                    value={fieldStrategies[key] === "overwrite" ? "overwrite" : "merge"}
+                    onChange={(e) => setFieldStrategy(key, e.target.value as FieldStrategy)}
+                    aria-label={`${label}: when the video already has a value`}
+                    className="rounded border border-border bg-surface px-2 py-1 text-xs text-foreground outline-none focus:border-accent"
+                  >
+                    <option value="merge">{LIST_FIELDS.has(key) ? "Add to existing" : "Only if empty"}</option>
+                    <option value="overwrite">Overwrite</option>
+                  </select>
+                )
+              }
+            />
+            <p className="text-xs text-muted">
+              Starts from the list in the Tagger settings. A change here applies to this run only, unless you save it as
+              the default, which changes the Tagger too.
+            </p>
+          </div>
+
           {/* Options */}
           <div>
             <button
@@ -401,15 +441,6 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             </button>
             {showOptions && (
               <div className="mt-3 space-y-2 pl-1">
-                <label className="flex items-center gap-2 text-sm text-secondary">
-                  <input
-                    type="checkbox"
-                    checked={setCoverImage}
-                    onChange={(e) => setSetCoverImage(e.target.checked)}
-                    className="h-4 w-4 rounded border-border bg-card text-accent focus:ring-0"
-                  />
-                  Set cover image from scraper
-                </label>
                 <label className="flex items-center gap-2 text-sm text-secondary">
                   <input
                     type="checkbox"
@@ -428,29 +459,6 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
                   />
                   Skip single-name performers
                 </label>
-
-                <div className="border-t border-border my-2 pt-2">
-                  <span className="text-xs font-medium text-muted uppercase tracking-wide">Field Handling</span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {METADATA_FIELD_OPTIONS.map((field) => (
-                    <label
-                      key={field.key}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm"
-                    >
-                      <span className="text-secondary">{field.label}</span>
-                      <select
-                        value={fieldStrategies[field.key] ?? "merge"}
-                        onChange={(e) => setFieldStrategy(field.key, e.target.value as FieldStrategy)}
-                        className="rounded border border-border bg-surface px-2 py-1 text-xs text-foreground outline-none focus:border-accent"
-                      >
-                        <option value="ignore">Ignore</option>
-                        <option value="merge">Merge</option>
-                        <option value="overwrite">Overwrite</option>
-                      </select>
-                    </label>
-                  ))}
-                </div>
 
                 <div className="border-t border-border my-2 pt-2">
                   <span className="text-xs font-medium text-muted uppercase tracking-wide">Performer Genders</span>
@@ -508,9 +516,8 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
                   <Info className="w-4 h-4 text-accent mt-0.5 flex-shrink-0" />
                   <div className="text-xs text-secondary space-y-1">
                     <p>
-                      Found data will be merged with existing data by default. Fields that already have values won't be
-                      overwritten. A title, code, details, director, date, production date or studio you entered
-                      yourself is kept even with Overwrite.
+                      A title, code, details, director, date, production date or studio you entered yourself is kept
+                      even with Overwrite.
                     </p>
                     <p>
                       Metadata servers are searched by fingerprint, and each candidate gets a confidence from all the

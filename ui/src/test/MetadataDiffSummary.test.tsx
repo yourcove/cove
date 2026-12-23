@@ -48,6 +48,40 @@ const target: DiffRecord = {
 };
 
 describe("MetadataDiffSummary", () => {
+  it("ticks what is brought in, and keeps an unticked field's incoming value in view", async () => {
+    const onChange = vi.fn();
+    const onModeSelect = vi.fn();
+    const listed = fields.map((field) =>
+      field.kind === "list" ? { ...field, activeMode: "target" as const, onModeSelect } : field,
+    );
+    const selection = { ...defaultDiffSelection(fields, source, target), tags: ["outdoors"] };
+    render(
+      <MetadataDiffSummary
+        tickable
+        fields={listed}
+        source={source}
+        target={target}
+        value={selection}
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Code", checked: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...selection, code: "target" });
+
+    const director = screen.getByText("Director").closest("[data-tone]") as HTMLElement;
+    expect(within(director).getByText("Someone Else")).toBeInTheDocument();
+    expect(within(director).getByText("Andrej Lupin")).toBeInTheDocument();
+    expect(within(director).getByText("keeping current")).toBeInTheDocument();
+    await userEvent.click(within(director).getByRole("checkbox", { name: "Bring in Director", checked: false }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...selection, director: "source" });
+
+    const tags = screen.getByText("Tags").closest("[data-tone]") as HTMLElement;
+    expect(within(tags).getByText("not brought in")).toBeInTheDocument();
+    await userEvent.click(within(tags).getByRole("checkbox", { name: "Bring in Tags", checked: false }));
+    expect(onModeSelect).toHaveBeenLastCalledWith("combined");
+  });
+
   it("shows fills as facts, conflicts as an inline choice and folds unchanged fields into one line", () => {
     const selection = defaultDiffSelection(fields, source, target);
     render(

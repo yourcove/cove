@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoTagger } from "../components/VideoTagger";
+import { loadFieldsToBringIn, saveFieldsToBringIn } from "../components/fieldsToBringIn";
 
 // The reviewed row reads its video's detail; here the detail is the video the test handed the tagger.
 const renderedVideos = vi.hoisted(() => new Map<number, unknown>());
@@ -1001,6 +1002,34 @@ describe("VideoTagger", () => {
     const request = mocks.importFromMetadataServer.mock.calls[0][1];
     expect(request.fieldStrategies).toMatchObject({ title: "overwrite", details: "ignore", studio: "ignore" });
     expect(request.setStudio).toBe(false);
+  });
+
+  it("tells the server to leave an unticked field alone even when this source has no value for it", async () => {
+    saveFieldsToBringIn({ ...loadFieldsToBringIn(), director: false });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const video = {
+      id: 123,
+      title: "",
+      files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
+      performers: [],
+      tags: [],
+      urls: [],
+      remoteIds: [{ endpoint: "https://first.example/graphql", remoteId: "first-video-id" }],
+    } as any;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={[video]} mode="detail" />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));
+
+    // Another server's record of the same scene would otherwise fill it.
+    await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+    const { fieldStrategies } = mocks.importFromMetadataServer.mock.calls[0][1];
+    expect(fieldStrategies).toMatchObject({ title: "overwrite", director: "ignore" });
+    expect(fieldStrategies).not.toHaveProperty("code");
   });
 
   it("applies all only to the videos that have a match", async () => {
@@ -2705,20 +2734,25 @@ describe("VideoTagger", () => {
       Performers: [{ Name: "Scraped Performer" }],
     };
 
-    it("leaves tags alone once Set tags is unchecked, whatever was chosen in the row before", async () => {
+    it("starts a field unticked once it is unticked in the settings, and still lets one match bring it in", async () => {
       await scrape(fullResult);
-      await userEvent.click(await screen.findByRole("button", { name: "Adjust…" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Use source Tags" }));
+      await screen.findByRole("checkbox", { name: "Bring in Tags" });
       await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
-      await userEvent.click(screen.getByRole("checkbox", { name: "Set tags" }));
-      expect(screen.queryByRole("group", { name: "Tags" })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Title" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Tags" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Performers" }));
+
+      // The rows stay, so what the source has is still in view.
+      expect(screen.getByRole("checkbox", { name: "Bring in Title" })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Bring in Tags" })).not.toBeChecked();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Performers" }));
 
       await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
       await waitFor(() => expect(mocks.applyScrapeAttempt).toHaveBeenCalledOnce());
       const request = mocks.applyScrapeAttempt.mock.calls[0][1];
-      expect(request.collectionModes.tags).toBe("skip");
-      expect(request.addedTagIds).toBeUndefined();
-      expect(request.removedTagIds).toBeUndefined();
+      expect(request.replaceFields).not.toContain("title");
+      expect(request.collectionModes).toMatchObject({ tags: "skip", performers: "merge" });
+      expect(loadFieldsToBringIn()).toMatchObject({ title: false, tags: false, performers: false, studio: true });
     });
 
     it("holds the tags, performers, studio and Apply until it answers, and leaves the other fields usable", async () => {
@@ -2732,7 +2766,7 @@ describe("VideoTagger", () => {
       }
       // Nothing is called new on a guess before the library has said.
       expect(screen.queryByText(/not in your library/)).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Title: keep empty instead" })).toBeEnabled();
+      expect(screen.getByRole("checkbox", { name: "Bring in Title" })).toBeEnabled();
 
       lookup.answer({ ...noMatches, tags: [{ input: "Countdown", matchedName: "Countdown" }] });
       await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));

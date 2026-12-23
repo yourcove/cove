@@ -60,6 +60,8 @@ import { ChangeSummaryLine, MetadataDiffSummary } from "./MetadataDiffSummary";
 import { formatDate } from "../utils/dateFormat";
 import { AppliedMatchDetails } from "./AppliedMatchDetails";
 import { AppliedResearchLine } from "./AppliedResearchLine";
+import { FieldsToBringInList } from "./FieldsToBringInList";
+import { saveFieldsToBringIn, useFieldsToBringIn, type FieldsToBringIn } from "./fieldsToBringIn";
 import { ReviewCoverPanel } from "./ReviewCoverPanel";
 import { metadataServerEntityUrl, metadataServerLabel } from "./MetadataServerLinks";
 import {
@@ -156,10 +158,8 @@ interface VideoTaggerProps {
 
 interface TaggerConfig {
   selectedEndpoint: string;
-  setCoverImage: boolean;
-  setTags: boolean;
-  setPerformers: boolean;
-  setStudio: boolean;
+  /** The fields that start ticked on every match; shared with Research, so not saved with the rest. */
+  fields: FieldsToBringIn;
   onlyExistingTags: boolean;
   onlyExistingPerformers: boolean;
   onlyExistingStudio: boolean;
@@ -172,6 +172,8 @@ interface TaggerConfig {
   // choice the user made afterwards.
   configVersion: number;
 }
+
+type SavedTaggerConfig = Omit<TaggerConfig, "fields">;
 
 const TAGGER_CONFIG_VERSION = 2;
 
@@ -699,7 +701,11 @@ function normalizeDecisionValue(value?: string | null) {
   return value?.trim() ?? "";
 }
 
-function buildDefaultVideoFieldStrategies(video: Video, result: UnifiedVideoMatch): Record<string, VideoFieldStrategy> {
+function buildDefaultVideoFieldStrategies(
+  video: Video,
+  result: UnifiedVideoMatch,
+  taggerConfig: TaggerConfig,
+): Record<string, VideoFieldStrategy> {
   const fields = [
     { key: "title", current: video.title, scraped: result.title },
     { key: "code", current: video.code, scraped: result.code },
@@ -707,10 +713,12 @@ function buildDefaultVideoFieldStrategies(video: Video, result: UnifiedVideoMatc
     { key: "director", current: video.director, scraped: result.director },
     { key: "date", current: video.date, scraped: result.date },
     { key: "productionDate", current: video.productionDate, scraped: result.productionDate },
-  ];
+  ] as const;
   const strategies: Record<string, VideoFieldStrategy> = {};
   for (const field of fields) {
-    if (!field.scraped) continue;
+    // Said outright even when this source has no value, or the same scene on another server would fill it.
+    if (!taggerConfig.fields[field.key]) strategies[field.key] = "ignore";
+    if (!field.scraped || !taggerConfig.fields[field.key]) continue;
     const current = normalizeDecisionValue(field.current);
     // A value the person typed by hand is kept unless they choose otherwise; anything else gives way.
     strategies[field.key] =
@@ -721,15 +729,19 @@ function buildDefaultVideoFieldStrategies(video: Video, result: UnifiedVideoMatc
   return strategies;
 }
 
-function getVideoFieldStrategies(video: Video, result: UnifiedVideoMatch, state: VideoSearchState | undefined) {
-  return { ...buildDefaultVideoFieldStrategies(video, result), ...state?.fieldStrategies };
+function getVideoFieldStrategies(
+  video: Video,
+  result: UnifiedVideoMatch,
+  state: VideoSearchState | undefined,
+  taggerConfig: TaggerConfig,
+) {
+  return { ...buildDefaultVideoFieldStrategies(video, result, taggerConfig), ...state?.fieldStrategies };
 }
 
 // Default cover decision: an auto-generated frame cover (no explicit imagePath) is treated as "not set",
-// so it defaults to Replace; an explicitly set cover defaults to Keep. The global "Set video cover image"
-// toggle, when off, keeps the cover regardless.
+// so it defaults to Replace; an explicitly set cover, or an unticked Cover in the settings, defaults to Keep.
 function defaultVideoImageStrategy(video: Video, taggerConfig: TaggerConfig): VideoFieldStrategy {
-  if (!taggerConfig.setCoverImage) return "ignore";
+  if (!taggerConfig.fields.image) return "ignore";
   return video.imagePath ? "ignore" : "overwrite";
 }
 
@@ -742,8 +754,8 @@ function getVideoImageReplace(
   taggerConfig: TaggerConfig,
 ) {
   return (
-    (getVideoFieldStrategies(video, result, state).image ?? defaultVideoImageStrategy(video, taggerConfig)) ===
-    "overwrite"
+    (getVideoFieldStrategies(video, result, state, taggerConfig).image ??
+      defaultVideoImageStrategy(video, taggerConfig)) === "overwrite"
   );
 }
 
@@ -781,11 +793,11 @@ function buildDefaultVideoCollectionModes(
   taggerConfig: TaggerConfig,
 ): Record<string, CollectionMode> {
   return {
-    urls: result.urls.length > 0 ? "merge" : "skip",
-    tags: taggerConfig.setTags && result.tagNames.length > 0 ? "merge" : "skip",
-    performers: taggerConfig.setPerformers && result.performerNames.length > 0 ? "merge" : "skip",
+    urls: taggerConfig.fields.urls && result.urls.length > 0 ? "merge" : "skip",
+    tags: taggerConfig.fields.tags && result.tagNames.length > 0 ? "merge" : "skip",
+    performers: taggerConfig.fields.performers && result.performerNames.length > 0 ? "merge" : "skip",
     // A studio the person set is kept unless they choose otherwise, as the single-value fields are.
-    studio: taggerConfig.setStudio && result.studioName && !isHandEdited(video, "studio") ? "replace" : "skip",
+    studio: taggerConfig.fields.studio && result.studioName && !isHandEdited(video, "studio") ? "replace" : "skip",
   };
 }
 
@@ -872,13 +884,11 @@ function getVideoCollectionModes(
   state: VideoSearchState | undefined,
   taggerConfig: TaggerConfig,
 ) {
-  const saved = { ...buildDefaultVideoCollectionModes(video, result, taggerConfig), ...state?.collectionModes };
-  // An unchecked Set tags / performers / studio hides the row and leaves that relation alone, whatever was
-  // chosen in the row while it was shown.
-  const modes: Record<string, CollectionMode> = { ...saved };
-  if (!taggerConfig.setTags) modes.tags = "skip";
-  if (!taggerConfig.setPerformers) modes.performers = "skip";
-  if (!taggerConfig.setStudio) modes.studio = "skip";
+  // The settings only say where a match starts; what the person chose on it stands.
+  const modes: Record<string, CollectionMode> = {
+    ...buildDefaultVideoCollectionModes(video, result, taggerConfig),
+    ...state?.collectionModes,
+  };
   // A studio the library lacks that nobody chose to create would not be set, so the studio is not
   // touched at all: the review, both apply requests and the attempt's record all read this one mode.
   const studioAwaitsCreate =
@@ -900,7 +910,7 @@ function buildVideoFieldStrategies(
   state: VideoSearchState | undefined,
   taggerConfig: TaggerConfig,
 ) {
-  const scalarStrategies = getVideoFieldStrategies(video, result, state);
+  const scalarStrategies = getVideoFieldStrategies(video, result, state, taggerConfig);
   const collectionModes = getVideoCollectionModes(video, result, state, taggerConfig);
   return {
     ...scalarStrategies,
@@ -1046,21 +1056,20 @@ function buildScraperVideoApplyRequest(
             action: performerActions[relationKey(choice.key)] ?? "exclude",
           }))
         : undefined,
-    ...relationshipEditFields(state, taggerConfig),
+    ...relationshipEditFields(state),
     // Only when the studio is set at all, so a studio this apply leaves alone is not checked for access.
     linkedStudioId: collectionModes.studio === "skip" ? undefined : linkedStudioFor(result, state?.linkedStudio)?.id,
   };
 }
 
-// The review's hand edits, in the shape both apply requests take; absent when there are none, and for a
-// relation the tagger is not setting, whose row is hidden.
-function relationshipEditFields(state: VideoSearchState | undefined, taggerConfig: TaggerConfig) {
-  const ids = (list: number[] | undefined, set: boolean) => (set && list && list.length > 0 ? list : undefined);
+// The review's hand edits, in the shape both apply requests take; absent when there are none.
+function relationshipEditFields(state: VideoSearchState | undefined) {
+  const ids = (list: number[] | undefined) => (list && list.length > 0 ? list : undefined);
   return {
-    addedTagIds: ids(state?.tagEdits?.added, taggerConfig.setTags),
-    removedTagIds: ids(state?.tagEdits?.removed, taggerConfig.setTags),
-    addedPerformerIds: ids(state?.performerEdits?.added, taggerConfig.setPerformers),
-    removedPerformerIds: ids(state?.performerEdits?.removed, taggerConfig.setPerformers),
+    addedTagIds: ids(state?.tagEdits?.added),
+    removedTagIds: ids(state?.tagEdits?.removed),
+    addedPerformerIds: ids(state?.performerEdits?.added),
+    removedPerformerIds: ids(state?.performerEdits?.removed),
   };
 }
 
@@ -1222,17 +1231,13 @@ export function VideoTagger({
 
   const TAGGER_CONFIG_KEY = "cove-tagger-config";
 
-  const DEFAULT_TAGGER_CONFIG: TaggerConfig = {
+  const DEFAULT_TAGGER_CONFIG: SavedTaggerConfig = {
     selectedEndpoint:
       metadataServers.length > 1
         ? sourceValue("metadata-server", ALL_METADATA_SERVERS)
         : metadataServers[0]
           ? sourceValue("metadata-server", metadataServers[0].endpoint)
           : "",
-    setCoverImage: true,
-    setTags: true,
-    setPerformers: true,
-    setStudio: true,
     onlyExistingTags: true,
     onlyExistingPerformers: true,
     onlyExistingStudio: true,
@@ -1244,7 +1249,8 @@ export function VideoTagger({
     configVersion: TAGGER_CONFIG_VERSION,
   };
 
-  const [taggerConfig, _setTaggerConfig] = useState<TaggerConfig>(() => {
+  const fields = useFieldsToBringIn();
+  const [savedConfig, _setTaggerConfig] = useState<SavedTaggerConfig>(() => {
     try {
       const saved = localStorage.getItem(TAGGER_CONFIG_KEY);
       if (saved) {
@@ -1267,9 +1273,11 @@ export function VideoTagger({
     return DEFAULT_TAGGER_CONFIG;
   });
 
-  const setTaggerConfig = useCallback((updater: TaggerConfig | ((prev: TaggerConfig) => TaggerConfig)) => {
+  const taggerConfig = useMemo<TaggerConfig>(() => ({ ...savedConfig, fields }), [savedConfig, fields]);
+
+  const setTaggerConfig = useCallback((updater: (prev: SavedTaggerConfig) => SavedTaggerConfig) => {
     _setTaggerConfig((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
+      const next = updater(prev);
       try {
         localStorage.setItem(TAGGER_CONFIG_KEY, JSON.stringify(next));
       } catch {
@@ -2131,101 +2139,37 @@ export function VideoTagger({
               </p>
             </div>
 
-            {/* Set video cover image */}
+            {/* Fields to bring in */}
             <div>
-              <label className="flex items-center gap-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
-                  checked={taggerConfig.setCoverImage}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setCoverImage: e.target.checked }))}
-                  className="rounded border-border"
-                />
-                Set video cover image
-              </label>
-              <p className="text-[10px] text-muted mt-0.5 ml-5">Replace the video cover if one is found.</p>
-            </div>
-
-            {/* Set performers */}
-            <div>
-              <label className="flex items-center gap-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
-                  checked={taggerConfig.setPerformers}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setPerformers: e.target.checked }))}
-                  className="rounded border-border"
-                />
-                Set performers
-              </label>
-              {taggerConfig.setPerformers && (
-                <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
-                  <input
-                    type="checkbox"
-                    checked={!taggerConfig.onlyExistingPerformers}
-                    onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingPerformers: !e.target.checked }))}
-                    className="rounded border-border"
-                  />
-                  Create missing performers
-                </label>
-              )}
-              <p className="text-[10px] text-muted mt-0.5 ml-5">
-                Attach performers to video. Without "Create missing", a new performer is added only when you choose it.
+              <p className="text-xs text-muted mb-1">Fields to bring in:</p>
+              <FieldsToBringInList value={fields} onChange={saveFieldsToBringIn} />
+              <p className="text-[10px] text-muted mt-1">
+                These start ticked on every match, and Research uses the same list. You can still tick or untick a field
+                on one match. A cover you set or a value you entered yourself is kept unless you choose otherwise there.
               </p>
             </div>
 
-            {/* Set studio */}
+            {/* Create missing entities */}
             <div>
-              <label className="flex items-center gap-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
-                  checked={taggerConfig.setStudio}
-                  onChange={(e) => setTaggerConfig((c) => ({ ...c, setStudio: e.target.checked }))}
-                  className="rounded border-border"
-                />
-                Set studio
-              </label>
-              {taggerConfig.setStudio && (
-                <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
+              <p className="text-xs text-muted mb-1">Not in your library yet:</p>
+              {(
+                [
+                  ["onlyExistingPerformers", "Create missing performers"],
+                  ["onlyExistingStudio", "Create missing studios"],
+                  ["onlyExistingTags", "Create missing tags"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-xs text-foreground mt-1">
                   <input
                     type="checkbox"
-                    checked={!taggerConfig.onlyExistingStudio}
-                    onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingStudio: !e.target.checked }))}
+                    checked={!taggerConfig[key]}
+                    onChange={(e) => setTaggerConfig((c) => ({ ...c, [key]: !e.target.checked }))}
                     className="rounded border-border"
                   />
-                  Create missing studios
+                  {label}
                 </label>
-              )}
-              <p className="text-[10px] text-muted mt-0.5 ml-5">
-                Set the video studio. Without "Create missing", a new studio is created only when you choose it.
-              </p>
-            </div>
-
-            {/* Set tags + operation */}
-            <div>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-2 text-xs text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={taggerConfig.setTags}
-                    onChange={(e) => setTaggerConfig((c) => ({ ...c, setTags: e.target.checked }))}
-                    className="rounded border-border"
-                  />
-                  Set tags
-                </label>
-              </div>
-              {taggerConfig.setTags && (
-                <label className="flex items-center gap-2 text-xs text-foreground ml-5 mt-1">
-                  <input
-                    type="checkbox"
-                    checked={!taggerConfig.onlyExistingTags}
-                    onChange={(e) => setTaggerConfig((c) => ({ ...c, onlyExistingTags: !e.target.checked }))}
-                    className="rounded border-border"
-                  />
-                  Create missing tags
-                </label>
-              )}
-              <p className="text-[10px] text-muted mt-0.5 ml-5">
-                Attach tags to video. Without "Create missing", a new tag is added only when you choose it.
-              </p>
+              ))}
+              <p className="text-[10px] text-muted mt-1">Without this, a new one is created only when you choose it.</p>
             </div>
 
             {/* Query mode */}
@@ -2741,9 +2685,9 @@ function TaggerVideoRow({
       setCoverImage: getVideoImageReplace(video, selectedResult, state, taggerConfig),
       // When the user explicitly chose Replace, overwrite even an explicitly set cover.
       overwriteExplicitCover: getVideoImageReplace(video, selectedResult, state, taggerConfig),
-      setTags: taggerConfig.setTags && collectionModes.tags !== "skip",
-      setPerformers: taggerConfig.setPerformers && collectionModes.performers !== "skip",
-      setStudio: taggerConfig.setStudio && collectionModes.studio !== "skip",
+      setTags: collectionModes.tags !== "skip",
+      setPerformers: collectionModes.performers !== "skip",
+      setStudio: collectionModes.studio !== "skip",
       onlyExistingTags: taggerConfig.onlyExistingTags,
       onlyExistingPerformers: taggerConfig.onlyExistingPerformers,
       onlyExistingStudio: taggerConfig.onlyExistingStudio,
@@ -2757,7 +2701,7 @@ function TaggerVideoRow({
       tagOverrides,
       studioOverride,
       fieldStrategies: buildVideoFieldStrategies(video, selectedResult, state, taggerConfig),
-      ...relationshipEditFields(state, taggerConfig),
+      ...relationshipEditFields(state),
     };
     return videos.importFromMetadataServer(video.id, importReq);
   };
@@ -3236,14 +3180,19 @@ function TaggerVideoRow({
               forceIncludedTags={state.forceIncludedTags ?? new Set()}
               createdStudio={state.createdStudio}
               linkedPerformers={state.linkedPerformers}
-              fieldStrategies={selectedResult ? getVideoFieldStrategies(video, selectedResult, state) : {}}
+              fieldStrategies={
+                selectedResult ? getVideoFieldStrategies(video, selectedResult, state, taggerConfig) : {}
+              }
               collectionModes={
                 selectedResult ? getVideoCollectionModes(video, selectedResult, state, taggerConfig) : {}
               }
               onFieldStrategyChange={(field, strategy) => {
                 if (!selectedResult) return;
                 onUpdateState({
-                  fieldStrategies: { ...getVideoFieldStrategies(video, selectedResult, state), [field]: strategy },
+                  fieldStrategies: {
+                    ...getVideoFieldStrategies(video, selectedResult, state, taggerConfig),
+                    [field]: strategy,
+                  },
                 });
               }}
               onCollectionModeChange={(field, mode) => {
@@ -3777,7 +3726,6 @@ function TaggerResultRow({
           ? { tags: lookupNote, studio: lookupNote }
           : { tags: lookupNote }
       : undefined,
-    showStudio: taggerConfig.setStudio,
     studioIsNew: result.studioCandidate != null && !result.studioCandidate.existsLocally,
     createStudio: willCreateStudio(result, createdStudio, taggerConfig),
     studioMatchName: resultStudioMatchName(result, studioMatchInfo),
@@ -3785,8 +3733,6 @@ function TaggerResultRow({
     onLinkStudio,
     linkingStudio,
     onLinkingStudioChange: setLinkingStudio,
-    showTags: taggerConfig.setTags,
-    showPerformers: taggerConfig.setPerformers,
     createMissingTags: !taggerConfig.onlyExistingTags,
     createMissingPerformers: !taggerConfig.onlyExistingPerformers,
     currentTagNames,
@@ -4027,6 +3973,7 @@ function TaggerResultRow({
           ) : (
             <div className="py-1">
               <MetadataDiffSummary
+                tickable
                 // The cover has its own panel, so it is not a row here — except when it is unchanged,
                 // where it belongs among the unchanged labels the footer is already counting it in.
                 fields={review.fields.filter(

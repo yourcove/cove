@@ -20,7 +20,6 @@ const FIELD_STRATEGIES: readonly FieldStrategy[] = ["ignore", "merge", "overwrit
 export interface IdentifyPreferences {
   // In the user's order. Sources missing from this list were added after the last run.
   sources: { id: string; enabled: boolean }[];
-  setCoverImage: boolean;
   markOrganized: boolean;
   skipSingleNamePerformers: boolean;
   // Unset opens the dialog on the choice that applies nothing, so a run cannot write to the library unasked.
@@ -31,13 +30,13 @@ export interface IdentifyPreferences {
   createTags?: boolean;
   createPerformers?: boolean;
   createStudios?: boolean;
+  // What a run does to a value the video has. Which fields it touches at all is in `fieldsToBringIn`.
   fieldStrategies: Record<string, FieldStrategy>;
   performerGenders: string[];
 }
 
 export const DEFAULT_IDENTIFY_PREFERENCES: IdentifyPreferences = {
   sources: [],
-  setCoverImage: true,
   markOrganized: false,
   skipSingleNamePerformers: true,
   fieldStrategies: {},
@@ -87,7 +86,6 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
 
     return {
       sources,
-      setCoverImage: bool(stored.setCoverImage, DEFAULT_IDENTIFY_PREFERENCES.setCoverImage),
       markOrganized: bool(stored.markOrganized, DEFAULT_IDENTIFY_PREFERENCES.markOrganized),
       skipSingleNamePerformers: bool(
         stored.skipSingleNamePerformers,
