@@ -111,6 +111,10 @@ export interface DiffFieldEdit {
   onStart: () => void;
   /** Drops the typed value and closes the input. */
   onReset: () => void;
+  /** No source can fill the field, so the row is only the input. */
+  ownOnly?: boolean;
+  /** The input is always open, so there is nothing to close until something is typed. */
+  pinned?: boolean;
 }
 
 export interface WaitingNoteState {
@@ -567,10 +571,10 @@ function ScalarRow({
         </span>
         <span className="md:hidden">{pill}</span>
       </div>
-      {field.sourceIsNew ? (
+      {field.edit?.ownOnly ? null : field.sourceIsNew ? (
         <div className="flex min-w-0 flex-col gap-1.5">
           {option("source", source)}
-          {awaitsCreate ? (
+          {awaitsCreate && !edited ? (
             <span className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
               Not in your library
               <CreateSourceButton field={field} value={source.values[field.key]} disabled={disabled} />
@@ -578,7 +582,7 @@ function ScalarRow({
                 <LinkSourceButton field={field} value={source.values[field.key]} disabled={disabled} />
               ) : null}
             </span>
-          ) : chosen === "source" ? (
+          ) : chosen === "source" && !edited ? (
             <span className="text-[11px] text-amber-300">Not in your library yet; will be created</span>
           ) : (
             <span className="text-[11px] text-muted">Not in your library</span>
@@ -587,9 +591,13 @@ function ScalarRow({
       ) : (
         option("source", source)
       )}
-      {option("target", target)}
-      <div className="hidden items-start justify-end md:flex md:pt-2.5">{pill}</div>
-      {awaitsCreate && field.linkPanel ? <div className="md:col-span-3 md:col-start-2">{field.linkPanel}</div> : null}
+      {field.edit?.ownOnly ? null : option("target", target)}
+      <div className="hidden items-start justify-end md:col-start-4 md:row-start-1 md:flex md:pt-2.5">
+        {field.edit?.ownOnly && !edited ? null : pill}
+      </div>
+      {awaitsCreate && !edited && field.linkPanel ? (
+        <div className="md:col-span-3 md:col-start-2">{field.linkPanel}</div>
+      ) : null}
       {field.edit?.editor && !field.waiting ? (
         <div className="flex items-start gap-2 md:col-span-2 md:col-start-2">
           <div id={field.edit.id} className="min-w-0 flex-1">
@@ -613,6 +621,7 @@ export function FieldEditButton({
   disabled: boolean;
 }) {
   const open = Boolean(edit.editor);
+  if (edit.pinned && !edit.edited) return null;
   const action = open ? (edit.edited ? "Reset" : "Cancel") : "Edit";
   return (
     <button

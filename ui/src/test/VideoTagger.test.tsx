@@ -34,12 +34,14 @@ const mocks = vi.hoisted(() => ({
   researchPreview: vi.fn(),
   restoreRejectedMatch: vi.fn(),
   videoObjectFit: "cover" as "cover" | "contain",
+  customFieldDefinitions: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
   entityImages: { videoCoverUrl: vi.fn(() => "/video-cover.jpg") },
   system: { listScrapers: mocks.listScrapers },
   studios: { addAlias: mocks.addStudioAlias },
+  customFields: { list: async () => mocks.customFieldDefinitions() ?? [] },
   scrapeAttempts: {
     create: mocks.createScrapeAttempt,
     resolveRelations: mocks.resolveRelations,
@@ -1021,6 +1023,7 @@ describe("VideoTagger", () => {
         date: "2001-02-03",
         studioId: 5,
         studioName: "Current Studio",
+        customFields: { notes: "First note", score: 3 },
         files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
         performers: [],
         tags: [],
@@ -1083,6 +1086,46 @@ describe("VideoTagger", () => {
       expect(within(another()).queryByRole("option", { name: "Director" })).not.toBeInTheDocument();
 
       expect((await apply()).edits).toEqual({ director: "Someone", studioId: 77, clearFields: ["date"] });
+    });
+
+    describe("custom fields", () => {
+      const definition = (key: string, label: string, type: string) => ({ key, label, type, options: [] });
+      beforeEach(() =>
+        mocks.customFieldDefinitions.mockReturnValue([
+          definition("notes", "Notes", "longText"),
+          definition("score", "Score", "number"),
+          definition("raw", "Raw data", "json"),
+        ]),
+      );
+      afterEach(() => mocks.customFieldDefinitions.mockReset());
+
+      it("shows none by default, and opens one from the menu", async () => {
+        await review();
+        const another = screen.getByRole("combobox", { name: "Edit another field" });
+        expect(screen.queryByText("Notes", { selector: "span" })).not.toBeInTheDocument();
+        await waitFor(() => expect(within(another).getByRole("option", { name: "Notes" })).toBeInTheDocument());
+        expect(within(another).queryByRole("option", { name: "Raw data" })).not.toBeInTheDocument();
+
+        await userEvent.selectOptions(another, "Notes");
+        await userEvent.type(screen.getByRole("textbox", { name: "Edit Notes" }), " and more");
+        expect((await apply()).edits).toEqual({ customFields: { notes: "First note and more" } });
+      });
+
+      it("has an input on every match for one chosen in the settings, saved only once typed in", async () => {
+        await review();
+        await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
+        await userEvent.click(await screen.findByRole("checkbox", { name: "Score" }));
+        const input = screen.getByLabelText("Edit Score");
+        expect(input).toHaveValue(3);
+        expect(screen.queryByRole("button", { name: /Score edit/ })).not.toBeInTheDocument();
+        await userEvent.clear(input);
+        await userEvent.click(screen.getByRole("button", { name: "Reset Score edit" }));
+        expect(screen.getByLabelText("Edit Score")).toHaveValue(3);
+
+        await userEvent.clear(screen.getByLabelText("Edit Score"));
+        expect((await apply()).edits).toEqual({ customFields: { score: null } });
+        expect(JSON.parse(localStorage.getItem("cove-tagger-config")!).customFields).toEqual(["score"]);
+      });
     });
 
     it("does not apply a date that is not one", async () => {

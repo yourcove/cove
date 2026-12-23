@@ -1,5 +1,6 @@
-import type { Video, VideoReviewEdits } from "../api/types";
-import type { DiffField, DiffFieldEdit } from "./MetadataDiff";
+import type { CustomFieldDefinition, Video, VideoReviewEdits } from "../api/types";
+import { ConfiguredFieldInput, CustomFieldDisplayValue, normalizeConfiguredFieldValue } from "./CustomFields";
+import { isEmptyValue, renderDiffValue, type DiffField, type DiffFieldEdit } from "./MetadataDiff";
 import { EntityReferenceSelector } from "./EntityReferenceSelector";
 import { IsoDateInput, isValidPartialIsoDate } from "./IsoDateInput";
 
@@ -22,7 +23,16 @@ export type EditableFieldKey = (typeof EDITABLE_FIELDS)[number]["key"];
  */
 export type TaggerFieldEdits = Partial<Record<Exclude<EditableFieldKey, "studio">, string>> & {
   studio?: { id: number; name: string } | null;
+  /** By custom field key: the input as typed, and the value it saves (null clears the field). */
+  customFields?: Record<string, { raw: unknown; value: unknown }>;
 };
+
+/** The review's key for a custom field, which can share a name with one of the fields above. */
+export const customFieldKey = (definition: Pick<CustomFieldDefinition, "key">) => `custom:${definition.key}`;
+
+/** A JSON field needs the room and the checks of the video's own edit form. */
+export const editableCustomFields = (definitions: CustomFieldDefinition[] | undefined) =>
+  (definitions ?? []).filter((definition) => definition.type !== "json");
 
 const isDateField = (key: string) => key === "date" || key === "productionDate";
 
@@ -46,10 +56,29 @@ export function withFieldEdit(
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
+/** The edits after one custom field changed; `reset` takes the edit back. */
+export function withCustomFieldEdit(
+  edits: TaggerFieldEdits | undefined,
+  definition: CustomFieldDefinition,
+  raw: unknown,
+  reset = false,
+): TaggerFieldEdits | undefined {
+  const { customFields, ...rest } = edits ?? {};
+  const next = { ...customFields };
+  if (reset) delete next[definition.key];
+  else {
+    const blank = isEmptyValue(raw) || (typeof raw === "string" && !raw.trim());
+    // What does not convert is sent as it is, so the server names the problem; it must not read as a clear.
+    next[definition.key] = { raw, value: blank ? null : (normalizeConfiguredFieldValue(raw, definition) ?? raw) };
+  }
+  const all = Object.keys(next).length > 0 ? { ...rest, customFields: next } : rest;
+  return Object.keys(all).length > 0 ? all : undefined;
+}
+
 /** The edits in the shape both apply requests take; absent when there are none. */
 export function fieldEditsRequest(edits: TaggerFieldEdits | undefined): VideoReviewEdits | undefined {
   if (!edits) return undefined;
-  const { studio, date, productionDate, ...texts } = edits;
+  const { studio, date, productionDate, customFields, ...texts } = edits;
   const clearFields = [
     date === "" ? "date" : null,
     productionDate === "" ? "productionDate" : null,
@@ -61,6 +90,8 @@ export function fieldEditsRequest(edits: TaggerFieldEdits | undefined): VideoRev
     productionDate: productionDate || undefined,
     studioId: studio?.id,
     clearFields: clearFields.length > 0 ? clearFields : undefined,
+    customFields:
+      customFields && Object.fromEntries(Object.entries(customFields).map(([key, { value }]) => [key, value])),
   };
 }
 
@@ -68,8 +99,12 @@ export interface TaggerFieldEditing {
   edits?: TaggerFieldEdits;
   /** The fields whose input is open although nothing has been typed yet. */
   open: ReadonlySet<string>;
-  onOpenChange: (key: EditableFieldKey, open: boolean) => void;
+  onOpenChange: (key: string, open: boolean) => void;
   onEdit: (key: EditableFieldKey, value: TaggerFieldEdits[EditableFieldKey]) => void;
+  /** The video custom fields that can be edited here, and the keys of those that always have a row. */
+  customFields?: CustomFieldDefinition[];
+  pinnedCustomFields?: string[];
+  onEditCustomField?: (definition: CustomFieldDefinition, raw: unknown, reset?: boolean) => void;
 }
 
 const inputClass =
@@ -86,7 +121,7 @@ const focusWithin = (id: string) =>
   });
 
 /** Opens a field's input and moves there. */
-export function startFieldEdit(video: Video, editing: TaggerFieldEditing, key: EditableFieldKey) {
+export function startFieldEdit(video: Video, editing: TaggerFieldEditing, key: string) {
   editing.onOpenChange(key, true);
   focusWithin(editorId(video, key));
 }
@@ -168,6 +203,45 @@ export function fieldEdit(
   };
 }
 
+/** The rows of the custom fields that are chosen in the settings, opened, or edited. No source fills them. */
+export function customFieldRows(video: Video, editing: TaggerFieldEditing): { field: DiffField; current: unknown }[] {
+  return (editing.customFields ?? []).flatMap((definition) => {
+    const key = customFieldKey(definition);
+    const typed = editing.edits?.customFields?.[definition.key];
+    const pinned = editing.pinnedCustomFields?.includes(definition.key) ?? false;
+    if (!pinned && !typed && !editing.open.has(key)) return [];
+    const current = video.customFields?.[definition.key] ?? null;
+    const label = definition.label || definition.key;
+    const id = editorId(video, key);
+    const edit: DiffFieldEdit = {
+      id,
+      edited: typed != null,
+      ownOnly: true,
+      pinned,
+      editor: (disabled) => (
+        <fieldset disabled={disabled} className="min-w-0">
+          <ConfiguredFieldInput
+            definition={definition}
+            value={typed ? typed.raw : current}
+            onChange={(raw) => editing.onEditCustomField?.(definition, raw)}
+            onJsonValidityChange={() => {}}
+            ariaLabel={`Edit ${label}`}
+            longTextRows={3}
+          />
+        </fieldset>
+      ),
+      onStart: () => startFieldEdit(video, editing, key),
+      onReset: () => {
+        editing.onOpenChange(key, false);
+        if (typed) editing.onEditCustomField?.(definition, undefined, true);
+      },
+    };
+    const render = (value: unknown) =>
+      isEmptyValue(value) ? renderDiffValue(value) : <CustomFieldDisplayValue definition={definition} value={value} />;
+    return [{ field: { key, label, readOnly: true, render, edit }, current }];
+  });
+}
+
 /** Offers the fields the review has no row for: neither side differs there, or the source has nothing. */
 export function EditAnotherField({
   video,
@@ -181,25 +255,35 @@ export function EditAnotherField({
   editing: TaggerFieldEditing;
   disabled?: boolean;
 }) {
-  const fields = EDITABLE_FIELDS.filter(({ key }) => !shown.some((field) => field.key === key));
-  if (fields.length === 0) return null;
+  const without = <T extends { key: string }>(fields: readonly T[]) =>
+    fields.filter(({ key }) => !shown.some((field) => field.key === key));
+  const fields = without(EDITABLE_FIELDS);
+  const customFields = without(
+    (editing.customFields ?? []).map((definition) => ({
+      key: customFieldKey(definition),
+      label: definition.label || definition.key,
+    })),
+  );
+  if (fields.length + customFields.length === 0) return null;
+  const options = (entries: { key: string; label: string }[]) =>
+    entries.map(({ key, label }) => (
+      <option key={key} value={key}>
+        {label}
+      </option>
+    ));
   return (
     <select
       aria-label="Edit another field"
       value=""
       disabled={disabled}
       onChange={(event) => {
-        const field = fields.find(({ key }) => key === event.target.value);
-        if (field) startFieldEdit(video, editing, field.key);
+        if (event.target.value) startFieldEdit(video, editing, event.target.value);
       }}
       className="cursor-pointer rounded border border-border bg-surface px-2 py-1 text-xs text-secondary hover:text-foreground focus:border-accent focus:outline-none disabled:opacity-60"
     >
       <option value="">+ Edit another field</option>
-      {fields.map(({ key, label }) => (
-        <option key={key} value={key}>
-          {label}
-        </option>
-      ))}
+      {options(fields)}
+      {customFields.length > 0 ? <optgroup label="Custom fields">{options(customFields)}</optgroup> : null}
     </select>
   );
 }

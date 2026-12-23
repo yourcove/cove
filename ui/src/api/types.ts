@@ -2980,6 +2980,8 @@ export interface VideoReviewEdits {
   studioId?: number;
   /** Clears "date", "productionDate" or "studioId". */
   clearFields?: string[];
+  /** Custom field values by key; null clears one, and a field that is not listed keeps its value. */
+  customFields?: Record<string, unknown>;
 }
 
 export interface ApplyVideoScrapeAttemptRequest {

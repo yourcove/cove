@@ -122,6 +122,10 @@
         {
           "type": "paragraph",
           "text": "To write something yourself, for example a note at the end of the details, select the pencil on that field and type. If the field has no row on the match, choose it from Edit another field. Your text is saved when you apply the match, and later matches do not replace it unless you choose the source's value."
+        },
+        {
+          "type": "paragraph",
+          "text": "To keep notes in a custom field instead, open Tagger settings and tick the field under Custom fields to edit. Every match then has an input for it. Edit another field also lists your other custom fields."
         }
       ]
     },

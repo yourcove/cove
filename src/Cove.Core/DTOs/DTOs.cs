@@ -2632,6 +2632,8 @@ public record VideoReviewEditsDto
     public int? StudioId { get; init; }
     /// <summary>Clears "date", "productionDate" or "studioId".</summary>
     public List<string>? ClearFields { get; init; }
+    /// <summary>Custom field values by key; null clears one. Custom fields that are not listed keep their values.</summary>
+    public Dictionary<string, object?>? CustomFields { get; init; }
 }
 
 public record MetadataServerEndpointDto(string Endpoint);

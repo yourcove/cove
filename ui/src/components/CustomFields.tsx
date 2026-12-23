@@ -165,6 +165,7 @@ export function ConfiguredFieldInput({
   onChange,
   onJsonValidityChange,
   ariaLabel,
+  longTextRows = 6,
 }: {
   definition: CustomFieldDefinition;
   value: unknown;
@@ -172,6 +173,7 @@ export function ConfiguredFieldInput({
   onJsonValidityChange: (key: string, isValid: boolean) => void;
   /** Accessible name for the control when it is not wrapped in a label of its own. */
   ariaLabel?: string;
+  longTextRows?: number;
 }) {
   const controlLabel = ariaLabel ?? (definition.label || definition.key);
 
@@ -192,7 +194,7 @@ export function ConfiguredFieldInput({
         aria-label={controlLabel}
         value={serializeScalarValue(value)}
         onChange={(event) => onChange(event.target.value)}
-        rows={6}
+        rows={longTextRows}
         className="w-full rounded border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
       />
     );
@@ -1018,7 +1020,7 @@ function spansFullWidth(definition: CustomFieldDefinition | undefined, value: un
   return text.length > FULL_WIDTH_TEXT_LENGTH || text.includes("\n");
 }
 
-function CustomFieldDisplayValue({
+export function CustomFieldDisplayValue({
   definition,
   value,
 }: {

@@ -29,7 +29,13 @@ import {
   type WaitingNoteState,
 } from "./MetadataDiff";
 import { LoadedImage } from "./LoadedImage";
-import { fieldEdit, hasFieldEdit, type EditableFieldKey, type TaggerFieldEditing } from "./TaggerFieldEdits";
+import {
+  customFieldRows,
+  fieldEdit,
+  hasFieldEdit,
+  type EditableFieldKey,
+  type TaggerFieldEditing,
+} from "./TaggerFieldEdits";
 
 /**
  * Adapts the video tagger's decision state (per-field strategies, collection modes, per-item
@@ -843,6 +849,8 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     fields.push({
       key,
       label: SCALAR_LABELS[key],
+      // Nothing comes in, so there is no side to choose.
+      readOnly: !hasIncoming,
       edit:
         editing &&
         fieldEdit(video, editing, key, SCALAR_LABELS[key], {
@@ -933,6 +941,7 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     fields.push({
       key: "studio",
       label: "Studio",
+      readOnly: true,
       edit: fieldEdit(video, editing, "studio", "Studio", { studioId: video.studioId }),
     });
     sourceValues.studio = null;
@@ -1032,6 +1041,13 @@ export function buildTaggerReview(input: TaggerReviewInput) {
   );
   const tags = tagItems(input);
   relationship("tags", "Tags", "tag", "Search tags...", tags.current, tags.incoming, tags.included, input.tagEdits);
+
+  for (const { field, current } of editing ? customFieldRows(video, editing) : []) {
+    fields.push(field);
+    sourceValues[field.key] = null;
+    targetValues[field.key] = current;
+    selection[field.key] = "target";
+  }
 
   const source: DiffRecord = {
     label: `From ${input.sourceName}`,

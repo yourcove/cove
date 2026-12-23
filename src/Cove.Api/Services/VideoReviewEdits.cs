@@ -9,8 +9,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Cove.Api.Services;
 
 /// <summary>
-/// The single values a person typed in the Tagger's review beside a match, as the video's edit form would
-/// save them. They win over the source, and are saved and recorded as hand-edited together with the match.
+/// The single values and custom fields a person typed in the Tagger's review beside a match, as the video's
+/// edit form would save them. They win over the source, and are saved and recorded as hand-edited together with the match.
 /// </summary>
 public static class VideoReviewEdits
 {
@@ -40,6 +40,15 @@ public static class VideoReviewEdits
             return $"'{unknown}' cannot be cleared here. Send an empty text to clear a text field.";
         if (edits?.StudioId is { } studioId && !await db.Studios.AnyAsync(studio => studio.Id == studioId, ct))
             return "The chosen studio is no longer in the library.";
+        try
+        {
+            // Without a video it only checks the values.
+            await SetCustomFieldsAsync(db, [], edits, ct);
+        }
+        catch (ArgumentException exception)
+        {
+            return exception.Message;
+        }
         return null;
     }
 
@@ -71,7 +80,12 @@ public static class VideoReviewEdits
         }
 
         await VideoHandEdits.RecordAsync(db, [(before, video)], null, ct);
+        if ((await SetCustomFieldsAsync(db, [video.Id], edits, ct)).Count > 0)
+            MetadataCollectionUpdater.Touch(video);
     }
+
+    private static Task<IReadOnlySet<int>> SetCustomFieldsAsync(CoveContext db, int[] videoIds, VideoReviewEditsDto? edits, CancellationToken ct)
+        => new CustomFieldService(db).ApplyBulkValuesAsync(CustomFieldEntityTypes.Video, videoIds, edits?.CustomFields, BulkUpdateMode.Set, [], ct);
 
     private static (DateOnly?, DatePrecision) Parse(string? value)
     {

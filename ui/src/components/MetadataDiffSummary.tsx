@@ -182,7 +182,10 @@ export function MetadataDiffSummary({
       const originals = [
         { side: "source" as const, label: incoming, shown: source.values[field.key] },
         { side: "target" as const, label: "Current", shown: target.values[field.key] },
-      ].filter(({ shown }) => shown != null && shown !== "");
+      ].filter(
+        // An input only the person fills shows the current value itself until something is typed.
+        ({ shown }) => shown != null && shown !== "" && !(field.edit?.ownOnly && !field.edit.edited),
+      );
       rows.push(
         <SummaryRow
           key={field.key}

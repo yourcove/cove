@@ -2,6 +2,7 @@ using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
+using Cove.Core.Entities;
 using Cove.Core.Entities.Auth;
 
 namespace Cove.ApiTests.Tests.Entities.Videos;
@@ -123,6 +124,32 @@ public sealed class VideoMetadataServerApiTests(
         imported.StudioId.Should().Be(studio.Id);
         imported.HandEditedFields.Should().BeEquivalentTo("title", "details", "date", "studio");
         imported.RemoteIds.Should().ContainSingle(remote => remote.RemoteId == metadataScene.Id);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/videos/{id:int}/metadata-server/import")]
+    public async Task GivenCustomFieldsTypedInTheReview_WhenImported_ThenOnlyThoseChange()
+    {
+        var owner = AsUser();
+        var suffix = Guid.NewGuid().ToString("N");
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder().WithId($"custom-{suffix}").WithTitle($"Remote title {suffix}").Build());
+        var video = await owner.CreateVideoAsync($"Local title {suffix}", TestContext.Current.CancellationToken);
+        async Task<string> FieldAsync(string name, string type) => (await owner.CreateCustomFieldDefinitionAsync(
+            new CustomFieldDefinitionCreateDto { Label = $"{name} {suffix}", Type = type, EntityTypes = [CustomFieldEntityTypes.Video] },
+            TestContext.Current.CancellationToken)).Key;
+        var (notes, score, kept) = (await FieldAsync("Notes", CustomFieldTypes.LongText), await FieldAsync("Score", CustomFieldTypes.Number), await FieldAsync("Kept", CustomFieldTypes.Text));
+        Task<VideoDto> ImportAsync(Dictionary<string, object?> values) => owner.ImportVideoFromMetadataServiceAsync(
+            video, metadataScene, TestContext.Current.CancellationToken, new VideoReviewEditsDto { CustomFields = values });
+        await ImportAsync(new() { [score] = 3, [kept] = "Stays" });
+
+        var notANumber = () => ImportAsync(new() { [notes] = "Not saved either", [score] = "many" });
+        await notANumber.Should().ThrowAsync<InvalidOperationException>().WithMessage("*400*");
+        var imported = await ImportAsync(new() { [notes] = "My own note", [score] = null });
+
+        imported.CustomFields!.Keys.Should().BeEquivalentTo(notes, kept);
+        imported.CustomFields[notes].ToString().Should().Be("My own note");
+        imported.CustomFields[kept].ToString().Should().Be("Stays");
     }
 
     [Fact]

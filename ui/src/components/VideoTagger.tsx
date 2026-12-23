@@ -60,11 +60,14 @@ import { formatDate } from "../utils/dateFormat";
 import { AppliedMatchDetails } from "./AppliedMatchDetails";
 import { AppliedResearchLine } from "./AppliedResearchLine";
 import { ChangeSummaryLine, isFoldedField, MetadataDiffSummary } from "./MetadataDiffSummary";
+import { useCustomFieldDefinitions } from "../hooks/useCustomFieldDefinitions";
 import {
   EditAnotherField,
+  editableCustomFields,
   fieldEditsRequest,
   hasFieldEdit,
   invalidEditLabels,
+  withCustomFieldEdit,
   withFieldEdit,
   type TaggerFieldEditing,
   type TaggerFieldEdits,
@@ -177,6 +180,8 @@ interface TaggerConfig {
   defaultScraperInputKind: InputKind | "auto";
   denylist: string[];
   performerGenders: string[];
+  /** The keys of the video custom fields that every match has an input for. */
+  customFields: string[];
   // Stamped on every save so a one-time upgrade of the stored settings runs once and never undoes a
   // choice the user made afterwards.
   configVersion: number;
@@ -1262,6 +1267,7 @@ export function VideoTagger({
     defaultScraperInputKind: "auto",
     denylist: [...DEFAULT_TAGGER_DENYLIST],
     performerGenders: [...PERFORMER_GENDER_OPTIONS],
+    customFields: [],
     configVersion: TAGGER_CONFIG_VERSION,
   };
 
@@ -1276,6 +1282,7 @@ export function VideoTagger({
           ...parsed,
           selectedEndpoint: parsed.selectedEndpoint ?? DEFAULT_TAGGER_CONFIG.selectedEndpoint,
           denylist: parsed.denylist ?? DEFAULT_TAGGER_CONFIG.denylist,
+          customFields: parsed.customFields ?? [],
           // Upgraded in memory; the stamp reaches storage on the next settings change. A visit that
           // changes nothing replays the upgrade next time, which is harmless because it is idempotent —
           // a later migration has to stay idempotent too, or write the stamp back on load itself.
@@ -1289,6 +1296,7 @@ export function VideoTagger({
     return DEFAULT_TAGGER_CONFIG;
   });
 
+  const customFields = editableCustomFields(useCustomFieldDefinitions("video").data);
   const taggerConfig = useMemo<TaggerConfig>(() => ({ ...savedConfig, fields }), [savedConfig, fields]);
 
   const setTaggerConfig = useCallback((updater: (prev: SavedTaggerConfig) => SavedTaggerConfig) => {
@@ -2164,6 +2172,34 @@ export function VideoTagger({
                 on one match. A cover you set or a value you entered yourself is kept unless you choose otherwise there.
               </p>
             </div>
+
+            {customFields.length > 0 ? (
+              <fieldset>
+                <legend className="text-xs text-muted mb-1">Custom fields to edit:</legend>
+                {customFields.map(({ key, label }) => (
+                  <label key={key} className="flex items-center gap-2 text-xs text-foreground mt-1">
+                    <input
+                      type="checkbox"
+                      checked={taggerConfig.customFields.includes(key)}
+                      onChange={(event) => {
+                        const { checked } = event.target;
+                        setTaggerConfig((c) => ({
+                          ...c,
+                          customFields: checked
+                            ? [...c.customFields, key]
+                            : c.customFields.filter((entry) => entry !== key),
+                        }));
+                      }}
+                      className="rounded border-border"
+                    />
+                    {label || key}
+                  </label>
+                ))}
+                <p className="text-[10px] text-muted mt-1">
+                  These have an input on every match. The others are under Edit another field.
+                </p>
+              </fieldset>
+            ) : null}
 
             {/* Create missing entities */}
             <div>
@@ -3320,6 +3356,11 @@ function TaggerVideoRow({
               onFieldEdit={(key, value) =>
                 onUpdateState((latest) => ({ fieldEdits: withFieldEdit(latest?.fieldEdits, key, value) }))
               }
+              onCustomFieldEdit={(definition, raw, reset) =>
+                onUpdateState((latest) => ({
+                  fieldEdits: withCustomFieldEdit(latest?.fieldEdits, definition, raw, reset),
+                }))
+              }
               taggerConfig={taggerConfig}
               coverComparison={coverComparison}
               relationLookup={relationLookup}
@@ -3402,6 +3443,7 @@ interface TaggerResultsProps {
   onRelationshipEditsChange: (key: TaggerRelationshipKey, edits: TaggerRelationshipEdits) => void;
   fieldEdits?: TaggerFieldEdits;
   onFieldEdit: TaggerFieldEditing["onEdit"];
+  onCustomFieldEdit: TaggerFieldEditing["onEditCustomField"];
   taggerConfig: TaggerConfig;
   /** Whether the library lookup the tags, performers and studio depend on has answered. */
   relationLookup: RelationLookupState;
@@ -3448,6 +3490,7 @@ function TaggerResults({
   onRelationshipEditsChange,
   fieldEdits,
   onFieldEdit,
+  onCustomFieldEdit,
   taggerConfig,
   coverComparison,
   relationLookup,
@@ -3512,6 +3555,7 @@ function TaggerResults({
       onRelationshipEditsChange={i === current ? onRelationshipEditsChange : undefined}
       fieldEdits={fieldEdits}
       onFieldEdit={onFieldEdit}
+      onCustomFieldEdit={onCustomFieldEdit}
       taggerConfig={taggerConfig}
       coverComparison={i === current ? coverComparison : undefined}
       relationLookup={relationLookup}
@@ -3636,6 +3680,7 @@ function TaggerResultRow({
   onRelationshipEditsChange,
   fieldEdits,
   onFieldEdit,
+  onCustomFieldEdit,
   taggerConfig,
   coverComparison,
   relationLookup,
@@ -3679,6 +3724,7 @@ function TaggerResultRow({
   onRelationshipEditsChange?: (key: TaggerRelationshipKey, edits: TaggerRelationshipEdits) => void;
   fieldEdits?: TaggerFieldEdits;
   onFieldEdit: TaggerFieldEditing["onEdit"];
+  onCustomFieldEdit: TaggerFieldEditing["onEditCustomField"];
   taggerConfig: TaggerConfig;
   coverComparison?: VideoCoverComparison;
   relationLookup: RelationLookupState;
@@ -3691,8 +3737,12 @@ function TaggerResultRow({
   const [adjusting, setAdjusting] = useState(false);
   const [linkingStudio, setLinkingStudio] = useState(false);
   const [openEdits, setOpenEdits] = useState<ReadonlySet<string>>(() => new Set());
+  const customFieldDefinitions = useCustomFieldDefinitions("video").data;
   const editing: TaggerFieldEditing = {
     edits: fieldEdits,
+    customFields: editableCustomFields(customFieldDefinitions),
+    pinnedCustomFields: taggerConfig.customFields,
+    onEditCustomField: onCustomFieldEdit,
     open: openEdits,
     onOpenChange: (key, open) =>
       setOpenEdits((keys) => new Set(open ? [...keys, key] : [...keys].filter((entry) => entry !== key))),
