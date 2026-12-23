@@ -1541,8 +1541,9 @@ query Me {
         if (setTags && tagsStrategy != MetadataFieldStrategy.Ignore)
         {
             var previousTagIds = video.VideoTags.Select(link => link.TagId).Where(id => id > 0).ToArray();
-            if (tagsStrategy == MetadataFieldStrategy.Overwrite)
-                video.VideoTags.Clear();
+            int[] keptTagIds = tagsStrategy == MetadataFieldStrategy.Overwrite
+                ? await PerformerOccurrenceTags.ClearReplacedLinksAsync(_db, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, ct)
+                : [];
 
             var appliedTagNames = new List<string>();
             var appliedTagIds = new HashSet<int>();
@@ -1583,7 +1584,7 @@ query Me {
             if (tagsStrategy == MetadataFieldStrategy.Overwrite)
             {
                 await _tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Video, video.Id, sourceKey, appliedTagIds, ct);
-                await ReplacedTagLinks.ForgetDroppedAsync(_tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, appliedTagIds, ct);
+                await ReplacedTagLinks.ForgetDroppedAsync(_tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, appliedTagIds.Union(keptTagIds), ct);
             }
 
             if (appliedTagNames.Count > 0)

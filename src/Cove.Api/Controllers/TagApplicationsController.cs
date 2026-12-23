@@ -1,3 +1,4 @@
+using System.Globalization;
 using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -8,12 +9,18 @@ using Cove.Data.Repositories;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
+using IAuthorizationService = Cove.Core.Auth.IAuthorizationService;
+
 namespace Cove.Api.Controllers;
 
 [ApiController]
 [Route("api/tagapplications")]
 [RequiresPermission(Permissions.TagsRead)]
-public sealed class TagApplicationsController(TagApplicationService service, CoveContext db) : ControllerBase
+public sealed class TagApplicationsController(
+    TagApplicationService service,
+    CoveContext db,
+    IAuthorizationService authorizationService,
+    ICurrentPrincipalAccessor principalAccessor) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<TagApplicationDto>>> List(
@@ -41,6 +48,26 @@ public sealed class TagApplicationsController(TagApplicationService service, Cov
     [RequiresPermission(Permissions.TagsWrite)]
     public async Task<ActionResult<TagApplicationDto>> Create([FromBody] TagApplicationCreateDto dto, CancellationToken ct)
     {
+        // A performer occurrence's tag is linked to the item as well, so adding one edits the item.
+        if (TagApplicationService.NormalizeContextType(dto.ContextType) == PerformerOccurrenceTags.ContextType
+            && TagApplicationService.TryParseHostType(dto.HostType, out var hostType)
+            && PerformerOccurrenceTags.HostWriteAccess(hostType) is { } access)
+        {
+            var decision = await authorizationService.AuthorizeAsync(
+                principalAccessor.Current,
+                access.Permission,
+                new EntityRef(access.EntityKind, dto.HostId.ToString(CultureInfo.InvariantCulture)),
+                ct);
+            if (!decision.Allowed)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "FORBIDDEN",
+                    message = "Tagging a performer's occurrence also tags the item, which requires permission to edit it.",
+                });
+            }
+        }
+
         try
         {
             var application = await service.AddAsync(dto, ct);

@@ -260,12 +260,14 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         var sourceRunId = attempt.Id.ToString();
 
         ApplyUrls(video, root, collectionModes);
-        var appliedTags = await ApplyTagsAsync(video, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, ct);
+        var keptForPerformers = new List<int>();
+        var appliedTags = await ApplyTagsAsync(video, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, keptForPerformers, ct);
         var appliedPerformers = await ApplyPerformersAsync(video, root, collectionModes, dto.CreateMissingPerformers, performerSelections, ct);
         if (dto.HydratePerformers)
             await HydratePerformersAsync(root, dto.CreateMissingPerformers, dto.CreateMissingTags, performerSelections, appliedPerformers.CreatedIds, ct);
         await ApplyStudioAsync(video, root, collectionModes, dto.CreateMissingStudio, dto.LinkedStudioId, ct);
         await VideoRelationshipEdits.ApplyAsync(db, video, dto.AddedTagIds, dto.RemovedTagIds, dto.AddedPerformerIds, dto.RemovedPerformerIds, tagProvenanceService, ct);
+        await PerformerOccurrenceTags.ReleaseDepartedAsync(db, tagProvenanceService, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, keptForPerformers.Except(dto.AddedTagIds ?? []).ToArray(), ct);
 
         // Recorded after the hand edits, so a scraped name the person took off in the same apply is not listed.
         var fieldProvenance = BuildAppliedVideoFieldProvenance(
@@ -546,8 +548,10 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         var sourceRunId = attempt.Id.ToString();
 
         ApplyAudioUrls(audio, root, collectionModes);
-        await ApplyAudioTagsAsync(audio, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, ct);
+        var keptForPerformers = new List<int>();
+        await ApplyAudioTagsAsync(audio, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, keptForPerformers, ct);
         await ApplyAudioPerformersAsync(audio, root, collectionModes, dto.CreateMissingPerformers, performerSelections, ct);
+        await PerformerOccurrenceTags.ReleaseDepartedAsync(db, tagProvenanceService, AffinityHostType.Audio, audio.Id, audio.AudioTags, link => link.TagId, keptForPerformers, ct);
         await ApplyAudioStudioAsync(audio, root, collectionModes, dto.CreateMissingStudio, ct);
 
         var fieldProvenance = BuildAppliedAudioFieldProvenance(root, replaceFields, collectionModes, tagSelections, performerSelections);
@@ -626,8 +630,10 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         var sourceRunId = attempt.Id.ToString();
 
         ApplyTextUrls(textDocument, root, collectionModes);
-        await ApplyTextTagsAsync(textDocument, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, ct);
+        var keptForPerformers = new List<int>();
+        await ApplyTextTagsAsync(textDocument, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, keptForPerformers, ct);
         await ApplyTextPerformersAsync(textDocument, root, collectionModes, dto.CreateMissingPerformers, performerSelections, ct);
+        await PerformerOccurrenceTags.ReleaseDepartedAsync(db, tagProvenanceService, AffinityHostType.Text, textDocument.Id, textDocument.TextTags, link => link.TagId, keptForPerformers, ct);
         await ApplyTextStudioAsync(textDocument, root, collectionModes, dto.CreateMissingStudio, ct);
 
         var fieldProvenance = BuildAppliedTextFieldProvenance(root, replaceFields, collectionModes, tagSelections, performerSelections);
@@ -713,8 +719,10 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         var sourceRunId = attempt.Id.ToString();
 
         ApplyImageUrls(image, root, collectionModes);
-        await ApplyImageTagsAsync(image, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, ct);
+        var keptForPerformers = new List<int>();
+        await ApplyImageTagsAsync(image, root, collectionModes, dto.CreateMissingTags, tagSelections, sourceKey, sourceRunId, keptForPerformers, ct);
         await ApplyImagePerformersAsync(image, root, collectionModes, dto.CreateMissingPerformers, performerSelections, ct);
+        await PerformerOccurrenceTags.ReleaseDepartedAsync(db, tagProvenanceService, AffinityHostType.Image, image.Id, image.ImageTags, link => link.TagId, keptForPerformers, ct);
         await ApplyImageStudioAsync(image, root, collectionModes, dto.CreateMissingStudio, ct);
 
         var fieldProvenance = BuildAppliedImageFieldProvenance(root, replaceFields, collectionModes, tagSelections, performerSelections);
@@ -964,7 +972,7 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         }
     }
 
-    private async Task ApplyAudioTagsAsync(Audio audio, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, CancellationToken ct)
+    private async Task ApplyAudioTagsAsync(Audio audio, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, List<int> keptForPerformers, CancellationToken ct)
     {
         var mode = GetMode(collectionModes, "tags");
         if (mode == "skip")
@@ -980,25 +988,24 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         {
             if (mode == "replace")
             {
-                audio.AudioTags.Clear();
+                var keptTagIds = await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Audio, audio.Id, audio.AudioTags, link => link.TagId, ct);
                 await tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Audio, audio.Id, sourceKey, [], ct);
-                await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Audio, audio.Id, previousTagIds, [], ct);
+                await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Audio, audio.Id, previousTagIds, keptTagIds, ct);
+                keptForPerformers.AddRange(keptTagIds);
             }
             return;
         }
 
         var tagLookup = await RelationNameResolver.ResolveTagsAsync(db, selectedTagNames.Select(item => item.Name).ToArray(), ct);
 
+        var appliedTagIds = new HashSet<int>();
+        if (mode == "replace")
+            keptForPerformers.AddRange(await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Audio, audio.Id, audio.AudioTags, link => link.TagId, ct));
+
         var existingTagNames = audio.AudioTags
             .Where(item => item.Tag != null)
             .Select(item => item.Tag!.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (mode == "replace")
-        {
-            audio.AudioTags.Clear();
-            existingTagNames.Clear();
-        }
 
         foreach (var selectedTag in selectedTagNames)
         {
@@ -1014,6 +1021,8 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
                 tagLookup[tagName] = tag;
             }
 
+            appliedTagIds.Add(tag.Id);
+            keptForPerformers.Remove(tag.Id);
             await tagProvenanceService.RecordAsync(AffinityHostType.Audio, audio.Id, tag, sourceKey, sourceRunId: sourceRunId, cancellationToken: ct);
 
             if (!existingTagNames.Add(tag.Name))
@@ -1024,15 +1033,13 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
 
         if (mode == "replace")
         {
-            // Every tag this scrape recorded is linked by now, so the links are what it applied. As for a
-            // video, what this source recorded earlier and did not apply now goes, linked or not.
-            var appliedTagIds = audio.AudioTags.Select(link => link.TagId).ToArray();
+            // As for a video, what this source recorded earlier and did not apply now goes, linked or not.
             await tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Audio, audio.Id, sourceKey, appliedTagIds, ct);
-            await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Audio, audio.Id, previousTagIds, appliedTagIds, ct);
+            await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Audio, audio.Id, previousTagIds, audio.AudioTags.Select(link => link.TagId), ct);
         }
     }
 
-    private async Task ApplyTextTagsAsync(TextDocument textDocument, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, CancellationToken ct)
+    private async Task ApplyTextTagsAsync(TextDocument textDocument, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, List<int> keptForPerformers, CancellationToken ct)
     {
         var mode = GetMode(collectionModes, "tags");
         if (mode == "skip")
@@ -1048,25 +1055,24 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         {
             if (mode == "replace")
             {
-                textDocument.TextTags.Clear();
+                var keptTagIds = await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Text, textDocument.Id, textDocument.TextTags, link => link.TagId, ct);
                 await tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Text, textDocument.Id, sourceKey, [], ct);
-                await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Text, textDocument.Id, previousTagIds, [], ct);
+                await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Text, textDocument.Id, previousTagIds, keptTagIds, ct);
+                keptForPerformers.AddRange(keptTagIds);
             }
             return;
         }
 
         var tagLookup = await RelationNameResolver.ResolveTagsAsync(db, selectedTagNames.Select(item => item.Name).ToArray(), ct);
 
+        var appliedTagIds = new HashSet<int>();
+        if (mode == "replace")
+            keptForPerformers.AddRange(await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Text, textDocument.Id, textDocument.TextTags, link => link.TagId, ct));
+
         var existingTagNames = textDocument.TextTags
             .Where(item => item.Tag != null)
             .Select(item => item.Tag!.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (mode == "replace")
-        {
-            textDocument.TextTags.Clear();
-            existingTagNames.Clear();
-        }
 
         foreach (var selectedTag in selectedTagNames)
         {
@@ -1082,6 +1088,8 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
                 tagLookup[tagName] = tag;
             }
 
+            appliedTagIds.Add(tag.Id);
+            keptForPerformers.Remove(tag.Id);
             await tagProvenanceService.RecordAsync(AffinityHostType.Text, textDocument.Id, tag, sourceKey, sourceRunId: sourceRunId, cancellationToken: ct);
 
             if (!existingTagNames.Add(tag.Name))
@@ -1092,15 +1100,13 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
 
         if (mode == "replace")
         {
-            // Every tag this scrape recorded is linked by now, so the links are what it applied. As for a
-            // video, what this source recorded earlier and did not apply now goes, linked or not.
-            var appliedTagIds = textDocument.TextTags.Select(link => link.TagId).ToArray();
+            // As for a video, what this source recorded earlier and did not apply now goes, linked or not.
             await tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Text, textDocument.Id, sourceKey, appliedTagIds, ct);
-            await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Text, textDocument.Id, previousTagIds, appliedTagIds, ct);
+            await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Text, textDocument.Id, previousTagIds, textDocument.TextTags.Select(link => link.TagId), ct);
         }
     }
 
-    private async Task ApplyImageTagsAsync(Image image, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, CancellationToken ct)
+    private async Task ApplyImageTagsAsync(Image image, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, List<int> keptForPerformers, CancellationToken ct)
     {
         var mode = GetMode(collectionModes, "tags");
         if (mode == "skip")
@@ -1114,22 +1120,19 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         if (selectedTagNames.Count == 0)
         {
             if (mode == "replace")
-                image.ImageTags.Clear();
+                keptForPerformers.AddRange(await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Image, image.Id, image.ImageTags, link => link.TagId, ct));
             return;
         }
 
         var tagLookup = await RelationNameResolver.ResolveTagsAsync(db, selectedTagNames.Select(item => item.Name).ToArray(), ct);
 
+        if (mode == "replace")
+            keptForPerformers.AddRange(await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Image, image.Id, image.ImageTags, link => link.TagId, ct));
+
         var existingTagNames = image.ImageTags
             .Where(item => item.Tag != null)
             .Select(item => item.Tag!.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (mode == "replace")
-        {
-            image.ImageTags.Clear();
-            existingTagNames.Clear();
-        }
 
         foreach (var selectedTag in selectedTagNames)
         {
@@ -1145,6 +1148,7 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
                 tagLookup[tagName] = tag;
             }
 
+            keptForPerformers.Remove(tag.Id);
             await tagProvenanceService.RecordAsync(AffinityHostType.Image, image.Id, tag, sourceKey, sourceRunId: sourceRunId, cancellationToken: ct);
 
             if (!existingTagNames.Add(tag.Name))
@@ -1654,7 +1658,7 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
             new AppliedRelationNames(Attached, Missed).NamesStillOn(attachedIds);
     }
 
-    private async Task<AppliedRelationNames> ApplyTagsAsync(Video video, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, CancellationToken ct)
+    private async Task<AppliedRelationNames> ApplyTagsAsync(Video video, JsonElement root, IDictionary<string, string> collectionModes, bool createMissing, IReadOnlyDictionary<string, string>? selections, string sourceKey, string sourceRunId, List<int> keptForPerformers, CancellationToken ct)
     {
         var mode = GetMode(collectionModes, "tags");
         if (mode == "skip")
@@ -1670,9 +1674,10 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         {
             if (mode == "replace")
             {
-                video.VideoTags.Clear();
+                var keptIds = await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, ct);
                 await tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Video, video.Id, sourceKey, [], ct);
-                await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, [], ct);
+                await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, keptIds, ct);
+                keptForPerformers.AddRange(keptIds);
             }
             return AppliedRelationNames.None;
         }
@@ -1682,8 +1687,9 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         // alias is "Foot" instead of creating a duplicate). Keyed by the scraped name.
         var tagLookup = await RelationNameResolver.ResolveTagsAsync(db, selectedTagNames.Select(item => item.Name).ToList(), ct);
 
-        if (mode == "replace")
-            video.VideoTags.Clear();
+        int[] keptTagIds = mode == "replace"
+            ? await PerformerOccurrenceTags.ClearReplacedLinksAsync(db, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, ct)
+            : [];
 
         var existingTagIds = video.VideoTags.Select(item => item.TagId).ToHashSet();
         var appliedTagNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1720,7 +1726,8 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         if (mode == "replace")
         {
             await tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Video, video.Id, sourceKey, appliedTagIds, ct);
-            await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, appliedTagIds, ct);
+            await ReplacedTagLinks.ForgetDroppedAsync(tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, appliedTagIds.Union(keptTagIds), ct);
+            keptForPerformers.AddRange(keptTagIds.Except(appliedTagIds));
         }
 
         await ApplyTagHierarchyAsync(root, tagLookup, selections == null && createMissing, appliedTagNames, ct);
