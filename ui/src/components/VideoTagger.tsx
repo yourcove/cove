@@ -1511,6 +1511,8 @@ export function VideoTagger({
         saved: false,
         tagEdits: undefined,
         performerEdits: undefined,
+        fieldStrategies: undefined,
+        collectionModes: undefined,
       });
       try {
         let results: UnifiedVideoMatch[] = [];
@@ -1586,6 +1588,8 @@ export function VideoTagger({
         saved: false,
         tagEdits: undefined,
         performerEdits: undefined,
+        fieldStrategies: undefined,
+        collectionModes: undefined,
       });
       try {
         const results = (await videos.findMetadataServerByIds({ endpoint, ids: [remoteId] })).map((match) => ({
@@ -3245,10 +3249,8 @@ function TaggerVideoRow({
               onFieldStrategyChange={(field, strategy) => {
                 if (!selectedResult) return;
                 onUpdateState({
-                  fieldStrategies: {
-                    ...getVideoFieldStrategies(video, selectedResult, state, taggerConfig),
-                    [field]: strategy,
-                  },
+                  // Only the field the person changed: the others keep following the settings and the video.
+                  fieldStrategies: { ...state.fieldStrategies, [field]: strategy },
                 });
               }}
               onCollectionModeChange={(field, mode) => {

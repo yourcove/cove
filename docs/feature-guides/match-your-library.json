@@ -161,7 +161,7 @@
             "Read how many videos the run includes and how many it skips.",
             "Keep Don't apply anything, only show what would be applied for your first run. It saves nothing to your videos.",
             "Check Sources. When two servers have the same scene, fields come from the one higher in the list.",
-            "Check Fields to bring in. A change here applies to this run only, unless you select Save as default.",
+            "Check Fields to bring in. A tick that you change here applies to this run only, unless you select Save as default. Research remembers the Overwrite choices for the next run.",
             "Select Preview. The button shows the number of videos. The Research view shows how far the run is."
           ]
         },

@@ -1,3 +1,4 @@
+import { loadFieldsToBringIn } from "./fieldsToBringIn";
 import { PERFORMER_GENDER_OPTIONS, normalizeGenderKey } from "../utils/performerGenders";
 
 // The Research dialog's last-used sources and options, kept per browser so it reopens the way it was last
@@ -105,6 +106,8 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
 }
 
 export function saveIdentifyPreferences(preferences: IdentifyPreferences) {
+  // The shared list of fields is read once from the settings this replaces, so it is stored first.
+  loadFieldsToBringIn();
   try {
     localStorage.setItem(IDENTIFY_PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
   } catch {

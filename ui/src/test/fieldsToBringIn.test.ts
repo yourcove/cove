@@ -6,6 +6,7 @@ import {
   saveFieldsToBringIn,
   type FieldsToBringIn,
 } from "../components/fieldsToBringIn";
+import { loadIdentifyPreferences, saveIdentifyPreferences } from "../components/identifyPreferences";
 
 const unticked = (fields: FieldsToBringIn) =>
   FIELDS_TO_BRING_IN.filter(({ key }) => !fields[key]).map(({ key }) => key as string);
@@ -29,6 +30,13 @@ describe("fields to bring in", () => {
     // Research rewrites its settings on the next run, without the choices that moved here.
     localStorage.setItem("cove.identify.preferences", JSON.stringify({ fieldStrategies: {} }));
     expect(unticked(loadFieldsToBringIn())).toEqual(["studio", "tags", "image"]);
+  });
+
+  it("reads Research's old settings before another tool saves over them", () => {
+    localStorage.setItem("cove.identify.preferences", JSON.stringify({ setCoverImage: false }));
+    // The performer and studio Taggers save the server order without opening the video Tagger or Research.
+    saveIdentifyPreferences(loadIdentifyPreferences());
+    expect(unticked(loadFieldsToBringIn())).toEqual(["image"]);
   });
 
   it("returns the same list until it changes, and ignores unreadable storage", () => {

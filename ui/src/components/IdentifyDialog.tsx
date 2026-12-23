@@ -425,8 +425,9 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
               }
             />
             <p className="text-xs text-muted">
-              Starts from the list in the Tagger settings. A change here applies to this run only, unless you save it as
-              the default, which changes the Tagger too.
+              The ticks start from the list in the Tagger settings. A tick that you change here applies to this run
+              only, unless you save it as the default, which changes the Tagger too. Research remembers Overwrite and
+              the other choices beside the ticks.
             </p>
           </div>
 
