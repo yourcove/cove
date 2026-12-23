@@ -1,0 +1,195 @@
+import type {
+  MatchServerRecord,
+  MetadataServerVideoMatch,
+  ReviewedResearch,
+  VideoMatchResult,
+  VideoMatchResultCandidate,
+} from "../api/types";
+import { effectiveConfidence, isUnlikelyMatch } from "./EntityResearchShared";
+
+/**
+ * A candidate read from a stored Research result. Only what a result keeps is known (title, studio, date
+ * and the evidence) until its record has been fetched from the server by id.
+ */
+export interface SavedCandidate {
+  runId: string;
+  /** The server's full record has been fetched, so there is something to review and apply. */
+  loaded: boolean;
+  linked: boolean;
+  /** What the person is reviewing, which is what the import checks the server's record against. */
+  reviewed: ReviewedResearch["records"][number];
+  /** How the server's record differs from the stored result, once it has been fetched. */
+  changes?: string;
+}
+
+export type SavedMatch = MetadataServerVideoMatch & { sourceKind: "metadata-server"; saved?: SavedCandidate };
+
+const recordKey = (endpoint: string, id: string) => `${endpoint.trim().replace(/\/+$/, "").toLowerCase()}|${id}`;
+
+const reviewedRecord = (candidate: VideoMatchResultCandidate): SavedCandidate["reviewed"] => ({
+  endpoint: candidate.endpoint,
+  remoteId: candidate.id,
+  title: candidate.title,
+  studioName: candidate.studioName,
+  date: candidate.date,
+});
+
+/**
+ * Why Apply all leaves the video's stored result alone; undefined when the choice at any threshold is
+ * clear. The person can still open the row and decide.
+ */
+export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[]): string | undefined {
+  if (result.outcome === "LinkQuestioned")
+    return "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
+  const live = matches.filter((match) => !match.rejected);
+  if (live.length === 0) return undefined;
+  // A result from before runs stored their choice is still clear when only one match is plausible.
+  if (!result.records?.length)
+    return matches.filter((match) => !isUnlikelyMatch(match)).length === 1
+      ? undefined
+      : "This result does not say which match a run would use. Open a match to review it.";
+  const rejected = new Set(matches.filter((m) => m.rejected).map((m) => recordKey(m.endpoint, m.id)));
+  if (result.records.some((record) => rejected.has(recordKey(record.endpoint, record.remoteId))))
+    return "You ruled out the match Research chose. Open another match to review it.";
+  return undefined;
+}
+
+/**
+ * The candidate that applies at a threshold, as a run would choose it: the first of the best match's
+ * records that is sure enough. Below the threshold it is simply the surest one left.
+ */
+export function chooseSavedMatch(result: VideoMatchResult, matches: SavedMatch[], minPercent: number): number {
+  const indexOf = (record: MatchServerRecord) =>
+    matches.findIndex(
+      (match) => !match.rejected && recordKey(match.endpoint, match.id) === recordKey(record.endpoint, record.remoteId),
+    );
+  if (result.outcome === "Applied" && result.appliedSource && result.appliedRemoteId) {
+    const applied = matches.findIndex(
+      (m) => recordKey(m.endpoint, m.id) === recordKey(result.appliedSource!, result.appliedRemoteId!),
+    );
+    if (applied >= 0) return applied;
+  }
+  for (const record of result.records ?? []) {
+    if ((record.confidence ?? 0) < minPercent / 100) continue;
+    const index = indexOf(record);
+    if (index >= 0) return index;
+  }
+  let best = 0;
+  matches.forEach((match, index) => {
+    if ((effectiveConfidence(match) ?? 0) > (effectiveConfidence(matches[best]) ?? 0)) best = index;
+  });
+  return best;
+}
+
+/** The chosen scene's records on other servers that the same threshold lets in. */
+function sameSceneOn(result: VideoMatchResult, matches: SavedMatch[], chosen: SavedMatch, minPercent: number) {
+  const key = recordKey(chosen.endpoint, chosen.id);
+  const records = result.records ?? [];
+  if (!records.some((record) => recordKey(record.endpoint, record.remoteId) === key)) return undefined;
+  // A match applied by hand below the threshold brings the records that are at least as sure as it is.
+  const floor = Math.min(minPercent / 100, chosen.confidence ?? 0);
+  const others = records.filter(
+    (record) =>
+      recordKey(record.endpoint, record.remoteId) !== key &&
+      (record.confidence ?? 0) >= floor &&
+      // Without its candidate there is no title to check the server's record against, so it stays out.
+      matches.some(
+        (match) =>
+          !match.rejected && recordKey(match.endpoint, match.id) === recordKey(record.endpoint, record.remoteId),
+      ),
+  );
+  return others.length > 0 ? others : undefined;
+}
+
+/** Marks every match with the other servers' records that would be linked with it at this threshold. */
+export function withSameScene(result: VideoMatchResult, matches: SavedMatch[], minPercent: number): SavedMatch[] {
+  return matches.map((match) => ({ ...match, alsoOn: sameSceneOn(result, matches, match, minPercent) }));
+}
+
+/** What a Tagger row shows for a stored result, before any server is asked. */
+export function savedRowState(result: VideoMatchResult, minPercent: number) {
+  const matches = withSameScene(
+    result,
+    result.candidates.map((candidate) => ({
+      endpoint: candidate.endpoint,
+      serverName: candidate.sourceName,
+      id: candidate.id,
+      title: candidate.title,
+      studioName: candidate.studioName,
+      date: candidate.date,
+      confidence: candidate.confidence,
+      signals: candidate.signals,
+      rejected: candidate.rejected,
+      performerNames: [],
+      tagNames: [],
+      urls: [],
+      fingerprintAlgorithms: [],
+      matchCount: 0,
+      fingerprints: [],
+      performerCandidates: [],
+      tagCandidates: [],
+      sourceKind: "metadata-server" as const,
+      saved: {
+        runId: result.runId,
+        loaded: false,
+        linked: candidate.linked ?? false,
+        reviewed: reviewedRecord(candidate),
+      },
+    })),
+    minPercent,
+  );
+  return {
+    loading: false,
+    savedResult: result,
+    results: matches,
+    selectedIndex: chooseSavedMatch(result, matches, minPercent),
+    saved: result.outcome === "Applied",
+    error: result.outcome === "Failed" ? (result.error ?? "Research could not finish this video.") : undefined,
+  };
+}
+
+const quote = (value?: string) => (value?.trim() ? `"${value.trim()}"` : "empty");
+
+/**
+ * The stored match with its server's record filled in. The evidence is the run's; a record that no longer
+ * has the stored title, studio or date says so. Nothing else is stored, so nothing else can be compared.
+ */
+export function withServerRecord(match: SavedMatch, record: MetadataServerVideoMatch): SavedMatch {
+  const saved = match.saved!;
+  const now = { title: record.title, studioName: record.studioName, date: record.date };
+  const changes = (
+    [
+      ["title", saved.reviewed.title, now.title],
+      ["studio", saved.reviewed.studioName, now.studioName],
+      ["date", saved.reviewed.date, now.date],
+    ] as const
+  )
+    .filter(([, before, after]) => (before ?? "").trim() !== (after ?? "").trim())
+    .map(([field, before, after]) => `the ${field} was ${quote(before)} and is now ${quote(after)}`);
+  return {
+    ...record,
+    sourceKind: "metadata-server",
+    confidence: match.confidence,
+    signals: match.signals,
+    rejected: match.rejected,
+    alsoOn: match.alsoOn,
+    saved: {
+      ...saved,
+      loaded: true,
+      // From here on the person sees the record as it is now, so that is what they review.
+      reviewed: { ...saved.reviewed, ...now },
+      changes: changes.length > 0 ? changes.join("; ") : undefined,
+    },
+  };
+}
+
+/** What the import checks before it saves: the run, and each record as it was reviewed. */
+export function reviewedForImport(match: SavedMatch, matches: SavedMatch[]): ReviewedResearch | undefined {
+  if (!match.saved) return undefined;
+  const others = (match.alsoOn ?? []).flatMap(
+    (record) =>
+      matches.find((other) => recordKey(other.endpoint, other.id) === recordKey(record.endpoint, record.remoteId))
+        ?.saved?.reviewed ?? [],
+  );
+  return { runId: match.saved.runId, records: [match.saved.reviewed, ...others] };
+}

@@ -1,0 +1,240 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Video, VideoMatchResult, VideoMatchResultCandidate } from "../api/types";
+import { VideoTagger } from "../components/VideoTagger";
+
+const FIRST = "https://first.example/graphql";
+const SECOND = "https://second.example/graphql";
+
+const api = vi.hoisted(() => ({
+  findByIds: vi.fn(),
+  importRecord: vi.fn(),
+  research: vi.fn(),
+  rejectMatch: vi.fn(),
+}));
+
+vi.mock("../api/client", () => ({
+  entityImages: { videoCoverUrl: () => "/cover.jpg" },
+  system: { listScrapers: async () => [] },
+  studios: {},
+  tags: {},
+  scrapeAttempts: { resolveRelations: async () => ({ tags: [], performers: [], studios: [] }) },
+  videos: {
+    get: async (id: number) => video(id),
+    previewUrl: () => "/preview.mp4",
+    screenshotUrl: () => "/cover.jpg",
+    findMetadataServerByIds: api.findByIds,
+    importFromMetadataServer: api.importRecord,
+    research: api.research,
+    rejectMatch: api.rejectMatch,
+  },
+}));
+
+vi.mock("../state/AppConfigContext", () => ({
+  useOptionalAppConfig: () => undefined,
+  useAppConfig: () => ({
+    config: {
+      scraping: {
+        metadataServers: [
+          { name: "First", endpoint: "https://first.example/graphql" },
+          { name: "Second", endpoint: "https://second.example/graphql" },
+        ],
+      },
+      ui: {},
+    },
+  }),
+}));
+
+const video = (id: number) =>
+  ({ id, title: `Video ${id}`, files: [], urls: [], tags: [], performers: [], remoteIds: [] }) as unknown as Video;
+
+const candidate = (
+  endpoint: string,
+  id: string,
+  confidence: number,
+  more: Partial<VideoMatchResultCandidate> = {},
+): VideoMatchResultCandidate => ({
+  endpoint,
+  id,
+  sourceName: endpoint === FIRST ? "First" : "Second",
+  title: `Record ${id}`,
+  confidence,
+  signals: [],
+  ...more,
+});
+
+const record = (endpoint: string, remoteId: string, confidence: number) => ({
+  endpoint,
+  remoteId,
+  serverName: endpoint === FIRST ? "First" : "Second",
+  confidence,
+});
+
+const result = (videoId: number, more: Partial<VideoMatchResult> = {}): VideoMatchResult => ({
+  videoId,
+  runId: "run",
+  evaluatedAt: "2026-01-02T03:04:05Z",
+  outcome: "BelowThreshold",
+  threshold: 0.99,
+  candidates: [candidate(FIRST, `a${videoId}`, 0.97)],
+  records: [record(FIRST, `a${videoId}`, 0.97)],
+  ...more,
+});
+
+/** The server's full record, titled as the stored result has it. */
+const serverRecord = (endpoint: string, id: string, title = `Record ${id}`) => ({
+  endpoint,
+  serverName: "First",
+  id,
+  title,
+  performerNames: [],
+  tagNames: [],
+  urls: [],
+  fingerprintAlgorithms: [],
+  matchCount: 0,
+  fingerprints: [],
+  performerCandidates: [],
+  tagCandidates: [],
+});
+
+function renderRows(results: VideoMatchResult[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <VideoTagger videos={results.map((entry) => video(entry.videoId))} savedResults={results} />
+    </QueryClientProvider>,
+  );
+}
+
+const setThreshold = (value: number) =>
+  fireEvent.change(screen.getByLabelText("Minimum confidence for Apply all (percent)"), {
+    target: { value: String(value) },
+  });
+
+describe("Tagger rows from stored Research results", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+      ids.map((id) => serverRecord(endpoint, id)),
+    );
+    api.importRecord.mockResolvedValue({});
+    api.rejectMatch.mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the stored match at once, with its run, and asks no server until a row is opened", async () => {
+    renderRows([result(1)]);
+    expect(screen.getByText("Record a1")).toBeInTheDocument();
+    expect(screen.getByText(/by a run that applied at 99%/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Search all" })).not.toBeInTheDocument();
+    expect(api.findByIds).not.toHaveBeenCalled();
+    expect(api.research).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+    expect(api.findByIds).toHaveBeenCalledWith({ endpoint: FIRST, ids: ["a1"] });
+    expect(api.importRecord.mock.calls[0]).toEqual([
+      1,
+      expect.objectContaining({
+        endpoint: FIRST,
+        videoId: "a1",
+        reviewed: { runId: "run", records: [expect.objectContaining({ remoteId: "a1", title: "Record a1" })] },
+      }),
+    ]);
+    expect(api.research).not.toHaveBeenCalled();
+  });
+
+  it("applies all from the stored records and leaves out what needs a person", async () => {
+    renderRows([
+      result(1),
+      result(2, { outcome: "LinkQuestioned", records: undefined }),
+      result(3, { candidates: [candidate(FIRST, "a3", 0.97, { linked: true })] }),
+      // Older results: clear with one plausible match, unclear with two.
+      result(4, { records: undefined, candidates: [candidate(FIRST, "a4", 0.97), candidate(SECOND, "b4", 0.001)] }),
+      result(5, { records: undefined, candidates: [candidate(FIRST, "a5", 0.97), candidate(SECOND, "b5", 0.96)] }),
+      result(6, { outcome: "Applied", appliedSource: FIRST, appliedRemoteId: "a6" }),
+    ]);
+    expect(screen.getByText("Already linked")).toBeInTheDocument();
+    expect(screen.getByText(/does not say which match a run would use/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (2)" }));
+    await waitFor(() => expect(screen.getAllByText("Saved successfully")).toHaveLength(2));
+    expect(api.importRecord.mock.calls.map(([id]) => id).sort()).toEqual([1, 4]);
+    // Applied rows stay where they were, without anything left to apply.
+    expect(screen.getByText("Record a1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply all" })).toBeDisabled();
+  });
+
+  it("shows the record a lower threshold would apply before it is applied", async () => {
+    renderRows([
+      result(1, {
+        candidates: [candidate(SECOND, "b1", 0.97), candidate(FIRST, "a1", 0.85)],
+        // The first server is preferred, but it is only sure enough at 85% or lower.
+        records: [record(FIRST, "a1", 0.85), record(SECOND, "b1", 0.97)],
+      }),
+    ]);
+    expect(screen.getByRole("button", { name: "Use Record a1" })).toBeInTheDocument();
+    setThreshold(80);
+    expect(screen.getByRole("button", { name: "Use Record b1" })).toBeInTheDocument();
+    expect(screen.getByText("Also on Second")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (1)" }));
+    await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+    expect(api.importRecord.mock.calls[0][1]).toMatchObject({
+      endpoint: FIRST,
+      videoId: "a1",
+      sameSceneOn: [{ endpoint: SECOND, remoteId: "b1" }],
+      reviewed: { records: [{ remoteId: "a1" }, { remoteId: "b1" }] },
+    });
+  });
+
+  it("does not apply a changed or missing record in bulk, and never takes another candidate", async () => {
+    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+      ids[0] === "a1" ? [serverRecord(endpoint, "a1", "Renamed")] : [serverRecord(endpoint, "another")],
+    );
+    renderRows([result(1), result(2)]);
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (2)" }));
+
+    expect(await screen.findByText(/Applied 0, failed 2/)).toBeInTheDocument();
+    expect(screen.getByText(/the title was "Record a1" and is now "Renamed"/)).toBeInTheDocument();
+    expect(screen.getAllByText(/no longer has this record/).length).toBeGreaterThan(0);
+    expect(api.importRecord).not.toHaveBeenCalled();
+    // The changed one can still be applied by the person who has now seen it, as it is now.
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+    expect(api.importRecord.mock.calls[0][1].reviewed.records[0].title).toBe("Renamed");
+  });
+
+  it("says that no saved candidate remains once all are ruled out, and offers a search", async () => {
+    renderRows([result(1)]);
+    expect(screen.queryByPlaceholderText("Search query...")).not.toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Not a match" }));
+    expect(await screen.findByText(/No saved candidates remain/)).toBeInTheDocument();
+    expect(screen.queryByText("No matches found.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply all" })).toBeDisabled();
+    expect(screen.getByPlaceholderText("Search query...")).toBeVisible();
+  });
+
+  it("sends a questioned link to a new search instead of applying over it", () => {
+    renderRows([result(1, { outcome: "LinkQuestioned", records: undefined })]);
+    const rows = within(screen.getByRole("region", { name: "Videos" }));
+    expect(rows.getByText(/Research doubts a link/)).toBeInTheDocument();
+    expect(rows.queryByRole("button", { name: "Review changes" })).not.toBeInTheDocument();
+    expect(rows.getByRole("button", { name: "Search" })).toBeInTheDocument();
+  });
+});

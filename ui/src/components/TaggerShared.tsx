@@ -185,6 +185,7 @@ export function TaggerToolbar({
   selectedSource,
   onSourceChange,
   sourceExtras,
+  showSource = true,
   showToggle,
   batchSearching,
   onCancelBatch,
@@ -204,6 +205,8 @@ export function TaggerToolbar({
   onSourceChange: (value: string) => void;
   /** Shown beside the source: what the chosen source itself lets the user set. */
   sourceExtras?: ReactNode;
+  /** Off where the rows show stored results, which no source was chosen for. */
+  showSource?: boolean;
   showToggle?: {
     value: boolean;
     onChange: (value: boolean) => void;
@@ -229,6 +232,8 @@ export function TaggerToolbar({
     onApply: () => void;
     onCancel: () => void;
     busy: boolean;
+    /** How far a running Apply all has got, where the list says so. */
+    progress?: { done: number; total: number };
     /** How many rows would be applied; the button is disabled at zero. */
     count: number;
     /** Present when the matches carry a confidence: only rows at or above it (percent) are applied. */
@@ -249,7 +254,7 @@ export function TaggerToolbar({
     // Raised above the rows that follow, so the menus it opens are not painted over by them: a themed
     // surface makes the toolbar its own layer, which a menu's z-index cannot leave.
     <div className="relative z-30 flex flex-wrap items-center gap-2 bg-surface border-b border-border px-4 py-2">
-      <div className="flex items-center gap-2">
+      <div className={showSource ? "flex items-center gap-2" : "hidden"}>
         <label className="text-xs text-muted whitespace-nowrap">Source:</label>
         <select
           value={selectedSource}
@@ -352,6 +357,7 @@ export function TaggerToolbar({
           >
             <X className="w-3.5 h-3.5" />
             Cancel
+            {applyAll.progress ? ` (${applyAll.progress.done} of ${applyAll.progress.total})` : ""}
           </button>
         ) : (
           <>
