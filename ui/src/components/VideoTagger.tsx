@@ -117,7 +117,7 @@ import {
 import { VideoPreviewThumbnail } from "./VideoPreviewThumbnail";
 import type { EntityMediaFit } from "./EntityMedia";
 import { LoadedImage } from "./LoadedImage";
-import { SavedMatchRecord } from "./SavedMatchRecord";
+import { MatchRecord } from "./MatchRecord";
 import { SavedResearchLine } from "./SavedResearchLine";
 import {
   chooseSavedMatch,
@@ -251,7 +251,7 @@ interface VideoSearchState {
   loadingRecords?: string[];
   /** Why a stored match's record could not be fetched, by `matchKey`. It is not asked for again without a click. */
   failedRecords?: Record<string, string>;
-  /** Which of a stored result's folded matches the person opened. */
+  /** Which of the row's folded matches the person opened. */
   opened?: OpenedMatches;
   /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
   picked?: boolean;
@@ -1443,6 +1443,7 @@ export function VideoTagger({
         warning: undefined,
         searchWarning: undefined,
         savedResult: undefined,
+        opened: undefined,
         results: undefined,
         saved: false,
         tagEdits: undefined,
@@ -1516,6 +1517,8 @@ export function VideoTagger({
         searchedAt: Date.now(),
         error: undefined,
         warning: undefined,
+        savedResult: undefined,
+        opened: undefined,
         results: undefined,
         saved: false,
         tagEdits: undefined,
@@ -3047,7 +3050,7 @@ function TaggerVideoRow({
               onLoadSaved={(match) => void onLoadSaved?.(match).catch(() => undefined)}
               loadingRecords={state.loadingRecords}
               failedRecords={state.failedRecords}
-              opened={savedResult ? (state.opened ?? {}) : undefined}
+              opened={state.opened ?? {}}
               onOpenedChange={(opened) => onUpdateState({ opened })}
               saving={importMut.isPending}
               saved={state.saved}
@@ -3222,9 +3225,9 @@ interface TaggerResultsProps {
   onLoadSaved?: (match: UnifiedVideoMatch) => void;
   loadingRecords?: string[];
   failedRecords?: Record<string, string>;
-  /** Set for a stored result: its folded matches open with one click, which also fetches their records. */
-  opened?: OpenedMatches;
-  onOpenedChange?: (opened: OpenedMatches) => void;
+  /** The folded matches open with one click each; for a stored result that also fetches their records. */
+  opened: OpenedMatches;
+  onOpenedChange: (opened: OpenedMatches) => void;
   saving?: boolean;
   saved?: boolean;
   localDuration?: number;
@@ -3299,8 +3302,7 @@ function TaggerResults({
   locked = false,
 }: TaggerResultsProps) {
   const current = results[selectedIndex] ? selectedIndex : 0;
-  const [unlikelyShown, setUnlikelyShown] = useState(false);
-  const showUnlikely = opened ? (opened.unlikely ?? false) : unlikelyShown;
+  const showUnlikely = opened.unlikely ?? false;
   // A match chosen from the full cards below becomes the review at the top of the row, which may be off
   // screen by then, so the page follows it.
   const reviewRef = useRef<HTMLDivElement>(null);
@@ -3311,8 +3313,6 @@ function TaggerResults({
     const review = reviewRef.current;
     if (review && review.getBoundingClientRect().top < 0) review.scrollIntoView({ block: "start" });
   }, [current]);
-  const toggleUnlikely = () =>
-    opened ? onOpenedChange?.({ ...opened, unlikely: !showUnlikely }) : setUnlikelyShown((value) => !value);
   const unlikelyCount = results.filter(isUnlikelyMatch).length;
   const shown = (result: UnifiedVideoMatch) => showUnlikely || !isUnlikelyMatch(result);
   const row = (result: UnifiedVideoMatch, i: number) => (
@@ -3326,7 +3326,7 @@ function TaggerResults({
       showSelector={results.length > 1}
       onClick={() => {
         if (locked) return;
-        followChoice.current = opened != null && i !== current;
+        followChoice.current = i !== current;
         onSelect(i);
       }}
       onSave={i === current ? onSave : undefined}
@@ -3364,8 +3364,8 @@ function TaggerResults({
     />
   );
   const others = results.map((result, i) => ({ result, i })).filter(({ result, i }) => i !== current && shown(result));
-  const likelyOthers = opened ? others.filter(({ result }) => !isUnlikelyMatch(result)) : others;
-  const unlikelyOthers = opened ? others.filter(({ result }) => isUnlikelyMatch(result)) : [];
+  const likelyOthers = others.filter(({ result }) => !isUnlikelyMatch(result));
+  const unlikelyOthers = others.filter(({ result }) => isUnlikelyMatch(result));
   // The chosen match is the review; the alternatives stay one click away instead of stacking below it.
   return (
     <div className="flex w-full flex-col gap-1.5">
@@ -3374,12 +3374,12 @@ function TaggerResults({
           {row(results[current], current)}
         </div>
       ) : null}
-      {opened && likelyOthers.length > 0 && (
+      {likelyOthers.length > 0 && (
         <>
           <button
             type="button"
             aria-expanded={opened.others ?? false}
-            onClick={() => onOpenedChange?.({ ...opened, others: !opened.others })}
+            onClick={() => onOpenedChange({ ...opened, others: !opened.others })}
             className="inline-flex items-center gap-1 self-start px-1 text-xs text-accent hover:underline"
           >
             {likelyOthers.length} other {likelyOthers.length === 1 ? "match" : "matches"}
@@ -3388,20 +3388,11 @@ function TaggerResults({
           {opened.others ? likelyOthers.map(({ result, i }) => row(result, i)) : null}
         </>
       )}
-      {!opened && others.length > 0 && (
-        <details className="group/others">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 px-1 text-xs text-accent hover:underline [&::-webkit-details-marker]:hidden">
-            {others.length} other {others.length === 1 ? "match" : "matches"}
-            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open/others:rotate-180" />
-          </summary>
-          <div className="mt-1.5 flex flex-col gap-1.5">{others.map(({ result, i }) => row(result, i))}</div>
-        </details>
-      )}
       {unlikelyCount > 0 && (
         <button
           type="button"
           aria-expanded={showUnlikely}
-          onClick={toggleUnlikely}
+          onClick={() => onOpenedChange({ ...opened, unlikely: !showUnlikely })}
           className="self-start px-1 text-xs text-muted hover:text-foreground hover:underline"
         >
           {showUnlikely
@@ -3558,7 +3549,7 @@ function TaggerResultRow({
   // A stored match knows its title, studio and date; the rest is filled in from its server.
   const savedOnly = result.saved != null && !result.saved.loaded;
   // An alternative with its record is shown in full, in a quieter card than the review.
-  const showRecord = !isSelected && result.saved?.loaded === true;
+  const showRecord = !isSelected && !savedOnly;
   // Which current tags only an extension applied (and so cannot be removed here) is detail data that
   // list entries leave out, so the row being reviewed reads its video's detail.
   const { data: detailVideo } = useQuery({
@@ -3770,7 +3761,7 @@ function TaggerResultRow({
 
       {showRecord && (
         <div className="border-t border-border">
-          <SavedMatchRecord match={result} />
+          <MatchRecord match={result} />
           {!saved && !result.rejected && (
             <div className="flex justify-end border-t border-border px-3 py-2">
               {/* The click bubbles to the card, which chooses the match. */}

@@ -28,7 +28,7 @@ function Names({ names }: { names: string[] }) {
  * The record of a match the row does not use now, to compare with the one it does. It only says what the
  * record holds: what an import would change is worked out once the match is chosen.
  */
-export function SavedMatchRecord({ match }: { match: MetadataServerVideoMatch }) {
+export function MatchRecord({ match }: { match: MetadataServerVideoMatch }) {
   const [expanded, setExpanded] = useState(false);
   const details = match.details?.trim();
   const long = (details?.length ?? 0) > LONG_TEXT;

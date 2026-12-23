@@ -1318,6 +1318,12 @@ describe("VideoTagger", () => {
     expect(screen.queryByText("Stray scene 321")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Hide the unlikely match" }));
     expect(screen.queryByText("Stray scene 322")).not.toBeInTheDocument();
+
+    // Beside a likely match, the same single click shows it in full below the review.
+    await userEvent.click(reveal[0]);
+    expect(screen.getByText("Stray scene 321")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review this match instead" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /40% sure/ })).toBeInTheDocument();
   });
 
   it("narrows the batch summary to the failures still outstanding after a partial retry", async () => {
@@ -2345,7 +2351,7 @@ describe("VideoTagger", () => {
       </QueryClientProvider>,
     );
     const choose = async (name: string) => {
-      const more = screen.queryByRole("button", { name: /other match/i });
+      const more = screen.queryByRole("button", { name: /other match/i, expanded: false });
       if (more) await userEvent.click(more);
       await userEvent.click(await screen.findByRole("button", { name }));
       await waitFor(() => expect(screen.getByRole("button", { name: /^Apply/ })).toBeEnabled());
