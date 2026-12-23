@@ -1,0 +1,197 @@
+using Cove.Api.Services.Matching;
+using Cove.Core.Auth;
+using Cove.Core.DTOs;
+using Cove.Core.Entities;
+using Cove.Core.Interfaces;
+using Cove.Data;
+using Cove.Data.Repositories;
+using Cove.Tests.Postgres;
+using Microsoft.EntityFrameworkCore;
+
+namespace Cove.Tests;
+
+/// <summary>What a person sees and does with the stored result of a Research run.</summary>
+public sealed class VideoResearchResultTests
+{
+    private const string First = "https://first.example/graphql";
+    private const string Second = "https://second.example/graphql";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task Bins_CoverEveryMatchingVideoOnceAndIgnoreTheChosenBin()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        context.Videos.AddRange(Enumerable.Range(1, 9).Select(id => new Video { Id = id, Title = id == 9 ? "Elsewhere" : "Matching", Organized = id != 9 }));
+        AddResult(context, 1, VideoMatchOutcomes.BelowThreshold, 0.97);
+        AddResult(context, 2, VideoMatchOutcomes.BelowThreshold, 0.95);
+        AddResult(context, 3, VideoMatchOutcomes.BelowThreshold, 0.9499);
+        AddResult(context, 4, VideoMatchOutcomes.BelowThreshold, 0.004);
+        AddResult(context, 5, VideoMatchOutcomes.Applied, 1);
+        AddResult(context, 6, VideoMatchOutcomes.WouldApply, 0.99);
+        AddResult(context, 9, VideoMatchOutcomes.Applied, 1);
+        await context.SaveChangesAsync(Ct);
+
+        var bins = await ((IVideoResearchBins)new VideoRepository(context)).CountAsync(
+            new VideoFilter
+            {
+                Organized = true,
+                ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.Applied },
+                ResearchConfidenceCriterion = new IntCriterion { Value = 100 },
+            },
+            null, null, Ct);
+
+        int Count(string outcome, int? from = null) => bins.SingleOrDefault(bin => bin.Outcome == outcome && bin.FromPercent == from)?.Count ?? 0;
+        Assert.Equal(2, Count(VideoMatchOutcomes.BelowThreshold, 95));
+        Assert.Equal(1, Count(VideoMatchOutcomes.BelowThreshold, 80));
+        Assert.Equal(0, Count(VideoMatchOutcomes.BelowThreshold, 50));
+        Assert.Equal(1, Count(VideoMatchOutcomes.BelowThreshold, 0));
+        Assert.Equal(1, Count(VideoMatchOutcomes.Applied));
+        Assert.Equal(1, Count(VideoMatchOutcomes.WouldApply));
+        Assert.Equal(2, Count(VideoMatchOutcomes.NoStoredResult));
+        Assert.Equal(8, bins.Sum(bin => bin.Count));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task SomeoneWhoCannotReadVideos_GetsNeitherCountsNorResults()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using (var owner = new CoveContext(database.CreateOptions()))
+        {
+            owner.Videos.Add(new Video { Id = 1, Title = "Hidden" });
+            AddResult(owner, 1, VideoMatchOutcomes.BelowThreshold, 0.97);
+            await owner.SaveChangesAsync(Ct);
+        }
+        var principals = new CurrentPrincipalAccessor();
+        principals.Set(new CovePrincipal
+        {
+            UserId = 1,
+            Username = "tags-only",
+            Kind = PrincipalKind.User,
+            Permissions = new HashSet<string> { Permissions.TagsRead },
+            Roles = new HashSet<string>(),
+        });
+        await using var context = new CoveContext(database.CreateOptions(), principals);
+
+        Assert.Empty(await ((IVideoResearchBins)new VideoRepository(context)).CountAsync(null, null, null, Ct));
+        Assert.Empty(await new MatchEvidenceService(context).GetResultsAsync([1], Ct));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task NotAMatch_MovesTheResultAndTakingItBackRestoresIt()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        context.Videos.Add(new Video { Id = 1, Title = "Video" });
+        AddResult(context, 1, VideoMatchOutcomes.WouldApply, 0.99, [(First, "a", 0.99), (Second, "b", 0.6)], records: [(First, "a", 0.99)]);
+        await context.SaveChangesAsync(Ct);
+        var evidence = new MatchEvidenceService(context);
+
+        // The match a run would have applied is ruled out: the other one waits for a person.
+        await RejectAsync(context, evidence, First, "a");
+        var one = await evidence.GetResultAsync(1, Ct);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, one!.Outcome);
+        Assert.Equal(0.6, one.BestConfidence);
+        Assert.Equal([true, false], one.Candidates.Select(candidate => candidate.Rejected).ToList());
+
+        // With nothing left, the candidates are still there to say so and to be taken back.
+        await RejectAsync(context, evidence, Second, "b");
+        var none = await evidence.GetResultAsync(1, Ct);
+        Assert.Equal(VideoMatchOutcomes.NoCandidates, none!.Outcome);
+        Assert.Null(none.BestConfidence);
+        Assert.Equal(2, none.Candidates.Count);
+
+        context.VideoMatchRejections.RemoveRange(context.VideoMatchRejections);
+        await context.SaveChangesAsync(Ct);
+        await evidence.UpdateForRejectionsAsync(1, Ct);
+        var restored = await evidence.GetResultAsync(1, Ct);
+        Assert.Equal(VideoMatchOutcomes.WouldApply, restored!.Outcome);
+        Assert.Equal(0.99, restored.BestConfidence);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task RulingOutTheRivalOfALinkedScene_EndsTheQuestionAndAnAppliedResultStays()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        var questioned = new Video { Id = 1, Title = "Questioned" };
+        questioned.RemoteIds.Add(new VideoRemoteId { Endpoint = First, RemoteId = "linked" });
+        context.Videos.AddRange(questioned, new Video { Id = 2, Title = "Applied" });
+        AddResult(context, 1, VideoMatchOutcomes.LinkQuestioned, 0.9, [(First, "rival", 0.9), (First, "linked", 0.1)]);
+        AddResult(context, 2, VideoMatchOutcomes.Applied, 0.99, [(First, "rival", 0.99)]);
+        await context.SaveChangesAsync(Ct);
+        var evidence = new MatchEvidenceService(context);
+
+        await RejectAsync(context, evidence, First, "rival", videoId: 1);
+        await RejectAsync(context, evidence, First, "rival", videoId: 2);
+
+        var result = await evidence.GetResultAsync(1, Ct);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, result!.Outcome);
+        Assert.True(result.Candidates.Single(candidate => candidate.Id == "linked").Linked);
+        Assert.Equal(VideoMatchOutcomes.Applied, (await evidence.GetResultAsync(2, Ct))!.Outcome);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AReviewedResult_IsRefusedOnceANewerRunOrARejectionCameIn()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        context.Videos.Add(new Video { Id = 1, Title = "Video" });
+        AddResult(context, 1, VideoMatchOutcomes.BelowThreshold, 0.97, [(First, "a", 0.97)]);
+        await context.SaveChangesAsync(Ct);
+        var evidence = new MatchEvidenceService(context);
+        var reviewed = new ReviewedResearchDto { RunId = "run", Records = [new ReviewedResearchRecordDto { Endpoint = First, RemoteId = "a" }] };
+
+        Assert.Null(await evidence.FindReviewProblemAsync(1, reviewed, Ct));
+        Assert.Contains("newer Research run", await evidence.FindReviewProblemAsync(1, reviewed with { RunId = "earlier" }, Ct));
+        await RejectAsync(context, evidence, First, "a");
+        Assert.Contains("not a match", await evidence.FindReviewProblemAsync(1, reviewed, Ct));
+    }
+
+    [Fact]
+    public void AChangedRecord_IsNamedAndOnlyForTheFieldsAResultKeeps()
+    {
+        var reviewed = new ReviewedResearchDto
+        {
+            Records = [new ReviewedResearchRecordDto { Endpoint = First, RemoteId = "a", Title = "Before", StudioName = null, Date = "2020-01-02" }],
+        };
+
+        ReviewedRecordChangedException.ThrowIfChanged(reviewed, First, "a", "Before ", "", "2020-01-02");
+        ReviewedRecordChangedException.ThrowIfChanged(reviewed, First, "another", "Anything", null, null);
+        ReviewedRecordChangedException.ThrowIfChanged(null, First, "a", "Anything", null, null);
+        var error = Assert.Throws<ReviewedRecordChangedException>(
+            () => ReviewedRecordChangedException.ThrowIfChanged(reviewed, First, "a", "After", "Studio", "2020-01-02"));
+        Assert.Contains("the title was \"Before\" and is now \"After\"; the studio was empty and is now \"Studio\"", error.Message);
+    }
+
+    private static async Task RejectAsync(CoveContext context, MatchEvidenceService evidence, string endpoint, string remoteId, int videoId = 1)
+    {
+        context.VideoMatchRejections.Add(new VideoMatchRejection { VideoId = videoId, Endpoint = endpoint, RemoteId = remoteId });
+        await context.SaveChangesAsync(Ct);
+        await evidence.UpdateForRejectionsAsync(videoId, Ct);
+    }
+
+    private static void AddResult(
+        CoveContext context, int videoId, string outcome, double confidence,
+        (string Endpoint, string Id, double Confidence)[]? candidates = null,
+        (string Endpoint, string Id, double Confidence)[]? records = null)
+        => context.VideoMatchResults.Add(new VideoMatchResult
+        {
+            VideoId = videoId,
+            RunId = "run",
+            Outcome = outcome,
+            BestConfidence = confidence,
+            CandidatesJson = System.Text.Json.JsonSerializer.Serialize(
+                (candidates ?? []).Select(item => new VideoMatchResultCandidateDto { Endpoint = item.Endpoint, Id = item.Id, Confidence = item.Confidence }),
+                System.Text.Json.JsonSerializerOptions.Web),
+            RecordsJson = records == null ? null : System.Text.Json.JsonSerializer.Serialize(
+                records.Select(item => new MatchServerRecordDto { Endpoint = item.Endpoint, RemoteId = item.Id, Confidence = item.Confidence }),
+                System.Text.Json.JsonSerializerOptions.Web),
+        });
+}

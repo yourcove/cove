@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Cove.Api.Services;
 using Cove.Core.DTOs;
+using Cove.Core.Interfaces;
 
 namespace Cove.ApiTests.Infrastructure;
 
@@ -296,6 +297,51 @@ public sealed partial class CoveClient
             HttpMethod.Get,
             WithCacheNonce($"/api/videos/{videoId}/match-result"),
             payload: null,
+            cancellationToken);
+
+    public Task<IReadOnlyList<VideoMatchResultDto>> GetVideoMatchResultsAsync(
+        IReadOnlyList<int> videoIds,
+        CancellationToken cancellationToken = default)
+        => SendAsync<IReadOnlyList<VideoMatchResultDto>>(
+            HttpMethod.Post,
+            "/api/videos/match-results",
+            new VideoMatchResultsRequestDto { VideoIds = [.. videoIds] },
+            cancellationToken);
+
+    public Task<IReadOnlyList<ResearchBinDto>> GetVideoMatchResultBinsAsync(
+        VideoFilter filter,
+        CancellationToken cancellationToken = default)
+        => SendAsync<IReadOnlyList<ResearchBinDto>>(
+            HttpMethod.Post,
+            "/api/videos/match-results/bins",
+            new { objectFilter = filter },
+            cancellationToken);
+
+    public Task<VideoResearchScopeDto> GetVideoResearchScopeAsync(
+        VideoFilter filter,
+        MetadataServiceSceneHandle metadataScene,
+        bool withoutResult,
+        CancellationToken cancellationToken = default)
+        => SendAsync<VideoResearchScopeDto>(
+            HttpMethod.Post,
+            "/api/videos/research-scope",
+            new VideoResearchScopeRequestDto { ObjectFilter = filter, Endpoints = [metadataScene.Endpoint.AbsoluteUri], WithoutResult = withoutResult },
+            cancellationToken);
+
+    public Task<VideoDto> ImportReviewedVideoAsync(
+        int videoId,
+        MetadataServiceSceneHandle metadataScene,
+        ReviewedResearchDto reviewed,
+        CancellationToken cancellationToken = default)
+        => SendAsync<VideoDto>(
+            HttpMethod.Post,
+            $"/api/videos/{videoId}/metadata-server/import",
+            new MetadataServerVideoImportRequestDto
+            {
+                Endpoint = metadataScene.Endpoint.AbsoluteUri,
+                VideoId = metadataScene.Id,
+                Reviewed = reviewed,
+            },
             cancellationToken);
 
     public Task RejectVideoMatchAsync(

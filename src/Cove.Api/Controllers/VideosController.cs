@@ -35,6 +35,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     // batch in which several related entities are contended in turn.
     internal const int MetadataImportNameConflictAttempts = 3;
 
+    // The stored results of one page of a list; the list's own pages are far smaller.
+    private const int MatchResultsLimit = 1000;
+
+    private ConflictObjectResult ReviewOutdated(string message) => Conflict(new { code = "RESEARCH_RESULT_REPLACED", message });
+
     private bool CanReadFiles => principalAccessor?.Current?.Has(Permissions.FilesRead) == true;
     private bool HasUserScopedEngagement => principalAccessor?.Current?.UserId != null;
     internal static string GetVisibleBasename(string path, string basename) => string.IsNullOrWhiteSpace(basename) ? System.IO.Path.GetFileName(path) : basename;
@@ -799,6 +804,76 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         return result == null ? NoContent() : Ok(result);
     }
 
+    /// <summary>What the last research run found for each of these videos that has a stored result. Asks no server.</summary>
+    [HttpPost("match-results")]
+    public async Task<ActionResult<IReadOnlyList<VideoMatchResultDto>>> GetMatchResults([FromBody] VideoMatchResultsRequestDto dto, CancellationToken ct)
+    {
+        if (dto.VideoIds.Count > MatchResultsLimit)
+            return BadRequest(new { message = $"Ask for at most {MatchResultsLimit} videos at a time." });
+        return Ok(await new MatchEvidenceService(db).GetResultsAsync(dto.VideoIds, ct));
+    }
+
+    /// <summary>
+    /// How many of the videos a /find request matches have each kind of stored research result. The request's
+    /// own research criteria are ignored, so the counts stay put while one of them is chosen.
+    /// </summary>
+    [HttpPost("match-results/bins")]
+    public async Task<ActionResult<IReadOnlyList<ResearchBinDto>>> GetMatchResultBins([FromBody] VideoFilteredQueryRequest req, [FromServices] IVideoResearchBins bins, CancellationToken ct)
+    {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+
+        var filter = req.ObjectFilter ?? new VideoFilter();
+        if ((filter.ExtensionCriteria ?? []).Count == 0)
+            return Ok(await bins.CountAsync(filter, req.FindFilter, req.FilterExpression, ct));
+
+        try
+        {
+            filter.ResearchOutcomeCriterion = null;
+            filter.ResearchConfidenceCriterion = null;
+            var matchingIds = await ApplyExtensionCriteriaAsync(filter, req.FindFilter ?? new FindFilter(), req.FilterExpression, ct);
+            // An empty list of ids would not narrow the filter at all.
+            return Ok(matchingIds.Count == 0 ? [] : await bins.CountAsync(new VideoFilter { Ids = [.. matchingIds] }, null, null, ct));
+        }
+        catch (Exception ex) when (ExtensionFilterProblem(ex) is { } problem)
+        {
+            return problem;
+        }
+    }
+
+    /// <summary>
+    /// The videos a research run over a /find request would take, apart by whether they are already linked to
+    /// one of the servers it would ask. Queues nothing.
+    /// </summary>
+    [HttpPost("research-scope")]
+    public async Task<ActionResult<VideoResearchScopeDto>> GetResearchScope([FromBody] VideoResearchScopeRequestDto req, CancellationToken ct)
+    {
+        var filter = req.ObjectFilter ?? new VideoFilter();
+        if (req.WithoutResult)
+        {
+            filter.ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.NoStoredResult };
+            filter.ResearchConfidenceCriterion = null;
+        }
+
+        var found = await FindIds(new VideoFilteredQueryRequest { FindFilter = req.FindFilter, ObjectFilter = filter, FilterExpression = req.FilterExpression }, ct);
+        if ((found.Result as OkObjectResult)?.Value is not VideoIdsDto matching)
+            return found.Result!;
+
+        // A link can spell its server's address differently from the configuration.
+        var asked = req.Endpoints.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var spellings = (await db.Set<VideoRemoteId>().AsNoTracking().Select(link => link.Endpoint).Distinct().ToListAsync(ct))
+            .Where(endpoint => asked.Contains(metadataServerService.ConfiguredEndpointFor(endpoint)))
+            .ToList();
+        var linked = spellings.Count == 0
+            ? []
+            : (await db.Set<VideoRemoteId>().AsNoTracking().Where(link => spellings.Contains(link.Endpoint)).Select(link => link.VideoId).Distinct().ToListAsync(ct)).ToHashSet();
+        return Ok(new VideoResearchScopeDto
+        {
+            VideoIds = matching.Ids.Where(id => !linked.Contains(id)).ToList(),
+            LinkedVideoIds = matching.Ids.Where(linked.Contains).ToList(),
+        });
+    }
+
     /// <summary>Marks a candidate as not a match for the video. Later research runs and searches honour it.</summary>
     [HttpPost("{id:int}/match-rejections")]
     [RequiresPermission(Permissions.VideosWrite)]
@@ -818,6 +893,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         {
             db.VideoMatchRejections.Add(new VideoMatchRejection { VideoId = id, Endpoint = endpoint, RemoteId = remoteId });
             await db.SaveChangesAsync(ct);
+            await new MatchEvidenceService(db).UpdateForRejectionsAsync(id, ct);
         }
 
         return NoContent();
@@ -839,6 +915,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         {
             db.VideoMatchRejections.RemoveRange(rejections);
             await db.SaveChangesAsync(ct);
+            await new MatchEvidenceService(db).UpdateForRejectionsAsync(id, ct);
         }
 
         return NoContent();
@@ -886,6 +963,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
+        if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto.Reviewed, ct) is { } outdated)
+            return ReviewOutdated(outdated);
         IReadOnlyList<string> importWarnings;
 
         // Imports run concurrently (the tagger's Apply all sends several at once), and two that need the same
@@ -900,6 +979,9 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             {
                 var imported = await metadataServerService.MergeVideoWithWarningsAsync(video, dto.Endpoint, dto.VideoId, dto, ct);
                 if (!imported.Imported) return NotFound();
+                // Fetching the record takes a while; a run or a rejection may have come in between.
+                if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto.Reviewed, ct) is { } replaced)
+                    return ReviewOutdated(replaced);
                 await db.SaveChangesAsync(ct);
                 importWarnings = imported.Warnings;
 
@@ -946,6 +1028,10 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 metadataServerService.ResetTrackedIdentityState();
                 video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
                 if (video == null) return NotFound();
+            }
+            catch (ReviewedRecordChangedException exception)
+            {
+                return Conflict(new { code = "RESEARCH_RECORD_CHANGED", message = exception.Message });
             }
             catch (EntityNameConflictException exception)
             {

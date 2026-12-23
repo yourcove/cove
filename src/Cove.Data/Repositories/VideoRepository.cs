@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore.Query;
 using PermissionKeys = Cove.Core.Auth.Permissions;
+using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 using Cove.Core.Common;
@@ -11,7 +12,7 @@ using Cove.Data.Services;
 
 namespace Cove.Data.Repositories;
 
-public class VideoRepository : IVideoRepository
+public class VideoRepository : IVideoRepository, IVideoResearchBins
 {
     private readonly CoveContext _db;
     private string? _searchText;
@@ -351,6 +352,35 @@ public class VideoRepository : IVideoRepository
             .Select(group => new VideoAggregate(group.Count(), group.Sum(video => video.MaxDuration), group.Sum(video => video.MaxFileSize)))
             .SingleOrDefaultAsync(ct)
             ?? new VideoAggregate(0, 0, 0);
+    }
+
+    async Task<IReadOnlyList<ResearchBinDto>> IVideoResearchBins.CountAsync(
+        VideoFilter? filter, FindFilter? findFilter, FilterExpression<VideoFilter>? expression, CancellationToken ct)
+    {
+        if (filter != null)
+        {
+            filter.ResearchOutcomeCriterion = null;
+            filter.ResearchConfidenceCriterion = null;
+        }
+
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct: ct, expression: expression);
+        var counts = await query.AsNoTracking()
+            .SelectMany(
+                video => _db.VideoMatchResults.Where(result => result.VideoId == video.Id).DefaultIfEmpty(),
+                (video, result) => new
+                {
+                    Outcome = result == null ? VideoMatchOutcomes.NoStoredResult : result.Outcome,
+                    // Only what waits for a person is told apart by how sure it is.
+                    From = result == null || result.Outcome != VideoMatchOutcomes.BelowThreshold ? (int?)null
+                        : result.BestConfidence >= 0.95 ? 95
+                        : result.BestConfidence >= 0.80 ? 80
+                        : result.BestConfidence >= 0.50 ? 50
+                        : 0,
+                })
+            .GroupBy(item => new { item.Outcome, item.From })
+            .Select(group => new { group.Key.Outcome, group.Key.From, Count = group.Count() })
+            .ToListAsync(ct);
+        return counts.Select(item => new ResearchBinDto { Outcome = item.Outcome, FromPercent = item.From, Count = item.Count }).ToList();
     }
 
     private IQueryable<Video> ApplyFilters(IQueryable<Video> query, VideoFilter? filter, IReadOnlyList<int[]>? hierarchicalTagGroups = null, IReadOnlyList<int[]>? requiredTagGroups = null, IReadOnlyList<int[]>? hierarchicalStudioGroups = null, IReadOnlyList<int[]>? requiredStudioGroups = null, IReadOnlyList<int[]>? performerTagGroups = null)

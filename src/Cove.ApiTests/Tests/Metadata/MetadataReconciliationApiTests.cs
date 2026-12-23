@@ -151,6 +151,79 @@ public sealed class MetadataReconciliationApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("POST", "/api/videos/match-results")]
+    [CoversEndpoint("POST", "/api/videos/match-results/bins")]
+    [CoversEndpoint("POST", "/api/videos/research-scope")]
+    public async Task GivenDryRunResult_WhenItIsReviewedAndApplied_ThenOnlyTheReviewedRecordIsSaved()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var member = AsUser(ApiTestUsers.Eva);
+        var token = Guid.NewGuid().ToString("N");
+        const string matchingMd5 = "0123456789abcdef0123456789abcdef";
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder()
+                .WithId($"remote-{token}")
+                .WithTitle($"Reviewed title {token}")
+                .WithFingerprint("MD5", matchingMd5, duration: 1)
+                .Build());
+        var video = await member.CreateVideoAsync($"Local title {token}", ct);
+        var other = await member.CreateVideoAsync($"Other title {token}", ct);
+        await AsDbUser().AttachVideoFileAsync(video.Id, duration: 1, size: 1, fingerprints: new Dictionary<string, string> { ["md5"] = matchingMd5 }, cancellationToken: ct);
+        VideoFilter Both() => new() { Ids = [video.Id, other.Id] };
+
+        // Act: a run that only shows what it would apply, then the import of what it chose.
+        await member.WaitForTerminalJobAsync(await member.StartMetadataIdentifyAsync(new IdentifyOptionsDto
+        {
+            VideoIds = [video.Id],
+            Sources = [metadataScene.Endpoint.AbsoluteUri],
+            SetCoverImage = false,
+            DryRun = true,
+        }, ct), ct);
+        var stored = await member.GetVideoMatchResultsAsync([video.Id, other.Id], ct);
+        var bins = await member.GetVideoMatchResultBinsAsync(Both(), ct);
+        var withoutResult = await member.GetVideoResearchScopeAsync(Both(), metadataScene, withoutResult: true, ct);
+
+        var result = stored.Should().ContainSingle().Which;
+        var candidate = result.Candidates.Should().ContainSingle().Which;
+        ReviewedResearchDto Reviewed(string runId, string? title) => new()
+        {
+            RunId = runId,
+            Records =
+            [
+                new ReviewedResearchRecordDto
+                {
+                    Endpoint = candidate.Endpoint, RemoteId = candidate.Id, Title = title, StudioName = candidate.StudioName, Date = candidate.Date,
+                },
+            ],
+        };
+        var importReplaced = () => member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed("another-run", candidate.Title), ct);
+        var importChanged = () => member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed(result.RunId, "An earlier title"), ct);
+        await importReplaced.Should().ThrowAsync<Exception>().WithMessage("*RESEARCH_RESULT_REPLACED*");
+        await importChanged.Should().ThrowAsync<Exception>().WithMessage("*RESEARCH_RECORD_CHANGED*");
+        var untouched = await member.GetVideoByIdAsync(video.Id, ct);
+        await member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed(result.RunId, candidate.Title), ct);
+        var applied = await member.GetVideoByIdAsync(video.Id, ct);
+        var afterBins = await member.GetVideoMatchResultBinsAsync(Both(), ct);
+        var scope = await member.GetVideoResearchScopeAsync(Both(), metadataScene, withoutResult: false, ct);
+
+        // Assert
+        result.Outcome.Should().Be(VideoMatchOutcomes.WouldApply);
+        result.Records.Should().ContainSingle().Which.RemoteId.Should().Be(metadataScene.Id);
+        candidate.Linked.Should().BeFalse();
+        bins.Select(bin => (bin.Outcome, bin.Count)).Should().BeEquivalentTo([(VideoMatchOutcomes.WouldApply, 1), (VideoMatchOutcomes.NoStoredResult, 1)]);
+        withoutResult.VideoIds.Should().Equal(other.Id);
+        withoutResult.LinkedVideoIds.Should().BeEmpty();
+
+        untouched.Title.Should().Be($"Local title {token}");
+        untouched.RemoteIds.Should().BeEmpty();
+        applied.Title.Should().Be($"Reviewed title {token}");
+        afterBins.Should().Contain(bin => bin.Outcome == VideoMatchOutcomes.Applied && bin.Count == 1);
+        scope.VideoIds.Should().Equal(other.Id);
+        scope.LinkedVideoIds.Should().Equal(video.Id);
+    }
+
+    [Fact]
     [CoversEndpoint("POST", "/api/metadata/sync-fingerprints")]
     public async Task GivenSourceFingerprintMappings_WhenSyncCompletes_ThenMatchingLocalFilesAreNormalizedAndUpdated()
     {

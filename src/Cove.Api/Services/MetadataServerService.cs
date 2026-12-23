@@ -1464,6 +1464,8 @@ query Me {
         var remote = await GetRemoteVideoAsync(box, videoId, ct);
         if (remote == null)
             return new VideoMetadataMergeResult(false, []);
+        // This is the record that is saved, so it is the one to compare with what was reviewed.
+        ReviewedRecordChangedException.ThrowIfChanged(importConfig?.Reviewed, box.Endpoint, remote.Id, remote.Title, remote.Studio?.Name, remote.Date);
 
         var warnings = await ApplyRemoteVideoAsync(video, box.Endpoint, remote, importConfig, ct);
         return new VideoMetadataMergeResult(true, warnings);

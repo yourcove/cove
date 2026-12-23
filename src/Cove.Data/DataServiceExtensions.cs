@@ -78,6 +78,7 @@ public static class DataServiceExtensions
         services.AddScoped<DbContext>(sp => sp.GetRequiredService<CoveContext>());
 
         services.AddScoped<IVideoRepository, VideoRepository>();
+        services.AddScoped<IVideoResearchBins, VideoRepository>();
         services.AddScoped<IPerformerRepository, PerformerRepository>();
         services.AddScoped<ITagRepository, TagRepository>();
         services.AddScoped<IStudioRepository, StudioRepository>();
