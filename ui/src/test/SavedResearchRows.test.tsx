@@ -184,6 +184,7 @@ describe("Tagger rows from stored Research results", () => {
         records: [record(FIRST, "a1", 0.85), record(SECOND, "b1", 0.97)],
       }),
     ]);
+    await userEvent.click(screen.getByRole("button", { name: "1 other match" }));
     expect(screen.getByRole("button", { name: "Use Record a1" })).toBeInTheDocument();
     setThreshold(80);
     expect(screen.getByRole("button", { name: "Use Record b1" })).toBeInTheDocument();
@@ -220,9 +221,53 @@ describe("Tagger rows from stored Research results", () => {
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(4));
     expect(screen.queryByRole("button", { name: /details/ })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Use Record b1" }));
+    await userEvent.click(screen.getByRole("button", { name: "1 other match" }));
     await waitFor(() => expect(asked()).toContain("b1"));
+    await userEvent.click(screen.getByRole("button", { name: "Use Record b1" }));
     expect(api.research).not.toHaveBeenCalled();
+  });
+
+  it("opens the other matches and the unlikely ones with one click each, with their records", async () => {
+    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+      ids.map((id) => ({ ...serverRecord(endpoint, id), details: `About ${id}`, performerNames: [`Person ${id}`] })),
+    );
+    renderRows([
+      result(1, {
+        candidates: [
+          candidate(FIRST, "a1", 0.97),
+          candidate(FIRST, "c1", 0.4),
+          candidate(SECOND, "b1", 0.001),
+          candidate(SECOND, "d1", 0.002),
+        ],
+      }),
+      // Nothing likely: the row folds even its best match away, so nothing is fetched for it.
+      result(2, { candidates: [candidate(FIRST, "a2", 0.002), candidate(FIRST, "c2", 0.001)], records: undefined }),
+    ]);
+    const asked = () => api.findByIds.mock.calls.map(([request]) => request.ids[0]);
+    await screen.findByRole("button", { name: "Adjust…" });
+    expect(asked()).toEqual(["a1"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "1 other match" }));
+    expect(await screen.findByText("About c1")).toBeInTheDocument();
+    expect(screen.getByText("Person c1")).toBeInTheDocument();
+    expect(asked()).toEqual(["a1", "c1"]);
+
+    const [first, second] = screen.getAllByRole("button", { name: /2 unlikely matches hidden/ });
+    await userEvent.click(first);
+    expect(await screen.findByText("About b1")).toBeInTheDocument();
+    expect(await screen.findByText("About d1")).toBeInTheDocument();
+    await userEvent.click(second);
+    // Its best match opens as the review and the other one below it.
+    expect(await screen.findByText("About c2")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Adjust…" })).toHaveLength(2);
+    expect(asked().sort()).toEqual(["a1", "a2", "b1", "c1", "c2", "d1"]);
+
+    // Choosing one makes it the review; the match it replaces stays open for comparison.
+    await userEvent.click(screen.getAllByRole("button", { name: "Review this match instead" })[0]);
+    expect(await screen.findByRole("button", { name: "Use Record a1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use Record c1" })).not.toBeInTheDocument();
+    expect(api.research).not.toHaveBeenCalled();
+    expect(api.importRecord).not.toHaveBeenCalled();
   });
 
   it("stops asking a server that keeps failing, and loads the rest on request", async () => {
