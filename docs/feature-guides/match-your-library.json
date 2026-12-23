@@ -168,7 +168,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Research fills empty fields and adds to lists. It does not replace a value you already have unless you change that field to Overwrite under Options."
+          "text": "Research fills empty fields and adds to lists. It does not replace a value you already have unless you change that field to Overwrite under Options. Even then, it keeps a title, code, details, director, date, production date or studio that you entered yourself."
         }
       ]
     },

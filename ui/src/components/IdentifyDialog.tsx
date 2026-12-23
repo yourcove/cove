@@ -509,7 +509,8 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
                   <div className="text-xs text-secondary space-y-1">
                     <p>
                       Found data will be merged with existing data by default. Fields that already have values won't be
-                      overwritten.
+                      overwritten. A title, code, details, director, date, production date or studio you entered
+                      yourself is kept even with Overwrite.
                     </p>
                     <p>
                       Metadata servers are searched by fingerprint, and each candidate gets a confidence from all the

@@ -217,7 +217,9 @@ public sealed class IdentifyJobService(
                                 else
                                 {
                                     mergeSource = primary.MetadataServerName;
-                                    var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, importConfig, ct);
+                                    // Nobody looks at this apply, so it never replaces what a person entered.
+                                    var videoImport = VideoHandEdits.Protect(importConfig, await RefreshHandEditedAsync(dbCtx, video, ct));
+                                    var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, videoImport, ct);
                                     if (!imported.Imported)
                                     {
                                         RecordFailure(primary.MetadataServerName, "The scene could not be fetched again to apply it.");
@@ -231,7 +233,7 @@ public sealed class IdentifyJobService(
                                         await dbCtx.SaveChangesAsync(ct);
                                         var warnings = imported.Warnings.ToList();
                                         var added = await ResearchPlanner.ApplySecondariesAsync(
-                                            dbCtx, metadataServerSvc, video, primary, others, importConfig, multipleServers, logger, ct);
+                                            dbCtx, metadataServerSvc, video, primary, others, videoImport, multipleServers, logger, ct);
                                         warnings.AddRange(added.Warnings);
                                         // The first server's record is applied and saved; only the
                                         // addition from the failing one is lost.
@@ -273,7 +275,7 @@ public sealed class IdentifyJobService(
                     {
                         try
                         {
-                            var scraperId = await TryScraperResearchVideoAsync(video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
+                            var scraperId = await TryScraperResearchVideoAsync(dbCtx, video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
                             if (scraperId != null)
                             {
                                 outcome = VideoMatchOutcomes.Applied;
@@ -461,10 +463,18 @@ public sealed class IdentifyJobService(
         return enabled;
     }
 
+    // The sources can take a while to answer, and the person may have edited the video since it was loaded.
+    private static async Task<List<string>?> RefreshHandEditedAsync(CoveContext dbCtx, Video video, CancellationToken ct)
+    {
+        await dbCtx.Entry(video).ReloadAsync(ct);
+        return (await VideoHandEdits.LoadAsync(dbCtx, [video], ct)).GetValueOrDefault(video.Id);
+    }
+
     // Applies what a scraper returns for a URL already on the video, and returns the scraper's id, or
     // null when nothing was applied. A scrape carries no duration and no fingerprint, so the URL is the
     // only thing tying it to the file; the checks here are what keeps that from being a guess.
     private async Task<string?> TryScraperResearchVideoAsync(
+        CoveContext dbCtx,
         Video video,
         HashSet<string>? enabledScraperIds,
         IdentifyOptionsDto? opts,
@@ -507,7 +517,8 @@ public sealed class IdentifyJobService(
                     continue;
                 }
 
-                var applied = await scrapeAttemptSvc.ApplyAttemptAsync(attempt.Id, BuildScraperIdentifyApplyDto(video, opts, identifyDefaults), ct);
+                var handEdited = await RefreshHandEditedAsync(dbCtx, video, ct);
+                var applied = await scrapeAttemptSvc.ApplyAttemptAsync(attempt.Id, BuildScraperIdentifyApplyDto(video, opts, identifyDefaults, handEdited), ct);
                 if (applied == null)
                     continue;
 
@@ -555,11 +566,11 @@ public sealed class IdentifyJobService(
 
     // Translates the research options into a scraper apply plan: per-field overwrite/merge/ignore plus
     // the create-missing / mark-organized toggles, mirroring the metadata-server import config. As
-    // there, "merge" fills a single-value field the video leaves empty.
-    private static ApplyVideoScrapeAttemptDto BuildScraperIdentifyApplyDto(Video video, IdentifyOptionsDto? opts, IdentifyDefaultsConfig identifyDefaults)
+    // there, "merge" fills a single-value field the video leaves empty, and a hand-edited field is left alone.
+    internal static ApplyVideoScrapeAttemptDto BuildScraperIdentifyApplyDto(Video video, IdentifyOptionsDto? opts, IdentifyDefaultsConfig identifyDefaults, IReadOnlyCollection<string>? handEdited = null)
     {
         var strategies = opts?.FieldStrategies;
-        string Strategy(string key) => strategies != null && strategies.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
+        string Strategy(string key) => handEdited?.Contains(key, StringComparer.OrdinalIgnoreCase) == true ? "ignore" : strategies != null && strategies.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim().ToLowerInvariant()
             : "merge";
 

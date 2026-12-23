@@ -322,6 +322,60 @@ public sealed class IdentifyJobTests
         Assert.Equal(1, await CountAsync(VideoMatchOutcomes.NoStoredResult, CriterionModifier.NotEquals));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [RequiresPostgres]
+    public async Task OverwritingFields_KeepsTheOnesAPersonEdited(bool namesTheStrategies)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        const string remote = """
+            { "id": "remote-video-1", "title": "Remote Video", "code": "REMOTE-1", "details": "Remote details", "director": null,
+              "duration": 120, "date": null, "urls": [], "images": [], "studio": null, "tags": [], "performers": [],
+              "fingerprints": [{ "algorithm": "OSHASH", "hash": "0000000000001a2b", "duration": 120 }] }
+            """;
+        await using var run = await RunIdentifyAsync(
+            database,
+            ["Good Box"],
+            options => namesTheStrategies
+                ? options with { FieldStrategies = new() { ["title"] = "overwrite", ["code"] = "overwrite", ["details"] = "overwrite" } }
+                : options,
+            arrange: (video, _) =>
+            {
+                video.Code = "LOCAL-1";
+                video.Details = "My own note";
+            },
+            respond: body => body.Contains("FindVideosByVideoFingerprints", StringComparison.Ordinal)
+                ? $$"""{ "findVideosByVideoFingerprints": [[{{remote}}]] }"""
+                : $$"""{ "findVideo": {{remote}} }""",
+            seed: async (db, video) =>
+            {
+                var provenance = new FieldProvenanceService(db);
+                await provenance.RecordAsync(AffinityHostType.Video, video.Id, "details", "My own note", "user");
+                // Replaced since the person typed it, so it is not their value any more.
+                await provenance.RecordAsync(AffinityHostType.Video, video.Id, "code", "TYPED-1", "user");
+            });
+
+        var video = await run.LoadVideoAsync();
+        Assert.Equal("My own note", video.Details);
+        Assert.Equal("REMOTE-1", video.Code);
+        Assert.Equal("Remote Video", video.Title);
+    }
+
+    [Fact]
+    public void AScraperApply_KeepsTheFieldsAPersonEdited()
+    {
+        var dto = IdentifyJobService.BuildScraperIdentifyApplyDto(
+            new Video { Title = "Typed", Details = "Scraped before" },
+            new IdentifyOptionsDto { FieldStrategies = new() { ["title"] = "overwrite", ["details"] = "overwrite", ["studio"] = "overwrite" } },
+            new IdentifyDefaultsConfig(),
+            ["title", "studio"]);
+
+        Assert.DoesNotContain("title", dto.ReplaceFields!);
+        Assert.Contains("details", dto.ReplaceFields!);
+        Assert.Equal("skip", dto.CollectionModes!["studio"]);
+    }
+
     [Fact]
     public void BuildResearchSummary_ListsEachSourceErrorOnceAndCapsTheRest()
     {
@@ -336,6 +390,44 @@ public sealed class IdentifyJobTests
         Assert.Equal("Researched 6 videos: 2 applied, 1 below 95% confidence, 2 with no candidates, 1 failed. Source errors: Box A: one | two | three (+2 more); Box B: boom", summary);
     }
 
+    [Fact]
+    [RequiresPostgres]
+    public async Task AnEditMadeWhileResearchRuns_IsKept()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        const string remote = """
+            { "id": "remote-video-1", "title": "Remote Video", "code": "REMOTE-1", "details": "Remote details", "director": null,
+              "duration": 120, "date": null, "urls": [], "images": [], "studio": null, "tags": [], "performers": [],
+              "fingerprints": [{ "algorithm": "OSHASH", "hash": "0000000000001a2b", "duration": 120 }] }
+            """;
+        var edited = false;
+        await using var run = await RunIdentifyAsync(database, ["Good Box"], respond: body =>
+        {
+            if (!body.Contains("FindVideosByVideoFingerprints", StringComparison.Ordinal))
+                return $$"""{ "findVideo": {{remote}} }""";
+            if (!edited)
+            {
+                edited = true;
+                Task.Run(async () =>
+                {
+                    await using var db = database.CreateContext();
+                    var video = await db.Videos.SingleAsync();
+                    var before = VideoHandEdits.Capture(video);
+                    video.Details = "Typed during Research";
+                    await VideoHandEdits.RecordAsync(db, [(before, video)], null, default);
+                    await db.SaveChangesAsync();
+                }).GetAwaiter().GetResult();
+            }
+            return $$"""{ "findVideosByVideoFingerprints": [[{{remote}}]] }""";
+        });
+
+        await using var check = database.CreateContext();
+        var after = await check.Videos.SingleAsync(TestContext.Current.CancellationToken);
+        Assert.True(edited);
+        Assert.Equal("REMOTE-1", after.Code);
+        Assert.Equal("Typed during Research", after.Details);
+    }
+
     private static async Task<IdentifyRun> RunIdentifyAsync(
         CovePostgresDatabase database,
         List<string> sources,
@@ -343,7 +435,8 @@ public sealed class IdentifyJobTests
         Action<Video, VideoFile>? arrange = null,
         Func<string, string>? respond = null,
         DatabaseOutage? outage = null,
-        VideoMatchResult? stored = null)
+        VideoMatchResult? stored = null,
+        Func<CoveContext, Video, Task>? seed = null)
     {
         var config = new CoveConfiguration
         {
@@ -390,6 +483,11 @@ public sealed class IdentifyJobTests
             arrange?.Invoke(video, file);
             db.Videos.Add(video);
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            if (seed != null)
+            {
+                await seed(db, video);
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
             videoId = video.Id;
             if (stored != null)
             {
