@@ -211,4 +211,16 @@ describe("VideoFacesList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(onNavigate).toHaveBeenCalledWith({ page: "face", id: 6 });
   });
+
+  it("marks an unlinked face with a name of its own as suggested, and shows a suggestion of another name", () => {
+    renderList({
+      videoFaces: [
+        { face: face(1, { label: "Suggested Person", topSuggestion: suggestion }), detectionCount: 9 },
+        { face: face(2, { label: "Given Name", topSuggestion: suggestion }), detectionCount: 5 },
+      ],
+    });
+    expect(screen.getByRole("button", { name: /^Suggested Person \(suggested\)/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Given Name, ?Suggested Person \(suggested\)/ }));
+    expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument();
+  });
 });

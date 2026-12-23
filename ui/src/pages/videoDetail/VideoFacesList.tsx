@@ -7,7 +7,7 @@ import { createNestedRouteLinkProps } from "../../components/cardNavigation";
 import { AnchoredPopover } from "../../components/duplicates/AnchoredPopover";
 import { FaceCrop } from "./FaceCrops";
 import { SuggestionDecision } from "./SuggestionDecision";
-import { faceKeyLabel, facePerson } from "./segmentPeople";
+import { faceKeyLabel, facePerson, faceSuggestion, otherSuggestionOf } from "./segmentPeople";
 import { useFaceSuggestionDecision } from "./useFaceSuggestionDecision";
 
 export interface VideoFace {
@@ -20,6 +20,8 @@ interface PersonCard {
   key: string;
   name: string;
   suggested: boolean;
+  // A suggested performer other than the name, while no face of the card is linked.
+  otherSuggestion?: string;
   // The performer the card names, linked or suggested; none for a face known only by a name of its own, or unnamed.
   performerId?: number;
   detectionCount: number;
@@ -98,7 +100,10 @@ export function VideoFacesList({
       card.faces.push(entry);
       byKey.set(person.key, card);
     }
-    const cards = Array.from(byKey.values());
+    const cards = Array.from(byKey.values(), (card) => ({
+      ...card,
+      otherSuggestion: otherSuggestionOf(card.faces.map((entry) => entry.face)),
+    }));
     const rankOf = (card: PersonCard) => {
       const name = card.name.trim().toLowerCase();
       const index = performers.findIndex(
@@ -109,7 +114,8 @@ export function VideoFacesList({
       return index < 0 ? performers.length : index;
     };
     const ranks = new Map(cards.map((card) => [card.key, rankOf(card)]));
-    const group = (card: PersonCard) => (card.suggested ? 1 : card.key.startsWith("face:") ? 2 : 0);
+    const group = (card: PersonCard) =>
+      card.suggested || card.otherSuggestion ? 1 : card.key.startsWith("face:") ? 2 : 0;
     return cards.sort(
       (left, right) =>
         group(left) - group(right) ||
@@ -162,7 +168,7 @@ function PersonEntry({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [popoverOpen, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const listsFaces = person.faces.length > 1 || person.suggested;
+  const listsFaces = person.faces.length > 1 || person.faces.some((entry) => faceSuggestion(entry.face) != null);
   // A person can lose all but one face while their popover is open, leaving a plain link with nothing to list; the
   // popover closes then rather than reopening by itself should they gain a face again.
   if (popoverOpen && !listsFaces) setOpen(false);
@@ -197,6 +203,13 @@ function PersonEntry({
           ) : (
             <span className="break-words">{person.name}</span>
           )}
+          {person.otherSuggestion ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="sr-only">, </span>
+              <OtherSuggestion name={person.otherSuggestion} />
+            </>
+          ) : null}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-secondary">
           <span>
@@ -259,7 +272,7 @@ function PersonEntry({
         >
           <ul className="space-y-1 p-2">
             {person.faces.map((entry) => {
-              const suggestion = person.suggested ? entry.face.topSuggestion : undefined;
+              const suggestion = faceSuggestion(entry.face);
               const label = faceKeyLabel(entry.face, entry.face.id);
               const detections = `${entry.detectionCount} detection${entry.detectionCount === 1 ? "" : "s"}`;
               return (
@@ -267,7 +280,7 @@ function PersonEntry({
                   {/* The face's crop and name open the face, as a link that can open in a new tab. */}
                   <a
                     {...faceLink(entry.face.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-foreground hover:text-accent hover:underline"
+                    className="flex min-w-28 flex-1 items-center gap-2 rounded-md text-foreground hover:text-accent hover:underline"
                   >
                     <FaceCrop face={entry.face} className="h-8 w-8" />
                     <span className="min-w-0 truncate" title={label}>
@@ -278,6 +291,11 @@ function PersonEntry({
                     <span aria-hidden>{entry.detectionCount}×</span>
                     <span className="sr-only">{detections}</span>
                   </span>
+                  {suggestion && !person.suggested ? (
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <OtherSuggestion name={suggestion.performerName} />
+                    </span>
+                  ) : null}
                   {suggestion && canDecideFaces ? (
                     <SuggestionDecision
                       performerId={suggestion.performerId}
@@ -322,6 +340,19 @@ function PersonEntry({
         </AnchoredPopover>
       ) : null}
     </div>
+  );
+}
+
+// The suggested performer of a face that goes by another name, so accepting it holds no surprise.
+function OtherSuggestion({ name }: { name: string }) {
+  return (
+    <>
+      <span aria-hidden className="break-words text-secondary">
+        {name}
+      </span>
+      <SuggestedNameMarker />
+      <span className="sr-only">{`${name} (suggested)`}</span>
+    </>
   );
 }
 

@@ -11,6 +11,7 @@ import {
 import { usePersistedFlag } from "../../hooks/usePersistedFlag";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../../hooks/useVideoSprites";
 import { formatShownTitle, resolveSpanName, segmentFaceName } from "../segments/segmentDisplayUtils";
+import { faceLinkStatus } from "./segmentPeople";
 import {
   buildFaceTimelineItems,
   isFaceResolvedSpan,
@@ -117,8 +118,8 @@ export function VideoScrubber({
   const rawSegmentsById = useMemo(() => new Map(rawSegments.map((segment) => [segment.id, segment])), [rawSegments]);
   const filterActive = isSegmentFilterActive(filter);
   const effectiveFilterContext = useMemo(
-    () => filterContext ?? { rawSegmentsById, tagIdToGroupId: new Map<number, number>() },
-    [filterContext, rawSegmentsById],
+    () => filterContext ?? { rawSegmentsById, tagIdToGroupId: new Map<number, number>(), facesById },
+    [filterContext, rawSegmentsById, facesById],
   );
   const nonFaceSpans = useMemo(
     () =>
@@ -129,7 +130,7 @@ export function VideoScrubber({
     [rawSegmentsById, spans, filter, effectiveFilterContext],
   );
   // Faces carry no tags, so a tag/tag-group filter hides them; otherwise they pass when the
-  // filter targets faces (kind "face", or a specific face/performer).
+  // filter targets faces (kind "face", a specific face/performer, or linked/suggested faces).
   const faceFilterPredicate = useMemo(() => {
     if (!filterActive) return () => true;
     const hasTagFilter = filter.tagIds.length > 0 || filter.tagGroupIds.length > 0;
@@ -141,9 +142,22 @@ export function VideoScrubber({
       if (kinds.length > 0 && !kinds.includes("face")) return false;
       if (faceIds.size > 0 && !faceIds.has(faceId)) return false;
       if (performerIds.size > 0 && !(performerId != null && performerIds.has(performerId))) return false;
+      if (filter.faceLinks.length > 0) {
+        const faceLink = faceLinkStatus(facesById.get(faceId));
+        if (!faceLink || !filter.faceLinks.includes(faceLink)) return false;
+      }
       return true;
     };
-  }, [filterActive, filter.tagIds, filter.tagGroupIds, filter.kinds, filter.faceIds, filter.performerIds]);
+  }, [
+    filterActive,
+    filter.tagIds,
+    filter.tagGroupIds,
+    filter.kinds,
+    filter.faceIds,
+    filter.performerIds,
+    filter.faceLinks,
+    facesById,
+  ]);
   // A face-targeting filter auto-reveals the faces lane even when the manual toggle is off.
   const faceFilterTargetsFaces =
     filterActive &&
@@ -151,7 +165,8 @@ export function VideoScrubber({
     filter.tagGroupIds.length === 0 &&
     (filter.kinds.map((kind) => kind.toLowerCase()).includes("face") ||
       filter.faceIds.length > 0 ||
-      filter.performerIds.length > 0);
+      filter.performerIds.length > 0 ||
+      filter.faceLinks.length > 0);
   const effectiveFacesEnabled = facesEnabled || faceFilterTargetsFaces;
   const segmentLanes = useMemo(
     () =>

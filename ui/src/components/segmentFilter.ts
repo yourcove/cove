@@ -1,4 +1,6 @@
-import type { ResolvedSpan, Segment } from "../api/types";
+import type { Face, ResolvedSpan, Segment } from "../api/types";
+import { faceLinkStatus, type FaceLinkStatus } from "../pages/videoDetail/segmentPeople";
+import { rawSegmentFaceId } from "../pages/segments/segmentDisplayUtils";
 
 // Shared filter model for the video segments view. The same filter narrows both the
 // segments sidebar list and the player timeline swimlanes, so a user can isolate
@@ -10,6 +12,8 @@ export interface SegmentFilterState {
   // chips, but they match against the same underlying ref ids.
   faceIds: number[];
   performerIds: number[];
+  // Whether the segment's face is linked to a performer or only has a suggested one.
+  faceLinks: FaceLinkStatus[];
   kinds: string[];
   sourceKeys: string[];
 }
@@ -19,6 +23,7 @@ export const EMPTY_SEGMENT_FILTER: SegmentFilterState = {
   tagGroupIds: [],
   faceIds: [],
   performerIds: [],
+  faceLinks: [],
   kinds: [],
   sourceKeys: [],
 };
@@ -33,6 +38,7 @@ export function countActiveFilters(filter: SegmentFilterState): number {
     filter.tagGroupIds.length +
     filter.faceIds.length +
     filter.performerIds.length +
+    filter.faceLinks.length +
     filter.kinds.length +
     filter.sourceKeys.length
   );
@@ -45,6 +51,8 @@ export interface SegmentFilterContext {
   rawSegmentsById: Map<number, SegmentLike>;
   // Maps a tag id to the tag group it belongs to (built from the video's tags).
   tagIdToGroupId: Map<number, number>;
+  // The video's faces by id, which tell whether a face segment's face is linked or suggested.
+  facesById: ReadonlyMap<number, Face> | undefined;
 }
 
 // Collects the distinct facet values a span carries, pulling from the span itself and
@@ -55,6 +63,7 @@ function collectSpanFacets(span: SpanLike, ctx: SegmentFilterContext) {
   const refIds = new Set<number>();
   const kinds = new Set<string>();
   const sourceKeys = new Set<string>();
+  const faceLinks = new Set<FaceLinkStatus>();
 
   if (span.tagId != null) tagIds.add(span.tagId);
   if (span.kind) kinds.add(span.kind.toLowerCase());
@@ -70,7 +79,13 @@ function collectSpanFacets(span: SpanLike, ctx: SegmentFilterContext) {
     if (segment.sourceKey) sourceKeys.add(segment.sourceKey);
   }
 
-  return { tagIds, refIds, kinds, sourceKeys };
+  // A span is grouped and drawn on the timeline by its first segment's face, so that face decides here too.
+  const first = (span.segmentIds ?? []).map((id) => ctx.rawSegmentsById.get(id)).find((segment) => segment != null);
+  const faceId = first ? rawSegmentFaceId(first) : undefined;
+  const faceLink = faceId != null ? faceLinkStatus(ctx.facesById?.get(faceId)) : undefined;
+  if (faceLink) faceLinks.add(faceLink);
+
+  return { tagIds, refIds, kinds, sourceKeys, faceLinks };
 }
 
 function hasIntersection<T>(selected: T[], present: Set<T>): boolean {
@@ -102,6 +117,10 @@ export function matchesSegmentFilter(span: SpanLike, filter: SegmentFilterState,
     return false;
   }
 
+  if (filter.faceLinks.length > 0 && !hasIntersection(filter.faceLinks, facets.faceLinks)) {
+    return false;
+  }
+
   if (filter.kinds.length > 0) {
     const normalized = filter.kinds.map((kind) => kind.toLowerCase());
     if (!hasIntersection(normalized, facets.kinds)) return false;
@@ -119,6 +138,7 @@ export interface SegmentFacets {
   sourceKeys: string[];
   tagIds: number[];
   refIds: number[];
+  faceLinks: FaceLinkStatus[];
 }
 
 // Derives the distinct kind / source / tag / ref values actually present across the
@@ -128,6 +148,7 @@ export function buildSegmentFacets(spans: SpanLike[], ctx: SegmentFilterContext)
   const sourceKeys = new Set<string>();
   const tagIds = new Set<number>();
   const refIds = new Set<number>();
+  const faceLinks = new Set<FaceLinkStatus>();
 
   for (const span of spans) {
     const facets = collectSpanFacets(span, ctx);
@@ -135,6 +156,7 @@ export function buildSegmentFacets(spans: SpanLike[], ctx: SegmentFilterContext)
     facets.sourceKeys.forEach((source) => sourceKeys.add(source));
     facets.tagIds.forEach((tagId) => tagIds.add(tagId));
     facets.refIds.forEach((refId) => refIds.add(refId));
+    facets.faceLinks.forEach((faceLink) => faceLinks.add(faceLink));
   }
 
   return {
@@ -142,5 +164,6 @@ export function buildSegmentFacets(spans: SpanLike[], ctx: SegmentFilterContext)
     sourceKeys: Array.from(sourceKeys).sort(),
     tagIds: Array.from(tagIds),
     refIds: Array.from(refIds),
+    faceLinks: Array.from(faceLinks),
   };
 }

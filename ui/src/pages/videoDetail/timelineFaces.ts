@@ -1,6 +1,6 @@
 import type { Detection, Face, ResolvedSpan, Segment } from "../../api/types";
 import type { ShownName } from "../segments/segmentDisplayUtils";
-import { facePerson, spanPerson } from "./segmentPeople";
+import { facePerson, spanPerson, type SegmentPerson } from "./segmentPeople";
 
 /** A bar on the video page's timeline overlays. */
 export type TimelineOverlayItem = {
@@ -10,15 +10,17 @@ export type TimelineOverlayItem = {
   label: string;
   /** The segment the bar draws, when it draws one rather than a run of detections. */
   spanKey?: string;
-  /** The label is a face's suggested performer, not one it is linked to; shown in italics and said in its title. */
+  /** The label is, or ends in, a face's suggested performer, not one it is linked to; shown in italics and said in its title. */
   suggested?: boolean;
   colorHint?: string | null;
   colorSeed?: string;
 };
 
-/** A timeline bar's label from the shared segment naming. */
-export function timelineName(shown: ShownName) {
-  return { label: shown.name, suggested: shown.suggested };
+/** A timeline bar's label from the shared segment naming, with a suggested performer the name differs from. */
+export function timelineName(shown: ShownName & Pick<SegmentPerson, "otherSuggestion">) {
+  return shown.otherSuggestion
+    ? { label: `${shown.name} · ${shown.otherSuggestion}`, suggested: true }
+    : { label: shown.name, suggested: shown.suggested };
 }
 
 export function isFaceTimelineSegment(segment: Pick<Segment, "title" | "kind" | "sourceKey">) {

@@ -19,7 +19,15 @@ import { SegmentIcon } from "./segmentViewIcons";
 import { createNestedRouteLinkProps } from "./cardNavigation";
 import type { Route } from "../router/location";
 import type { Face, ResolvedSpan, Segment, SegmentDisplayProfile } from "../api/types";
-import { faceKeyLabel, spanPerson, spanShownName, type SegmentSection } from "../pages/videoDetail/segmentPeople";
+import {
+  faceKeyLabel,
+  faceSuggestion,
+  otherSuggestionOf,
+  spanPerson,
+  spanShownName,
+  type FaceLinkStatus,
+  type SegmentSection,
+} from "../pages/videoDetail/segmentPeople";
 import { useFaceSuggestionDecision } from "../pages/videoDetail/useFaceSuggestionDecision";
 import { SuggestionDecision } from "../pages/videoDetail/SuggestionDecision";
 import { FaceCrop, FaceStack } from "../pages/videoDetail/FaceCrops";
@@ -127,8 +135,8 @@ export function VideoSegmentsPanel({
 
   const rawSegmentsById = useMemo(() => new Map(rawSegments.map((segment) => [segment.id, segment])), [rawSegments]);
   const filterContext = useMemo<SegmentFilterContext>(
-    () => ({ rawSegmentsById, tagIdToGroupId }),
-    [rawSegmentsById, tagIdToGroupId],
+    () => ({ rawSegmentsById, tagIdToGroupId, facesById }),
+    [rawSegmentsById, tagIdToGroupId, facesById],
   );
 
   const orderedProfiles = useMemo(
@@ -595,6 +603,11 @@ export function VideoSegmentsPanel({
 }
 
 // ===== Filter bar =====
+const FACE_LINK_OPTIONS: { value: FaceLinkStatus; label: string }[] = [
+  { value: "linked", label: "Linked" },
+  { value: "suggested", label: "Suggested" },
+];
+
 function FilterBar({
   filter,
   onFilterChange,
@@ -603,10 +616,14 @@ function FilterBar({
 }: {
   filter: SegmentFilterState;
   onFilterChange: (filter: SegmentFilterState) => void;
-  facets: { kinds: string[] };
+  facets: { kinds: string[]; faceLinks: FaceLinkStatus[] };
   tagGroups: { id: number; name: string; color?: string | null }[];
 }) {
   const update = (patch: Partial<SegmentFilterState>) => onFilterChange({ ...filter, ...patch });
+  // A selected choice stays when no face is left for it, such as after the last suggestion is accepted.
+  const faceLinkOptions = FACE_LINK_OPTIONS.filter(
+    ({ value }) => facets.faceLinks.includes(value) || filter.faceLinks.includes(value),
+  );
 
   return (
     <div className="space-y-3 border-t border-border/60 pt-3">
@@ -642,6 +659,20 @@ function FilterBar({
           />
         </label>
       </div>
+
+      {faceLinkOptions.length > 0 ? (
+        <ChipRow label="Face match">
+          {faceLinkOptions.map(({ value, label }) => (
+            <FilterChip
+              key={value}
+              active={filter.faceLinks.includes(value)}
+              onClick={() => update({ faceLinks: toggleValue(filter.faceLinks, value) })}
+            >
+              {label}
+            </FilterChip>
+          ))}
+        </ChipRow>
+      ) : null}
 
       {tagGroups.length > 0 ? (
         <ChipRow label="Tag groups">
@@ -731,6 +762,8 @@ interface PersonGroup {
   key: string;
   name: string;
   suggested: boolean;
+  /** A suggested performer other than the name, while no face of the group is linked. */
+  otherSuggestion?: string;
   section: SegmentSection;
   items: ResolvedSpan[];
   totalSec: number;
@@ -810,12 +843,12 @@ function GroupedList({
       byKey.set(person.key, group);
     }
     const groups: PersonGroup[] = Array.from(byKey.values())
-      .map(({ facesById: groupFaces, ...group }) => ({
-        ...group,
-        faces: Array.from(groupFaces.values()).sort(
+      .map(({ facesById: groupFaces, ...group }) => {
+        const faces = Array.from(groupFaces.values()).sort(
           (left, right) => right.totalSec - left.totalSec || left.faceId - right.faceId,
-        ),
-      }))
+        );
+        return { ...group, faces, otherSuggestion: otherSuggestionOf(faces.map((entry) => entry.face)) };
+      })
       .sort(compareGroups);
     return { groups, faceIdBySpanKey };
   }, [spans, rawSegmentsById, facesById]);
@@ -848,8 +881,10 @@ function GroupedList({
             <div className="divide-y divide-border/50">
               {sectionGroups.map((group) => {
                 const open = !collapsed.has(group.key);
-                // A suggested group always lists its faces, since that is where each one is accepted or rejected.
-                const listsFaces = group.faces.length > 1 || (group.suggested && group.faces.length > 0);
+                // A group with a suggested face always lists its faces, since that is where each one is accepted or
+                // rejected. A face can have a suggestion while its group carries the face's own name.
+                const listsFaces =
+                  group.faces.length > 1 || group.faces.some((entry) => faceSuggestion(entry.face) != null);
                 const showFaces = facesOpen.has(group.key) && listsFaces;
                 return (
                   <div key={group.key}>
@@ -876,6 +911,7 @@ function GroupedList({
                         <ShownNameText
                           name={group.name}
                           suggested={group.suggested}
+                          otherSuggestion={group.otherSuggestion}
                           className="text-sm font-medium text-foreground"
                         />
                       </button>
@@ -911,41 +947,50 @@ function GroupedList({
                     </div>
                     {showFaces ? (
                       <ul className="mb-1.5 ml-6 space-y-1 rounded-lg border border-border bg-surface/30 p-1.5">
-                        {group.faces.map((entry) => (
-                          <li key={entry.faceId} className="flex flex-wrap items-center gap-2 text-xs">
-                            <FaceCrop face={entry.face} className="h-6 w-6" />
-                            <span
-                              className="min-w-0 flex-1 truncate text-foreground"
-                              title={faceKeyLabel(entry.face, entry.faceId)}
-                            >
-                              {faceKeyLabel(entry.face, entry.faceId)}
-                            </span>
-                            <span className="shrink-0 text-secondary">{entry.count}×</span>
-                            <span className="shrink-0 font-mono text-secondary">{formatTime(entry.totalSec)}</span>
-                            {group.suggested && onDecide && entry.face?.topSuggestion ? (
-                              <SuggestionDecision
-                                performerId={entry.face.topSuggestion.performerId}
-                                pending={decidingFaceId === entry.faceId}
-                                onDecide={(performerId, decision) => onDecide(entry.faceId, performerId, decision)}
-                                onReview={() => onOpenFace(entry.faceId)}
-                              />
-                            ) : null}
-                            <a
-                              {...createNestedRouteLinkProps<HTMLAnchorElement>(
-                                { page: "face", id: entry.faceId },
-                                () => onOpenFace(entry.faceId),
-                              )}
-                              className="shrink-0 text-accent hover:underline"
-                            >
-                              Open face
-                            </a>
-                            {decisionError?.faceId === entry.faceId ? (
-                              <span role="alert" className="basis-full text-red-400">
-                                {decisionError.error.message}
+                        {group.faces.map((entry) => {
+                          const suggestion = faceSuggestion(entry.face);
+                          return (
+                            <li key={entry.faceId} className="flex flex-wrap items-center gap-2 text-xs">
+                              <FaceCrop face={entry.face} className="h-6 w-6" />
+                              <span
+                                className="min-w-20 flex-1 truncate text-foreground"
+                                title={faceKeyLabel(entry.face, entry.faceId)}
+                              >
+                                {faceKeyLabel(entry.face, entry.faceId)}
                               </span>
-                            ) : null}
-                          </li>
-                        ))}
+                              <span className="shrink-0 text-secondary">{entry.count}×</span>
+                              <span className="shrink-0 font-mono text-secondary">{formatTime(entry.totalSec)}</span>
+                              {suggestion && !group.suggested ? (
+                                // The group is named after the face, so say whom accepting would link it to.
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <ShownNameText name={suggestion.performerName} suggested className="text-secondary" />
+                                </span>
+                              ) : null}
+                              {suggestion && onDecide ? (
+                                <SuggestionDecision
+                                  performerId={suggestion.performerId}
+                                  pending={decidingFaceId === entry.faceId}
+                                  onDecide={(performerId, decision) => onDecide(entry.faceId, performerId, decision)}
+                                  onReview={() => onOpenFace(entry.faceId)}
+                                />
+                              ) : null}
+                              <a
+                                {...createNestedRouteLinkProps<HTMLAnchorElement>(
+                                  { page: "face", id: entry.faceId },
+                                  () => onOpenFace(entry.faceId),
+                                )}
+                                className="shrink-0 text-accent hover:underline"
+                              >
+                                Open face
+                              </a>
+                              {decisionError?.faceId === entry.faceId ? (
+                                <span role="alert" className="basis-full text-red-400">
+                                  {decisionError.error.message}
+                                </span>
+                              ) : null}
+                            </li>
+                          );
+                        })}
                       </ul>
                     ) : null}
                     {open ? (
@@ -991,7 +1036,30 @@ function GroupedList({
 
 // A name with its "suggested" marker. The marker is hidden from screen readers, so a suggested name is read as one
 // phrase ending in "(suggested)" instead.
-function ShownNameText({ name, suggested, className = "" }: { name: string; suggested: boolean; className?: string }) {
+function ShownNameText({
+  name,
+  suggested,
+  otherSuggestion,
+  className = "",
+}: {
+  name: string;
+  suggested: boolean;
+  /** A suggested performer that differs from the name, shown after it. */
+  otherSuggestion?: string;
+  className?: string;
+}) {
+  if (otherSuggestion)
+    return (
+      // The suggestion wraps below the name rather than cutting both names off.
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm">
+        <ShownNameText name={name} suggested={false} className={className} />
+        <span className="sr-only">, </span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span aria-hidden>·</span>
+          <ShownNameText name={otherSuggestion} suggested className="text-secondary" />
+        </span>
+      </span>
+    );
   if (!suggested)
     return (
       <span className={`truncate ${className}`} title={name}>
@@ -1090,7 +1158,7 @@ function SegmentRow({
         </span>
         {!hideLabel ? (
           <span className="flex min-w-0 items-center gap-1.5 text-foreground group-hover:text-accent">
-            <ShownNameText name={label} suggested={shown.suggested} />
+            <ShownNameText name={label} suggested={shown.suggested} otherSuggestion={shown.otherSuggestion} />
           </span>
         ) : null}
         {/* A face or tag segment's name or group already says what it is; other kinds keep their label. */}
