@@ -160,7 +160,10 @@ import type {
   MetadataServerPerformerMatch,
   MetadataServerVideoImportRequest,
   MetadataServerVideoMatch,
+  ResearchBin,
   VideoMatchResult,
+  VideoResearchScope,
+  VideoResearchScopeRequest,
   VideoResearchPreview,
   MetadataServerTagBatchTagRequest,
   MetadataServerTagImportRequest,
@@ -750,6 +753,30 @@ export const videos = {
   },
   /** What the last Research run found for the video; undefined when it has never been researched. */
   getMatchResult: (id: number) => request<VideoMatchResult | undefined>(`/videos/${id}/match-result`),
+  /** The stored results of these videos; a video without one is absent. Asks no metadata server. */
+  getMatchResults: async (videoIds: number[]) => {
+    const results: VideoMatchResult[] = [];
+    for (let start = 0; start < videoIds.length; start += 1000)
+      results.push(
+        ...(await request<VideoMatchResult[]>("/videos/match-results", {
+          method: "POST",
+          body: JSON.stringify({ videoIds: videoIds.slice(start, start + 1000) }),
+        })),
+      );
+    return results;
+  },
+  /** How many matching videos have each kind of stored result; the request's own research criteria do not count. */
+  matchResultBins: (req: VideoFilteredQueryRequest) =>
+    request<ResearchBin[]>("/videos/match-results/bins", {
+      method: "POST",
+      body: JSON.stringify(normalizeCriterionPayload(req)),
+    }),
+  /** The matching videos a run would take, apart by whether a server it asks is already linked. */
+  researchScope: (req: VideoResearchScopeRequest) =>
+    request<VideoResearchScope>("/videos/research-scope", {
+      method: "POST",
+      body: JSON.stringify(normalizeCriterionPayload(req)),
+    }),
   /** Records that a candidate is not this video, so no run applies it. */
   rejectMatch: (id: number, endpoint: string, remoteId: string) =>
     request<void>(`/videos/${id}/match-rejections`, { method: "POST", body: JSON.stringify({ endpoint, remoteId }) }),
@@ -2659,6 +2686,8 @@ export const metadata = {
     performerGenders?: string[];
     /** Percent; the configured default applies when omitted. */
     minConfidence?: number;
+    /** Stores what the run would apply and applies nothing. */
+    dryRun?: boolean;
   }) =>
     request<{ jobId: string; runId: string }>("/metadata/identify", {
       method: "POST",

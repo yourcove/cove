@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { metadata, system } from "../api/client";
-import type { MetadataServer, ScraperSummary } from "../api/types";
+import type { MetadataServer, ScraperSummary, VideoFilteredQueryRequest } from "../api/types";
 import { useAppConfig } from "../state/AppConfigContext";
-import { Search, X, Loader2, ChevronDown, ChevronUp, Info } from "lucide-react";
+import { AlertTriangle, Search, X, Loader2, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { SourceOrderList } from "./SourceOrderList";
+import { ResearchScopeChoice, useResearchRunScope, type ResearchScope } from "./ResearchRunScope";
 import {
   PERFORMER_GENDER_OPTIONS,
   buildAllowedGenderKeys,
@@ -14,6 +15,7 @@ import {
 import {
   applySavedSources,
   loadIdentifyPreferences,
+  metadataServerSourceEndpoint,
   rememberedSources,
   saveIdentifyPreferences,
   type FieldStrategy,
@@ -25,6 +27,9 @@ interface Props {
   open: boolean;
   onClose: () => void;
   videoIds?: number[];
+  /** The list the dialog was opened from. With it the run can take the list's videos, not only `videoIds`. */
+  list?: VideoFilteredQueryRequest;
+  onStarted?: (run: { jobId: string }) => void;
 }
 
 const METADATA_FIELD_OPTIONS: { key: string; label: string }[] = [
@@ -88,7 +93,7 @@ function buildIdentifySources(metadataServers: MetadataServer[], scrapers: Scrap
 const NO_METADATA_SERVERS: MetadataServer[] = [];
 const NO_SCRAPERS: ScraperSummary[] = [];
 
-export function IdentifyDialog({ open, onClose, videoIds }: Props) {
+export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Props) {
   const queryClient = useQueryClient();
   const { config } = useAppConfig();
 
@@ -105,6 +110,23 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
   const [sources, setSources] = useState<IdentifySource[]>(() =>
     applySavedSources(buildIdentifySources(metadataServers, []), saved.sources),
   );
+
+  const selectedCount = videoIds?.length ?? 0;
+  const [scope, setScope] = useState<ResearchScope>(selectedCount > 0 || !list ? "selected" : "withoutResult");
+  const [includeLinked, setIncludeLinked] = useState(false);
+  const [dryRun, setDryRun] = useState(false);
+  const run = useResearchRunScope({
+    list,
+    selectedIds: videoIds,
+    scope,
+    includeLinked,
+    endpoints: sources
+      .filter((source) => source.enabled && source.type === "metadata-server")
+      .map(metadataServerSourceEndpoint),
+    enabled: open,
+  });
+  // Without a list and without ids the run is for the whole library, which no ids can say.
+  const researchesNamedVideos = list != null || videoIds != null;
 
   const [showOptions, setShowOptions] = useState(false);
   const [setCoverImage, setSetCoverImage] = useState(saved.setCoverImage);
@@ -176,7 +198,8 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
       const enabledSources = sources.filter((s) => s.enabled).map((s) => s.name);
       return metadata.identify({
         sources: enabledSources.length > 0 ? enabledSources : undefined,
-        videoIds,
+        videoIds: researchesNamedVideos ? run.videoIds : undefined,
+        dryRun: dryRun || undefined,
         setCoverImage,
         markOrganized: setOrganized,
         skipSingleNamePerformers,
@@ -190,8 +213,9 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
         performerGenders: buildAllowedGenderKeys(performerGenders) ? performerGenders : undefined,
       });
     },
-    onSuccess: () => {
+    onSuccess: (started) => {
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      onStarted?.(started);
       onClose();
     },
   });
@@ -229,9 +253,11 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
               Research
             </h2>
             <p className="text-xs text-secondary mt-0.5">
-              {videoIds
-                ? `Finds and applies metadata for ${videoIds.length} video${videoIds.length !== 1 ? "s" : ""}`
-                : "Finds and applies metadata for all videos"}
+              {list
+                ? "Finds metadata for many videos at once"
+                : videoIds
+                  ? `Finds and applies metadata for ${videoIds.length} video${videoIds.length !== 1 ? "s" : ""}`
+                  : "Finds and applies metadata for all videos"}
             </p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-foreground">
@@ -241,6 +267,17 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {list && (
+            <ResearchScopeChoice
+              scope={scope}
+              onScopeChange={setScope}
+              selectedCount={selectedCount}
+              includeLinked={includeLinked}
+              onIncludeLinkedChange={setIncludeLinked}
+              run={run}
+            />
+          )}
+
           {/* Sources */}
           <div>
             <h3 className="text-sm font-medium text-foreground mb-2">Sources (in order of preference)</h3>
@@ -255,10 +292,20 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
             )}
           </div>
 
-          {/* How sure a match must be */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-3 text-sm text-foreground">
-              <span className="font-medium">Apply matches that are at least</span>
+          {/* What to do with the matches, and how sure one must be */}
+          <fieldset className="space-y-2">
+            <legend className="mb-2 text-sm font-medium text-foreground">What to do with the matches</legend>
+            <div className="flex items-center gap-2 text-sm text-secondary">
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="research-action"
+                  checked={!dryRun}
+                  onChange={() => setDryRun(false)}
+                  className="h-4 w-4 border-border bg-card text-accent focus:ring-0"
+                />
+                Apply matches at
+              </label>
               <input
                 type="number"
                 aria-label="Minimum confidence to apply (percent)"
@@ -271,14 +318,32 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
                 }}
                 className="themed-number-input w-20 rounded-lg border border-border bg-card px-2 py-1 text-sm text-foreground focus:border-accent focus:outline-none"
               />
-              <span className="text-secondary">% sure</span>
+              <span>% or higher</span>
+            </div>
+            <label className="flex items-center gap-2 text-sm text-secondary">
+              <input
+                type="radio"
+                name="research-action"
+                checked={dryRun}
+                onChange={() => setDryRun(true)}
+                className="h-4 w-4 border-border bg-card text-accent focus:ring-0"
+              />
+              Don't apply anything, only show what would be applied
             </label>
+            {shownMinConfidence < defaultMinConfidence && !dryRun && (
+              <p role="status" className="flex items-start gap-1.5 text-xs text-amber-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                This is lower than your default of {defaultMinConfidence}%. Research applies these matches before you
+                see them, and more of them can be wrong.
+              </p>
+            )}
             <p className="text-xs text-muted">
-              Less certain matches are not applied. To see what a run would apply before starting one, open the Tagger
-              on the same videos and use Search all: it finds the same candidates and shows the same confidence, with
-              the evidence for each.
+              {dryRun
+                ? `Matches at ${shownMinConfidence}% or higher are marked "Would apply". URL scrapers are not asked.`
+                : "Less certain matches are kept for you to review."}{" "}
+              The run replaces the results stored for these videos by earlier runs.
             </p>
-          </div>
+          </fieldset>
 
           {/* Options */}
           <div>
@@ -424,7 +489,11 @@ export function IdentifyDialog({ open, onClose, videoIds }: Props) {
           </button>
           <button
             onClick={() => identifyMut.mutate()}
-            disabled={identifyMut.isPending || sources.filter((s) => s.enabled).length === 0}
+            disabled={
+              identifyMut.isPending ||
+              sources.filter((s) => s.enabled).length === 0 ||
+              (researchesNamedVideos && run.videoIds.length === 0)
+            }
             className="inline-flex items-center gap-2 px-5 py-2 bg-accent hover:bg-accent-hover text-white rounded-lg font-medium disabled:opacity-50 transition-colors"
           >
             {identifyMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}

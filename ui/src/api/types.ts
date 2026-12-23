@@ -3399,13 +3399,42 @@ export type VideoMatchOutcome =
 
 export interface VideoMatchResultCandidate {
   endpoint: string;
-  serverName: string;
-  remoteId: string;
+  sourceName: string;
+  id: string;
   title?: string;
   studioName?: string;
   date?: string;
   confidence: number;
   signals: MatchSignal[];
+  /** Marked as not a match since the run. */
+  rejected?: boolean;
+  /** The video is linked to this record now. */
+  linked?: boolean;
+}
+
+/** How many of a list's videos have a stored Research result of one kind. */
+export interface ResearchBin {
+  outcome: string;
+  /** For results that wait for a person: the lowest whole percent of the bin. */
+  fromPercent?: number;
+  count: number;
+}
+
+export interface VideoResearchScopeRequest extends VideoFilteredQueryRequest {
+  endpoints: string[];
+  withoutResult: boolean;
+}
+
+export interface VideoResearchScope {
+  /** Linked to none of the servers asked. */
+  videoIds: number[];
+  linkedVideoIds: number[];
+}
+
+/** The stored result an import was reviewed from; the server refuses the import when it is out of date. */
+export interface ReviewedResearch {
+  runId: string;
+  records: { endpoint: string; remoteId: string; title?: string; studioName?: string; date?: string }[];
 }
 
 /** What the last Research run found for one video. */
@@ -3420,6 +3449,11 @@ export interface VideoMatchResult {
   appliedRemoteId?: string;
   error?: string;
   candidates: VideoMatchResultCandidate[];
+  /**
+   * The best match's records in the run's order of preference: the first that reaches a threshold is the
+   * one to apply there. Absent when the run left no such choice.
+   */
+  records?: MatchServerRecord[];
 }
 
 /**
@@ -3473,6 +3507,8 @@ export interface MetadataServerVideoImportRequest {
   removedTagIds?: number[];
   addedPerformerIds?: number[];
   removedPerformerIds?: number[];
+  /** Set for a stored Research result: the import is refused when the result or its record has changed. */
+  reviewed?: ReviewedResearch;
 }
 
 // ===== Filter Criteria =====
