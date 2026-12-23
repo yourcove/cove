@@ -134,6 +134,10 @@
         },
         {
           "type": "paragraph",
+          "text": "Clean skips a library folder, or a folder directly inside it, that is missing or empty. A disconnected drive looks the same. If you deleted a folder directly inside a library folder on purpose, open File Health. If May be offline is selected for the library folder, clear it first in Settings. Run the Missing files check. Then select Folder was removed on the issue for that folder."
+        },
+        {
+          "type": "paragraph",
           "text": "Clean only removes library entries and their generated files. It never deletes media from disk. Clean Generated Files on the same page removes previews, sprites and transcodes that nothing uses any more."
         }
       ]
