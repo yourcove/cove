@@ -208,12 +208,13 @@ public sealed class VideoConversionJobService(
             : 1;
 
         var reclaimed = new ReclaimedSpace();
+        var failures = new JobUnitFailures(logger);
         var regenerate = new System.Collections.Concurrent.ConcurrentBag<(int VideoId, GeneratedAssets Assets)>();
         var result = await jobService.RunBatchAsync(
             work,
             parallelism,
-            (item, unit, token) => ConvertAsync(
-                ffmpeg, encoder, item.Id, settings, cuts.GetValueOrDefault(item.Id), principal, reclaimed, regenerate, unit, token),
+            (item, unit, token) => failures.RunAsync(item.Label, unit, observed => ConvertAsync(
+                ffmpeg, encoder, item.Id, settings, cuts.GetValueOrDefault(item.Id), principal, reclaimed, regenerate, observed, token)),
             progress,
             unitIdFactory: (item, _) => item.Id.ToString(CultureInfo.InvariantCulture),
             labelFactory: item => item.Label,
@@ -240,6 +241,9 @@ public sealed class VideoConversionJobService(
                 ? " 1 video was left alone because no quality setting reached the target; its result says why."
                 : $" {reclaimed.Unreached} videos were left alone because no quality setting reached the target; each result says why.";
         }
+
+        if (failures.Describe() is { } reasons)
+            summary = $"{summary.TrimEnd('.')}. {reasons}";
 
         logger.LogInformation(
             "Conversion finished: {Summary} (encoder {Encoder})",
