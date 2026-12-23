@@ -182,7 +182,7 @@ public sealed class DeletionAuthorizationSmokeTests
             await db.Videos.IgnoreQueryFilters().CountAsync(video => video.Id == parentId || video.Id == childId) == 2));
     }
 
-    private sealed class CountingAuthorizationService : IAuthorizationService
+    internal sealed class CountingAuthorizationService : IAuthorizationService
     {
         public int EntityAuthorizationCalls;
         public int? DeniedEntityId { get; set; }

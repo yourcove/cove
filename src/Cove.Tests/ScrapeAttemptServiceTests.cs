@@ -134,7 +134,7 @@ public class ScrapeAttemptServiceTests
         await using var db = database.CreateContext();
         var chosenStudio = new Studio { Name = "Chosen Studio" };
         var video = new Video { Title = "Current Title", Code = "OLD-1", Date = new DateOnly(2001, 2, 3), TagIds = [], PerformerIds = [] };
-        db.AddRange(chosenStudio, video);
+        db.AddRange(chosenStudio, video, new CustomFieldDefinition { Key = "notes", Label = "Notes", Type = CustomFieldTypes.LongText, EntityTypes = [CustomFieldEntityTypes.Video] });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         var attempt = new ScrapeAttempt
         {
@@ -163,7 +163,7 @@ public class ScrapeAttemptServiceTests
                 CollectionModes: new Dictionary<string, string> { ["studio"] = "replace" },
                 CreateMissingStudio: true)
             {
-                Edits = new VideoReviewEditsDto { Details = "My own note", Code = "", StudioId = chosenStudio.Id, ClearFields = ["date"] },
+                Edits = new VideoReviewEditsDto { Details = "My own note", Code = "", StudioId = chosenStudio.Id, ClearFields = ["date"], CustomFields = new() { ["notes"] = "Watch again" } },
             },
             TestContext.Current.CancellationToken);
 
@@ -174,6 +174,7 @@ public class ScrapeAttemptServiceTests
         Assert.Null(saved.Code);
         Assert.Null(saved.Date);
         Assert.Equal(chosenStudio.Id, saved.StudioId);
+        Assert.Equal("Watch again", (await new CustomFieldService(db).GetValuesAsync(CustomFieldEntityTypes.Video, saved.Id, TestContext.Current.CancellationToken))["notes"].ToString());
         Assert.False(await db.Studios.AnyAsync(studio => studio.Name == "Scraped Studio", TestContext.Current.CancellationToken));
         var sources = await db.FieldProvenance.ToDictionaryAsync(entry => entry.FieldKey, entry => entry.SourceKey, TestContext.Current.CancellationToken);
         Assert.Equal("user", sources["details"]);

@@ -1012,7 +1012,7 @@ describe("VideoTagger", () => {
   });
 
   describe("typing a value in the review", () => {
-    async function review(match: Record<string, unknown> = {}) {
+    async function review(match: Record<string, unknown> = {}, handEditedFields: string[] = []) {
       mocks.findMetadataServerByIds.mockResolvedValue([
         { ...matchFor(123), id: "first-video-id", title: "Provider title", details: "Provider details", ...match },
       ]);
@@ -1024,6 +1024,7 @@ describe("VideoTagger", () => {
         studioId: 5,
         studioName: "Current Studio",
         customFields: { notes: "First note", score: 3 },
+        handEditedFields,
         files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
         performers: [],
         tags: [],
@@ -1038,6 +1039,10 @@ describe("VideoTagger", () => {
       await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
       await screen.findByRole("button", { name: /^Apply/ });
     }
+    const editAnother = async (field: string) => {
+      await userEvent.click(screen.getByText("Edit another field"));
+      await userEvent.click(await screen.findByRole("button", { name: field }));
+    };
     const apply = async () => {
       await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
       await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
@@ -1074,18 +1079,56 @@ describe("VideoTagger", () => {
 
     it("edits a field the source says nothing about, and clears a date and the studio", async () => {
       await review();
-      const another = () => screen.getByRole("combobox", { name: "Edit another field" });
-      await userEvent.selectOptions(another(), "Director");
+      await editAnother("Director");
       await userEvent.type(screen.getByRole("textbox", { name: "Edit Director" }), "Someone");
-      await userEvent.selectOptions(another(), "Date");
+      await editAnother("Date");
       await userEvent.clear(screen.getByRole("textbox", { name: "Edit Date" }));
-      await userEvent.selectOptions(another(), "Studio");
+      await editAnother("Studio");
       // Not on a chosen studio's own button, where Enter would take the studio off.
       await waitFor(() => expect(screen.getByRole("textbox", { name: "Edit Studio" })).toHaveFocus());
       await userEvent.click(screen.getByRole("button", { name: "Pick Library Studio" }));
-      expect(within(another()).queryByRole("option", { name: "Director" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Director" })).not.toBeInTheDocument();
 
       expect((await apply()).edits).toEqual({ director: "Someone", studioId: 77, clearFields: ["date"] });
+    });
+
+    it("returns focus to the menu when the edit's row goes with it", async () => {
+      await review();
+      await editAnother("Director");
+      await userEvent.click(screen.getByRole("button", { name: "Cancel Director edit" }));
+      await waitFor(() => expect(screen.getByText("Edit another field")).toHaveFocus());
+    });
+
+    it("starts the next match from the settings after an apply, so what was typed is kept", async () => {
+      await review({}, ["details"]);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Title" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Details" }));
+      await apply();
+      await screen.findByText("Saved successfully");
+      await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+
+      expect(await screen.findByRole("checkbox", { name: "Bring in Title" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Bring in Details" })).not.toBeChecked();
+    });
+
+    it("lets the other fields follow the settings after one tick is changed", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Title" }));
+      await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Details" }));
+      expect(screen.getByRole("checkbox", { name: "Bring in Details" })).not.toBeChecked();
+    });
+
+    it("keeps what was typed when the servers to ask are changed", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("button", { name: "Edit Details" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Details" }), " and my note");
+      await userEvent.click(screen.getByText(/2 of 2 servers/));
+      await userEvent.click(screen.getByRole("checkbox", { name: /Second provider/ }));
+      expect(screen.queryByRole("textbox", { name: "Edit Details" })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+      expect(await screen.findByRole("textbox", { name: "Edit Details" })).toHaveValue("Provider details and my note");
     });
 
     describe("custom fields", () => {
@@ -1101,14 +1144,28 @@ describe("VideoTagger", () => {
 
       it("shows none by default, and opens one from the menu", async () => {
         await review();
-        const another = screen.getByRole("combobox", { name: "Edit another field" });
         expect(screen.queryByText("Notes", { selector: "span" })).not.toBeInTheDocument();
-        await waitFor(() => expect(within(another).getByRole("option", { name: "Notes" })).toBeInTheDocument());
-        expect(within(another).queryByRole("option", { name: "Raw data" })).not.toBeInTheDocument();
+        expect(await screen.findByRole("button", { name: "Notes" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Raw data" })).not.toBeInTheDocument();
 
-        await userEvent.selectOptions(another, "Notes");
+        await editAnother("Notes");
         await userEvent.type(screen.getByRole("textbox", { name: "Edit Notes" }), " and more");
         expect((await apply()).edits).toEqual({ customFields: { notes: "First note and more" } });
+      });
+
+      it("refuses a number the browser cannot read instead of clearing the field", async () => {
+        await review();
+        await screen.findByRole("button", { name: "Score" });
+        await editAnother("Score");
+        const input = screen.getByLabelText<HTMLInputElement>("Edit Score");
+        const validity = vi.spyOn(input, "validity", "get").mockReturnValue({ badInput: true } as ValidityState);
+        fireEvent.input(input, { target: { value: "" } });
+        expect(screen.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+        expect(screen.getByRole("button", { name: /^Apply/ })).toHaveAttribute("title", "Score: enter a number.");
+
+        validity.mockRestore();
+        await userEvent.type(input, "5");
+        expect((await apply()).edits).toEqual({ customFields: { score: 5 } });
       });
 
       it("has an input on every match for one chosen in the settings, saved only once typed in", async () => {
@@ -1130,7 +1187,7 @@ describe("VideoTagger", () => {
 
     it("does not apply a date that is not one", async () => {
       await review();
-      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Edit another field" }), "Date");
+      await editAnother("Date");
       const input = screen.getByRole("textbox", { name: "Edit Date" });
       await userEvent.clear(input);
       await userEvent.type(input, "2024-13");

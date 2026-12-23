@@ -746,12 +746,15 @@ public sealed class MetadataServerServiceTests
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
         await using var run = await RunImportAgainstARivalAsync(
             database,
-            new MetadataServerVideoImportRequestDto { SetPerformers = false, SetTags = false },
+            new MetadataServerVideoImportRequestDto { SetPerformers = false, SetTags = false, Edits = new VideoReviewEditsDto { Details = "My own note" } },
             rival => rival.Add(RivalStudio(withRemoteId: false)).Entity,
             RivalCommits.OnSave(() => new EntityNameConflictException(NameConflictEntityTypes.Studio)));
 
         Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(run.Response.Result);
         Assert.Equal(2, run.Attempts);
+        // What was typed is applied again on the retry.
+        Assert.Equal("My own note", run.Saved.Details);
+        Assert.Contains("details", run.Response.Value?.HandEditedFields ?? ((VideoDto)((Microsoft.AspNetCore.Mvc.OkObjectResult)run.Response.Result!).Value!).HandEditedFields!);
         var studio = Assert.Single(await run.Verify.Studios.ToListAsync(TestContext.Current.CancellationToken));
         Assert.Equal(run.Rival.WinnerId, studio.Id);
         Assert.Equal(studio.Id, run.Saved.StudioId);

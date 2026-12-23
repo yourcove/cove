@@ -259,6 +259,9 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
             }
         }
 
+        // Creating a missing tag or performer below saves the video too, so the typed values are in place first.
+        await VideoReviewEdits.ApplyAsync(db, video, dto.Edits, ct);
+
         if (replaceFields.Contains("image"))
         {
             var imageUrl = GetString(root, "Image", "ImageUrl", "ImageURL");
@@ -276,7 +279,6 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
             await HydratePerformersAsync(root, dto.CreateMissingPerformers, dto.CreateMissingTags, performerSelections, appliedPerformers.CreatedIds, ct);
         await ApplyStudioAsync(video, root, collectionModes, dto.CreateMissingStudio, dto.LinkedStudioId, ct);
         await VideoRelationshipEdits.ApplyAsync(db, video, dto.AddedTagIds, dto.RemovedTagIds, dto.AddedPerformerIds, dto.RemovedPerformerIds, tagProvenanceService, ct);
-        await VideoReviewEdits.ApplyAsync(db, video, dto.Edits, ct);
         await PerformerOccurrenceTags.ReleaseDepartedAsync(db, tagProvenanceService, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, keptForPerformers.Except(dto.AddedTagIds ?? []).ToArray(), ct);
 
         // Recorded after the hand edits, so a scraped name the person took off in the same apply is not listed.

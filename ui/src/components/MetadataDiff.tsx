@@ -109,8 +109,8 @@ export interface DiffFieldEdit {
   /** The input, while it is open. */
   editor?: (disabled: boolean) => ReactNode;
   onStart: () => void;
-  /** Drops the typed value and closes the input. */
-  onReset: () => void;
+  /** Drops the typed value and closes the input; focus goes to what opens it again unless told not to. */
+  onReset: (moveFocus?: boolean) => void;
   /** No source can fill the field, so the row is only the input. */
   ownOnly?: boolean;
   /** The input is always open, so there is nothing to close until something is typed. */
@@ -517,7 +517,7 @@ function ScalarRow({
           disabled={!interactive}
           onChange={() => {
             // Choosing a side is the way back from a typed value.
-            if (edited) field.edit?.onReset();
+            if (edited) field.edit?.onReset(false);
             onChange(side);
           }}
           className="mt-0.5 shrink-0 accent-accent"
@@ -628,7 +628,7 @@ export function FieldEditButton({
       type="button"
       id={open ? undefined : `${edit.id}-start`}
       disabled={disabled}
-      onClick={open ? edit.onReset : edit.onStart}
+      onClick={() => (open ? edit.onReset() : edit.onStart())}
       aria-label={open ? `${action} ${field.label} edit` : `Edit ${field.label}`}
       title={open ? `${action === "Reset" ? "Drop what you typed" : "Close without changing"}` : `Edit ${field.label}`}
       className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-card-hover hover:text-foreground disabled:opacity-60"

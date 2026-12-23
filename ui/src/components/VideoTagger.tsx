@@ -66,7 +66,7 @@ import {
   editableCustomFields,
   fieldEditsRequest,
   hasFieldEdit,
-  invalidEditLabels,
+  invalidEditMessages,
   withCustomFieldEdit,
   withFieldEdit,
   type TaggerFieldEditing,
@@ -1094,6 +1094,14 @@ function relationshipEditFields(state: VideoSearchState | undefined) {
   };
 }
 
+/** The rows without their results, for another source: what the person typed is about the video and stays. */
+const keepFieldEdits = (states: Record<number, VideoSearchState>): Record<number, VideoSearchState> =>
+  Object.fromEntries(
+    Object.entries(states).flatMap(([id, { fieldEdits }]) =>
+      fieldEdits ? [[id, { loading: false, fieldEdits }]] : [],
+    ),
+  );
+
 const CONCURRENCY_LIMIT = 5;
 // Fewer than a search: a Research job may be sharing the server's request limit.
 const RECORD_CONCURRENCY = 3;
@@ -2066,7 +2074,7 @@ export function VideoTagger({
                       saveIdentifyPreferences({ ...saved, sources: mergeSourceOrder(saved.sources, next) });
                       setServerChoicesVersion((version) => version + 1);
                       // Results from the previous servers and order describe a search that is no longer the one made.
-                      setSearchStates({});
+                      setSearchStates(keepFieldEdits);
                       setApplyAllRun(null);
                     }}
                   />
@@ -2080,7 +2088,7 @@ export function VideoTagger({
           showSource={!savedResults}
           onSourceChange={(value) => {
             setTaggerConfig((c) => ({ ...c, selectedEndpoint: value }));
-            setSearchStates({});
+            setSearchStates(keepFieldEdits);
             setQueryOverrides({});
             setScraperInputKinds({});
             // The results the last batch acted on are gone, so its summary describes nothing that is
@@ -2653,9 +2661,8 @@ function TaggerVideoRow({
   const sendApply = (): Promise<Video | ScrapeAttempt> => {
     if (!selectedResult) throw new TaggerPreconditionError("No result selected");
     if (relationLookup !== "ready") throw new TaggerPreconditionError(LOOKUP_NOT_ANSWERED);
-    const invalidEdits = invalidEditLabels(state?.fieldEdits);
-    if (invalidEdits.length > 0)
-      throw new TaggerPreconditionError(`${invalidEdits.join(" and ")}: use YYYY, YYYY-MM, or YYYY-MM-DD.`);
+    const invalidEdits = invalidEditMessages(state?.fieldEdits);
+    if (invalidEdits.length > 0) throw new TaggerPreconditionError(invalidEdits.join(" "));
     const collectionModes = getVideoCollectionModes(video, selectedResult, state, taggerConfig);
     const tagActions = buildVideoRelationActionMap(
       selectedResult.tagNames,
@@ -3358,9 +3365,9 @@ function TaggerVideoRow({
               onFieldEdit={(key, value) =>
                 onUpdateState((latest) => ({ fieldEdits: withFieldEdit(latest?.fieldEdits, key, value) }))
               }
-              onCustomFieldEdit={(definition, raw, reset) =>
+              onCustomFieldEdit={(definition, change) =>
                 onUpdateState((latest) => ({
-                  fieldEdits: withCustomFieldEdit(latest?.fieldEdits, definition, raw, reset),
+                  fieldEdits: withCustomFieldEdit(latest?.fieldEdits, definition, change),
                 }))
               }
               taggerConfig={taggerConfig}
@@ -3750,7 +3757,7 @@ function TaggerResultRow({
       setOpenEdits((keys) => new Set(open ? [...keys, key] : [...keys].filter((entry) => entry !== key))),
     onEdit: onFieldEdit,
   };
-  const invalidEdits = invalidEditLabels(fieldEdits);
+  const invalidEdits = invalidEditMessages(fieldEdits);
   // When the failure line goes while its Retry has focus, focus moves on to Apply rather than dropping to
   // the page with the button that had it.
   const applyButtonRef = useRef<HTMLButtonElement>(null);
@@ -4119,11 +4126,7 @@ function TaggerResultRow({
                   ref={applyButtonRef}
                   onClick={onSave}
                   disabled={saving || locked || relationLookup !== "ready" || invalidEdits.length > 0}
-                  title={
-                    invalidEdits.length > 0
-                      ? `${invalidEdits.join(" and ")}: use YYYY, YYYY-MM, or YYYY-MM-DD`
-                      : undefined
-                  }
+                  title={invalidEdits.length > 0 ? invalidEdits.join(" ") : undefined}
                   className="flex items-center gap-1.5 rounded px-4 py-1.5 text-xs font-medium bg-green-600 text-white hover:bg-green-500 disabled:opacity-60"
                 >
                   {saving || relationLookup === "waiting" ? (

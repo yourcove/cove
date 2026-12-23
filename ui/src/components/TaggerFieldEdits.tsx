@@ -1,6 +1,8 @@
+import { Plus } from "lucide-react";
 import type { CustomFieldDefinition, Video, VideoReviewEdits } from "../api/types";
 import { ConfiguredFieldInput, CustomFieldDisplayValue, normalizeConfiguredFieldValue } from "./CustomFields";
 import { isEmptyValue, renderDiffValue, type DiffField, type DiffFieldEdit } from "./MetadataDiff";
+import { DismissibleMenu } from "./TaggerShared";
 import { EntityReferenceSelector } from "./EntityReferenceSelector";
 import { IsoDateInput, isValidPartialIsoDate } from "./IsoDateInput";
 
@@ -24,8 +26,15 @@ export type EditableFieldKey = (typeof EDITABLE_FIELDS)[number]["key"];
 export type TaggerFieldEdits = Partial<Record<Exclude<EditableFieldKey, "studio">, string>> & {
   studio?: { id: number; name: string } | null;
   /** By custom field key: the input as typed, and the value it saves (null clears the field). */
-  customFields?: Record<string, { raw: unknown; value: unknown }>;
+  customFields?: Record<string, CustomFieldEdit>;
 };
+
+interface CustomFieldEdit {
+  raw: unknown;
+  value: unknown;
+  /** Why the input cannot be saved: it does not convert, or the browser cannot read it and reports it as empty. */
+  problem?: string;
+}
 
 /** The review's key for a custom field, which can share a name with one of the fields above. */
 export const customFieldKey = (definition: Pick<CustomFieldDefinition, "key">) => `custom:${definition.key}`;
@@ -36,11 +45,13 @@ export const editableCustomFields = (definitions: CustomFieldDefinition[] | unde
 
 const isDateField = (key: string) => key === "date" || key === "productionDate";
 
-/** The labels of edited dates that cannot be saved as they are. */
-export const invalidEditLabels = (edits: TaggerFieldEdits | undefined) =>
-  EDITABLE_FIELDS.filter(
+/** What is wrong with the edits that cannot be saved as they are, a sentence each. */
+export const invalidEditMessages = (edits: TaggerFieldEdits | undefined) => [
+  ...EDITABLE_FIELDS.filter(
     ({ key }) => isDateField(key) && !isValidPartialIsoDate((edits?.[key] as string | undefined) ?? ""),
-  ).map(({ label }) => label);
+  ).map(({ label }) => `${label}: use YYYY, YYYY-MM, or YYYY-MM-DD.`),
+  ...Object.values(edits?.customFields ?? {}).flatMap(({ problem }) => problem ?? []),
+];
 
 export const hasFieldEdit = (edits: TaggerFieldEdits | undefined, key: string) =>
   edits != null && Object.hasOwn(edits, key);
@@ -56,21 +67,35 @@ export function withFieldEdit(
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
-/** The edits after one custom field changed; `reset` takes the edit back. */
+/**
+ * The value an input saves; null clears the field. What does not convert, whole or in one of its lines, is
+ * undefined: it must not read as a clear or lose a line.
+ */
+function customFieldValue(raw: unknown, definition: CustomFieldDefinition) {
+  if (isEmptyValue(raw) || (typeof raw === "string" && !raw.trim())) return null;
+  const value = normalizeConfiguredFieldValue(raw, definition);
+  if (typeof raw === "string" && Array.isArray(value)) {
+    const lines = raw.split("\n").filter((line) => line.trim());
+    if (value.length < lines.length) return undefined;
+  }
+  return value;
+}
+
+/** The edits after one custom field changed; without a change the edit is taken back. */
 export function withCustomFieldEdit(
   edits: TaggerFieldEdits | undefined,
   definition: CustomFieldDefinition,
-  raw: unknown,
-  reset = false,
+  change: { raw: unknown; problem?: string } | undefined,
 ): TaggerFieldEdits | undefined {
   const { customFields, ...rest } = edits ?? {};
   const next = { ...customFields };
-  if (reset) delete next[definition.key];
-  else {
-    const blank = isEmptyValue(raw) || (typeof raw === "string" && !raw.trim());
-    // What does not convert is sent as it is, so the server names the problem; it must not read as a clear.
-    next[definition.key] = { raw, value: blank ? null : (normalizeConfiguredFieldValue(raw, definition) ?? raw) };
-  }
+  if (change) {
+    const value = customFieldValue(change.raw, definition);
+    const problem =
+      change.problem ??
+      (value === undefined ? `${definition.label || definition.key}: a value cannot be read.` : undefined);
+    next[definition.key] = { raw: change.raw, value: value ?? null, problem };
+  } else delete next[definition.key];
   const all = Object.keys(next).length > 0 ? { ...rest, customFields: next } : rest;
   return Object.keys(all).length > 0 ? all : undefined;
 }
@@ -104,7 +129,7 @@ export interface TaggerFieldEditing {
   /** The video custom fields that can be edited here, and the keys of those that always have a row. */
   customFields?: CustomFieldDefinition[];
   pinnedCustomFields?: string[];
-  onEditCustomField?: (definition: CustomFieldDefinition, raw: unknown, reset?: boolean) => void;
+  onEditCustomField?: (definition: CustomFieldDefinition, change?: { raw: unknown; problem?: string }) => void;
 }
 
 const inputClass =
@@ -112,12 +137,19 @@ const inputClass =
 
 const editorId = (video: Video, key: string) => `tagger-edit-${video.id}-${key}`;
 
-/** Focus follows the person into the input they opened, and back to the button that opened it. */
-const focusWithin = (id: string) =>
+const menuId = (video: Video) => `tagger-edit-${video.id}-another`;
+
+/**
+ * Focus follows the person into the input they opened, and back to the button that opened it, or to the
+ * menu when the row went with its edit. The first of the ids that is on the page is used.
+ */
+const focusWithin = (...ids: string[]) =>
   requestAnimationFrame(() => {
-    const element = document.getElementById(id);
+    const element = ids.map((id) => document.getElementById(id)).find((found) => found != null);
     // A chosen studio's chip comes before the search, and Enter on its button would take the studio off.
-    (element?.matches("button") ? element : element?.querySelector<HTMLElement>("input, textarea, select"))?.focus();
+    const input =
+      element?.querySelector<HTMLElement>("input, textarea, select") ?? element?.querySelector<HTMLElement>("button");
+    (element?.matches("button, summary") ? element : input)?.focus();
   });
 
 /** Opens a field's input and moves there. */
@@ -195,10 +227,10 @@ export function fieldEdit(
     edited,
     editor,
     onStart: () => startFieldEdit(video, editing, key),
-    onReset: () => {
+    onReset: (moveFocus = true) => {
       editing.onOpenChange(key, false);
       if (edited) editing.onEdit(key, undefined);
-      focusWithin(`${id}-start`);
+      if (moveFocus) focusWithin(`${id}-start`, menuId(video));
     },
   };
 }
@@ -213,17 +245,30 @@ export function customFieldRows(video: Video, editing: TaggerFieldEditing): { fi
     const current = video.customFields?.[definition.key] ?? null;
     const label = definition.label || definition.key;
     const id = editorId(video, key);
+    // A number input that holds something else reports an empty value, which must not clear the field.
+    let problem: string | undefined;
+    const noteProblem = (input: EventTarget) => {
+      problem = input instanceof HTMLInputElement && input.validity.badInput ? `${label}: enter a number.` : undefined;
+      // An emptied input that was unreadable before reports no change of its own.
+      if (problem || typed?.problem)
+        editing.onEditCustomField?.(definition, { raw: (input as HTMLInputElement).value ?? "", problem });
+    };
     const edit: DiffFieldEdit = {
       id,
       edited: typed != null,
       ownOnly: true,
       pinned,
       editor: (disabled) => (
-        <fieldset disabled={disabled} className="min-w-0">
+        <fieldset
+          disabled={disabled}
+          className="min-w-0" // Not the capture phase: React would draw the row again before the input's own handler runs, which
+          // would then not see the problem.
+          onInput={(event) => noteProblem(event.target)}
+        >
           <ConfiguredFieldInput
             definition={definition}
             value={typed ? typed.raw : current}
-            onChange={(raw) => editing.onEditCustomField?.(definition, raw)}
+            onChange={(raw) => editing.onEditCustomField?.(definition, { raw, problem })}
             onJsonValidityChange={() => {}}
             ariaLabel={`Edit ${label}`}
             longTextRows={3}
@@ -233,7 +278,8 @@ export function customFieldRows(video: Video, editing: TaggerFieldEditing): { fi
       onStart: () => startFieldEdit(video, editing, key),
       onReset: () => {
         editing.onOpenChange(key, false);
-        if (typed) editing.onEditCustomField?.(definition, undefined, true);
+        if (typed) editing.onEditCustomField?.(definition);
+        focusWithin(...(pinned ? [id] : []), menuId(video));
       },
     };
     const render = (value: unknown) =>
@@ -267,23 +313,35 @@ export function EditAnotherField({
   if (fields.length + customFields.length === 0) return null;
   const options = (entries: { key: string; label: string }[]) =>
     entries.map(({ key, label }) => (
-      <option key={key} value={key}>
+      <button
+        key={key}
+        type="button"
+        onClick={(event) => {
+          event.currentTarget.closest("details")?.removeAttribute("open");
+          startFieldEdit(video, editing, key);
+        }}
+        className="rounded px-2 py-1 text-left text-xs text-foreground hover:bg-card-hover"
+      >
         {label}
-      </option>
+      </button>
     ));
   return (
-    <select
-      aria-label="Edit another field"
-      value=""
-      disabled={disabled}
-      onChange={(event) => {
-        if (event.target.value) startFieldEdit(video, editing, event.target.value);
-      }}
-      className="cursor-pointer rounded border border-border bg-surface px-2 py-1 text-xs text-secondary hover:text-foreground focus:border-accent focus:outline-none disabled:opacity-60"
-    >
-      <option value="">+ Edit another field</option>
-      {options(fields)}
-      {customFields.length > 0 ? <optgroup label="Custom fields">{options(customFields)}</optgroup> : null}
-    </select>
+    <DismissibleMenu className={`relative ${disabled ? "pointer-events-none opacity-60" : ""}`}>
+      <summary
+        id={menuId(video)}
+        role="button"
+        aria-disabled={disabled || undefined}
+        tabIndex={disabled ? -1 : undefined}
+        className="inline-flex cursor-pointer list-none items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden"
+      >
+        <Plus className="h-3 w-3" />
+        Edit another field
+      </summary>
+      <div className="styled-dropdown-panel absolute bottom-full left-0 z-30 sm:left-auto sm:right-0 mb-1 flex max-h-72 w-52 flex-col overflow-y-auto rounded border border-border bg-card p-1 shadow-xl">
+        {options(fields)}
+        {customFields.length > 0 ? <p className="px-2 pb-0.5 pt-1.5 text-[11px] text-muted">Custom fields</p> : null}
+        {options(customFields)}
+      </div>
+    </DismissibleMenu>
   );
 }
