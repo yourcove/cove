@@ -625,8 +625,8 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     return map;
   }, [video?.tags, tagGroupMemberTags]);
   const segmentFilterContext = useMemo<SegmentFilterContext>(
-    () => ({ rawSegmentsById: segmentRawById, tagIdToGroupId }),
-    [segmentRawById, tagIdToGroupId],
+    () => ({ rawSegmentsById: segmentRawById, tagIdToGroupId, facesById }),
+    [segmentRawById, tagIdToGroupId, facesById],
   );
 
   const visualSimilarityAvailability = useVideoVisualSimilarityAvailability(id);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Face, ResolvedSpan, Segment } from "../api/types";
-import { assignPersonColors, spanPerson, spanShownName } from "../pages/videoDetail/segmentPeople";
+import { assignPersonColors, faceLinkStatus, spanPerson, spanShownName } from "../pages/videoDetail/segmentPeople";
 
 function raw(id: number, overrides: Partial<Segment> = {}): Segment {
   return {
@@ -98,5 +98,23 @@ describe("a segment's name in the video's segment lists", () => {
       name: "Kissing",
       suggested: false,
     });
+  });
+});
+
+describe("telling linked faces from suggested ones", () => {
+  const topSuggestion = { performerId: 7, performerName: "Person A", confidence: 0.7 };
+
+  it("counts an unlinked face with a suggestion as suggested, also when it has a name of its own", () => {
+    expect(faceLinkStatus(face(1, { performerId: 7, topSuggestion }))).toBe("linked");
+    expect(faceLinkStatus(face(2, { topSuggestion }))).toBe("suggested");
+    expect(faceLinkStatus(face(3, { label: "Person A", topSuggestion }))).toBe("suggested");
+  });
+
+  it("leaves out faces with nothing to review", () => {
+    expect(faceLinkStatus(face(1))).toBeUndefined();
+    expect(faceLinkStatus(face(2, { label: "Person A" }))).toBeUndefined();
+    expect(faceLinkStatus(face(3, { topSuggestion, ignored: true }))).toBeUndefined();
+    expect(faceLinkStatus(face(4, { topSuggestion, mergedIntoFaceId: 9 }))).toBeUndefined();
+    expect(faceLinkStatus(undefined)).toBeUndefined();
   });
 });

@@ -80,6 +80,19 @@ export function facePerson(
   return { key: `face:${faceId}`, name: "Unnamed face", suggested: false, faceId, section: "people" };
 }
 
+export type FaceLinkStatus = "linked" | "suggested";
+
+/**
+ * Whether a face is linked to a performer or only has a suggested one, as the Faces page filters them: a face with a
+ * name of its own still counts as suggested until it is linked, although it shows that name rather than the suggestion.
+ * Undefined for a face with neither, and for a face that has not loaded.
+ */
+export function faceLinkStatus(face: Face | undefined): FaceLinkStatus | undefined {
+  if (!face) return undefined;
+  if (face.performerId != null) return "linked";
+  return face.topSuggestion && !face.ignored && face.mergedIntoFaceId == null ? "suggested" : undefined;
+}
+
 /**
  * A segment's name in a list of the video's segments: a face segment is named after its person, as its group and its
  * timeline bar are, rather than after its own face's numbered name or placeholder key; anything else keeps the shared
