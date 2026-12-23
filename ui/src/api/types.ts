@@ -40,6 +40,8 @@ export interface Video {
   updatedAt: string;
   contextTagApplications?: TagApplication[];
   fieldProvenance?: FieldProvenance[];
+  /** The single-value fields that hold what a person entered; a source replaces them only when chosen. */
+  handEditedFields?: string[];
   importWarnings?: string[];
   parentVideoId?: number | null;
   parentVideoTitle?: string | null;
@@ -109,6 +111,8 @@ export interface VideoCreate {
   parentVideoId?: number | null;
   clipStartSec?: number | null;
   clipEndSec?: number | null;
+  /** Fields here that the person did not enter, such as a parsed title; they do not count as hand-edited. */
+  generatedFields?: string[];
 }
 
 export interface FileBackedCreate {

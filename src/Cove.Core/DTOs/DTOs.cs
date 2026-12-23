@@ -68,6 +68,13 @@ public record VideoDto(
 
     /// <summary>Open file health issues recorded for the video; non-positional for the same binary-compatibility reason.</summary>
     public int OpenHealthIssueCount { get; init; }
+
+    /// <summary>
+    /// The single-value fields that hold what a person entered (<c>title</c>, <c>code</c>, <c>details</c>,
+    /// <c>director</c>, <c>date</c>, <c>productionDate</c>, <c>studio</c>), which a metadata source does not
+    /// replace unless the person chooses so. Sent on lists and details; non-positional, see src/Cove.Sdk/README.md.
+    /// </summary>
+    public List<string>? HandEditedFields { get; init; }
 }
 
 /// <summary>How a VR video should be projected. <paramref name="FieldOfView"/> is the horizontal
@@ -90,6 +97,14 @@ public record VideoCreateDto(
     // Not positional, see src/Cove.Sdk/README.md.
     [PartialDate]
     public string? ProductionDate { get; init; }
+
+    /// <summary>
+    /// Fields in this request that a person did not enter, such as a title parsed from a file name. They are
+    /// saved, but not treated as hand-edited; see <see cref="VideoDto.HandEditedFields"/>.
+    /// Names: title, code, details, director, date, productionDate, studioId.
+    /// Not positional, see src/Cove.Sdk/README.md.
+    /// </summary>
+    public List<string>? GeneratedFields { get; init; }
 }
 
 public record VideoUpdateDto(
@@ -108,6 +123,14 @@ public record VideoUpdateDto(
     /// <summary>Sets the production date. Clear it with <c>"productionDate"</c> in <see cref="ClearFields"/>.</summary>
     [PartialDate]
     public string? ProductionDate { get; init; }
+
+    /// <summary>
+    /// Fields in this request that a person did not enter, such as a title parsed from a file name. They are
+    /// saved, but not treated as hand-edited; see <see cref="VideoDto.HandEditedFields"/>.
+    /// Names: title, code, details, director, date, productionDate, studioId.
+    /// Not positional, see src/Cove.Sdk/README.md.
+    /// </summary>
+    public List<string>? GeneratedFields { get; init; }
 }
 
 // ===== PERFORMER DTOs =====

@@ -79,7 +79,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
+        var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited)).ToList(), ct);
         return Ok(new PaginatedResponse<VideoDto>(dtos, totalCount, page, perPage));
     }
 
@@ -235,10 +236,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, videoIds, ct);
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, videoIds, ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
+        var handEdited = await VideoHandEdits.LoadAsync(db, videoLookup.Values, ct);
         var entries = rows.Select(row =>
         {
             if (row.Kind == "video" && videoLookup.TryGetValue(row.Id, out var video))
-            return new VideoListEntryDto("video", video.Id, MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo));
+            return new VideoListEntryDto("video", video.Id, MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited));
             if (row.Kind == "compilation" && groupLookup.TryGetValue(row.Id, out var group))
                 return new VideoListEntryDto("compilation", group.Id, Group: MapCompilationGroupToDto(group, favorites));
             return null;
@@ -310,7 +312,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
+        var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited)).ToList(), ct);
         var result = new PaginatedResponse<VideoDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage);
 
         if (canCache)
@@ -512,6 +515,19 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             await tagProvenanceService.SyncTagSetAsync(AffinityHostType.Video, video.Id, [], dto.TagIds, cancellationToken: ct);
             await db.SaveChangesAsync(ct);
         }
+        var copied = VideoHandEdits.Snapshot.Empty;
+        if (dto.ParentVideoId is { } copiedId)
+        {
+            // What a sub-video takes over was not entered for it: the client copies the video it was made from,
+            // and the date and studio left out of the request come from the root video.
+            copied = VideoHandEdits.CopiedFrom(await db.Videos.AsNoTracking().SingleAsync(item => item.Id == copiedId, ct), video);
+            var values = VideoHandEdits.Capture(video);
+            if (dto.Date == null) copied = copied with { Date = values.Date };
+            if (dto.ProductionDate == null) copied = copied with { ProductionDate = values.ProductionDate };
+            if (dto.StudioId == null) copied = copied with { StudioId = values.StudioId };
+        }
+        await VideoHandEdits.RecordAsync(db, [(copied, video)], dto.GeneratedFields, ct);
+        await db.SaveChangesAsync(ct);
         if (dto.Rating.HasValue)
             await engagementService.SetVideoRatingAsync(video.Id, dto.Rating, cancellationToken: ct);
 
@@ -553,6 +569,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         }
         var previousTagIds = dto.TagIds != null ? video.VideoTags.Select(videoTag => videoTag.TagId).ToArray() : [];
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+        var beforeEdit = VideoHandEdits.Capture(video);
 
         if (dto.Title != null) video.Title = string.IsNullOrWhiteSpace(dto.Title) ? null : dto.Title;
         if (dto.Code != null) video.Code = string.IsNullOrWhiteSpace(dto.Code) ? null : dto.Code;
@@ -635,6 +652,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 cancellationToken: ct);
         }
 
+        await VideoHandEdits.RecordAsync(db, [(beforeEdit, video)], dto.GeneratedFields, ct);
         await videoRepo.UpdateAsync(video, ct);
         if (dto.CustomFields != null && await customFields.SaveValuesAsync(CustomFieldEntityTypes.Video, id, dto.CustomFields, ct))
         {
@@ -1189,7 +1207,9 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
 
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, video.Id, cancellationToken);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, cancellationToken);
-        return MapToDto(video, favorites, customFieldValues, engagement, preferUserSnapshot, effectiveTags, contextTagApplications, fieldProvenance, performerCounts);
+        var handEdited = await VideoHandEdits.LoadAsync(db, [video], cancellationToken);
+        return MapToDto(video, favorites, customFieldValues, engagement, preferUserSnapshot, effectiveTags, contextTagApplications, fieldProvenance, performerCounts)
+            with { HandEditedFields = handEdited.GetValueOrDefault(video.Id) ?? [] };
     }
 
     internal sealed class VideoListEntryKey : CustomFieldSortProjection
@@ -1326,7 +1346,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
     };
 
-    private VideoDto MapListToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, IReadOnlyDictionary<int, List<int>>? tagIdsByVideoId = null) => new(
+    private VideoDto MapListToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, IReadOnlyDictionary<int, List<int>>? tagIdsByVideoId = null, IReadOnlyDictionary<int, List<string>>? handEditedFields = null) => new(
         s.Id, s.Title, s.Code, s.Details, s.Director,
         PartialDate.Format(s.Date, s.DatePrecision),
         s.Organized, s.IsVr, s.StudioId, s.Studio?.Name,
@@ -1369,6 +1389,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         Vr = ResolveVr(s),
         ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
         TagIds = tagIdsByVideoId?.GetValueOrDefault(s.Id) ?? [],
+        HandEditedFields = handEditedFields?.GetValueOrDefault(s.Id) ?? [],
     };
 
     private static List<TagDto> GetEffectiveTags(Video video, CatalogFavorites favorites, IReadOnlyDictionary<int, List<TagDto>>? effectiveTagsByVideoId)
@@ -1779,6 +1800,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             }
         }
 
+        var beforeEdits = videos.Select(video => (Before: VideoHandEdits.Capture(video), Video: video)).ToList();
         foreach (var video in videos)
         {
             var previousTagIds = dto.TagIds != null ? video.VideoTags.Select(videoTag => videoTag.TagId).ToArray() : [];
@@ -1848,6 +1870,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 MetadataCollectionUpdater.Touch(video);
         }
 
+        await VideoHandEdits.RecordAsync(db, beforeEdits, null, ct);
         await db.SaveChangesAsync(ct);
         if (dto.Rating.HasValue)
         {
@@ -2167,6 +2190,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             }
             db.Videos.Add(split);
             await db.SaveChangesAsync(ct);
+            await VideoHandEdits.RecordAsync(db, [(VideoHandEdits.CopiedFrom(source, split), split)], null, ct);
             if (dto.Metadata?.CustomFields is { } fields)
                 await customFields.SaveValuesAsync(CustomFieldEntityTypes.Video, split.Id, fields, ct);
             if (dto.Metadata?.TagIds is { Count: > 0 } tagIds && tagProvenanceService != null)

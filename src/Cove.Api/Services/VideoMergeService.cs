@@ -494,6 +494,7 @@ public sealed class VideoMergeService(
             case "productionDate": target.ProductionDate = source.ProductionDate; target.ProductionDatePrecision = source.ProductionDatePrecision; provenance[key] = PartialDate.Format(target.ProductionDate, target.ProductionDatePrecision); break;
             case "studioId":
                 target.StudioId = source.StudioId;
+                provenance["studio_id"] = source.StudioId;
                 if (!source.StudioId.HasValue) provenance["studio"] = null;
                 else if (readableStudioNames.TryGetValue(source.StudioId.Value, out var studioName)) provenance["studio"] = studioName;
                 break;
