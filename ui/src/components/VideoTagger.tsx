@@ -776,6 +776,7 @@ function coverComparisonNote(comparison?: VideoCoverComparison) {
 }
 
 function buildDefaultVideoCollectionModes(
+  video: Video,
   result: UnifiedVideoMatch,
   taggerConfig: TaggerConfig,
 ): Record<string, CollectionMode> {
@@ -783,7 +784,8 @@ function buildDefaultVideoCollectionModes(
     urls: result.urls.length > 0 ? "merge" : "skip",
     tags: taggerConfig.setTags && result.tagNames.length > 0 ? "merge" : "skip",
     performers: taggerConfig.setPerformers && result.performerNames.length > 0 ? "merge" : "skip",
-    studio: taggerConfig.setStudio && result.studioName ? "replace" : "skip",
+    // A studio the person set is kept unless they choose otherwise, as the single-value fields are.
+    studio: taggerConfig.setStudio && result.studioName && !isHandEdited(video, "studio") ? "replace" : "skip",
   };
 }
 
@@ -865,11 +867,12 @@ function willCreateStudio(
 }
 
 function getVideoCollectionModes(
+  video: Video,
   result: UnifiedVideoMatch,
   state: VideoSearchState | undefined,
   taggerConfig: TaggerConfig,
 ) {
-  const saved = { ...buildDefaultVideoCollectionModes(result, taggerConfig), ...state?.collectionModes };
+  const saved = { ...buildDefaultVideoCollectionModes(video, result, taggerConfig), ...state?.collectionModes };
   // An unchecked Set tags / performers / studio hides the row and leaves that relation alone, whatever was
   // chosen in the row while it was shown.
   const modes: Record<string, CollectionMode> = { ...saved };
@@ -898,7 +901,7 @@ function buildVideoFieldStrategies(
   taggerConfig: TaggerConfig,
 ) {
   const scalarStrategies = getVideoFieldStrategies(video, result, state);
-  const collectionModes = getVideoCollectionModes(result, state, taggerConfig);
+  const collectionModes = getVideoCollectionModes(video, result, state, taggerConfig);
   return {
     ...scalarStrategies,
     urls: collectionModeToFieldStrategy(collectionModes.urls),
@@ -991,7 +994,7 @@ function buildScraperVideoApplyRequest(
   tagMatchInfo: Record<string, string> | undefined,
 ): ApplyVideoScrapeAttemptRequest {
   const fieldStrategies = buildVideoFieldStrategies(video, result, state, taggerConfig);
-  const collectionModes = getVideoCollectionModes(result, state, taggerConfig);
+  const collectionModes = getVideoCollectionModes(video, result, state, taggerConfig);
   const replaceFields = Object.entries(fieldStrategies)
     .filter(
       ([field, strategy]) =>
@@ -2650,7 +2653,7 @@ function TaggerVideoRow({
   const sendApply = (): Promise<Video | ScrapeAttempt> => {
     if (!selectedResult) throw new TaggerPreconditionError("No result selected");
     if (relationLookup !== "ready") throw new TaggerPreconditionError(LOOKUP_NOT_ANSWERED);
-    const collectionModes = getVideoCollectionModes(selectedResult, state, taggerConfig);
+    const collectionModes = getVideoCollectionModes(video, selectedResult, state, taggerConfig);
     const tagActions = buildVideoRelationActionMap(
       selectedResult.tagNames,
       getVideoTagNames(video),
@@ -3234,7 +3237,9 @@ function TaggerVideoRow({
               createdStudio={state.createdStudio}
               linkedPerformers={state.linkedPerformers}
               fieldStrategies={selectedResult ? getVideoFieldStrategies(video, selectedResult, state) : {}}
-              collectionModes={selectedResult ? getVideoCollectionModes(selectedResult, state, taggerConfig) : {}}
+              collectionModes={
+                selectedResult ? getVideoCollectionModes(video, selectedResult, state, taggerConfig) : {}
+              }
               onFieldStrategyChange={(field, strategy) => {
                 if (!selectedResult) return;
                 onUpdateState({

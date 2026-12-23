@@ -963,6 +963,46 @@ describe("VideoTagger", () => {
     expect(mocks.importFromMetadataServer.mock.calls[0][1].performerGenders).toBeUndefined();
   });
 
+  it("keeps a list video's hand-edited fields by default, the studio included", async () => {
+    mocks.findMetadataServerByIds.mockResolvedValue([
+      {
+        ...matchFor(123),
+        id: "first-video-id",
+        title: "Provider title",
+        details: "Provider details",
+        studioName: "Remote Studio",
+        studioCandidate: { remoteId: "remote-studio", name: "Remote Studio", existsLocally: true, localId: 4 },
+      },
+    ]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const video = {
+      id: 123,
+      title: "Scraped before",
+      details: "My own note",
+      studioName: "My Studio",
+      // A list entry names the hand-edited fields but does not carry their provenance.
+      handEditedFields: ["details", "studio"],
+      files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
+      performers: [],
+      tags: [],
+      urls: [],
+      remoteIds: [{ endpoint: "https://first.example/graphql", remoteId: "first-video-id" }],
+    } as any;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={[video]} mode="detail" />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));
+
+    await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+    const request = mocks.importFromMetadataServer.mock.calls[0][1];
+    expect(request.fieldStrategies).toMatchObject({ title: "overwrite", details: "ignore", studio: "ignore" });
+    expect(request.setStudio).toBe(false);
+  });
+
   it("applies all only to the videos that have a match", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const videos = [

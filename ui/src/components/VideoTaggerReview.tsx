@@ -209,13 +209,9 @@ const libraryIdOf = (selectionId: string) => {
   return Number.isInteger(id) && id > 0 ? id : undefined;
 };
 
-/** True when the person set this field by hand, so a scrape should not silently overwrite it. */
+/** True when the field holds what the person entered, so a scrape should not silently overwrite it. */
 export function isHandEdited(video: Video, fieldKey: string) {
-  return (video.fieldProvenance ?? []).some(
-    (entry) =>
-      entry.fieldKey.toLowerCase() === fieldKey.toLowerCase() &&
-      HAND_EDITED_SOURCES.has(entry.sourceKey.trim().toLowerCase()),
-  );
+  return (video.handEditedFields ?? []).some((key) => key.toLowerCase() === fieldKey.toLowerCase());
 }
 
 const provenanceLabel = (sourceKey: string, servers: Pick<MetadataServer, "endpoint" | "name">[]) =>
@@ -822,7 +818,13 @@ export function buildTaggerReview(input: TaggerReviewInput) {
   const targetValues: Record<string, unknown> = {};
   const selection: DiffSelection = {};
   const provenance = Object.fromEntries(
-    (video.fieldProvenance ?? []).map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
+    (video.fieldProvenance ?? [])
+      // The record of an edit outlives the value: one a source has since replaced is not the person's.
+      .filter(
+        (entry) =>
+          !HAND_EDITED_SOURCES.has(entry.sourceKey.trim().toLowerCase()) || isHandEdited(video, entry.fieldKey),
+      )
+      .map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
   );
 
   for (const key of SCALAR_KEYS) {

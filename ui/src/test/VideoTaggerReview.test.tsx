@@ -63,6 +63,7 @@ const video: Video = {
   createdAt: "",
   updatedAt: "",
   fieldProvenance: [{ fieldKey: "title", sourceKey: "user", createdAt: "" }],
+  handEditedFields: ["title"],
 } as unknown as Video;
 
 const result = {
@@ -165,12 +166,20 @@ describe("VideoTaggerReview", () => {
     expect(generic.code).toBe("source");
   });
 
+  it("does not call a value edited by hand once a source has replaced it", () => {
+    const review = buildTaggerReview(input({ video: { ...video, handEditedFields: [] } }));
+
+    expect(isHandEdited({ ...video, handEditedFields: [] }, "title")).toBe(false);
+    expect(review.target.provenance).not.toHaveProperty("title");
+  });
+
   it("reviews a scraped production date beside the release date", () => {
     const merged = {
       ...video,
       productionDate: "2019-06-02",
       // The server stores provenance field keys lowercased.
       fieldProvenance: [{ fieldKey: "productiondate", sourceKey: "manual", createdAt: "" }],
+      handEditedFields: ["productionDate"],
     } as Video;
     const reviewInput = input({
       video: merged,
