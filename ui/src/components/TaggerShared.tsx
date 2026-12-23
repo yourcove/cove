@@ -192,6 +192,7 @@ export function TaggerToolbar({
   onRunAll,
   runAllOptions,
   runAllLabel = "Search all",
+  cancelLabel = "Cancel",
   showRunAll = true,
   countLabel,
   dismissed,
@@ -218,6 +219,7 @@ export function TaggerToolbar({
   onRunAll: (option?: string) => void;
   runAllOptions?: TaggerRunAllOption[];
   runAllLabel?: string;
+  cancelLabel?: string;
   showRunAll?: boolean;
   countLabel: string;
   /** What a row is, in the singular, for the wording of the bulk controls. */
@@ -304,7 +306,7 @@ export function TaggerToolbar({
             className="flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium bg-red-600 text-white hover:bg-red-500"
           >
             <X className="w-3.5 h-3.5" />
-            Cancel
+            {cancelLabel}
           </button>
         ) : (
           <div className="flex items-stretch">

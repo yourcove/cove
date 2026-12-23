@@ -136,15 +136,11 @@ describe("Tagger rows from stored Research results", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the stored match at once, with its run, and asks no server until a row is opened", async () => {
+  it("shows the stored match at once, fills in its record by id and never searches", async () => {
     renderRows([result(1)]);
     expect(screen.getByText("Record a1")).toBeInTheDocument();
     expect(screen.getByText(/by a run that applied at 99%/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Search all" })).not.toBeInTheDocument();
-    expect(api.findByIds).not.toHaveBeenCalled();
-    expect(api.research).not.toHaveBeenCalled();
-
-    await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
     await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
     await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
     expect(api.findByIds).toHaveBeenCalledWith({ endpoint: FIRST, ids: ["a1"] });
@@ -203,17 +199,65 @@ describe("Tagger rows from stored Research results", () => {
     });
   });
 
-  it("does not apply a changed or missing record in bulk, and never takes another candidate", async () => {
-    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
-      ids[0] === "a1" ? [serverRecord(endpoint, "a1", "Renamed")] : [serverRecord(endpoint, "another")],
+  it("fills in every row that can be reviewed, a few at a time, and only the match it shows", async () => {
+    const answers: (() => void)[] = [];
+    api.findByIds.mockImplementation(
+      ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+        new Promise((resolve) => answers.push(() => resolve(ids.map((id) => serverRecord(endpoint, id))))),
     );
+    renderRows([
+      result(1, { candidates: [candidate(FIRST, "a1", 0.97), candidate(SECOND, "b1", 0.5)] }),
+      result(2),
+      result(3, { outcome: "Applied", appliedSource: FIRST, appliedRemoteId: "a3" }),
+      result(4),
+      result(5),
+    ]);
+    const asked = () => api.findByIds.mock.calls.map(([request]) => request.ids[0]);
+    await waitFor(() => expect(asked()).toEqual(["a1", "a2", "a4"]));
+    answers[0]();
+    await waitFor(() => expect(asked()).toEqual(["a1", "a2", "a4", "a5"]));
+    answers.slice(1).forEach((answer) => answer());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(4));
+    expect(screen.queryByRole("button", { name: /details/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Use Record b1" }));
+    await waitFor(() => expect(asked()).toContain("b1"));
+    expect(api.research).not.toHaveBeenCalled();
+  });
+
+  it("stops asking a server that keeps failing, and loads the rest on request", async () => {
+    api.findByIds.mockRejectedValue(new Error("Unavailable"));
+    renderRows([1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => result(id)));
+    const loadAll = await screen.findByRole("button", { name: "Load all details" });
+    expect(api.findByIds.mock.calls.length).toBeLessThan(9);
+
+    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+      ids.map((id) => serverRecord(endpoint, id)),
+    );
+    await userEvent.click(loadAll);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(9));
+    expect(screen.queryByRole("button", { name: /details/ })).not.toBeInTheDocument();
+  });
+
+  it("does not apply a changed or missing record in bulk, and never takes another candidate", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) => {
+      await answered;
+      return ids[0] === "a1" ? [serverRecord(endpoint, "a1", "Renamed")] : [serverRecord(endpoint, "another")];
+    });
     renderRows([result(1), result(2)]);
+    // Clicked while the rows are still filling in, so nobody has seen that the records differ.
     await userEvent.click(screen.getByRole("button", { name: "Apply all (2)" }));
+    answer();
 
     expect(await screen.findByText(/Applied 0, failed 2/)).toBeInTheDocument();
     expect(screen.getByText(/the title was "Record a1" and is now "Renamed"/)).toBeInTheDocument();
     expect(screen.getAllByText(/no longer has this record/).length).toBeGreaterThan(0);
     expect(api.importRecord).not.toHaveBeenCalled();
+    // Each record was asked for once, and Apply all now leaves the changed row out.
+    expect(api.findByIds.mock.calls.filter(([request]) => request.ids[0] === "a1")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Apply all (1)" })).toBeInTheDocument();
     // The changed one can still be applied by the person who has now seen it, as it is now.
     await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
     await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
@@ -230,11 +274,12 @@ describe("Tagger rows from stored Research results", () => {
     expect(screen.getByPlaceholderText("Search query...")).toBeVisible();
   });
 
-  it("sends a questioned link to a new search instead of applying over it", () => {
+  it("sends a questioned link to a new search instead of applying over it", async () => {
     renderRows([result(1, { outcome: "LinkQuestioned", records: undefined })]);
     const rows = within(screen.getByRole("region", { name: "Videos" }));
     expect(rows.getByText(/Research doubts a link/)).toBeInTheDocument();
-    expect(rows.queryByRole("button", { name: "Review changes" })).not.toBeInTheDocument();
+    expect(await rows.findByRole("button", { name: "Adjust…" })).toBeInTheDocument();
+    expect(rows.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
     expect(rows.getByRole("button", { name: "Search" })).toBeInTheDocument();
   });
 });

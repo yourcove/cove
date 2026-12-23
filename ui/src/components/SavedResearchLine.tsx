@@ -55,7 +55,7 @@ export function SavedResearchLine({
       {selected?.saved?.changes && !saved ? (
         <p role="status" className="text-amber-300">
           The record has changed on the server since Research found it: {selected.saved.changes}. Changes to other
-          fields are not known.
+          fields are not known. Apply all leaves this row to you.
         </p>
       ) : null}
     </div>

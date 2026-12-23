@@ -241,6 +241,10 @@ interface VideoSearchState {
   saved?: boolean;
   /** The stored Research result the row shows; gone once the row has searched. */
   savedResult?: VideoMatchResult;
+  /** The stored match's record is being fetched. */
+  loadingRecord?: boolean;
+  /** The match whose record could not be fetched, which is not asked for again without a click. */
+  recordFailed?: string;
   /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
   picked?: boolean;
   excludedPerformers?: Set<string>;
@@ -1036,6 +1040,19 @@ function relationshipEditFields(state: VideoSearchState | undefined, taggerConfi
 }
 
 const CONCURRENCY_LIMIT = 5;
+// Fewer than a search: a Research job may be sharing the server's request limit.
+const RECORD_CONCURRENCY = 3;
+const RECORD_FAILURES_BEFORE_STOP = 3;
+const RECORD_FRESH_MS = 5 * 60_000;
+
+const matchKey = (match: { endpoint: string; id: string }) => `${match.endpoint}|${match.id}`;
+
+/** The stored match a row shows without its server's record. */
+function matchWithoutRecord(state: VideoSearchState | undefined): UnifiedVideoMatch | undefined {
+  if (!state?.savedResult || state.saved) return undefined;
+  const match = state.results?.[state.selectedIndex ?? 0];
+  return match?.saved && !match.saved.loaded && !match.rejected ? match : undefined;
+}
 
 /** Drops the review of the match a row showed before, which says nothing about another match. */
 const NO_REVIEW_EDITS: Partial<VideoSearchState> = {
@@ -1549,27 +1566,54 @@ export function VideoTagger({
     if (apply) applyHandlersRef.current.set(videoId, apply);
     else applyHandlersRef.current.delete(videoId);
   }, []);
+  // Requests that failed in a row; a record the server no longer has is an answer, not a failure.
+  const recordFailuresRef = useRef(0);
   // Fills a stored match in with its record, asked for by id. A record that is gone is reported and no
   // other candidate takes its place.
   const loadSavedMatch = useCallback(
     async (videoId: number, match: UnifiedVideoMatch) => {
       const isMatch = (result: UnifiedVideoMatch) => result.endpoint === match.endpoint && result.id === match.id;
-      const records = await videos.findMetadataServerByIds({ endpoint: match.endpoint, ids: [match.id] });
-      const record = records.find((candidate) => candidate.id === match.id);
-      if (!record) throw new TaggerPreconditionError("The server no longer has this record, so it cannot be applied.");
-      const loaded = withServerRecord(match as SavedMatch, record);
-      // Apply all sends the row right after this, so the row has to be rendered with the record first.
-      flushSync(() =>
-        updateSearchState(videoId, (state) => ({
-          error: undefined,
-          results: state?.results?.map((result) =>
-            isMatch(result) ? { ...loaded, alsoOn: result.alsoOn, rejected: result.rejected } : result,
-          ),
-        })),
-      );
-      return loaded;
+      updateSearchState(videoId, (state) => ({
+        loadingRecord: true,
+        ...(state?.recordFailed ? { recordFailed: undefined, error: undefined } : {}),
+      }));
+      const queryKey = ["metadata-server-video", match.endpoint, match.id];
+      try {
+        const records = await queryClient.fetchQuery({
+          queryKey,
+          queryFn: () => videos.findMetadataServerByIds({ endpoint: match.endpoint, ids: [match.id] }),
+          staleTime: RECORD_FRESH_MS,
+        });
+        recordFailuresRef.current = 0;
+        const record = records.find((candidate) => candidate.id === match.id);
+        if (!record) {
+          queryClient.removeQueries({ queryKey });
+          throw new TaggerPreconditionError("The server no longer has this record, so it cannot be applied.");
+        }
+        const loaded = withServerRecord(match as SavedMatch, record);
+        // Apply all sends the row right after this, so the row has to be rendered with the record first.
+        flushSync(() =>
+          updateSearchState(videoId, (state) => ({
+            loadingRecord: false,
+            results: state?.results?.map((result) =>
+              isMatch(result) && !result.saved?.loaded
+                ? { ...loaded, alsoOn: result.alsoOn, rejected: result.rejected }
+                : result,
+            ),
+          })),
+        );
+        return loaded;
+      } catch (error) {
+        if (!(error instanceof TaggerPreconditionError)) recordFailuresRef.current++;
+        updateSearchState(videoId, {
+          loadingRecord: false,
+          recordFailed: matchKey(match),
+          error: taggerFailureReason(error),
+        });
+        throw error;
+      }
     },
-    [updateSearchState],
+    [updateSearchState, queryClient],
   );
   const [applyingAll, setApplyingAll] = useState(false);
   const applyBatchRef = useRef<AbortController | null>(null);
@@ -1754,6 +1798,53 @@ export function VideoTagger({
       });
     }
   }, [applyAllTargets, unlockApplyAllRow, searchStates, loadSavedMatch, updateSearchState]);
+
+  // Stored rows fill themselves in from the top of the page, so nobody has to open each one. Only the
+  // record a row shows is asked for, by id: this never searches. Each answer runs the effect again, which
+  // also picks up a match chosen later. Leaving the page stops it.
+  const [autoLoadRecords, setAutoLoadRecords] = useState(true);
+  const [, setRecordsSettled] = useState(0);
+  const recordsInFlightRef = useRef(new Set<number>());
+  const rowsWithoutRecord = savedResults
+    ? videoList.filter(
+        (video) =>
+          !dismissedIds.has(video.id) &&
+          !applyAllLocked.has(video.id) &&
+          !(onlyConfident && hiddenBelowConfidence(searchStates[video.id], applyMinConfidence)) &&
+          matchWithoutRecord(searchStates[video.id]),
+      )
+    : [];
+  const recordQueue = rowsWithoutRecord.filter((video) => {
+    const state = searchStates[video.id];
+    return state?.recordFailed !== matchKey(matchWithoutRecord(state)!);
+  });
+  const loadingRecords = autoLoadRecords && recordQueue.length > 0;
+  useEffect(() => {
+    if (!autoLoadRecords) return;
+    const inFlight = recordsInFlightRef.current;
+    for (const video of recordQueue) {
+      if (inFlight.size >= RECORD_CONCURRENCY) return;
+      const match = matchWithoutRecord(searchStates[video.id]);
+      if (!match || inFlight.has(video.id)) continue;
+      inFlight.add(video.id);
+      void loadSavedMatch(video.id, match)
+        // The row shows why. A server that keeps failing is not asked for the rest of the page.
+        .catch(() => {
+          if (recordFailuresRef.current >= RECORD_FAILURES_BEFORE_STOP) setAutoLoadRecords(false);
+        })
+        .finally(() => {
+          inFlight.delete(video.id);
+          setRecordsSettled((count) => count + 1);
+        });
+    }
+  });
+  const loadAllRecords = () => {
+    recordFailuresRef.current = 0;
+    for (const video of rowsWithoutRecord)
+      if (searchStates[video.id]?.recordFailed)
+        updateSearchState(video.id, { recordFailed: undefined, error: undefined });
+    setAutoLoadRecords(true);
+  };
   const cancelApplyAll = useCallback(() => {
     applyBatchRef.current?.abort();
   }, []);
@@ -1843,10 +1934,12 @@ export function VideoTagger({
                 }
               : undefined
           }
-          batchSearching={batchSearching}
-          onCancelBatch={cancelBatchSearch}
-          onRunAll={() => void searchAll()}
-          showRunAll={mode === "bulk" && !savedResults}
+          batchSearching={savedResults ? loadingRecords : batchSearching}
+          onCancelBatch={savedResults ? () => setAutoLoadRecords(false) : cancelBatchSearch}
+          onRunAll={savedResults ? loadAllRecords : () => void searchAll()}
+          runAllLabel={savedResults ? "Load all details" : undefined}
+          cancelLabel={savedResults ? `Stop loading details (${recordQueue.length} left)` : undefined}
+          showRunAll={mode === "bulk" && (!savedResults || rowsWithoutRecord.length > 0)}
           countLabel={`${visibleVideos.length} video${visibleVideos.length !== 1 ? "s" : ""}`}
           dismissed={mode === "bulk" ? { count: dismissedVisibleCount, onRestore: restoreDismissed } : undefined}
           applyAll={
@@ -2220,17 +2313,6 @@ function TaggerVideoRow({
 }: TaggerVideoRowProps) {
   const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
   const [refreshBusyEndpoint, setRefreshBusyEndpoint] = useState<string | null>(null);
-  const [loadingSaved, setLoadingSaved] = useState(false);
-  const loadSaved = async (match: UnifiedVideoMatch) => {
-    setLoadingSaved(true);
-    try {
-      await onLoadSaved?.(match);
-    } catch (error) {
-      onUpdateState({ error: taggerFailureReason(error) });
-    } finally {
-      setLoadingSaved(false);
-    }
-  };
   const savedResult = state?.savedResult;
   const showSearch =
     !savedMode ||
@@ -2936,10 +3018,11 @@ function TaggerVideoRow({
                       },
                 )
               }
-              onSave={() => importMut.mutate()}
               // Only a new search can tell which of a questioned video's links the match replaces.
-              onLoadSaved={savedResult?.outcome === "LinkQuestioned" ? undefined : (match) => void loadSaved(match)}
-              loadingSaved={loadingSaved}
+              onSave={savedResult?.outcome === "LinkQuestioned" ? undefined : () => importMut.mutate()}
+              // A failure is on the row already.
+              onLoadSaved={(match) => void onLoadSaved?.(match).catch(() => undefined)}
+              loadingSaved={state.loadingRecord ?? false}
               saving={importMut.isPending}
               saved={state.saved}
               localDuration={file?.duration}
@@ -3109,7 +3192,7 @@ interface TaggerResultsProps {
   studioMatchInfo?: Record<string, string>;
   selectedIndex: number;
   onSelect: (index: number) => void;
-  onSave: () => void;
+  onSave?: () => void;
   onLoadSaved?: (match: UnifiedVideoMatch) => void;
   loadingSaved: boolean;
   saving?: boolean;
@@ -3398,7 +3481,7 @@ function TaggerResultRow({
     !taggerConfig.onlyExistingPerformers,
   );
   const lookupNote = lookupWaitingNote(relationLookup);
-  // A stored match knows its title, studio and date; the rest is fetched when the person opens it.
+  // A stored match knows its title, studio and date; the rest is filled in from its server.
   const savedOnly = result.saved != null && !result.saved.loaded;
   // Which current tags only an extension applied (and so cannot be removed here) is detail data that
   // list entries leave out, so the row being reviewed reads its video's detail.
@@ -3614,7 +3697,7 @@ function TaggerResultRow({
             className="flex items-center gap-1.5 rounded bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60"
           >
             {loadingSaved && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Review changes
+            {loadingSaved ? "Loading details…" : "Load details"}
           </button>
         </div>
       )}
