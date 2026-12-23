@@ -61,6 +61,7 @@ public sealed class FileHealthTests : IAsyncLifetime
         services.AddSingleton<IHealthFix, IgnoreFix>();
         services.AddSingleton<IHealthFix, RelinkFileFix>();
         services.AddSingleton<IHealthFix, RemoveRecordFix>();
+        services.AddSingleton<IHealthFix, ConfirmFolderRemovedFix>();
         services.AddSingleton<IHealthFix, ReprobeFix>();
         services.AddSingleton<IHealthFix, RegenerateAssetsFix>();
         services.AddSingleton<IHealthFix, RescanLibraryFix>();
@@ -1486,11 +1487,219 @@ public sealed class FileHealthTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task UnreadableMediaIssuesOnAnUnreachableFolderStayOpen()
+    /// <summary>Two drives mounted inside the one library folder; the second is then unplugged.</summary>
+    private async Task<(string Beta, int OnBetaId, int SharedId, int GalleryId, int GoneId)> UnplugDriveInsideLibraryAsync(bool emptyInsteadOfMissing)
     {
-        var offline = Path.Combine(root, "external");
-        config.CovePaths.Add(new CovePath { Path = offline });
+        var alpha = Path.Combine(root, "library", "alpha");
+        var beta = Path.Combine(root, "library", "beta_1");
+        await using var db = NewDb();
+        await AddVideoAsync(db, "live.mp4", folderPath: alpha);
+        var gone = (await AddVideoAsync(db, "gone.mp4", createFile: false, folderPath: alpha)).Video;
+        var onBeta = (await AddVideoAsync(db, "on-beta.mp4", folderPath: Path.Combine(beta, "deep"))).Video;
+        var shared = (await AddVideoAsync(db, "shared.mp4", folderPath: alpha)).Video;
+        var betaFolder = new Folder { Path = beta.Replace('\\', '/') };
+        db.VideoFiles.Add(new VideoFile { VideoId = shared.Id, Basename = "copy.mp4", ParentFolder = betaFolder, Size = 1024, ModTime = DateTime.UtcNow });
+        var gallery = new Gallery { Title = "beta", Folder = betaFolder };
+        db.Galleries.Add(gallery);
+        await db.SaveChangesAsync();
+        Directory.Delete(beta, recursive: true);
+        if (emptyInsteadOfMissing) Directory.CreateDirectory(beta);
+        return (beta, onBeta.Id, shared.Id, gallery.Id, gone.Id);
+    }
+
+    private async Task<FileHealthIssue> ApplyFixAsync(string fixId, long issueId)
+    {
+        using (var scope = provider.CreateScope())
+        {
+            var result = await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(fixId, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+            Assert.NotNull(result.JobId);
+            await jobs.Work!(new SilentProgress(), CancellationToken.None);
+        }
+        await using var db = NewDb();
+        return await db.FileHealthIssues.AsNoTracking().SingleAsync(issue => issue.Id == issueId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADriveUnpluggedInsideALibraryFolderIsReportedOnceUntilItsFolderIsConfirmedAsRemoved(bool emptyInsteadOfMissing)
+    {
+        var (beta, onBetaId, sharedId, galleryId, goneId) = await UnplugDriveInsideLibraryAsync(emptyInsteadOfMissing);
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long offlineIssueId;
+        await using (var verify = NewDb())
+        {
+            var open = await verify.FileHealthIssues.Where(issue => issue.Status == FileHealthIssueStatus.Open).ToListAsync();
+            Assert.Equal(2, open.Count);
+            Assert.Contains(open, issue => issue.EntityId == goneId && issue.Code == MissingFilesHealthCheck.OrphanCode);
+            var offline = Assert.Single(open, issue => issue.Code == MissingFilesHealthCheck.LibraryPathOfflineCode);
+            Assert.Equal(LibraryRootAvailability.SubjectKey(beta), offline.SubjectKey);
+            Assert.Contains("3 records", offline.Detail);
+            Assert.Equal([HealthFixIds.Reprobe, HealthFixIds.ConfirmFolderRemoved, HealthFixIds.Ignore], offline.ApplicableFixes);
+            offlineIssueId = offline.Id;
+        }
+
+        var reprobed = await ApplyFixAsync(HealthFixIds.Reprobe, offlineIssueId);
+        Assert.Equal(FileHealthIssueStatus.Open, reprobed.Status);
+        Assert.StartsWith("Still present", reprobed.LastFixError);
+
+        var confirmed = await ApplyFixAsync(HealthFixIds.ConfirmFolderRemoved, offlineIssueId);
+        Assert.Equal(FileHealthIssueStatus.Resolved, confirmed.Status);
+        await using (var verify = NewDb())
+        {
+            Assert.False(await verify.Videos.AnyAsync(video => video.Id == onBetaId));
+            Assert.False(await verify.Galleries.AnyAsync(gallery => gallery.Id == galleryId));
+            // A record with a file elsewhere keeps it, and records outside the folder are left for their own issue.
+            Assert.Equal("shared.mp4", (await verify.VideoFiles.SingleAsync(file => file.VideoId == sharedId)).Basename);
+            Assert.True(await verify.Videos.AnyAsync(video => video.Id == goneId));
+        }
+
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using (var verify = NewDb())
+            Assert.Equal(goneId, (await verify.FileHealthIssues.SingleAsync(issue => issue.Status == FileHealthIssueStatus.Open)).EntityId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfirmingAFolderAsRemovedDeletesNothingOnceItIsBackOrWhenTheWholeLibraryFolderIsOffline(bool wholeLibraryOffline)
+    {
+        var (beta, onBetaId, _, _, _) = await UnplugDriveInsideLibraryAsync(emptyInsteadOfMissing: false);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var db = NewDb())
+            issueId = (await db.FileHealthIssues.SingleAsync(issue => issue.Code == MissingFilesHealthCheck.LibraryPathOfflineCode)).Id;
+
+        if (wholeLibraryOffline)
+            Directory.Delete(Path.Combine(root, "library"), recursive: true);
+        else
+        {
+            // Back, but without the file: that is an ordinary missing file now, which this fix does not remove.
+            Directory.CreateDirectory(beta);
+            await File.WriteAllBytesAsync(Path.Combine(beta, "other.mp4"), [1]);
+        }
+        var issue = await ApplyFixAsync(HealthFixIds.ConfirmFolderRemoved, issueId);
+        Assert.Equal(FileHealthIssueStatus.Open, issue.Status);
+        Assert.Contains("nothing was removed", issue.LastFixError);
+        await using var verify = NewDb();
+        Assert.True(await verify.VideoFiles.AnyAsync(file => file.VideoId == onBetaId));
+    }
+
+    [Theory]
+    [InlineData("former", true)]
+    [InlineData("outer/former", false)]
+    public async Task CheckingAFormerLibraryFolderAgainTreatsItAsAFolderInsideTheOneAroundIt(string relativePath, bool judgedOnItsOwn)
+    {
+        var former = Path.Combine(root, "library", relativePath);
+        config.CovePaths.Add(new CovePath { Path = former });
+        await using (var db = NewDb())
+            await AddVideoAsync(db, "a.mp4", folderPath: former);
+        Directory.Delete(Path.Combine(root, "library", relativePath.Split('/')[0]), recursive: true);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var db = NewDb())
+            issueId = (await db.FileHealthIssues.SingleAsync()).Id;
+
+        config.CovePaths.RemoveAt(1);
+        var issue = await ApplyFixAsync(HealthFixIds.Reprobe, issueId);
+        Assert.Equal(judgedOnItsOwn ? FileHealthIssueStatus.Open : FileHealthIssueStatus.Resolved, issue.Status);
+        Assert.Equal(judgedOnItsOwn, issue.ApplicableFixes.Contains(HealthFixIds.ConfirmFolderRemoved));
+    }
+
+    private sealed class BeforeQuery(string table, Action action) : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains(table, StringComparison.OrdinalIgnoreCase)) action();
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task ConfirmingAFolderAsRemovedDeletesNothingWhenAnotherDriveIsLostWhileItsRecordsAreChecked()
+    {
+        var beta = Path.Combine(root, "library", "beta");
+        var gamma = Path.Combine(root, "library", "gamma");
+        await using (var db = NewDb())
+        {
+            // Both records have one file in the removed folder and one on the other drive.
+            var betaFolder = new Folder { Path = beta.Replace('\\', '/') };
+            var video = (await AddVideoAsync(db, "v.mp4", folderPath: gamma)).Video;
+            db.VideoFiles.Add(new VideoFile { VideoId = video.Id, Basename = "v.mp4", ParentFolder = betaFolder, Size = 1, ModTime = DateTime.UtcNow });
+            var gammaFolder = await db.Folders.SingleAsync(folder => folder.Path == gamma.Replace('\\', '/'));
+            await File.WriteAllBytesAsync(Path.Combine(gamma, "i.jpg"), [1]);
+            db.Images.Add(new Image
+            {
+                Title = "shared",
+                Files =
+                [
+                    new ImageFile { Basename = "i.jpg", ParentFolder = betaFolder, Size = 1, ModTime = DateTime.UtcNow },
+                    new ImageFile { Basename = "i.jpg", ParentFolder = gammaFolder, Size = 1, ModTime = DateTime.UtcNow },
+                ],
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // Videos are inspected while the other drive is connected, images once it is gone.
+        var lost = false;
+        var hook = new BeforeQuery("FROM images", () =>
+        {
+            if (!lost) Directory.Delete(gamma, recursive: true);
+            lost = true;
+        });
+        await using var hooked = new CoveContext(database.CreateOptions(builder => builder.AddInterceptors(hook)));
+        var outcomes = new FileHealthFixService.OutcomeSink();
+        var issue = new FileHealthIssue { Id = 1, CheckId = HealthCheckIds.MissingFiles, EntityKind = HealthEntityKinds.LibraryPath, Code = MissingFilesHealthCheck.LibraryPathOfflineCode, Path = beta.Replace('\\', '/') };
+        await new ConfirmFolderRemovedFix().ExecuteAsync(new HealthFixContext(provider, hooked, null, null), [issue], outcomes, new SilentProgress(), CancellationToken.None);
+
+        Assert.True(lost);
+        Assert.Contains("gamma", Assert.Single(outcomes.SkippedIssues).Reason);
+        await using var verify = NewDb();
+        Assert.Equal(2, await verify.VideoFiles.CountAsync());
+        Assert.Equal(2, await verify.ImageFiles.CountAsync());
+        Assert.Equal(1, await verify.Images.CountAsync());
+    }
+
+    [Fact]
+    public async Task ADriveInsideALibraryFolderThatMayBeOfflineIsNotReported()
+    {
+        config.CovePaths[0].MayBeOffline = true;
+        var (_, _, _, _, goneId) = await UnplugDriveInsideLibraryAsync(emptyInsteadOfMissing: false);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        await using var verify = NewDb();
+        Assert.Equal(goneId, (await verify.FileHealthIssues.SingleAsync()).EntityId);
+    }
+
+    [Fact]
+    public async Task AnOfflineSubfolderIssueClosesWhenCheckedAgainAfterItsRecordsMovedElsewhere()
+    {
+        var moved = Path.Combine(root, "library", "moved");
+        VideoFile file;
+        await using (var db = NewDb())
+            file = (await AddVideoAsync(db, "a.mp4", folderPath: Path.Combine(root, "library", "old"))).File;
+        Directory.Move(Path.Combine(root, "library", "old"), moved);
+        await StartAndRunAsync(provider, jobs, new FileHealthRunRequest([HealthCheckIds.MissingFiles]));
+        long issueId;
+        await using (var db = NewDb())
+        {
+            issueId = (await db.FileHealthIssues.SingleAsync()).Id;
+            // What a scan does when it recognizes the moved file.
+            (await db.VideoFiles.SingleAsync(item => item.Id == file.Id)).ParentFolder = new Folder { Path = moved.Replace('\\', '/') };
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(FileHealthIssueStatus.Resolved, (await ApplyFixAsync(HealthFixIds.Reprobe, issueId)).Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnreadableMediaIssuesOnAnUnreachableFolderStayOpen(bool insideLibraryFolder)
+    {
+        var offline = insideLibraryFolder ? Path.Combine(root, "library", "external") : Path.Combine(root, "external");
+        if (!insideLibraryFolder) config.CovePaths.Add(new CovePath { Path = offline });
         long issueId;
         await using (var db = NewDb())
         {

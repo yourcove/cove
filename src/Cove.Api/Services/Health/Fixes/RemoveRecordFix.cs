@@ -26,10 +26,11 @@ internal sealed class RemoveRecordFix : IHealthFix
     public async Task ExecuteAsync(HealthFixContext context, IReadOnlyList<FileHealthIssue> issues, IHealthFixOutcomeSink outcomes, IJobProgress progress, CancellationToken ct)
     {
         var db = context.Db;
-        // A file under an unreachable library folder may well exist; its record is never removed while the folder is offline.
+        // A file under an unreachable library folder or subfolder may well exist; its record is never removed while the folder is offline.
         var roots = LibraryRootAvailability.FromConfiguration(context.Services.GetService<CoveConfiguration>() ?? new CoveConfiguration());
         static string OfflineReason(LibraryRootAvailability.Root root)
-            => $"The library folder {root.Path} is missing, empty or cannot be read, so whether the file exists is unknown; nothing was removed.";
+            => $"The folder {root.Path} is missing, empty or cannot be read, so whether the file exists is unknown; nothing was removed."
+                + (root.IsSubfolder ? " If you deleted the folder on purpose, " + (root.MayBeOffline ? "turn off \"May be offline\" for its library folder, " : "") + "run the check again and use \"Folder was removed\" on the folder's own issue." : "");
         var fileIds = new List<int>();
         var fileIssues = new List<FileHealthIssue>();
         var orphans = new Dictionary<string, List<(int EntityId, FileHealthIssue Issue)>>();
@@ -89,7 +90,7 @@ internal sealed class RemoveRecordFix : IHealthFix
                         outcomes.Succeeded(issue.Id, "The record was already gone.");
                         break;
                     }
-                    if (roots.UnreachableRootFor(await LibraryFileInspector.PhysicalPathAsync(db, issue.FileId, ct)) is { } offlineRoot
+                    if (roots.UnreachableFolderFor(await LibraryFileInspector.PhysicalPathAsync(db, issue.FileId, ct)) is { } offlineRoot
                         && code == MissingFilesHealthCheck.MissingFileCode)
                     {
                         outcomes.Skipped(issue.Id, OfflineReason(offlineRoot));
@@ -122,7 +123,7 @@ internal sealed class RemoveRecordFix : IHealthFix
                         {
                             exists = true;
                             stillOrphan = result.Orphan;
-                            orphanOfflineRoot = result.OfflineFiles.Select(file => roots.RootFor(file.Path)).FirstOrDefault(root => root is not null);
+                            orphanOfflineRoot = result.OfflineFiles.FirstOrDefault()?.Folder;
                         }
                         return Task.CompletedTask;
                     }, NullProgress.Instance, ct, entityId: issue.EntityId);

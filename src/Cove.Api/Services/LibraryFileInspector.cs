@@ -35,8 +35,8 @@ internal static class LibraryFileInspector
     /// the bytes are reachable, but the library no longer recognizes the record. They stay in
     /// <see cref="MissingFiles"/> so the clean job behaves as it always has.
     /// <para>
-    /// <see cref="OfflineFiles"/> are files (or the gallery folder, as a pseudo file with id 0) under a library folder that
-    /// cannot be reached. Whether they exist is unknown, so they are never in <see cref="MissingFiles"/>, and an entity
+    /// <see cref="OfflineFiles"/> are files (or the gallery folder, as a pseudo file with id 0) under a library folder, or a
+    /// first-level subfolder of one, that cannot be reached. Whether they exist is unknown, so they are never in <see cref="MissingFiles"/>, and an entity
     /// with any of them is never an orphan.
     /// </para>
     /// </remarks>
@@ -46,7 +46,10 @@ internal static class LibraryFileInspector
         bool Orphan,
         bool Refresh,
         IReadOnlyList<InspectedFile> UnlinkedArchiveEntries,
-        IReadOnlyList<InspectedFile> OfflineFiles);
+        IReadOnlyList<OfflineFile> OfflineFiles);
+
+    /// <summary>A file that could not be judged, and the unreachable folder that holds it.</summary>
+    internal sealed record OfflineFile(InspectedFile File, LibraryRootAvailability.Root Folder);
 
     internal sealed record InspectionBatch(string Kind, IReadOnlyList<InspectedEntityResult> Entities, int Checked, int Total);
 
@@ -112,13 +115,16 @@ internal static class LibraryFileInspector
             string PhysicalPath(string path, int? archiveId) => archiveId is int id && archives.TryGetValue(id, out var archive) ? archive : path;
             bool InScope(string path, int? archiveId) => GeneratePathFilter.Contains(PhysicalPath(path, archiveId), paths);
             bool FileExists(InspectedFile file) => file.ZipFileId is int id ? archives.TryGetValue(id, out var archive) && Exists(archive) : Exists(file.Path);
-            bool Offline(string path, int? archiveId) => roots.UnreachableRootFor(PhysicalPath(path, archiveId)) is not null;
+            LibraryRootAvailability.Root? OfflineFolder(string path, int? archiveId, bool isFolder = false)
+                => InScope(path, archiveId) ? roots.UnreachableFolderFor(PhysicalPath(path, archiveId), isFolder && archiveId is null) : null;
             var results = new List<InspectedEntityResult>(batch.Count);
             foreach (var entity in batch)
             {
                 ct.ThrowIfCancellationRequested();
-                var offline = entity.Files.Where(file => InScope(file.Path, file.ZipFileId) && Offline(file.Path, file.ZipFileId)).ToList();
-                var offlineIds = offline.Select(file => file.Id).ToHashSet();
+                var offline = new List<OfflineFile>();
+                foreach (var file in entity.Files)
+                    if (OfflineFolder(file.Path, file.ZipFileId) is { } offlineFolder) offline.Add(new OfflineFile(file, offlineFolder));
+                var offlineIds = offline.Select(item => item.File.Id).ToHashSet();
                 var missing = entity.Files.Where(file => !offlineIds.Contains(file.Id) && InScope(file.Path, file.ZipFileId) && !FileExists(file)).ToList();
                 var missingIds = missing.Select(file => file.Id).ToHashSet();
                 var orphan = offline.Count == 0 && (paths.Count == 0 || missingIds.Count > 0) && entity.Files.All(file => missingIds.Contains(file.Id));
@@ -126,9 +132,9 @@ internal static class LibraryFileInspector
                 {
                     if (entity.Folder is { } folder)
                     {
-                        if (InScope(folder.Path, folder.ZipFileId) && Offline(folder.Path, folder.ZipFileId))
+                        if (OfflineFolder(folder.Path, folder.ZipFileId, isFolder: true) is { } offlineFolder)
                         {
-                            offline.Add(new InspectedFile(0, folder.Path, folder.ZipFileId));
+                            offline.Add(new OfflineFile(new InspectedFile(0, folder.Path, folder.ZipFileId), offlineFolder));
                             orphan = false;
                         }
                         else
@@ -146,6 +152,30 @@ internal static class LibraryFileInspector
             await onBatch(new InspectionBatch(kind, results, checkedCount, total));
             progress.Report((double)checkedCount / Math.Max(total, 1), $"Checking {kind} records ({checkedCount}/{total})");
         }
+    }
+
+    /// <summary>
+    /// The entities of a kind with a file, a gallery folder or a backing archive inside <paramref name="folder"/>, so a
+    /// caller can inspect those instead of the whole library. Matches without regard to case, so it can return more.
+    /// </summary>
+    internal static Task<List<int>> EntityIdsUnderAsync(CoveContext db, string kind, string folder, CancellationToken ct)
+    {
+        const string escape = "\\";
+        var self = folder.Replace(escape, escape + escape).Replace("%", escape + "%").Replace("_", escape + "_");
+        var inside = self + "/%";
+        var archives = db.Set<BaseFileEntity>().Where(file => EF.Functions.ILike(file.Path, inside, escape)).Select(file => (int?)file.Id);
+        var ids = kind switch
+        {
+            "video" => db.VideoFiles.Where(file => file.VideoId != null && (EF.Functions.ILike(file.Path, inside, escape) || archives.Contains(file.ZipFileId))).Select(file => file.VideoId!.Value),
+            "image" => db.ImageFiles.Where(file => file.ImageId != null && (EF.Functions.ILike(file.Path, inside, escape) || archives.Contains(file.ZipFileId))).Select(file => file.ImageId!.Value),
+            "audio" => db.AudioFiles.Where(file => file.AudioId != null && (EF.Functions.ILike(file.Path, inside, escape) || archives.Contains(file.ZipFileId))).Select(file => file.AudioId!.Value),
+            "text" => db.TextFiles.Where(file => file.TextDocumentId != null && (EF.Functions.ILike(file.Path, inside, escape) || archives.Contains(file.ZipFileId))).Select(file => file.TextDocumentId!.Value),
+            "gallery" => db.GalleryFiles.Where(file => file.GalleryId != null && (EF.Functions.ILike(file.Path, inside, escape) || archives.Contains(file.ZipFileId))).Select(file => file.GalleryId!.Value)
+                .Union(db.Galleries.Where(gallery => gallery.Folder != null && (EF.Functions.ILike(gallery.Folder.Path, self, escape)
+                    || EF.Functions.ILike(gallery.Folder.Path, inside, escape) || archives.Contains(gallery.Folder.ZipFileId))).Select(gallery => gallery.Id)),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown library entity kind"),
+        };
+        return ids.Distinct().ToListAsync(ct);
     }
 
     /// <summary>

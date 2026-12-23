@@ -173,6 +173,63 @@ public sealed class CleanServiceMemoryTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("empty")]
+    [InlineData("unplugged while checking")]
+    public async Task CleanKeepsTheRecordsOfADriveUnpluggedInsideALibraryFolder(string state)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        var root = Path.Combine(Path.GetTempPath(), $"cove-clean-mounts-{Guid.NewGuid():N}");
+        var alpha = Path.Combine(root, "alpha");
+        var beta = Path.Combine(root, "beta");
+        Directory.CreateDirectory(alpha);
+        try
+        {
+            var options = database.CreateOptions();
+            var services = new ServiceCollection();
+            services.AddScoped(_ => new CoveContext(options));
+            services.AddSingleton(new CoveConfiguration { CovePaths = [new CovePath { Path = root }] });
+            AddDeletionServices(services);
+            await using var provider = services.BuildServiceProvider();
+            await File.WriteAllBytesAsync(Path.Combine(alpha, "live.mp4"), [1], ct);
+            await using (var db = new CoveContext(options))
+            {
+                var alphaFolder = new Folder { Path = alpha.Replace('\\', '/') };
+                var betaFolder = new Folder { Path = beta.Replace('\\', '/') };
+                db.Videos.AddRange(
+                    new Video { Title = "live", Files = [new VideoFile { ParentFolder = alphaFolder, Basename = "live.mp4" }] },
+                    new Video { Title = "orphan", Files = [new VideoFile { ParentFolder = alphaFolder, Basename = "gone.mp4" }] },
+                    new Video { Title = "on beta", Files = [new VideoFile { ParentFolder = betaFolder, Basename = "b.mp4" }] });
+                db.Images.Add(new Image { Title = "on beta", Files = [new ImageFile { ParentFolder = betaFolder, Basename = "b.jpg" }] });
+                db.Galleries.Add(new Gallery { Title = "beta itself", Folder = betaFolder });
+                await db.SaveChangesAsync(ct);
+            }
+            var guard = new InspectionGuard();
+            if (state != "missing") Directory.CreateDirectory(beta);
+            if (state == "unplugged while checking")
+            {
+                // The videos are inspected while the drive is there; the images and galleries once it is gone.
+                foreach (var name in new[] { "b.mp4", "b.jpg" }) await File.WriteAllBytesAsync(Path.Combine(beta, name), [1], ct);
+                guard.AfterInspect = () => { if (Directory.Exists(beta)) Directory.Delete(beta, recursive: true); };
+            }
+
+            var jobs = new CapturingJobs(guard, ct);
+            new CleanService(jobs, provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<CleanService>.Instance).StartClean();
+            await jobs.Completion;
+
+            await using var verify = new CoveContext(options);
+            var expected = state == "unplugged while checking" ? new[] { "live", "on beta", "orphan" } : ["live", "on beta"];
+            Assert.Equal(expected, await verify.Videos.Select(video => video.Title).Order().ToListAsync(ct));
+            Assert.Equal(1, await verify.Images.CountAsync(ct));
+            Assert.Equal(1, await verify.Galleries.CountAsync(ct));
+            Assert.Contains(jobs.Summaries, summary => summary?.Contains(beta.Replace('\\', '/')) == true
+                && summary.StartsWith("Nothing was removed") == (state == "unplugged while checking"));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public async Task CleanRemovesNothingWhenALibraryFolderIsDisconnectedWhileItIsBeingChecked()
     {

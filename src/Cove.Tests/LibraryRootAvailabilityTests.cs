@@ -28,7 +28,7 @@ public sealed class LibraryRootAvailabilityTests
     {
         var roots = Roots(_ => false, "/media/./drive/../drive//");
         Assert.Equal("/media/drive", roots.RootFor("/media/drive/a.mp4")?.Path);
-        Assert.NotNull(roots.UnreachableRootFor("/media/drive/a.mp4"));
+        Assert.NotNull(roots.UnreachableFolderFor("/media/drive/a.mp4"));
     }
 
     [Fact]
@@ -40,16 +40,57 @@ public sealed class LibraryRootAvailabilityTests
     {
         var probes = new List<string>();
         var roots = Roots(path => { probes.Add(path); return path == "/media/drive/videos"; }, "/media/drive", "/media/drive/videos");
-        Assert.Null(roots.UnreachableRootFor("/media/drive/videos/a.mp4"));
-        Assert.Equal("/media/drive", roots.UnreachableRootFor("/media/drive/b.mp4")?.Path);
-        Assert.Equal("/media/drive", roots.UnreachableRootFor("/media/drive/c.mp4")?.Path);
+        Assert.Null(roots.UnreachableFolderFor("/media/drive/videos/a.mp4"));
+        Assert.Equal("/media/drive", roots.UnreachableFolderFor("/media/drive/b.mp4")?.Path);
+        Assert.Equal("/media/drive", roots.UnreachableFolderFor("/media/drive/c.mp4")?.Path);
         Assert.Equal(["/media/drive"], roots.UnreachableRoots().Select(root => root.Path));
         Assert.Equal(2, probes.Count);
     }
 
+    [Theory]
+    [InlineData("/media/drives/beta/a.mp4", false, "/media/drives/beta")]
+    [InlineData("/media/drives/beta/deep/a.mp4", false, "/media/drives/beta")]
+    [InlineData("/media/drives/beta", true, "/media/drives/beta")]
+    [InlineData("/media/drives/alpha/a.mp4", false, null)]
+    // Directly in the library folder: an ordinary missing file, also when it is an archive with entries.
+    [InlineData("/media/drives/a.mp4", false, null)]
+    [InlineData("/media/drives/set.zip/1.jpg", false, null)]
+    // A library folder of its own is judged by itself, even inside a subfolder that cannot be reached.
+    [InlineData("/media/drives/beta/own/a.mp4", false, null)]
+    public void AFirstLevelSubfolderIsJudgedOnItsOwn(string path, bool isFolder, string? expected)
+    {
+        var roots = Roots(folder => folder is "/media/drives" or "/media/drives/alpha" or "/media/drives/beta/own", "/media/drives", "/media/drives/beta/own");
+        var offline = roots.UnreachableFolderFor(path, isFolder);
+        Assert.Equal(expected, offline?.Path);
+        Assert.Equal(expected is not null, offline?.IsSubfolder == true);
+        Assert.Empty(roots.UnreachableRoots());
+    }
+
+    [Fact]
+    public void AnUnreachableLibraryFolderHidesItsSubfoldersAndSubfoldersInheritMayBeOffline()
+    {
+        Assert.Equal("/media/drives", Roots(_ => false, "/media/drives").UnreachableFolderFor("/media/drives/beta/a.mp4")?.Path);
+        var optional = new LibraryRootAvailability([new LibraryRootAvailability.Root("/media/drives", MayBeOffline: true)], path => path == "/media/drives");
+        Assert.True(optional.UnreachableFolderFor("/media/drives/beta/a.mp4")!.MayBeOffline);
+        Assert.Equal("/beta", Roots(path => path == "/", "/").UnreachableFolderFor("/beta/a.mp4")?.Path);
+    }
+
+    [Fact]
+    public void FoldersLostByARecheckIncludeSubfoldersThatWereReachable()
+    {
+        var before = Roots(path => path != "/media/drives/beta", "/media/drives", "/other");
+        Assert.Null(before.UnreachableFolderFor("/media/drives/alpha/a.mp4"));
+        Assert.NotNull(before.UnreachableFolderFor("/media/drives/beta/a.mp4"));
+        Assert.Equal(["/other", "/media/drives/alpha"], before.FoldersLostBy(Roots(path => path == "/media/drives")).Select(folder => folder.Path));
+    }
+
+    [Fact]
+    public void ASubfolderNameMayEndInASpace()
+        => Assert.Equal("/media/drives/old ", Roots(path => path == "/media/drives", "/media/drives").UnreachableFolderFor("/media/drives/old ", isFolder: true)?.Path);
+
     [Fact]
     public void AProbeThatThrowsCountsAsUnreachable()
-        => Assert.NotNull(Roots(_ => throw new UnauthorizedAccessException(), "/locked").UnreachableRootFor("/locked/a.mp4"));
+        => Assert.NotNull(Roots(_ => throw new UnauthorizedAccessException(), "/locked").UnreachableFolderFor("/locked/a.mp4"));
 
     [Fact]
     public void TheDefaultProbeTreatsMissingAndEmptyFoldersAsUnreachable()
@@ -64,9 +105,9 @@ public sealed class LibraryRootAvailabilityTests
         try
         {
             var roots = new LibraryRootAvailability(new[] { missing, empty, populated }.Select(path => new LibraryRootAvailability.Root(path, false)));
-            Assert.NotNull(roots.UnreachableRootFor(Path.Combine(missing, "a.mp4")));
-            Assert.NotNull(roots.UnreachableRootFor(Path.Combine(empty, "a.mp4")));
-            Assert.Null(roots.UnreachableRootFor(Path.Combine(populated, "a.mp4")));
+            Assert.NotNull(roots.UnreachableFolderFor(Path.Combine(missing, "a.mp4")));
+            Assert.NotNull(roots.UnreachableFolderFor(Path.Combine(empty, "a.mp4")));
+            Assert.Null(roots.UnreachableFolderFor(Path.Combine(populated, "a.mp4")));
         }
         finally { Directory.Delete(root, recursive: true); }
     }

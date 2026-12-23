@@ -458,6 +458,7 @@ try
     builder.Services.AddSingleton<IHealthFix, IgnoreFix>();
     builder.Services.AddSingleton<IHealthFix, RelinkFileFix>();
     builder.Services.AddSingleton<IHealthFix, RemoveRecordFix>();
+    builder.Services.AddSingleton<IHealthFix, ConfirmFolderRemovedFix>();
     builder.Services.AddSingleton<IHealthFix, ReprobeFix>();
     builder.Services.AddSingleton<IHealthFix, RegenerateAssetsFix>();
     builder.Services.AddSingleton<IHealthFix, RescanLibraryFix>();

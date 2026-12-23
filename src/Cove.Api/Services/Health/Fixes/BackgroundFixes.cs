@@ -39,9 +39,9 @@ internal sealed class ReprobeFix(IEnumerable<IHealthCheck> checks) : IHealthFix
             }
             // Nothing under an unreachable library folder can be confirmed or ruled out; say so instead of
             // reporting the old finding as still present. The folder's own issue is probed normally.
-            if (issue.EntityKind != HealthEntityKinds.LibraryPath && checkContext.Roots.UnreachableRootFor(issue.Path) is { } offline)
+            if (issue.EntityKind != HealthEntityKinds.LibraryPath && checkContext.Roots.UnreachableFolderFor(issue.Path) is { } offline)
             {
-                outcomes.Skipped(issue.Id, $"Not checked: the library folder {offline.Path} is missing, empty or cannot be read.");
+                outcomes.Skipped(issue.Id, $"Not checked: the folder {offline.Path} is missing, empty or cannot be read.");
                 continue;
             }
             HealthFinding? finding;

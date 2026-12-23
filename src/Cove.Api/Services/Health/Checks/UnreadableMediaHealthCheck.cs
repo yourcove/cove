@@ -113,7 +113,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         {
             ct.ThrowIfCancellationRequested();
             progress.Report(reprobeShare * index++ / Math.Max(openCount, 1),$"Re-probing {openCount} unreadable files");
-            if (issue.Path is not null && (!context.InScope(issue.Path) || context.Roots.UnreachableRootFor(issue.Path) is not null)) continue;
+            if (issue.Path is not null && !context.InScope(issue.Path)) continue;
+            if (context.Roots.UnreachableFolderFor(issue.Path) is { } offline)
+            {
+                if (offline.IsSubfolder && !context.PreservedPaths.Contains(offline.Path)) context.PreservedPaths.Add(offline.Path);
+                continue;
+            }
             if (issue.EntityKind == HealthEntityKinds.Unimported)
             {
                 if (await ProbeUnimportedAsync(context, issue, ct) is { } unimported) yield return unimported;
@@ -160,7 +165,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         {
             await foreach (var page in EnumerateCandidatePagesAsync(context, kinds, ct))
             {
-                var work = page.Where(candidate => context.Roots.UnreachableRootFor(candidate.Path) is null && probed.Add(candidate.FileId)).ToList();
+                var work = page.Where(candidate => context.Roots.UnreachableFolderFor(candidate.Path) is null && probed.Add(candidate.FileId)).ToList();
                 if (work.Count == 0) continue;
                 var ids = work.Select(candidate => candidate.FileId).ToList();
                 var known = reprobeUnchanged
@@ -463,8 +468,8 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// </summary>
     private async Task<HealthFinding?> ProbeUnimportedAsync(HealthCheckContext context, FileHealthIssue issue, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(issue.Path) || context.Roots.RootFor(issue.Path) is not { } root) return null;
-        if (!context.Roots.IsReachable(root))
+        if (string.IsNullOrWhiteSpace(issue.Path) || context.Roots.RootFor(issue.Path) is null) return null;
+        if (context.Roots.UnreachableFolderFor(issue.Path) is not null)
             return new HealthFinding(issue.EntityKind, 0, 0, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
         var config = context.Services.GetService<CoveConfiguration>() ?? new CoveConfiguration();
         if (!ScanDiscoveryService.WouldScan(config, issue.Path)) return null;
@@ -511,7 +516,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var candidate = await LoadCandidateAsync(context.Db, issue.FileId, ct);
         if (candidate is null) return null;
         // The file cannot be probed while its library folder is unreachable, so the issue stays as recorded.
-        if (context.Roots.UnreachableRootFor(candidate.Path) is not null)
+        if (context.Roots.UnreachableFolderFor(candidate.Path) is not null)
             return Keep(issue);
         var outcome = await ProbeAsync(candidate, ct, issue);
         if (outcome.Probe is not null) await RememberAsync(context.Db, [outcome.Probe], ct);
