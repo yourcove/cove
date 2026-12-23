@@ -35,7 +35,8 @@ public interface ITagProvenanceService
 
     // Synchronizes the direct tag set for one source. A user edit also removes non-extension provenance
     // for tags removed from the direct set, because metadata and scraper applications are represented by
-    // that editable link. Extension applications remain independently derived and reportable.
+    // that editable link. Extension applications remain independently derived and reportable. A user edit
+    // also takes the removed tags off the performers' occurrences on the host.
     Task SyncTagSetAsync(
         AffinityHostType hostType,
         int hostId,

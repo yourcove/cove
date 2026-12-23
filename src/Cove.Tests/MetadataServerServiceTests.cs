@@ -263,11 +263,14 @@ public sealed class MetadataServerServiceTests
         await using var context = database.CreateContext();
         var handAdded = new Tag { Name = "Added by hand" };
         var derived = new Tag { Name = "Added by an extension" };
-        var video = new Video { Title = "Original Video", VideoTags = [new VideoTag { Tag = handAdded }] };
-        context.AddRange(derived, video);
+        var worn = new Tag { Name = "Worn by a performer" };
+        var performer = new Performer { Name = "Performer" };
+        var video = new Video { Title = "Original Video", VideoTags = [new VideoTag { Tag = handAdded }, new VideoTag { Tag = worn }], VideoPerformers = [new VideoPerformer { Performer = performer }] };
+        context.AddRange(derived, performer, video);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         context.TagApplications.AddRange(
             new TagApplication { HostType = AffinityHostType.Video, HostId = video.Id, TagId = handAdded.Id, SourceKey = "user" },
+            new TagApplication { HostType = AffinityHostType.Video, HostId = video.Id, TagId = worn.Id, ContextType = "performer", ContextId = performer.Id, SourceKey = "user" },
             new TagApplication { HostType = AffinityHostType.Video, HostId = video.Id, TagId = derived.Id, SourceKey = "ext:ai.tagging", SourceRunId = "run-1" });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
@@ -292,14 +295,15 @@ public sealed class MetadataServerServiceTests
 
         Assert.True(result.Imported);
         // Overwrite leaves the remote "Action"; the hand-added tag's record must go with its link or it keeps
-        // the tag shown. The extension's tag was never linked and stays.
+        // the tag shown. The extension's tag was never linked and stays, and so does a performer occurrence's tag.
         var action = await context.Tags.SingleAsync(tag => tag.Name == "Action", TestContext.Current.CancellationToken);
         var shownTagIds = await Cove.Data.Services.EffectiveHostTagQuery.ForHostType(context, AffinityHostType.Video)
             .Where(row => row.HostId == video.Id)
             .Select(row => row.TagId)
             .Distinct()
             .ToListAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(new[] { action.Id, derived.Id }.Order(), shownTagIds.Order());
+        Assert.Equal(new[] { action.Id, derived.Id, worn.Id }.Order(), shownTagIds.Order());
+        Assert.True(await context.TagApplications.AnyAsync(application => application.TagId == worn.Id && application.ContextType == "performer", TestContext.Current.CancellationToken));
     }
 
     // The tagger's preview drops a filtered performer and then sends the surviving ones as overrides, so

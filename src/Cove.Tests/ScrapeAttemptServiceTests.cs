@@ -896,6 +896,121 @@ public class ScrapeAttemptServiceTests
     }
 
     [Theory]
+    [InlineData(AffinityHostType.Video, false)]
+    [InlineData(AffinityHostType.Video, true)]
+    [InlineData(AffinityHostType.Image, false)]
+    [InlineData(AffinityHostType.Audio, false)]
+    [InlineData(AffinityHostType.Text, false)]
+    public async Task ApplyAttemptAsync_ReplaceKeepsTagsOfAPerformersOccurrenceUnlessTakenOffInTheReview(AffinityHostType hostType, bool takenOff)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        var scraped = new Tag { Name = "Scraped" };
+        var worn = new Tag { Name = "Worn by a performer" };
+        var dropped = new Tag { Name = "Added by hand" };
+        var performer = new Performer { Name = "Performer" };
+        var former = new Performer { Name = "No longer on the item" };
+        db.AddRange(scraped, worn, dropped, performer, former);
+        BaseEntity entity = hostType switch
+        {
+            AffinityHostType.Video => db.Videos.Add(new Video { Title = "Item", VideoTags = [new VideoTag { Tag = worn }, new VideoTag { Tag = dropped }], VideoPerformers = [new VideoPerformer { Performer = performer }], TagIds = [], PerformerIds = [] }).Entity,
+            AffinityHostType.Image => db.Images.Add(new Image { Title = "Item", ImageTags = [new ImageTag { Tag = worn }, new ImageTag { Tag = dropped }], ImagePerformers = [new ImagePerformer { Performer = performer }], TagIds = [], PerformerIds = [] }).Entity,
+            AffinityHostType.Audio => db.Audios.Add(new Audio { Title = "Item", AudioTags = [new AudioTag { Tag = worn }, new AudioTag { Tag = dropped }], AudioPerformers = [new AudioPerformer { Performer = performer }], TagIds = [], PerformerIds = [] }).Entity,
+            _ => db.TextDocuments.Add(new TextDocument { Title = "Item", TextTags = [new TextTag { Tag = worn }, new TextTag { Tag = dropped }], TextPerformers = [new TextPerformer { Performer = performer }], TagIds = [], PerformerIds = [] }).Entity,
+        };
+        await db.SaveChangesAsync(ct);
+        var hostId = entity.Id;
+        db.TagApplications.Add(new TagApplication { HostType = hostType, HostId = hostId, TagId = worn.Id, ContextType = "performer", ContextId = performer.Id, SourceKey = "user" });
+        db.TagApplications.Add(new TagApplication { HostType = hostType, HostId = hostId, TagId = dropped.Id, ContextType = "performer", ContextId = former.Id, SourceKey = "user" });
+        var attempt = new ScrapeAttempt
+        {
+            ScraperId = "tests.fake-scraper/item",
+            EntityType = hostType switch { AffinityHostType.Video => EntityKinds.Video, AffinityHostType.Image => EntityKinds.Image, AffinityHostType.Audio => EntityKinds.Audio, _ => EntityKinds.Text },
+            EntityId = hostId,
+            InputKind = "url",
+            InputJson = JsonSerializer.Serialize(new { url = "https://example.com/item" }),
+            ResultJson = JsonSerializer.Serialize(new Dictionary<string, object?> { ["Tags"] = new[] { "Scraped" } }),
+        };
+        db.ScrapeAttempts.Add(attempt);
+        await db.SaveChangesAsync(ct);
+        var service = new ScrapeAttemptService(db, null!, null!, null!, new TagProvenanceService(db), null!, new EventBus(), NullLogger<ScrapeAttemptService>.Instance);
+
+        await service.ApplyAttemptAsync(
+            attempt.Id,
+            new ApplyVideoScrapeAttemptDto(ReplaceFields: [], CollectionModes: new Dictionary<string, string> { ["tags"] = "replace" }, CreateMissingTags: false) { RemovedTagIds = takenOff ? [worn.Id] : [] },
+            ct);
+
+        var linkedTagIds = await EffectiveHostTagQuery.ManualForHostType(db, hostType)
+            .Where(row => row.HostId == hostId)
+            .Select(row => row.TagId)
+            .ToListAsync(ct);
+        int[] kept = takenOff ? [] : [worn.Id];
+        Assert.Equal(kept.Append(scraped.Id).Order(), linkedTagIds.Order());
+        Assert.Equal(kept, await db.TagApplications.Where(application => application.ContextId == performer.Id).Select(application => application.TagId).ToArrayAsync(ct));
+    }
+
+    [Theory]
+    [InlineData(AffinityHostType.Video, false)]
+    [InlineData(AffinityHostType.Video, true)]
+    [InlineData(AffinityHostType.Image, false)]
+    [InlineData(AffinityHostType.Audio, false)]
+    [InlineData(AffinityHostType.Text, false)]
+    public async Task ApplyAttemptAsync_ReplacingTagsAndPerformersKeepsOnlyTheTagsOfPerformersWhoStay(AffinityHostType hostType, bool takenOffByHand)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        var scraped = new Tag { Name = "Scraped" };
+        var ofStaying = new Tag { Name = "Of who stays" };
+        var ofLeaving = new Tag { Name = "Of who leaves" };
+        var addedByHand = new Tag { Name = "Of who leaves, added by hand" };
+        var staying = new Performer { Name = "Stays" };
+        var leaving = new Performer { Name = "Leaves" };
+        db.AddRange(scraped, ofStaying, ofLeaving, addedByHand, staying, leaving, new Performer { Name = "Joins" });
+        BaseEntity entity = hostType switch
+        {
+            AffinityHostType.Video => db.Videos.Add(new Video { Title = "Item", VideoTags = [new VideoTag { Tag = ofStaying }, new VideoTag { Tag = ofLeaving }, new VideoTag { Tag = scraped }, new VideoTag { Tag = addedByHand }], VideoPerformers = [new VideoPerformer { Performer = staying }, new VideoPerformer { Performer = leaving }], TagIds = [], PerformerIds = [] }).Entity,
+            AffinityHostType.Image => db.Images.Add(new Image { Title = "Item", ImageTags = [new ImageTag { Tag = ofStaying }, new ImageTag { Tag = ofLeaving }, new ImageTag { Tag = scraped }, new ImageTag { Tag = addedByHand }], ImagePerformers = [new ImagePerformer { Performer = staying }, new ImagePerformer { Performer = leaving }], TagIds = [], PerformerIds = [] }).Entity,
+            AffinityHostType.Audio => db.Audios.Add(new Audio { Title = "Item", AudioTags = [new AudioTag { Tag = ofStaying }, new AudioTag { Tag = ofLeaving }, new AudioTag { Tag = scraped }, new AudioTag { Tag = addedByHand }], AudioPerformers = [new AudioPerformer { Performer = staying }, new AudioPerformer { Performer = leaving }], TagIds = [], PerformerIds = [] }).Entity,
+            _ => db.TextDocuments.Add(new TextDocument { Title = "Item", TextTags = [new TextTag { Tag = ofStaying }, new TextTag { Tag = ofLeaving }, new TextTag { Tag = scraped }, new TextTag { Tag = addedByHand }], TextPerformers = [new TextPerformer { Performer = staying }, new TextPerformer { Performer = leaving }], TagIds = [], PerformerIds = [] }).Entity,
+        };
+        await db.SaveChangesAsync(ct);
+        db.TagApplications.AddRange(
+            new TagApplication { HostType = hostType, HostId = entity.Id, TagId = ofStaying.Id, ContextType = "performer", ContextId = staying.Id, SourceKey = "user" },
+            new TagApplication { HostType = hostType, HostId = entity.Id, TagId = ofLeaving.Id, ContextType = "performer", ContextId = leaving.Id, SourceKey = "user" },
+            new TagApplication { HostType = hostType, HostId = entity.Id, TagId = scraped.Id, ContextType = "performer", ContextId = leaving.Id, SourceKey = "user" },
+            new TagApplication { HostType = hostType, HostId = entity.Id, TagId = addedByHand.Id, ContextType = "performer", ContextId = leaving.Id, SourceKey = "user" });
+        var attempt = new ScrapeAttempt
+        {
+            ScraperId = "tests.fake-scraper/item",
+            EntityType = hostType switch { AffinityHostType.Video => EntityKinds.Video, AffinityHostType.Image => EntityKinds.Image, AffinityHostType.Audio => EntityKinds.Audio, _ => EntityKinds.Text },
+            EntityId = entity.Id,
+            InputKind = "url",
+            InputJson = JsonSerializer.Serialize(new { url = "https://example.com/item" }),
+            ResultJson = JsonSerializer.Serialize(new Dictionary<string, object?> { ["Tags"] = new[] { "Scraped" }, ["Performers"] = new[] { "Stays", "Joins" } }),
+        };
+        db.ScrapeAttempts.Add(attempt);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        var service = new ScrapeAttemptService(db, null!, null!, null!, new TagProvenanceService(db), null!, new EventBus(), NullLogger<ScrapeAttemptService>.Instance);
+
+        await service.ApplyAttemptAsync(
+            attempt.Id,
+            new ApplyVideoScrapeAttemptDto(ReplaceFields: [], CollectionModes: new Dictionary<string, string> { ["tags"] = "replace", ["performers"] = takenOffByHand ? "merge" : "replace" }, CreateMissingTags: false) { AddedTagIds = takenOffByHand ? [addedByHand.Id] : [], RemovedPerformerIds = takenOffByHand ? [leaving.Id] : [] },
+            ct);
+
+        var linkedTagIds = await EffectiveHostTagQuery.ManualForHostType(db, hostType)
+            .Where(row => row.HostId == entity.Id)
+            .Select(row => row.TagId)
+            .ToListAsync(ct);
+        // What the scrape or the person applied stays, although the performer who also had it leaves.
+        int[] expected = takenOffByHand ? [scraped.Id, ofStaying.Id, addedByHand.Id] : [scraped.Id, ofStaying.Id];
+        Assert.Equal(expected.Order(), linkedTagIds.Order());
+        Assert.False(await db.TagApplications.AnyAsync(application => application.TagId == ofLeaving.Id, ct));
+    }
+
+    [Theory]
     [InlineData(AffinityHostType.Video)]
     [InlineData(AffinityHostType.Audio)]
     [InlineData(AffinityHostType.Text)]
