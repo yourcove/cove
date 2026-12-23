@@ -2547,7 +2547,7 @@ export function SettingsPage() {
                           />
                           <CheckboxLabel
                             label="May be offline"
-                            description="For an external or network drive that is often disconnected. File Health does not report the folder as a problem while it is missing, empty or cannot be read. Clean and File Health leave records alone while their library folder itself is missing, empty or unreadable, with or without this. A drive mounted in a subfolder of a library folder is only covered when it is added as a library folder of its own."
+                            description="For an external or network drive that is often disconnected. File Health does not report the folder, or a folder directly inside it, as a problem while it is missing, empty or cannot be read. Clean and File Health leave the records in such a folder alone, with or without this. A drive mounted deeper inside a library folder is only covered when it is added as a library folder of its own."
                             checked={path.mayBeOffline ?? false}
                             onChange={(checked) =>
                               updateDraft((current) => ({
