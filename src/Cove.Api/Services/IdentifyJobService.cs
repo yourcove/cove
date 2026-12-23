@@ -138,6 +138,8 @@ public sealed class IdentifyJobService(
                     string? appliedSource = null;
                     string? appliedRemoteId = null;
                     string? mergeSource = null;
+                    // The best match's record on each server, so that applying it later chooses as this run would.
+                    IReadOnlyList<MatchServerRecordDto>? records = null;
 
                     if (metadataServerSvc != null && endpoints.Count > 0)
                     {
@@ -163,7 +165,10 @@ public sealed class IdentifyJobService(
                             }
 
                             var best = ResearchPlanner.Group(scored, PrecedenceOf, threshold).FirstOrDefault(group => !group.Primary.Rejected);
-                            if (scored.Any(candidate => candidate.LinkQuestioned))
+                            var linkQuestioned = scored.Any(candidate => candidate.LinkQuestioned);
+                            if (best != null && !linkQuestioned)
+                                records = ResearchPlanner.RecordsOf(best, PrecedenceOf);
+                            if (linkQuestioned)
                             {
                                 // The video is linked to one scene and the evidence says another. A run
                                 // neither refreshes the video from a link it doubts nor swaps the link
@@ -273,7 +278,7 @@ public sealed class IdentifyJobService(
 
                     dbCtx.ChangeTracker.Clear();
                     await evidence.SaveResultAsync(
-                        video.Id, runId, outcome, threshold, scored, appliedSource, appliedRemoteId,
+                        video.Id, runId, outcome, threshold, scored, records, appliedSource, appliedRemoteId,
                         videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null, ct);
 
                     switch (outcome)

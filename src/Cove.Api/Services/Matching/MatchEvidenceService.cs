@@ -119,6 +119,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         string outcome,
         double threshold,
         IReadOnlyList<ScoredMatch> scored,
+        IReadOnlyList<MatchServerRecordDto>? records,
         string? appliedSource,
         string? appliedRemoteId,
         string? error,
@@ -131,15 +132,24 @@ public sealed class MatchEvidenceService(CoveContext db)
             db.VideoMatchResults.Add(result);
         }
 
-        var best = scored.FirstOrDefault(candidate => !candidate.Rejected);
+        var kept = scored.Where(candidate => !candidate.Rejected).ToList();
+        var best = kept.FirstOrDefault();
+        // The best match's own records come first in line for the places, so each can be shown with its
+        // evidence when it is the one applied.
+        var recordKeys = (records ?? []).Select(record => MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)).ToHashSet();
+        var stored = kept
+            .OrderBy(candidate => recordKeys.Contains(MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)) ? 0 : 1)
+            .ThenByDescending(candidate => candidate.Confidence)
+            .Take(StoredCandidateLimit)
+            .OrderByDescending(candidate => candidate.Confidence);
         result.RunId = runId;
         result.EvaluatedAt = DateTime.UtcNow;
         result.Outcome = outcome;
         result.Threshold = threshold;
         result.BestConfidence = best?.Confidence;
-        result.CandidatesJson = JsonSerializer.Serialize(
-            scored.Where(candidate => !candidate.Rejected).Take(StoredCandidateLimit).Select(ToStoredCandidate).ToList(),
-            JsonOptions);
+        result.CandidatesJson = JsonSerializer.Serialize(stored.Select(ToStoredCandidate).ToList(), JsonOptions);
+        result.RecordsJson = records is { Count: > 0 } ? JsonSerializer.Serialize(records, JsonOptions) : null;
+        result.RunOutcome = null;
         result.AppliedSource = appliedSource;
         result.AppliedRemoteId = appliedRemoteId;
         result.Error = error;

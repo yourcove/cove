@@ -41,6 +41,18 @@ public class VideoMatchResult
     public string? AppliedSource { get; set; }
     public string? AppliedRemoteId { get; set; }
     public string? Error { get; set; }
+    /// <summary>
+    /// The best match's records, one per server that holds the scene, in the run's order of preference, as a
+    /// JSON array of MatchServerRecordDto. The first that reaches a threshold is the one a run at that
+    /// threshold takes the fields from. Null when the run left no such choice: nothing was found, the link is
+    /// in question, or the result is older than this column.
+    /// </summary>
+    public string? RecordsJson { get; set; }
+    /// <summary>
+    /// What the run itself decided, kept while "not a match" has moved <see cref="Outcome"/> away from it, so
+    /// that taking the rejection back restores it. Null while the two are the same.
+    /// </summary>
+    public string? RunOutcome { get; set; }
 
     public Video? Video { get; set; }
 }

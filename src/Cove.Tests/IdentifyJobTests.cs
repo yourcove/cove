@@ -127,7 +127,9 @@ public sealed class IdentifyJobTests
         var video = await run.LoadVideoAsync();
         Assert.Equal("Local Video", video.Title);
         Assert.Empty(video.RemoteIds);
-        Assert.Equal(VideoMatchOutcomes.WouldApply, (await run.LoadResultAsync()).Outcome);
+        var result = await run.LoadResultAsync();
+        Assert.Equal(VideoMatchOutcomes.WouldApply, result.Outcome);
+        Assert.Contains("\"remoteId\":\"remote-video-1\"", result.RecordsJson);
         Assert.StartsWith("Researched 1 video: 1 would be applied, 0 below 95% confidence, 0 with no candidates. Dry run: no video was changed.", run.Progress.Summary);
     }
 
@@ -144,6 +146,8 @@ public sealed class IdentifyJobTests
         var result = await run.LoadResultAsync();
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, result.Outcome);
         Assert.Contains("remote-video-1", result.CandidatesJson);
+        // Which record applying it later should use, chosen by the run.
+        Assert.Contains("\"remoteId\":\"remote-video-1\"", result.RecordsJson);
         Assert.Equal(JobUnitOutcome.Skipped, Assert.Single(run.Progress.Units).Outcome);
         Assert.StartsWith("Researched 1 video: 0 applied, 1 below 99% confidence, 0 with no candidates.", run.Progress.Summary);
     }
@@ -182,6 +186,8 @@ public sealed class IdentifyJobTests
         var result = await run.LoadResultAsync();
         Assert.Equal(VideoMatchOutcomes.LinkQuestioned, result.Outcome);
         Assert.Null(result.AppliedRemoteId);
+        // A person decides this one, so no record is named as the one to apply.
+        Assert.Null(result.RecordsJson);
         Assert.Contains("\"link-questioned\"", result.CandidatesJson);
         Assert.StartsWith("{\"endpoint\"", result.CandidatesJson.TrimStart('['));
         Assert.Equal(JobUnitOutcome.Skipped, Assert.Single(run.Progress.Units).Outcome);
