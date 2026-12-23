@@ -1655,7 +1655,11 @@ export const tagApplications = {
     request<TagApplication[]>(`/tagapplications${buildQuery(undefined, params)}`),
   create: (data: TagApplicationCreate) =>
     request<TagApplication>("/tagapplications", { method: "POST", body: JSON.stringify(data) }),
-  delete: (id: number) => request<void>(`/tagapplications/${id}`, { method: "DELETE" }),
+  // Saving an item without a tag also removes it from the performers' occurrences there, so an application that
+  // the same edit removes can already be gone.
+  delete: async (id: number): Promise<void> => {
+    await requestOptional<void>(`/tagapplications/${id}`, { method: "DELETE" });
+  },
   // "Report incorrect detection": drop the AI's host-level applications for one (host, tag) so a
   // wrongly-derived tag falls off this host. Does not touch the tag's global threshold or segments.
   reportIncorrect: (hostType: string, hostId: number, tagId: number) =>

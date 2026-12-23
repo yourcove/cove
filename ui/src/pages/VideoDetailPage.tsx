@@ -58,15 +58,7 @@ import { fileCopy } from "../components/duplicates/duplicateModel";
 import { NarrativeText } from "../components/NarrativeText";
 import { FaceSplitDialog } from "../components/FaceSplitDialog";
 import { IsoDateInput } from "../components/IsoDateInput";
-import type {
-  Face,
-  MetadataServer,
-  Video,
-  VideoUpdate,
-  TagApplication,
-  TagProvenance,
-  VideoFilterCriteria,
-} from "../api/types";
+import type { Face, MetadataServer, Video, VideoUpdate, TagProvenance, VideoFilterCriteria } from "../api/types";
 import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
@@ -112,8 +104,10 @@ import { VideoFacesList } from "./videoDetail/VideoFacesList";
 import {
   PerformerContextTagList,
   applyPerformerContextTagEdits,
+  buildPerformerContextTagIds,
   getPerformerContextTags,
   performerContextTagsEqual,
+  syncPerformerContextTags,
 } from "../components/PerformerContextTags";
 import { trackInteraction } from "../utils/interactionTracking";
 import { formatDateTime } from "../utils/dateFormat";
@@ -1571,77 +1565,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   );
 }
 
-function buildVideoEditPerformerContextTagIds(video: Video): Record<number, number[]> {
-  const result: Record<number, number[]> = {};
-  for (const application of video.contextTagApplications ?? []) {
-    if (application.contextType !== "performer" || application.contextId == null) {
-      continue;
-    }
-
-    result[application.contextId] = [...(result[application.contextId] ?? []), application.tag.id];
-  }
-
-  return result;
-}
-
-async function syncVideoEditPerformerContextTags(
-  videoId: number,
-  existingApplications: TagApplication[],
-  desiredByPerformer: Record<number, number[]>,
-  selectedPerformerIds: number[],
-) {
-  const selectedPerformers = new Set(selectedPerformerIds);
-  const desiredKeys = new Set<string>();
-
-  for (const [performerIdText, tagIds] of Object.entries(desiredByPerformer)) {
-    const performerId = Number(performerIdText);
-    if (!selectedPerformers.has(performerId)) {
-      continue;
-    }
-
-    for (const tagId of tagIds) {
-      desiredKeys.add(`${performerId}:${tagId}`);
-    }
-  }
-
-  const existingContextApplications = existingApplications.filter(
-    (application) => application.contextType === "performer" && application.contextId != null,
-  );
-
-  for (const application of existingContextApplications) {
-    const key = `${application.contextId}:${application.tag.id}`;
-    if (!desiredKeys.has(key)) {
-      await tagApplications.delete(application.id);
-    }
-  }
-
-  const existingKeys = new Set(
-    existingContextApplications.map((application) => `${application.contextId}:${application.tag.id}`),
-  );
-  for (const [performerIdText, tagIds] of Object.entries(desiredByPerformer)) {
-    const performerId = Number(performerIdText);
-    if (!selectedPerformers.has(performerId)) {
-      continue;
-    }
-
-    for (const tagId of tagIds) {
-      const key = `${performerId}:${tagId}`;
-      if (existingKeys.has(key)) {
-        continue;
-      }
-
-      await tagApplications.create({
-        hostType: "video",
-        hostId: videoId,
-        contextType: "performer",
-        contextId: performerId,
-        tagId,
-        sourceKey: "user",
-      });
-    }
-  }
-}
-
 // Renders the AI's evidence for a derived tag (" for 14s (3% of this video)") so the user can judge
 // whether it's a genuine mistake or just a minor-but-real detection before deciding to remove it.
 function describeTagEvidence(tag: {
@@ -2412,7 +2335,7 @@ function videoFormValues(video: Video) {
     selectedPerformerIds: video.performers.map((p) => p.id),
     selectedGalleryIds: video.galleries.map((g) => g.id),
     selectedGroups: video.groups.map((g) => ({ groupId: g.id, videoIndex: g.videoIndex })),
-    contextTagIdsByPerformer: buildVideoEditPerformerContextTagIds(video),
+    contextTagIdsByPerformer: buildPerformerContextTagIds(video.contextTagApplications),
   };
 }
 
@@ -2480,7 +2403,7 @@ function VideoEditPanel({
   const [groupsAwaitingPlacement, setGroupsAwaitingPlacement] = useState<number[]>([]);
   const [groupPlacementError, setGroupPlacementError] = useState<string | null>(null);
   const [contextTagIdsByPerformer, setContextTagIdsByPerformer] = useState<Record<number, number[]>>(() =>
-    buildVideoEditPerformerContextTagIds(video),
+    buildPerformerContextTagIds(video.contextTagApplications),
   );
   const [performerOccurrenceTagsOpen, setPerformerOccurrenceTagsOpen] = useState(false);
   // The video the form was last filled from; saving sends only the fields changed since.
@@ -2543,22 +2466,25 @@ function VideoEditPanel({
   const mutation = useMutation({
     meta: { suppressGlobalError: true },
     mutationFn: async (data: VideoUpdate) => {
-      const updated = await videos.update(video.id, data);
+      await videos.update(video.id, data);
       // Apply only the user's context tag and performer edits, so ones changed elsewhere are kept.
-      await syncVideoEditPerformerContextTags(
+      await syncPerformerContextTags(
+        "video",
         video.id,
         video.contextTagApplications ?? [],
         applyPerformerContextTagEdits(
-          buildVideoEditPerformerContextTagIds(video),
-          buildVideoEditPerformerContextTagIds(baseline),
+          buildPerformerContextTagIds(video.contextTagApplications),
+          buildPerformerContextTagIds(baseline.contextTagApplications),
           contextTagIdsByPerformer,
         ),
         data.performerIds ?? video.performers.map((performer) => performer.id),
       );
-      return updated;
+      // The occurrence tags just added are also tags of the video, so read it again.
+      return videos.get(video.id);
     },
-    onSuccess: (_updated, data) => {
+    onSuccess: (saved, data) => {
       setSubmittedSave(pendingSave.current);
+      queryClient.setQueryData(["video", video.id], saved);
       queryClient.invalidateQueries({ queryKey: ["video", video.id] });
       queryClient.invalidateQueries({ queryKey: ["videos"] });
       // Links may have changed elsewhere since the edit started, so compare against both copies.
@@ -2580,7 +2506,7 @@ function VideoEditPanel({
     hasUpdateChanges(baselinePayload, currentPayload) ||
     !performerContextTagsEqual(
       contextTagIdsByPerformer,
-      buildVideoEditPerformerContextTagIds(baseline),
+      buildPerformerContextTagIds(baseline.contextTagApplications),
       selectedPerformerIds,
     );
 

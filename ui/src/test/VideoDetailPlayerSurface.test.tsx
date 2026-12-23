@@ -824,7 +824,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Renamed video" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mockVideos.update).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mockVideos.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockVideos.get).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Renamed video (normalized)"),
