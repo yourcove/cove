@@ -1499,11 +1499,20 @@ export function VideoTagger({
   const anyScoredResult = Object.values(searchStates).some((videoState) =>
     videoState?.results?.some((result) => result.confidence != null),
   );
-  // A video counts as matched once a search returned results it has not been saved from yet. A scored
-  // match must also reach the confidence asked for; an unscored one is applied as before.
+  // Detail mode was opened for this specific video, so always show it (the bulk "hide unmatched"
+  // convenience filter would otherwise leave the dialog empty). Hiding unmatched keeps only videos
+  // that are saved or have a match to show right now: one that has not been searched at all is unmatched
+  // too, and so is one whose every candidate the row folds away as unlikely.
+  const isHiddenUnmatched = (videoId: number) =>
+    mode !== "detail" &&
+    !showUnmatched &&
+    !searchStates[videoId]?.saved &&
+    !searchStates[videoId]?.results?.some((result) => !isUnlikelyMatch(result));
+  // Apply all takes the shown videos with results they have not been saved from yet. A scored match must
+  // also reach the confidence asked for; an unscored one is applied as before.
   const applyAllTargets = videoList
     .filter((video) => {
-      if (dismissedIds.has(video.id)) return false;
+      if (dismissedIds.has(video.id) || isHiddenUnmatched(video.id)) return false;
       const videoState = searchStates[video.id];
       if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return false;
       const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
@@ -1635,16 +1644,7 @@ export function VideoTagger({
     );
   }
 
-  // Detail mode was opened for this specific video, so always show it (the bulk "hide unmatched"
-  // convenience filter would otherwise leave the dialog empty). Hiding unmatched keeps only videos
-  // that actually have a match right now: one that has not been searched at all is unmatched too.
-  const unnarrowedList =
-    mode === "detail" || showUnmatched
-      ? videoList
-      : videoList.filter((s) => {
-          const state = searchStates[s.id];
-          return !!state?.results && state.results.length > 0;
-        });
+  const unnarrowedList = videoList.filter((video) => !isHiddenUnmatched(video.id));
   const matchingList =
     mode === "detail" || !onlyConfident || !anyScoredResult
       ? unnarrowedList
