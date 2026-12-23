@@ -3635,6 +3635,8 @@ export interface VideoFilterCriteria {
   duplicatedTitleCriterion?: BoolCriterion;
   duplicatedRemoteIdCriterion?: BoolCriterion;
   researchOutcomeCriterion?: StringCriterion;
+  /** Whole percent, as shown beside the best candidate. */
+  researchConfidenceCriterion?: IntCriterion;
   urlCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
   productionDateCriterion?: DateCriterion;

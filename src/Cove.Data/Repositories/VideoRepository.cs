@@ -521,9 +521,21 @@ public class VideoRepository : IVideoRepository
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
             {
                 var outcome = filter.ResearchOutcomeCriterion.Value;
-                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
-                    ? query.Where(video => !_db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome))
-                    : query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome));
+                var matching = outcome == VideoMatchOutcomes.NoStoredResult
+                    ? _db.VideoMatchResults
+                    : _db.VideoMatchResults.Where(result => result.Outcome == outcome);
+                // Without a stored result is the one value that is true when no row matches.
+                query = (filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals) == (outcome == VideoMatchOutcomes.NoStoredResult)
+                    ? query.Where(video => matching.Any(result => result.VideoId == video.Id))
+                    : query.Where(video => !matching.Any(result => result.VideoId == video.Id));
+            }
+            if (filter.ResearchConfidenceCriterion != null)
+            {
+                // Asked of the video through its one result, so a video without a result has no confidence.
+                query = FilterHelpers.ApplyShownPercent(
+                    query,
+                    filter.ResearchConfidenceCriterion,
+                    video => _db.VideoMatchResults.Where(result => result.VideoId == video.Id).Select(result => result.BestConfidence).FirstOrDefault());
             }
 
         return query;

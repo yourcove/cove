@@ -204,6 +204,8 @@ public sealed class IdentifyJobTests
         Assert.Equal(0, await CountAsync(VideoMatchOutcomes.Applied));
         Assert.Equal(0, await CountAsync(VideoMatchOutcomes.LinkQuestioned, CriterionModifier.NotEquals));
         Assert.Equal(1, await CountAsync(VideoMatchOutcomes.Applied, CriterionModifier.NotEquals));
+        Assert.Equal(0, await CountAsync(VideoMatchOutcomes.NoStoredResult));
+        Assert.Equal(1, await CountAsync(VideoMatchOutcomes.NoStoredResult, CriterionModifier.NotEquals));
     }
 
     [Fact]

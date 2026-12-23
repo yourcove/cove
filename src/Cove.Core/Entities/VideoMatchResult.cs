@@ -17,6 +17,11 @@ public static class VideoMatchOutcomes
     public const string LinkQuestioned = "LinkQuestioned";
     /// <summary>A source could not be queried, so the video was neither matched nor ruled out.</summary>
     public const string Failed = "Failed";
+    /// <summary>
+    /// Not an outcome a run stores: the filter value for an item no run has stored a result for. It may still
+    /// have been researched, because a run stores nothing for one it skipped.
+    /// </summary>
+    public const string NoStoredResult = "NoStoredResult";
 }
 
 /// <summary>
