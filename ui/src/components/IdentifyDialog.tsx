@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { metadata, system } from "../api/client";
 import type { MetadataServer, ScraperSummary, VideoFilteredQueryRequest } from "../api/types";
 import { useAppConfig } from "../state/AppConfigContext";
-import { AlertTriangle, Search, X, Loader2, ChevronDown, ChevronUp, Info } from "lucide-react";
+import { AlertTriangle, X, Loader2, ChevronDown, ChevronUp, Info } from "lucide-react";
+import { ResearchIcon } from "./ResearchIcon";
 import { SourceOrderList } from "./SourceOrderList";
 import { ResearchScopeChoice, useResearchRunScope, type ResearchScope } from "./ResearchRunScope";
 import {
@@ -249,7 +250,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
             <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-              <Search className="w-5 h-5 text-accent" />
+              <ResearchIcon className="w-5 h-5 text-accent" />
               Research
             </h2>
             <p className="text-xs text-secondary mt-0.5">
@@ -275,24 +276,11 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
               includeLinked={includeLinked}
               onIncludeLinkedChange={setIncludeLinked}
               run={run}
+              noSource={!sources.some((source) => source.enabled)}
             />
           )}
 
-          {/* Sources */}
-          <div>
-            <h3 className="text-sm font-medium text-foreground mb-2">Sources (in order of preference)</h3>
-            <SourceOrderList sources={sources} onChange={updateSources} />
-            {sources.length > 0 && !sources.some((s) => s.enabled) && (
-              <p className="mt-2 text-xs text-muted">Select the sources to research from.</p>
-            )}
-            {sources.length === 0 && (
-              <div className="text-sm text-muted text-center py-4">
-                No sources available. Configure MetadataServer endpoints in Settings &gt; Metadata Providers.
-              </div>
-            )}
-          </div>
-
-          {/* What to do with the matches, and how sure one must be */}
+          {/* What to do with the matches, and how sure one must be: above the sources, so it is always in view */}
           <fieldset className="space-y-2">
             <legend className="mb-2 text-sm font-medium text-foreground">What to do with the matches</legend>
             <div className="flex items-center gap-2 text-sm text-secondary">
@@ -344,6 +332,20 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
               The run replaces the results stored for these videos by earlier runs.
             </p>
           </fieldset>
+
+          {/* Sources */}
+          <div>
+            <h3 className="text-sm font-medium text-foreground mb-2">Sources (in order of preference)</h3>
+            <SourceOrderList sources={sources} onChange={updateSources} />
+            {sources.length > 0 && !sources.some((s) => s.enabled) && (
+              <p className="mt-2 text-xs text-muted">Select the sources to research from.</p>
+            )}
+            {sources.length === 0 && (
+              <div className="text-sm text-muted text-center py-4">
+                No sources available. Configure MetadataServer endpoints in Settings &gt; Metadata Providers.
+              </div>
+            )}
+          </div>
 
           {/* Options */}
           <div>
@@ -496,7 +498,11 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             }
             className="inline-flex items-center gap-2 px-5 py-2 bg-accent hover:bg-accent-hover text-white rounded-lg font-medium disabled:opacity-50 transition-colors"
           >
-            {identifyMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+            {identifyMut.isPending ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <ResearchIcon className="w-4 h-4" />
+            )}
             Research
           </button>
         </div>

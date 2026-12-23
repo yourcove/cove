@@ -54,6 +54,7 @@ export function ResearchScopeChoice({
   includeLinked,
   onIncludeLinkedChange,
   run,
+  noSource,
 }: {
   scope: ResearchScope;
   onScopeChange: (scope: ResearchScope) => void;
@@ -61,10 +62,12 @@ export function ResearchScopeChoice({
   includeLinked: boolean;
   onIncludeLinkedChange: (include: boolean) => void;
   run: ReturnType<typeof useResearchRunScope>;
+  /** No source is switched on, so which videos are already linked to one cannot be said yet. */
+  noSource: boolean;
 }) {
   const options: { value: ResearchScope; label: string }[] = [
-    { value: "withoutResult", label: "Videos in this list with no stored result" },
-    { value: "matching", label: "All videos in this list" },
+    { value: "withoutResult", label: "Only videos with no stored result" },
+    { value: "matching", label: "All videos matching the filters" },
     ...(selectedCount > 0
       ? [{ value: "selected" as const, label: `Selected videos (${selectedCount.toLocaleString()})` }]
       : []),
@@ -86,7 +89,9 @@ export function ResearchScopeChoice({
       ))}
       <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm">
         <p role="status" className="text-foreground">
-          {run.loading ? (
+          {noSource ? (
+            <span className="text-secondary">Select a source below to see how many videos the run includes.</span>
+          ) : run.loading ? (
             <span className="inline-flex items-center gap-2 text-secondary">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Counting videos…
             </span>

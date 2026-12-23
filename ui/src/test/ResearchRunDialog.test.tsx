@@ -63,7 +63,7 @@ describe("starting Research from a list", () => {
     expect(start()).toBeDisabled();
     expect(await screen.findByText(/skips 1 video already linked/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("radio", { name: "All videos in this list" }));
+    fireEvent.click(screen.getByRole("radio", { name: "All videos matching the filters" }));
     expect(await screen.findByText(/skips 2 videos already linked/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /Include videos already linked/ }));
     expect(screen.getByText("5 videos")).toBeInTheDocument();
