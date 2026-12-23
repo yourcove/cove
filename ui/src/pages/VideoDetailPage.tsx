@@ -99,7 +99,8 @@ import { PerformerTile, EntityRefBadge, StudioHeaderImage } from "../components/
 import { formatShownTitle, segmentFaceName } from "./segments/segmentDisplayUtils";
 import { VideoScrubber } from "./videoDetail/VideoTimeline";
 import { useVideoFaces } from "./videoDetail/useVideoFaces";
-import { assignPersonColors, videoPersonKeys } from "./videoDetail/segmentPeople";
+import { assignPersonColors, facePerson, faceSuggestion, videoPersonKeys } from "./videoDetail/segmentPeople";
+import { timelineName } from "./videoDetail/timelineFaces";
 import { VideoFacesList } from "./videoDetail/VideoFacesList";
 import {
   PerformerContextTagList,
@@ -539,12 +540,15 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   const detections = useMemo(() => detectionsData ?? [], [detectionsData]);
   const segmentsTabLoadError = segmentsLoadError ?? displayProfilesLoadError ?? resolvedSpansLoadError;
 
-  // Every view on this page names a face, and the segments it appears in, the same way: its own name, else its top
-  // suggested performer marked as a suggestion.
+  // Every view on this page marks a face that still has an open suggestion, also when it has a name of its own.
   const { videoFaces, facesById } = useVideoFaces(detections, segments, canReadFaces && canReadSegments);
   const playerFaces = useMemo(
     () =>
       videoFaces.map(({ face }) => {
+        if (faceSuggestion(face)) {
+          const { label, suggested } = timelineName(facePerson(face.id, face));
+          return { ...face, displayName: formatShownTitle(label, suggested) };
+        }
         const shown = segmentFaceName(face);
         return { ...face, displayName: shown ? formatShownTitle(shown.name, shown.suggested) : undefined };
       }),

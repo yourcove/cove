@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Face, ResolvedSpan, Segment } from "../api/types";
-import { assignPersonColors, faceLinkStatus, spanPerson, spanShownName } from "../pages/videoDetail/segmentPeople";
+import {
+  assignPersonColors,
+  faceLinkStatus,
+  otherSuggestionOf,
+  spanPerson,
+  spanShownName,
+} from "../pages/videoDetail/segmentPeople";
 
 function raw(id: number, overrides: Partial<Segment> = {}): Segment {
   return {
@@ -37,6 +43,28 @@ describe("grouping a video's segments by person", () => {
     expect(linkedA).toMatchObject({ name: "Person A", suggested: false, faceId: 1 });
     expect(linkedB.key).toBe(linkedA.key);
     expect(namedOnly.key).toBe(linkedA.key);
+  });
+
+  it("treats a name that its suggestion repeats as suggested, and carries along a different one", () => {
+    const suggestion = { performerId: 7, performerName: "Person A", confidence: 0.7 };
+    const unnamed = personOf(raw(1), [face(1, { topSuggestion: suggestion })]);
+    const sameName = personOf(raw(2), [face(2, { label: "person a", topSuggestion: suggestion })]);
+    expect(sameName).toMatchObject({ name: "Person A", suggested: true });
+    expect(sameName.key).toBe(unnamed.key);
+    const otherName = personOf(raw(3), [face(3, { label: "Person B", topSuggestion: suggestion })]);
+    expect(otherName).toMatchObject({ name: "Person B", suggested: false, otherSuggestion: "Person A" });
+    const ignored = personOf(raw(4), [face(4, { label: "Person A", topSuggestion: suggestion, ignored: true })]);
+    expect(ignored).toMatchObject({ name: "Person A", suggested: false });
+    expect(ignored.otherSuggestion).toBeUndefined();
+  });
+
+  it("adds no other suggestion to a name that a linked face confirms", () => {
+    const named = face(1, {
+      label: "Person B",
+      topSuggestion: { performerId: 7, performerName: "Person A", confidence: 0.7 },
+    });
+    expect(otherSuggestionOf([named])).toBe("Person A");
+    expect(otherSuggestionOf([named, face(2, { performerId: 8, performerName: "Person B" })])).toBeUndefined();
   });
 
   it("keeps a suggested performer apart from the confirmed one, and an unknown face on its own", () => {

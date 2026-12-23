@@ -21,7 +21,8 @@ import type { Route } from "../router/location";
 import type { Face, ResolvedSpan, Segment, SegmentDisplayProfile } from "../api/types";
 import {
   faceKeyLabel,
-  faceLinkStatus,
+  faceSuggestion,
+  otherSuggestionOf,
   spanPerson,
   spanShownName,
   type FaceLinkStatus,
@@ -761,6 +762,8 @@ interface PersonGroup {
   key: string;
   name: string;
   suggested: boolean;
+  /** A suggested performer other than the name, while no face of the group is linked. */
+  otherSuggestion?: string;
   section: SegmentSection;
   items: ResolvedSpan[];
   totalSec: number;
@@ -840,12 +843,12 @@ function GroupedList({
       byKey.set(person.key, group);
     }
     const groups: PersonGroup[] = Array.from(byKey.values())
-      .map(({ facesById: groupFaces, ...group }) => ({
-        ...group,
-        faces: Array.from(groupFaces.values()).sort(
+      .map(({ facesById: groupFaces, ...group }) => {
+        const faces = Array.from(groupFaces.values()).sort(
           (left, right) => right.totalSec - left.totalSec || left.faceId - right.faceId,
-        ),
-      }))
+        );
+        return { ...group, faces, otherSuggestion: otherSuggestionOf(faces.map((entry) => entry.face)) };
+      })
       .sort(compareGroups);
     return { groups, faceIdBySpanKey };
   }, [spans, rawSegmentsById, facesById]);
@@ -881,7 +884,7 @@ function GroupedList({
                 // A group with a suggested face always lists its faces, since that is where each one is accepted or
                 // rejected. A face can have a suggestion while its group carries the face's own name.
                 const listsFaces =
-                  group.faces.length > 1 || group.faces.some((entry) => faceLinkStatus(entry.face) === "suggested");
+                  group.faces.length > 1 || group.faces.some((entry) => faceSuggestion(entry.face) != null);
                 const showFaces = facesOpen.has(group.key) && listsFaces;
                 return (
                   <div key={group.key}>
@@ -908,6 +911,7 @@ function GroupedList({
                         <ShownNameText
                           name={group.name}
                           suggested={group.suggested}
+                          otherSuggestion={group.otherSuggestion}
                           className="text-sm font-medium text-foreground"
                         />
                       </button>
@@ -944,13 +948,12 @@ function GroupedList({
                     {showFaces ? (
                       <ul className="mb-1.5 ml-6 space-y-1 rounded-lg border border-border bg-surface/30 p-1.5">
                         {group.faces.map((entry) => {
-                          const suggestion =
-                            faceLinkStatus(entry.face) === "suggested" ? entry.face?.topSuggestion : undefined;
+                          const suggestion = faceSuggestion(entry.face);
                           return (
                             <li key={entry.faceId} className="flex flex-wrap items-center gap-2 text-xs">
                               <FaceCrop face={entry.face} className="h-6 w-6" />
                               <span
-                                className="min-w-0 flex-1 truncate text-foreground"
+                                className="min-w-20 flex-1 truncate text-foreground"
                                 title={faceKeyLabel(entry.face, entry.faceId)}
                               >
                                 {faceKeyLabel(entry.face, entry.faceId)}
@@ -1033,7 +1036,30 @@ function GroupedList({
 
 // A name with its "suggested" marker. The marker is hidden from screen readers, so a suggested name is read as one
 // phrase ending in "(suggested)" instead.
-function ShownNameText({ name, suggested, className = "" }: { name: string; suggested: boolean; className?: string }) {
+function ShownNameText({
+  name,
+  suggested,
+  otherSuggestion,
+  className = "",
+}: {
+  name: string;
+  suggested: boolean;
+  /** A suggested performer that differs from the name, shown after it. */
+  otherSuggestion?: string;
+  className?: string;
+}) {
+  if (otherSuggestion)
+    return (
+      // The suggestion wraps below the name rather than cutting both names off.
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm">
+        <ShownNameText name={name} suggested={false} className={className} />
+        <span className="sr-only">, </span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span aria-hidden>·</span>
+          <ShownNameText name={otherSuggestion} suggested className="text-secondary" />
+        </span>
+      </span>
+    );
   if (!suggested)
     return (
       <span className={`truncate ${className}`} title={name}>
@@ -1132,7 +1158,7 @@ function SegmentRow({
         </span>
         {!hideLabel ? (
           <span className="flex min-w-0 items-center gap-1.5 text-foreground group-hover:text-accent">
-            <ShownNameText name={label} suggested={shown.suggested} />
+            <ShownNameText name={label} suggested={shown.suggested} otherSuggestion={shown.otherSuggestion} />
           </span>
         ) : null}
         {/* A face or tag segment's name or group already says what it is; other kinds keep their label. */}

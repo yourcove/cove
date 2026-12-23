@@ -242,12 +242,25 @@ describe("VideoSegmentsPanel groups by person", () => {
     });
     expect(screen.getAllByRole("link", { name: "Open segment" })).toHaveLength(1);
 
+    // The heading shows both names, since accepting links the face to a performer with another name.
+    expect(screen.getByRole("button", { name: /^Given Name, ?Suggested Person \(suggested\)$/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show the 1 face of Given Name" }));
-    expect(screen.getByText("Suggested Person (suggested)")).toBeInTheDocument();
+    expect(screen.getAllByText("Suggested Person (suggested)")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Not them" }));
     await waitFor(() =>
       expect(mockFaces.recordSuggestionDecision).toHaveBeenCalledWith(33, { performerId: 40, decision: "reject" }),
     );
+  });
+
+  it("marks an unlinked face named after its suggestion as suggested, apart from the linked performer", () => {
+    const sameName = face(33, {
+      label: "Linked Person",
+      topSuggestion: { ...suggestion, performerName: "Linked Person" },
+    });
+    renderPanel({ facesById: new Map([...faces, sameName].map((entry) => [entry.id, entry])) });
+    expect(screen.getByRole("button", { name: "Linked Person" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Linked Person (suggested)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the 2 faces of Linked Person" })).toBeInTheDocument();
   });
 
   it("filters a segment of several faces by the face it is grouped under", () => {
