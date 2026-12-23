@@ -979,12 +979,17 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     [HttpPost("{id:int}/metadata-server/import")]
     [RequiresPermission(Permissions.VideosWrite)]
     [RequiresEntityAccess(EntityKinds.Video, Permissions.VideosWrite)]
+    [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "Edits.StudioId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<VideoDto>> ImportFromMetadataServer(int id, [FromBody] MetadataServerVideoImportRequestDto dto, CancellationToken ct)
     {
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
         if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto.Reviewed, ct) is { } outdated)
             return ReviewOutdated(outdated);
+        if (await VideoReviewEdits.ValidateAsync(db, dto.Edits, ct) is { } editError)
+            return BadRequest(new { code = "INVALID_EDIT", message = editError });
+        // Also keeps the same scene's records on other servers from filling a field the person cleared.
+        dto = VideoHandEdits.Protect(dto, VideoReviewEdits.FieldsOf(dto.Edits));
         IReadOnlyList<string> importWarnings;
 
         // Imports run concurrently (the tagger's Apply all sends several at once), and two that need the same

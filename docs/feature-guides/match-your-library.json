@@ -118,6 +118,10 @@
         {
           "type": "paragraph",
           "text": "To always leave a field out, for example Director, open Tagger settings in the toolbar and clear its tick under Fields to bring in. The field then starts unticked on every match, and you can still tick it for one video. Research uses the same list."
+        },
+        {
+          "type": "paragraph",
+          "text": "To write something yourself, for example a note at the end of the details, select the pencil on that field and type. If the field has no row on the match, choose it from Edit another field. Your text is saved when you apply the match, and later matches do not replace it unless you choose the source's value."
         }
       ]
     },

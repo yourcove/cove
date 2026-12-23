@@ -72,12 +72,17 @@ vi.mock("../components/EntityReferenceSelector", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/EntityReferenceSelector")>()),
   EntityReferenceSelector: ({
     onChange,
+    inputAriaLabel,
   }: {
     onChange: (id: number, option: { id: number; label: string }) => void;
+    inputAriaLabel?: string;
   }) => (
-    <button type="button" onClick={() => onChange(77, { id: 77, label: "Library Studio" })}>
-      Pick Library Studio
-    </button>
+    <>
+      <button type="button" onClick={() => onChange(77, { id: 77, label: "Library Studio" })}>
+        Pick Library Studio
+      </button>
+      <input aria-label={inputAriaLabel} />
+    </>
   ),
 }));
 
@@ -1002,6 +1007,110 @@ describe("VideoTagger", () => {
     const request = mocks.importFromMetadataServer.mock.calls[0][1];
     expect(request.fieldStrategies).toMatchObject({ title: "overwrite", details: "ignore", studio: "ignore" });
     expect(request.setStudio).toBe(false);
+  });
+
+  describe("typing a value in the review", () => {
+    async function review(match: Record<string, unknown> = {}) {
+      mocks.findMetadataServerByIds.mockResolvedValue([
+        { ...matchFor(123), id: "first-video-id", title: "Provider title", details: "Provider details", ...match },
+      ]);
+      const video = {
+        id: 123,
+        title: "Current title",
+        details: "Current details",
+        date: "2001-02-03",
+        studioId: 5,
+        studioName: "Current Studio",
+        files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
+        performers: [],
+        tags: [],
+        urls: [],
+        remoteIds: [{ endpoint: "https://first.example/graphql", remoteId: "first-video-id" }],
+      } as any;
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <VideoTagger videos={[video]} mode="detail" />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+      await screen.findByRole("button", { name: /^Apply/ });
+    }
+    const apply = async () => {
+      await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
+      await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+      return mocks.importFromMetadataServer.mock.calls[0][1];
+    };
+
+    it("starts from the selected value, keeps both originals in view and sends what was typed", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("button", { name: "Edit Details" }));
+      const input = screen.getByRole("textbox", { name: "Edit Details" });
+      expect(input).toHaveValue("Provider details");
+      await userEvent.type(input, " and my note");
+
+      expect(screen.getByText("Current details")).toBeInTheDocument();
+      expect(screen.getByText("Provider details", { selector: "span" })).toBeInTheDocument();
+      expect(screen.getByText("edited by you")).toBeInTheDocument();
+      expect(screen.getByText(/Details edited/)).toBeInTheDocument();
+      expect((await apply()).edits).toEqual({ details: "Provider details and my note" });
+    });
+
+    it("goes back to the tick when the edit is reset", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Title" }));
+      await userEvent.click(screen.getByRole("button", { name: "Edit Title" }));
+      expect(screen.getByRole("textbox", { name: "Edit Title" })).toHaveValue("Current title");
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Title" }), "!");
+      await userEvent.click(screen.getByRole("button", { name: "Reset Title edit" }));
+
+      expect(screen.getByRole("checkbox", { name: "Bring in Title" })).not.toBeChecked();
+      const request = await apply();
+      expect(request.edits).toBeUndefined();
+      expect(request.fieldStrategies.title).toBe("ignore");
+    });
+
+    it("edits a field the source says nothing about, and clears a date and the studio", async () => {
+      await review();
+      const another = () => screen.getByRole("combobox", { name: "Edit another field" });
+      await userEvent.selectOptions(another(), "Director");
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Director" }), "Someone");
+      await userEvent.selectOptions(another(), "Date");
+      await userEvent.clear(screen.getByRole("textbox", { name: "Edit Date" }));
+      await userEvent.selectOptions(another(), "Studio");
+      // Not on a chosen studio's own button, where Enter would take the studio off.
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "Edit Studio" })).toHaveFocus());
+      await userEvent.click(screen.getByRole("button", { name: "Pick Library Studio" }));
+      expect(within(another()).queryByRole("option", { name: "Director" })).not.toBeInTheDocument();
+
+      expect((await apply()).edits).toEqual({ director: "Someone", studioId: 77, clearFields: ["date"] });
+    });
+
+    it("does not apply a date that is not one", async () => {
+      await review();
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Edit another field" }), "Date");
+      const input = screen.getByRole("textbox", { name: "Edit Date" });
+      await userEvent.clear(input);
+      await userEvent.type(input, "2024-13");
+      expect(screen.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+      await userEvent.type(input, "{Backspace}2");
+      expect(screen.getByRole("button", { name: /^Apply/ })).toBeEnabled();
+      expect((await apply()).edits).toEqual({ date: "2024-12" });
+    });
+
+    it("keeps the edit in the side-by-side rows, where choosing a side drops it", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("button", { name: "Edit Title" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Title" }), "!");
+      await userEvent.click(screen.getByRole("button", { name: "Adjust…" }));
+      expect(screen.getByRole("textbox", { name: "Edit Title" })).toHaveValue("Provider title!");
+      expect(screen.getByRole("radio", { name: "Title from source" })).not.toBeChecked();
+
+      await userEvent.click(screen.getByRole("radio", { name: "Title from target" }));
+      expect(screen.queryByRole("textbox", { name: "Edit Title" })).not.toBeInTheDocument();
+      const request = await apply();
+      expect(request.edits).toBeUndefined();
+      expect(request.fieldStrategies.title).toBe("ignore");
+    });
   });
 
   it("tells the server to leave an unticked field alone even when this source has no value for it", async () => {
@@ -2753,6 +2862,15 @@ describe("VideoTagger", () => {
       expect(request.replaceFields).not.toContain("title");
       expect(request.collectionModes).toMatchObject({ tags: "skip", performers: "merge" });
       expect(loadFieldsToBringIn()).toMatchObject({ title: false, tags: false, performers: false, studio: true });
+    });
+
+    it("sends a typed studio instead of the scraped one", async () => {
+      await scrape(fullResult);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit Studio" }));
+      await userEvent.click(screen.getByRole("button", { name: "Pick Library Studio" }));
+      await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
+      await waitFor(() => expect(mocks.applyScrapeAttempt).toHaveBeenCalledOnce());
+      expect(mocks.applyScrapeAttempt.mock.calls[0][1].edits).toEqual({ studioId: 77 });
     });
 
     it("holds the tags, performers, studio and Apply until it answers, and leaves the other fields usable", async () => {

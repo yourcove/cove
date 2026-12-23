@@ -1,7 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, Minus, Plus, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, Minus, Pencil, Plus, Undo2 } from "lucide-react";
 import {
   diffListItems,
+  FieldEditButton,
   renderDiffValue,
   scalarStatus,
   isOfferedItem,
@@ -20,6 +21,18 @@ export function ChangeSummaryLine({ changes }: { changes: { text: string }[] }) 
     <span title={text} className="hidden min-w-0 flex-1 truncate text-[11px] text-muted sm:inline">
       {text}
     </span>
+  );
+}
+
+/** A scalar that changes nothing and is not being edited has no row of its own. */
+export function isFoldedField(field: DiffField, source: DiffRecord, target: DiffRecord, value: DiffSelection) {
+  if (field.kind === "list" || field.waiting || field.edit?.editor) return false;
+  const status = scalarStatus(field, source, target);
+  return (
+    Boolean(field.readOnly) ||
+    status === "identical" ||
+    status === "unavailable" ||
+    (status === "keptOnly" && value[field.key] !== "source")
   );
 }
 
@@ -158,16 +171,39 @@ export function MetadataDiffSummary({
 
     const status = scalarStatus(field, source, target);
     const chosen: DiffSide = value[field.key] === "source" ? "source" : "target";
-    if (
-      field.readOnly ||
-      status === "identical" ||
-      status === "unavailable" ||
-      (status === "keptOnly" && chosen === "target")
-    ) {
+    if (isFoldedField(field, source, target, value)) {
       unchanged.push(field.label);
       continue;
     }
     const render = field.render ?? renderDiffValue;
+    const editButton = field.edit ? <FieldEditButton field={field} edit={field.edit} disabled={disabled} /> : undefined;
+    if (field.edit?.editor) {
+      // Both originals stay in view under the input, so what the typed value replaces is never a guess.
+      const originals = [
+        { side: "source" as const, label: incoming, shown: source.values[field.key] },
+        { side: "target" as const, label: "Current", shown: target.values[field.key] },
+      ].filter(({ shown }) => shown != null && shown !== "");
+      rows.push(
+        <SummaryRow
+          key={field.key}
+          tone={field.edit.edited ? "edited" : "same"}
+          label={field.label}
+          how={field.edit.edited ? "edited by you" : undefined}
+          action={editButton}
+        >
+          <span id={field.edit.id} className="block">
+            {field.edit.editor(disabled)}
+          </span>
+          {originals.map(({ side, label, shown }) => (
+            <span key={side} className="mt-1 flex min-w-0 gap-1.5 text-xs text-muted">
+              <span className="shrink-0">{label}:</span>
+              <ScalarValue value={shown} render={(original) => render(original, side)} />
+            </span>
+          ))}
+        </SummaryRow>,
+      );
+      continue;
+    }
     // The server stores provenance field keys lowercased.
     const provenance = target.provenance?.[field.key] ?? target.provenance?.[field.key.toLowerCase()];
     const keepLabel = status === "conflict" || status === "keptOnly" ? `Keep ${kept}` : "Keep empty";
@@ -182,6 +218,7 @@ export function MetadataDiffSummary({
           how={[provenance, status === "conflict" ? `not in your library · keeping ${kept}` : "not in your library"]
             .filter(Boolean)
             .join(" · ")}
+          action={editButton}
         >
           <span className="text-muted">
             <ScalarValue value={source.values[field.key]} render={(value) => render(value, "source")} />
@@ -203,6 +240,7 @@ export function MetadataDiffSummary({
                 (field.sourceIsNew ? " · new, will be created" : "")
               : [provenance, status === "conflict" ? `keeping ${kept}` : "keeping empty"].filter(Boolean).join(" · ")
           }
+          action={editButton}
           tick={tick(field, ticked, (checked) => onChange({ ...value, [field.key]: checked ? "source" : "target" }))}
         >
           {!ticked && status === "conflict" ? (
@@ -301,7 +339,7 @@ function SummaryRow({
   tick,
   children,
 }: {
-  tone: "ok" | "warn" | "same" | "wait";
+  tone: "ok" | "warn" | "same" | "wait" | "edited";
   label: string;
   how?: string;
   action?: ReactNode;
@@ -314,6 +352,8 @@ function SummaryRow({
       <Check className="h-3 w-3" />
     ) : tone === "warn" ? (
       <AlertTriangle className="h-3 w-3" />
+    ) : tone === "edited" ? (
+      <Pencil className="h-3 w-3" />
     ) : (
       <Minus className="h-3 w-3" />
     );
@@ -322,7 +362,9 @@ function SummaryRow({
       ? "bg-green-400/15 text-green-400"
       : tone === "warn"
         ? "bg-amber-400/15 text-amber-400"
-        : "bg-border/60 text-muted";
+        : tone === "edited"
+          ? "bg-accent/15 text-accent"
+          : "bg-border/60 text-muted";
   return (
     <div
       data-tone={tone}

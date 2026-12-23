@@ -269,7 +269,8 @@ public sealed partial class CoveClient
     public Task<VideoDto> ImportVideoFromMetadataServiceAsync(
         VideoDto video,
         MetadataServiceSceneHandle metadataScene,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        VideoReviewEditsDto? edits = null)
         => SendAsync<VideoDto>(
             HttpMethod.Post,
             $"/api/videos/{video.Id}/metadata-server/import",
@@ -277,6 +278,7 @@ public sealed partial class CoveClient
             {
                 Endpoint = metadataScene.Endpoint.AbsoluteUri,
                 VideoId = metadataScene.Id,
+                Edits = edits,
             },
             cancellationToken);
 

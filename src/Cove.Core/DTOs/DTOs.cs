@@ -2611,6 +2611,27 @@ public record MetadataServerVideoImportRequestDto
     // Set when the record comes from a stored Research result: refuses the import when that result or a
     // record it names is no longer what the person reviewed.
     public ReviewedResearchDto? Reviewed { get; init; }
+    // Single values the person typed in the review. They win over this record and the others of the scene.
+    public VideoReviewEditsDto? Edits { get; init; }
+}
+
+/// <summary>
+/// Single values that a person typed in the review of a match, saved together with it. A field left out is
+/// not edited; an empty text clears it.
+/// </summary>
+public record VideoReviewEditsDto
+{
+    public string? Title { get; init; }
+    public string? Code { get; init; }
+    public string? Details { get; init; }
+    public string? Director { get; init; }
+    [PartialDate]
+    public string? Date { get; init; }
+    [PartialDate]
+    public string? ProductionDate { get; init; }
+    public int? StudioId { get; init; }
+    /// <summary>Clears "date", "productionDate" or "studioId".</summary>
+    public List<string>? ClearFields { get; init; }
 }
 
 public record MetadataServerEndpointDto(string Endpoint);
@@ -2672,6 +2693,8 @@ public record ApplyVideoScrapeAttemptDto(
     /// looking the scraped name up, when the studio mode is not "skip".
     /// </summary>
     public int? LinkedStudioId { get; init; }
+    /// <summary>Single values the person typed in the review of a video's scrape. They win over the scrape.</summary>
+    public VideoReviewEditsDto? Edits { get; init; }
 }
 
 public record ScrapeCollectionItemSelectionDto(string? Name, string? Action);

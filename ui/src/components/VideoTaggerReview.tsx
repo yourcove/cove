@@ -29,6 +29,7 @@ import {
   type WaitingNoteState,
 } from "./MetadataDiff";
 import { LoadedImage } from "./LoadedImage";
+import { fieldEdit, hasFieldEdit, type EditableFieldKey, type TaggerFieldEditing } from "./TaggerFieldEdits";
 
 /**
  * Adapts the video tagger's decision state (per-field strategies, collection modes, per-item
@@ -103,6 +104,10 @@ export interface TaggerReviewInput {
   performerActions: ScrapeRelationActionMap;
   tagEdits?: TaggerRelationshipEdits;
   performerEdits?: TaggerRelationshipEdits;
+  /** Lets the person type single values of their own. Without it the review only chooses between the two sides. */
+  editing?: TaggerFieldEditing;
+  /** The library studio the incoming side stands for, when known: editing the studio starts from it. */
+  incomingStudioId?: number;
   /**
    * Remembers a scraped tag name as an alias of a library tag, so it matches that tag from now on.
    * Without it the review offers no way to link a scraped tag that matched nothing.
@@ -824,12 +829,26 @@ export function buildTaggerReview(input: TaggerReviewInput) {
       .map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
   );
 
+  const { editing } = input;
+  // A field the source says nothing about has a row while the person edits it.
+  const isEditing = (key: EditableFieldKey) =>
+    editing != null && (editing.open.has(key) || hasFieldEdit(editing.edits, key));
+
   for (const key of SCALAR_KEYS) {
-    if (!normalize(result[key])) continue;
-    fields.push({ key, label: SCALAR_LABELS[key] });
-    sourceValues[key] = result[key];
+    const hasIncoming = Boolean(normalize(result[key]));
+    if (!hasIncoming && !isEditing(key)) continue;
+    sourceValues[key] = hasIncoming ? result[key] : null;
     targetValues[key] = video[key] ?? null;
-    selection[key] = input.fieldStrategies[key] === "overwrite" ? "source" : "target";
+    selection[key] = hasIncoming && input.fieldStrategies[key] === "overwrite" ? "source" : "target";
+    fields.push({
+      key,
+      label: SCALAR_LABELS[key],
+      edit:
+        editing &&
+        fieldEdit(video, editing, key, SCALAR_LABELS[key], {
+          text: (selection[key] === "source" ? result[key] : video[key]) ?? "",
+        }),
+    });
   }
   if (result.imageUrl) {
     // Two covers only ever differ by URL here, so the URLs cannot say whether they are the same
@@ -858,9 +877,15 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     const matchName = input.studioMatchName;
     // A new studio that will not be created is not set by the server, so the row cannot say it is.
     const awaitsCreate = Boolean(input.studioIsNew && !input.createStudio);
+    selection.studio = input.collectionModes.studio === "replace" && !awaitsCreate ? "source" : "target";
     fields.push({
       key: "studio",
       label: "Studio",
+      edit:
+        editing &&
+        fieldEdit(video, editing, "studio", "Studio", {
+          studioId: selection.studio === "source" ? input.incomingStudioId : video.studioId,
+        }),
       waiting: input.relationsWaiting?.studio,
       sourceIsNew: input.studioIsNew,
       onCreateSource: awaitsCreate ? input.onCreateStudio : undefined,
@@ -904,7 +929,15 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     });
     sourceValues.studio = matchName ?? scrapedStudio;
     targetValues.studio = video.studioName ?? null;
-    selection.studio = input.collectionModes.studio === "replace" && !awaitsCreate ? "source" : "target";
+  } else if (editing && isEditing("studio")) {
+    fields.push({
+      key: "studio",
+      label: "Studio",
+      edit: fieldEdit(video, editing, "studio", "Studio", { studioId: video.studioId }),
+    });
+    sourceValues.studio = null;
+    targetValues.studio = video.studioName ?? null;
+    selection.studio = "target";
   }
   // With a collection switched off, its chips are not the way back in: the presets are.
   const listField = (key: string, label: string, mode: CollectionMode, modesOnly = false): DiffField => ({

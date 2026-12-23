@@ -98,6 +98,34 @@ public sealed class VideoMetadataServerApiTests(
     }
 
     [Fact]
+    [CoversEndpoint("POST", "/api/videos/{id:int}/metadata-server/import")]
+    public async Task GivenValuesTypedInTheReview_WhenImported_ThenTheyWinOverTheRecordAndAreHandEdited()
+    {
+        var owner = AsUser();
+        var suffix = Guid.NewGuid().ToString("N");
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder().WithId($"typed-{suffix}").WithTitle($"Remote title {suffix}").Build());
+        var video = await owner.CreateVideoAsync($"Local title {suffix}", TestContext.Current.CancellationToken);
+        var studio = await owner.CreateStudioAsync($"Typed studio {suffix}", TestContext.Current.CancellationToken);
+
+        var missingStudio = () => owner.ImportVideoFromMetadataServiceAsync(video, metadataScene, TestContext.Current.CancellationToken, new VideoReviewEditsDto { StudioId = int.MaxValue });
+        var unknownField = () => owner.ImportVideoFromMetadataServiceAsync(video, metadataScene, TestContext.Current.CancellationToken, new VideoReviewEditsDto { ClearFields = ["rating"] });
+        await missingStudio.Should().ThrowAsync<InvalidOperationException>();
+        await unknownField.Should().ThrowAsync<InvalidOperationException>().WithMessage("*400*");
+        (await owner.GetVideoByIdAsync(video.Id, TestContext.Current.CancellationToken)).Title.Should().Be($"Local title {suffix}");
+
+        var imported = await owner.ImportVideoFromMetadataServiceAsync(video, metadataScene, TestContext.Current.CancellationToken,
+            new VideoReviewEditsDto { Title = "My own title", Details = "My own note", Date = "2020-05", StudioId = studio.Id });
+
+        imported.Title.Should().Be("My own title");
+        imported.Details.Should().Be("My own note");
+        imported.Date.Should().Be("2020-05");
+        imported.StudioId.Should().Be(studio.Id);
+        imported.HandEditedFields.Should().BeEquivalentTo("title", "details", "date", "studio");
+        imported.RemoteIds.Should().ContainSingle(remote => remote.RemoteId == metadataScene.Id);
+    }
+
+    [Fact]
     [CoversEndpoint("POST", "/api/videos/{id:int}/metadata-server/submit-draft")]
     public async Task GivenLinkedEntitiesWithRemoteIds_WhenDraftIsSubmitted_ThenDraftCarriesTheirRemoteIdsForTheEndpoint()
     {

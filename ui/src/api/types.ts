@@ -2969,6 +2969,19 @@ export interface ScrapeCollectionItemSelection {
   action: ScrapeCollectionItemAction;
 }
 
+/** Single values a person typed in a match's review, saved with it. An empty text clears the field. */
+export interface VideoReviewEdits {
+  title?: string;
+  code?: string;
+  details?: string;
+  director?: string;
+  date?: string;
+  productionDate?: string;
+  studioId?: number;
+  /** Clears "date", "productionDate" or "studioId". */
+  clearFields?: string[];
+}
+
 export interface ApplyVideoScrapeAttemptRequest {
   replaceFields?: string[];
   collectionModes?: Record<string, string>;
@@ -2986,6 +2999,7 @@ export interface ApplyVideoScrapeAttemptRequest {
   removedPerformerIds?: number[];
   /** A library studio linked to the scraped one for this video alone, set in its place. */
   linkedStudioId?: number;
+  edits?: VideoReviewEdits;
 }
 
 export type ApplyScrapeAttemptRequest = ApplyVideoScrapeAttemptRequest;
@@ -3516,6 +3530,7 @@ export interface MetadataServerVideoImportRequest {
   removedPerformerIds?: number[];
   /** Set for a stored Research result: the import is refused when the result or its record has changed. */
   reviewed?: ReviewedResearch;
+  edits?: VideoReviewEdits;
 }
 
 // ===== Filter Criteria =====

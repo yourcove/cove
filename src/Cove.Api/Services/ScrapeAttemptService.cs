@@ -186,6 +186,10 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         };
     }
 
+    /// <summary>Why the review's typed values cannot be saved, or null.</summary>
+    public Task<string?> ValidateEditsAsync(VideoReviewEditsDto? edits, CancellationToken ct = default)
+        => VideoReviewEdits.ValidateAsync(db, edits, ct);
+
     private async Task<ScrapeAttemptDto?> ApplyVideoAttemptInternalAsync(ScrapeAttempt attempt, ApplyVideoScrapeAttemptDto dto, string resultJson, CancellationToken ct)
     {
         if (!string.Equals(attempt.EntityType, EntityKinds.Video, StringComparison.OrdinalIgnoreCase) || attempt.EntityId == null)
@@ -209,6 +213,11 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         var collectionModes = new Dictionary<string, string>(dto.CollectionModes ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
         var tagSelections = BuildSelectionLookup(dto.TagSelections);
         var performerSelections = BuildSelectionLookup(dto.PerformerSelections);
+        // What the person typed takes the scraped value's place, so that value is neither applied nor recorded.
+        var editedFields = VideoReviewEdits.FieldsOf(dto.Edits);
+        replaceFields.ExceptWith(editedFields);
+        if (editedFields.Contains("studio"))
+            collectionModes["studio"] = "skip";
 
         var availableFields = GetAvailableVideoFields(root);
 
@@ -267,6 +276,7 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
             await HydratePerformersAsync(root, dto.CreateMissingPerformers, dto.CreateMissingTags, performerSelections, appliedPerformers.CreatedIds, ct);
         await ApplyStudioAsync(video, root, collectionModes, dto.CreateMissingStudio, dto.LinkedStudioId, ct);
         await VideoRelationshipEdits.ApplyAsync(db, video, dto.AddedTagIds, dto.RemovedTagIds, dto.AddedPerformerIds, dto.RemovedPerformerIds, tagProvenanceService, ct);
+        await VideoReviewEdits.ApplyAsync(db, video, dto.Edits, ct);
         await PerformerOccurrenceTags.ReleaseDepartedAsync(db, tagProvenanceService, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, keptForPerformers.Except(dto.AddedTagIds ?? []).ToArray(), ct);
 
         // Recorded after the hand edits, so a scraped name the person took off in the same apply is not listed.

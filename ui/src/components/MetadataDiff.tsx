@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, CircleSlash, Link2, Loader2, Plus, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CircleSlash, Link2, Loader2, Pencil, Plus, Undo2, X } from "lucide-react";
 
 /**
  * Generic two-sided review: the user compares a kept record against an incoming one and decides,
@@ -97,6 +97,20 @@ export interface DiffField {
    * note as its outcome.
    */
   waiting?: WaitingNoteState;
+  /** Lets the person type a value of their own for a scalar, in place of either side. */
+  edit?: DiffFieldEdit;
+}
+
+export interface DiffFieldEdit {
+  /** The editor's wrapper has this id, and the button that opens it the same id with `-start`. */
+  id: string;
+  /** A typed value stands in for both sides. */
+  edited: boolean;
+  /** The input, while it is open. */
+  editor?: (disabled: boolean) => ReactNode;
+  onStart: () => void;
+  /** Drops the typed value and closes the input. */
+  onReset: () => void;
 }
 
 export interface WaitingNoteState {
@@ -185,7 +199,7 @@ export function defaultDiffSelection(fields: DiffField[], source: DiffRecord, ta
 }
 
 export interface DiffChange {
-  kind: "filled" | "taken" | "conflictKept" | "listAdded" | "listRemoved" | "identical";
+  kind: "edited" | "filled" | "taken" | "conflictKept" | "listAdded" | "listRemoved" | "identical";
   text: string;
 }
 
@@ -204,7 +218,12 @@ export function summarizeDiff(fields: DiffField[], source: DiffRecord, target: D
   const filled: string[] = [];
   const taken: string[] = [];
   const conflictKept: string[] = [];
+  const edited: string[] = [];
   for (const field of fields) {
+    if (field.edit?.edited) {
+      edited.push(field.label);
+      continue;
+    }
     // Whatever it would say now is a guess, and the field says so itself.
     if (field.waiting) continue;
     if (field.kind === "list") {
@@ -256,6 +275,10 @@ export function summarizeDiff(fields: DiffField[], source: DiffRecord, target: D
   if (taken.length) {
     changes.push({ kind: "taken", text: `${join(taken)} replaced from ${incoming}` });
     changeCount += taken.length;
+  }
+  if (edited.length) {
+    changes.unshift({ kind: "edited", text: `${join(edited)} edited` });
+    changeCount += edited.length;
   }
   if (conflictKept.length)
     changes.push({ kind: "conflictKept", text: `${join(conflictKept)} kept from ${kept} (conflict)` });
@@ -335,7 +358,7 @@ export function MetadataDiff({
           field,
           kind: "scalar" as const,
           status,
-          identical: status === "identical" || status === "unavailable",
+          identical: !field.edit?.editor && (status === "identical" || status === "unavailable"),
         };
       }),
     [fields, source, target],
@@ -474,20 +497,25 @@ function ScalarRow({
 }) {
   const render = field.render ?? renderDiffValue;
   const awaitsCreate = sourceAwaitsCreate(field);
+  const edited = Boolean(field.edit?.edited);
   const option = (side: DiffSide, record: DiffRecord) => {
     const available = Object.hasOwn(record.values, field.key);
     const interactive = available && !disabled && !field.readOnly && !(side === "source" && awaitsCreate);
     // The server stores provenance field keys lowercased, so a camelCase field key also matches that form.
     const provenance = record.provenance?.[field.key] ?? record.provenance?.[field.key.toLowerCase()];
     return (
-      <label className={optionClass(chosen === side, interactive)}>
+      <label className={optionClass(!edited && chosen === side, interactive)}>
         <input
           type="radio"
           name={name}
           aria-label={`${field.label} from ${side}`}
-          checked={chosen === side}
+          checked={!edited && chosen === side}
           disabled={!interactive}
-          onChange={() => onChange(side)}
+          onChange={() => {
+            // Choosing a side is the way back from a typed value.
+            if (edited) field.edit?.onReset();
+            onChange(side);
+          }}
           className="mt-0.5 shrink-0 accent-accent"
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -509,7 +537,12 @@ function ScalarRow({
     );
   };
   // Nothing lands while the incoming value waits to be created, whatever the plain comparison says.
-  const pill = field.waiting ? (
+  const pill = edited ? (
+    <span className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
+      <Pencil className="h-3 w-3" />
+      Edited
+    </span>
+  ) : field.waiting ? (
     <WaitingNote note={field.waiting} />
   ) : awaitsCreate ? (
     <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted">
@@ -526,7 +559,12 @@ function ScalarRow({
     >
       <legend className="sr-only">{field.label}</legend>
       <div className="flex items-center justify-between gap-2 md:block md:pt-2.5">
-        <span className="text-sm font-semibold">{field.label}</span>
+        <span className="inline-flex items-center gap-1 text-sm font-semibold">
+          {field.label}
+          {field.edit && !field.edit.editor && !field.waiting ? (
+            <FieldEditButton field={field} edit={field.edit} disabled={disabled} />
+          ) : null}
+        </span>
         <span className="md:hidden">{pill}</span>
       </div>
       {field.sourceIsNew ? (
@@ -552,7 +590,43 @@ function ScalarRow({
       {option("target", target)}
       <div className="hidden items-start justify-end md:flex md:pt-2.5">{pill}</div>
       {awaitsCreate && field.linkPanel ? <div className="md:col-span-3 md:col-start-2">{field.linkPanel}</div> : null}
+      {field.edit?.editor && !field.waiting ? (
+        <div className="flex items-start gap-2 md:col-span-2 md:col-start-2">
+          <div id={field.edit.id} className="min-w-0 flex-1">
+            {field.edit.editor(disabled)}
+          </div>
+          <FieldEditButton field={field} edit={field.edit} disabled={disabled} />
+        </div>
+      ) : null}
     </fieldset>
+  );
+}
+
+/** Opens a field's own input, or puts the choice between the two sides back. */
+export function FieldEditButton({
+  field,
+  edit,
+  disabled,
+}: {
+  field: DiffField;
+  edit: DiffFieldEdit;
+  disabled: boolean;
+}) {
+  const open = Boolean(edit.editor);
+  const action = open ? (edit.edited ? "Reset" : "Cancel") : "Edit";
+  return (
+    <button
+      type="button"
+      id={open ? undefined : `${edit.id}-start`}
+      disabled={disabled}
+      onClick={open ? edit.onReset : edit.onStart}
+      aria-label={open ? `${action} ${field.label} edit` : `Edit ${field.label}`}
+      title={open ? `${action === "Reset" ? "Drop what you typed" : "Close without changing"}` : `Edit ${field.label}`}
+      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-card-hover hover:text-foreground disabled:opacity-60"
+    >
+      {open ? <Undo2 className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+      {open ? action : <span className="sr-only">Edit</span>}
+    </button>
   );
 }
 

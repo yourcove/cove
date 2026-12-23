@@ -56,10 +56,19 @@ import {
 } from "./ScrapeRelationChoices";
 import { invalidateVideoMetadataQueries } from "./videoMetadataQueryInvalidation";
 import { MetadataDiff, scalarStatus, summarizeDiff, type DiffSelection } from "./MetadataDiff";
-import { ChangeSummaryLine, MetadataDiffSummary } from "./MetadataDiffSummary";
 import { formatDate } from "../utils/dateFormat";
 import { AppliedMatchDetails } from "./AppliedMatchDetails";
 import { AppliedResearchLine } from "./AppliedResearchLine";
+import { ChangeSummaryLine, isFoldedField, MetadataDiffSummary } from "./MetadataDiffSummary";
+import {
+  EditAnotherField,
+  fieldEditsRequest,
+  hasFieldEdit,
+  invalidEditLabels,
+  withFieldEdit,
+  type TaggerFieldEditing,
+  type TaggerFieldEdits,
+} from "./TaggerFieldEdits";
 import { FieldsToBringInList } from "./FieldsToBringInList";
 import { saveFieldsToBringIn, useFieldsToBringIn, type FieldsToBringIn } from "./fieldsToBringIn";
 import { ReviewCoverPanel } from "./ReviewCoverPanel";
@@ -287,6 +296,9 @@ interface VideoSearchState {
   // Hand edits made in the review beside the scrape, as the edit form would make them.
   tagEdits?: TaggerRelationshipEdits;
   performerEdits?: TaggerRelationshipEdits;
+  // Single values the person typed. They are about the video rather than one match, so choosing another
+  // match or searching again keeps them; an apply saves them and ends them.
+  fieldEdits?: TaggerFieldEdits;
 }
 
 /** What one Apply all did, in enough detail that every row it covered is accounted for. */
@@ -1058,7 +1070,10 @@ function buildScraperVideoApplyRequest(
         : undefined,
     ...relationshipEditFields(state),
     // Only when the studio is set at all, so a studio this apply leaves alone is not checked for access.
-    linkedStudioId: collectionModes.studio === "skip" ? undefined : linkedStudioFor(result, state?.linkedStudio)?.id,
+    linkedStudioId:
+      collectionModes.studio === "skip" || hasFieldEdit(state?.fieldEdits, "studio")
+        ? undefined
+        : linkedStudioFor(result, state?.linkedStudio)?.id,
   };
 }
 
@@ -1070,6 +1085,7 @@ function relationshipEditFields(state: VideoSearchState | undefined) {
     removedTagIds: ids(state?.tagEdits?.removed),
     addedPerformerIds: ids(state?.performerEdits?.added),
     removedPerformerIds: ids(state?.performerEdits?.removed),
+    edits: fieldEditsRequest(state?.fieldEdits),
   };
 }
 
@@ -2597,6 +2613,9 @@ function TaggerVideoRow({
   const sendApply = (): Promise<Video | ScrapeAttempt> => {
     if (!selectedResult) throw new TaggerPreconditionError("No result selected");
     if (relationLookup !== "ready") throw new TaggerPreconditionError(LOOKUP_NOT_ANSWERED);
+    const invalidEdits = invalidEditLabels(state?.fieldEdits);
+    if (invalidEdits.length > 0)
+      throw new TaggerPreconditionError(`${invalidEdits.join(" and ")}: use YYYY, YYYY-MM, or YYYY-MM-DD.`);
     const collectionModes = getVideoCollectionModes(video, selectedResult, state, taggerConfig);
     const tagActions = buildVideoRelationActionMap(
       selectedResult.tagNames,
@@ -2735,6 +2754,7 @@ function TaggerVideoRow({
           result && typeof result === "object" && "importWarnings" in result ? result.importWarnings : undefined;
         onUpdateState({
           saved: true,
+          fieldEdits: undefined,
           warning: importWarnings && importWarnings.length > 0 ? importWarnings.join(" ") : undefined,
         });
         // A tag or performer this apply created is in the library now, so other rows offering the same
@@ -2743,7 +2763,7 @@ function TaggerVideoRow({
         await invalidateVideoMetadataQueries(queryClient, video.id);
       } catch {
         // The import itself succeeded, so the row stays saved and a stale list is the lesser problem.
-        onUpdateState({ saved: true });
+        onUpdateState({ saved: true, fieldEdits: undefined });
       }
     },
     // Apply all deliberately swallows a rejection so one row cannot abandon the batch, so the reason
@@ -3296,6 +3316,10 @@ function TaggerVideoRow({
               onRelationshipEditsChange={(key, edits) =>
                 onUpdateState(key === "tags" ? { tagEdits: edits } : { performerEdits: edits })
               }
+              fieldEdits={state.fieldEdits}
+              onFieldEdit={(key, value) =>
+                onUpdateState((latest) => ({ fieldEdits: withFieldEdit(latest?.fieldEdits, key, value) }))
+              }
               taggerConfig={taggerConfig}
               coverComparison={coverComparison}
               relationLookup={relationLookup}
@@ -3376,6 +3400,8 @@ interface TaggerResultsProps {
   tagEdits?: TaggerRelationshipEdits;
   performerEdits?: TaggerRelationshipEdits;
   onRelationshipEditsChange: (key: TaggerRelationshipKey, edits: TaggerRelationshipEdits) => void;
+  fieldEdits?: TaggerFieldEdits;
+  onFieldEdit: TaggerFieldEditing["onEdit"];
   taggerConfig: TaggerConfig;
   /** Whether the library lookup the tags, performers and studio depend on has answered. */
   relationLookup: RelationLookupState;
@@ -3420,6 +3446,8 @@ function TaggerResults({
   tagEdits,
   performerEdits,
   onRelationshipEditsChange,
+  fieldEdits,
+  onFieldEdit,
   taggerConfig,
   coverComparison,
   relationLookup,
@@ -3482,6 +3510,8 @@ function TaggerResults({
       tagEdits={tagEdits}
       performerEdits={performerEdits}
       onRelationshipEditsChange={i === current ? onRelationshipEditsChange : undefined}
+      fieldEdits={fieldEdits}
+      onFieldEdit={onFieldEdit}
       taggerConfig={taggerConfig}
       coverComparison={i === current ? coverComparison : undefined}
       relationLookup={relationLookup}
@@ -3604,6 +3634,8 @@ function TaggerResultRow({
   tagEdits,
   performerEdits,
   onRelationshipEditsChange,
+  fieldEdits,
+  onFieldEdit,
   taggerConfig,
   coverComparison,
   relationLookup,
@@ -3645,6 +3677,8 @@ function TaggerResultRow({
   tagEdits?: TaggerRelationshipEdits;
   performerEdits?: TaggerRelationshipEdits;
   onRelationshipEditsChange?: (key: TaggerRelationshipKey, edits: TaggerRelationshipEdits) => void;
+  fieldEdits?: TaggerFieldEdits;
+  onFieldEdit: TaggerFieldEditing["onEdit"];
   taggerConfig: TaggerConfig;
   coverComparison?: VideoCoverComparison;
   relationLookup: RelationLookupState;
@@ -3656,6 +3690,15 @@ function TaggerResultRow({
   // rows are one click away for per-item chips and hand edits.
   const [adjusting, setAdjusting] = useState(false);
   const [linkingStudio, setLinkingStudio] = useState(false);
+  const [openEdits, setOpenEdits] = useState<ReadonlySet<string>>(() => new Set());
+  const editing: TaggerFieldEditing = {
+    edits: fieldEdits,
+    open: openEdits,
+    onOpenChange: (key, open) =>
+      setOpenEdits((keys) => new Set(open ? [...keys, key] : [...keys].filter((entry) => entry !== key))),
+    onEdit: onFieldEdit,
+  };
+  const invalidEdits = invalidEditLabels(fieldEdits);
   // When the failure line goes while its Retry has focus, focus moves on to Apply rather than dropping to
   // the page with the button that had it.
   const applyButtonRef = useRef<HTMLButtonElement>(null);
@@ -3752,6 +3795,8 @@ function TaggerResultRow({
         : Object.fromEntries(Object.entries(linkedPerformers).map(([key, performer]) => [key, performer.label])),
     tagEdits,
     performerEdits,
+    editing,
+    incomingStudioId: result.studioCandidate?.localId,
   };
   const review = isSelected && detailVideo && !savedOnly ? buildTaggerReview(reviewInput) : null;
   const summary = review ? summarizeDiff(review.fields, review.source, review.target, review.selection) : null;
@@ -4001,6 +4046,14 @@ function TaggerResultRow({
             ) : null}
             {summary ? <ChangeSummaryLine changes={summary.changes} /> : null}
             <div className="ml-auto flex items-center gap-3">
+              <EditAnotherField
+                video={video}
+                shown={review.fields.filter(
+                  (field) => !isFoldedField(field, review.source, review.target, review.selection),
+                )}
+                editing={editing}
+                disabled={saving || locked}
+              />
               <button
                 type="button"
                 aria-expanded={adjusting}
@@ -4013,7 +4066,12 @@ function TaggerResultRow({
                 <button
                   ref={applyButtonRef}
                   onClick={onSave}
-                  disabled={saving || locked || relationLookup !== "ready"}
+                  disabled={saving || locked || relationLookup !== "ready" || invalidEdits.length > 0}
+                  title={
+                    invalidEdits.length > 0
+                      ? `${invalidEdits.join(" and ")}: use YYYY, YYYY-MM, or YYYY-MM-DD`
+                      : undefined
+                  }
                   className="flex items-center gap-1.5 rounded px-4 py-1.5 text-xs font-medium bg-green-600 text-white hover:bg-green-500 disabled:opacity-60"
                 >
                   {saving || relationLookup === "waiting" ? (
