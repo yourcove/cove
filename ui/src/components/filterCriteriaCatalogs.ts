@@ -12,6 +12,7 @@ import type {
 } from "../api/types";
 import { segmentLibrary } from "../api/client";
 import { formatSourceKeyLabel } from "../utils/sourceKeyLabel";
+import { VR_PROJECTIONS, VR_STEREO_MODES } from "../vr/vrLayouts";
 import type { CriteriaDefinitionList, CriterionDefinition, RelatedEntityType } from "./filterCriteriaTypes";
 
 const NON_NULL_NUMBER_MODIFIERS: CriterionModifier[] = [
@@ -74,6 +75,38 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   { id: "isVr", label: "VR", type: "bool", filterKey: "isVrCriterion" },
+  {
+    id: "vrProjection",
+    label: "VR Projection",
+    type: "enum",
+    filterKey: "vrProjectionCriterion",
+    multiSelectOptions: true,
+    searchTerms: ["fisheye", "mkx200", "flat", "3d"],
+    options: VR_PROJECTIONS.map(({ value, label }) => ({ value, label })),
+  },
+  {
+    id: "vrStereoMode",
+    label: "VR Stereo",
+    type: "enum",
+    filterKey: "vrStereoModeCriterion",
+    multiSelectOptions: true,
+    searchTerms: ["sbs", "side by side", "top bottom", "mono", "3d"],
+    options: VR_STEREO_MODES,
+  },
+  {
+    id: "vrFieldOfView",
+    label: "VR Field of View (°)",
+    type: "number",
+    filterKey: "vrFieldOfViewCriterion",
+    searchTerms: ["fov", "180", "190", "200", "360"],
+  },
+  {
+    id: "vrLayoutSet",
+    label: "VR Layout Set Manually",
+    type: "bool",
+    filterKey: "vrLayoutSetCriterion",
+    searchTerms: ["auto", "detected"],
+  },
   { id: "hasSegments", label: "Has Segments", type: "bool", filterKey: "hasSegmentsCriterion" },
   { id: "duration", label: "Duration", type: "duration", filterKey: "durationCriterion" },
   {

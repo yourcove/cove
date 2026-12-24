@@ -2803,6 +2803,8 @@ public record BulkVideoUpdateDto
     public bool? Favorite { get; init; }
     public bool? Organized { get; init; }
     public bool? IsVr { get; init; }
+    /// <summary>The VR layout to store. A <c>vr</c> entry in <see cref="ClearFields"/> goes back to detection.</summary>
+    public VrDescriptorDto? Vr { get; init; }
     public int? StudioId { get; init; }
     [PartialDate]
     public string? Date { get; init; }

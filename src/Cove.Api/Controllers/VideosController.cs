@@ -557,18 +557,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         if (dto.ProductionDate != null) { var productionDate = PartialDate.Parse(dto.ProductionDate); video.ProductionDate = productionDate.Value; video.ProductionDatePrecision = productionDate.Precision; }
         if (dto.Organized.HasValue) video.Organized = dto.Organized.Value;
         if (dto.IsVr.HasValue) video.IsVr = dto.IsVr.Value;
-        if (dto.Vr != null)
-        {
-            video.VrProjection = dto.Vr.Projection;
-            video.VrFieldOfView = dto.Vr.FieldOfView;
-            video.VrStereoMode = dto.Vr.StereoMode;
-        }
-        if (clearFields.Contains("vr"))
-        {
-            video.VrProjection = null;
-            video.VrFieldOfView = null;
-            video.VrStereoMode = null;
-        }
+        ApplyVrLayout(video, dto.Vr, clearFields.Contains("vr"));
         if (dto.StudioId.HasValue) video.StudioId = dto.StudioId;
         if (dto.Captions != null) video.Captions = string.IsNullOrWhiteSpace(dto.Captions) ? null : dto.Captions;
         if (clearFields.Contains("date")) video.Date = null;
@@ -1309,6 +1298,16 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             PartialDate.Format(performer.DeathDate, performer.DeathDatePrecision));
     }
 
+    /// <summary>Stores a layout, or with <paramref name="clear"/> goes back to the detected one.</summary>
+    private static void ApplyVrLayout(Video video, VrDescriptorDto? layout, bool clear)
+    {
+        if (layout is null && !clear)
+            return;
+        video.VrProjection = clear ? null : layout!.Projection;
+        video.VrFieldOfView = clear ? null : layout!.FieldOfView;
+        video.VrStereoMode = clear ? null : layout!.StereoMode;
+    }
+
     private static VrDescriptorDto? ResolveVr(Video video)
     {
         if (!video.IsVr)
@@ -1701,6 +1700,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             if (clearFields.Contains("director")) video.Director = null;
             if (dto.Organized.HasValue) video.Organized = dto.Organized.Value;
             if (dto.IsVr.HasValue) video.IsVr = dto.IsVr.Value;
+            ApplyVrLayout(video, dto.Vr, clearFields.Contains("vr"));
             if (dto.StudioId.HasValue) video.StudioId = dto.StudioId;
             if (dto.Date != null) { var date = PartialDate.Parse(dto.Date); video.Date = date.Value; video.DatePrecision = date.Precision; }
             if (dto.Code != null) video.Code = dto.Code;

@@ -129,6 +129,7 @@ public class VideoRepository : IVideoRepository
             }
 
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
+            query = await VrLayoutQuery.ApplyAsync(_db, query, leaf, ct);
             query = await GroupMembershipQuery.ApplyAsync(_db, query, leaf.GroupsCriterion, GroupMembershipQuery.Videos, ct);
             query = await RelatedFilterQuery.ApplySegmentsToVideosAsync(_db, query, leaf.SegmentFilterCriterion, ct);
             return includeRelatedFilters && applyPerformerCriterion

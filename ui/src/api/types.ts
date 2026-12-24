@@ -3607,6 +3607,10 @@ export interface VideoFilterCriteria {
   groupsCriterion?: MultiIdCriterion;
   organizedCriterion?: BoolCriterion;
   isVrCriterion?: BoolCriterion;
+  vrProjectionCriterion?: StringCriterion;
+  vrStereoModeCriterion?: StringCriterion;
+  vrFieldOfViewCriterion?: IntCriterion;
+  vrLayoutSetCriterion?: BoolCriterion;
   hasSegmentsCriterion?: BoolCriterion;
   pathCriterion?: StringCriterion;
   fingerprintCriterion?: FingerprintCriterion;
@@ -4118,6 +4122,7 @@ export interface BulkVideoUpdate {
   rating?: number;
   favorite?: boolean;
   organized?: boolean;
+  vr?: VrDescriptor | null;
   studioId?: number | null;
   date?: string;
   code?: string;
