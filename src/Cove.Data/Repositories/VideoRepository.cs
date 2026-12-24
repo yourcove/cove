@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.EntityFrameworkCore.Query;
 using PermissionKeys = Cove.Core.Auth.Permissions;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
@@ -19,9 +18,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
     private VideoTextSearch? _searchPlan;
     private readonly int _folderSubqueryThreshold = FolderSubqueryThreshold;
 
-    // Matching folders are sent as ids up to this many. Above it the filter covers so much of the library that
-    // PostgreSQL also plans a subquery on the folders well, and the list itself becomes slow to send and plan.
-    internal const int FolderSubqueryThreshold = 100_000;
+    internal const int FolderSubqueryThreshold = FolderFiles.SubqueryThreshold;
 
     public VideoRepository(CoveContext db) => _db = db;
 
@@ -950,90 +947,10 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
     }
 
     /// <summary>Ids of the videos with a file of their own in one of <paramref name="folders"/> or below it.</summary>
-    /// <remarks>
-    /// The folders are resolved to ids first. PostgreSQL has no statistics for a condition on a computed path, so it
-    /// expected a few thousand files under a drive that held millions, and fetched their videos one at a time. It can
-    /// estimate a list of folder ids, for one folder as well as for whole drives, because files.ParentFolderId has
-    /// statistics. A file's Path is always its folder's Path and its name, so both find the same files.
-    /// </remarks>
     private async Task<IQueryable<int>> SourcesUnderFoldersAsync(IReadOnlyCollection<string> folders, CancellationToken ct)
     {
-        var matchingFolders = _db.Folders.Where(AnyOf(folders.Select(FolderIsOrIsUnder)));
-        // Only counted against the cap, so the order is irrelevant; it keeps EF from warning about an unordered Take.
-        var folderIds = await matchingFolders.Select(folder => folder.Id).OrderBy(id => id).Take(_folderSubqueryThreshold + 1).ToArrayAsync(ct);
-        // The value can also be the full path of a file, which counts as being under itself.
-        var fileIds = await FileIdsAtAsync(folders, ct);
-
-        var files = _db.VideoFiles.Where(file => file.VideoId != null);
-        if (folderIds.Length > _folderSubqueryThreshold)
-        {
-            var allFolderIds = matchingFolders.Select(folder => folder.Id);
-            files = files.Where(file => allFolderIds.Contains(file.ParentFolderId) || fileIds.Contains(file.Id));
-        }
-        else if (fileIds.Length > 0)
-            files = files.Where(file => folderIds.Contains(file.ParentFolderId) || fileIds.Contains(file.Id));
-        else
-            files = files.Where(file => folderIds.Contains(file.ParentFolderId));
-
-        return files.Select(file => file.VideoId!.Value);
-    }
-
-    private static Expression<Func<T, bool>> AnyOf<T>(IEnumerable<Expression<Func<T, bool>>> conditions)
-        => conditions.Aggregate((left, right) => Expression.Lambda<Func<T, bool>>(
-            Expression.OrElse(left.Body, ReplacingExpressionVisitor.Replace(right.Parameters[0], left.Parameters[0], right.Body)),
-            left.Parameters));
-
-    private static Expression<Func<Folder, bool>> FolderIsOrIsUnder(string path)
-    {
-        // A drive root is stored with or without its slash.
-        var exact = path.Length > 1 ? path.TrimEnd('/') : path;
-        var prefix = path.EndsWith('/') ? path : $"{path}/";
-        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
-        {
-            exact = exact.ToLowerInvariant();
-            prefix = prefix.ToLowerInvariant();
-            return folder => folder.Path.Replace("\\", "/").ToLower() == exact
-                || folder.Path.Replace("\\", "/").ToLower().StartsWith(prefix);
-        }
-        return folder => folder.Path.Replace("\\", "/") == exact
-            || folder.Path.Replace("\\", "/").StartsWith(prefix);
-    }
-
-    /// <summary>
-    /// Ids of the video files whose full path is one of <paramref name="paths"/>. The parent folders are found first, so
-    /// the files are read through the index on folder and name; comparing the computed path would read every file.
-    /// </summary>
-    private async Task<int[]> FileIdsAtAsync(IReadOnlyCollection<string> paths, CancellationToken ct)
-    {
-        var ignoreCase = FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase;
-        string Fold(string value) => ignoreCase ? value.ToLowerInvariant() : value;
-        var parents = new List<string>();
-        var names = new List<string>();
-        foreach (var path in paths.Where(path => !path.EndsWith('/')))
-        {
-            var slash = path.LastIndexOf('/');
-            var parent = slash < 0 ? "" : Fold(path[..slash]);
-            parents.Add(parent);
-            // A drive root is stored with or without its slash.
-            parents.Add($"{parent}/");
-            names.Add(Fold(path[(slash + 1)..]));
-        }
-
-        var parentIds = await (ignoreCase
-                ? _db.Folders.Where(folder => parents.Contains(folder.Path.Replace("\\", "/").ToLower()))
-                : _db.Folders.Where(folder => parents.Contains(folder.Path.Replace("\\", "/"))))
-            .Select(folder => folder.Id).ToArrayAsync(ct);
-        if (parentIds.Length == 0)
-            return [];
-
-        var files = _db.VideoFiles.Where(file => parentIds.Contains(file.ParentFolderId));
-        files = ignoreCase
-            ? files.Where(file => names.Contains(file.Basename.ToLower()))
-            : files.Where(file => names.Contains(file.Basename));
-        var candidates = await files.Select(file => new { file.Id, file.Path }).ToListAsync(ct);
-        // With several paths, a name can also be found in the folder of another one.
-        var wanted = paths.Select(Fold).ToHashSet(StringComparer.Ordinal);
-        return [.. candidates.Where(file => wanted.Contains(Fold(file.Path.Replace('\\', '/')))).Select(file => file.Id)];
+        var folderFiles = await FolderFiles.FindAsync(_db, folders, ct, _folderSubqueryThreshold);
+        return folderFiles.Among(_db.VideoFiles.Where(file => file.VideoId != null)).Select(file => file.VideoId!.Value);
     }
 
     private static readonly string EmptyVideoFilterJson = JsonSerializer.Serialize(new VideoFilter());

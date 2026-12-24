@@ -1494,7 +1494,7 @@ public static class FilterHelpers
 
     private static string NormalizePathValue(string value) => value.Replace("\\", "/");
 
-    private static string NormalizeFolderPathValue(string value)
+    internal static string NormalizeFolderPathValue(string value)
     {
         var normalized = NormalizePathValue(value).Trim();
         while (normalized.Length > 1 && normalized.EndsWith('/') && !(normalized.Length == 3 && normalized[1] == ':'))

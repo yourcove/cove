@@ -101,6 +101,27 @@ public sealed class FilterExpressionQueryShapeTests
         Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(CriterionModifier.UnderPath)]
+    [InlineData(CriterionModifier.NotUnderPath)]
+    public async Task FacesByFolder_FindFilesByFolderIdForTheirVideosAndImagesOnly(CriterionModifier modifier)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = new CoveContext(database.CreateOptions());
+
+        var query = await FaceQueryHelpers.ApplyAppearancePathCriterionAsync(
+            db, db.Faces, new StringCriterion { Modifier = modifier, Value = "P:/" }, TestContext.Current.CancellationToken);
+        var sql = query.Select(face => face.Id).ToQueryString();
+
+        // The path of every video and image file used to be computed and compared, which timed out on large libraries.
+        Assert.DoesNotContain("\"Path\"", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM videos", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM images", sql, StringComparison.Ordinal);
+        Assert.Equal(2, sql.Split("\"ParentFolderId\" = ANY").Length - 1);
+        Assert.DoesNotContain("NOT IN", sql, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnyOfGroupsOfExcludedFolders_ReadTheVideosOnce()
     {
