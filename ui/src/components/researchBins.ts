@@ -26,7 +26,7 @@ export const RESEARCH_OUTCOMES: ResearchOutcome[] = [
   { label: "Would apply", title: "A run that applied nothing would have applied these", outcome: "WouldApply" },
   {
     label: "Not sure enough",
-    title: "Research found matches, but none was sure enough to apply",
+    title: "Research found matches, but none was sure enough, or they point at different scenes",
     outcome: "BelowThreshold",
   },
   { label: "Link in question", title: "Research doubts a link these already have", outcome: "LinkQuestioned" },

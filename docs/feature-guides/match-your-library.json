@@ -212,7 +212,7 @@
             ],
             [
               "Not sure enough",
-              "Candidates were found, none sure enough.",
+              "Matches were found, but none was sure enough, or they point at different scenes.",
               "Review it. The confidence buttons show these."
             ],
             [

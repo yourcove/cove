@@ -263,6 +263,8 @@ interface VideoSearchState {
   failedRecords?: Record<string, string>;
   /** Which of the row's folded matches the person opened. */
   opened?: OpenedMatches;
+  /** Matches are being ruled out or taken back, so Apply all leaves the row alone until that is saved. */
+  rejecting?: boolean;
   /** The stored matches that None of these ruled out together. */
   ruledOut?: SavedMatch[];
   /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
@@ -1698,6 +1700,7 @@ export function VideoTagger({
     if (dismissedIds.has(video.id) || isHiddenUnmatched(video.id)) return undefined;
     const videoState = searchStates[video.id];
     if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return undefined;
+    if (videoState.rejecting) return undefined;
     const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
     const { savedResult } = videoState;
     if (savedResult && selected.rejected) return undefined;
@@ -1728,6 +1731,7 @@ export function VideoTagger({
   const setMatchRejected = useCallback(
     async (videoId: number, matches: MetadataServerVideoMatch[], rejected: boolean) => {
       const changed = new Set<string>();
+      updateSearchState(videoId, { rejecting: true });
       try {
         for (const match of matches) {
           if (rejected) await videos.rejectMatch(videoId, match.endpoint, match.id);
@@ -1735,6 +1739,7 @@ export function VideoTagger({
           changed.add(matchKey(match));
         }
       } finally {
+        updateSearchState(videoId, { rejecting: undefined });
         // The ones the server took count, also when a later one failed.
         if (changed.size > 0) {
           updateSearchState(videoId, (state) => {
@@ -3600,7 +3605,13 @@ function MatchConfidence({
 function durationDifference(seconds: number) {
   const gap = Math.abs(seconds);
   if (gap < 1) return "exact";
-  const amount = gap < 60 ? `${Math.round(gap)}s` : `${Math.round(gap / 60)} min`;
+  const rounded = Math.round(gap);
+  const amount =
+    rounded < 60
+      ? `${rounded}s`
+      : rounded < 600
+        ? `${Math.floor(rounded / 60)} min ${rounded % 60}s`
+        : `${Math.round(gap / 60)} min`;
   return `${amount} ${seconds > 0 ? "longer" : "shorter"} than your file`;
 }
 

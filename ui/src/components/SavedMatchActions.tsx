@@ -24,18 +24,22 @@ export function SavedMatchActions({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const left = matchesLeft(matches);
-  const canUndo = ruledOut != null && left.length === 0;
+  // What the server took, so a request that failed part of the way can be finished or taken back.
+  const undoable = matches.filter(
+    (match) => match.rejected && ruledOut?.some((other) => other.endpoint === match.endpoint && other.id === match.id),
+  );
+  const canUndo = undoable.length > 0;
   // One match has its own button, and a link that is on the video is not settled by ruling it out.
   const canRuleOut = left.length > 1 && !left.some((match) => match.saved?.linked);
-  if (!canUndo && !canRuleOut && !onSearchAgain) return null;
+  if (!canUndo && !canRuleOut && !onSearchAgain && !error) return null;
 
   const setRejected = async (rejected: boolean) => {
-    const changed = rejected ? left : (ruledOut ?? []);
     setBusy(true);
     setError(undefined);
+    if (rejected) onRuledOutChange([...undoable, ...left]);
     try {
-      await onSetRejected(changed, rejected);
-      onRuledOutChange(rejected ? changed : undefined);
+      await onSetRejected(rejected ? left : undoable, rejected);
+      if (!rejected) onRuledOutChange(undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The change could not be saved.");
     } finally {
@@ -51,13 +55,14 @@ export function SavedMatchActions({
           <Undo2 className="h-3 w-3" />
           Undo all
         </button>
-      ) : canRuleOut ? (
+      ) : null}
+      {canRuleOut ? (
         <button
           type="button"
           className={button}
           disabled={busy || locked}
           onClick={() => void setRejected(true)}
-          title={`Mark all ${left.length} saved matches as not this video, the hidden unlikely ones included`}
+          title={`Mark ${left.length === 2 ? "both" : `all ${left.length}`} matches that are left as not this video, the hidden unlikely ones included`}
         >
           <X className="h-3 w-3" />
           None of these ({left.length})

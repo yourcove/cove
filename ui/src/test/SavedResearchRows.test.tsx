@@ -220,16 +220,16 @@ describe("Tagger rows from stored Research results", () => {
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(6), {
       timeout: 5000,
     });
-    // Ruled out just before the click, and answered while the row waits its turn.
+    // Ruled out just before the click, and answered while the others are applied.
     await userEvent.click(screen.getAllByRole("button", { name: "Not a match" })[5]);
-    await userEvent.click(screen.getByRole("button", { name: "Apply 6 on this page" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply 5 on this page" }));
     await waitFor(() => expect(answers).toHaveLength(5));
     for (const button of screen.getAllByRole("button", { name: "Not a match" })) expect(button).toBeDisabled();
     await act(async () => rejected());
     // The row shows the next candidate by now, but Apply all was not asked to apply that one.
-    expect(await screen.findByText("Record b7")).toBeInTheDocument();
+    expect((await screen.findAllByText("Record b7")).length).toBeGreaterThan(0);
     await act(async () => answers.forEach((answer) => answer()));
-    expect(await screen.findByText(/Applied 5, skipped 1/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled());
     expect(api.importRecord.mock.calls.map(([id]) => id)).not.toContain(7);
   });
 
@@ -264,7 +264,7 @@ describe("Tagger rows from stored Research results", () => {
       result(2, { candidates: [candidate(FIRST, "a2", 0.97, { signals: [signal("title", 1)] })] }),
     ]);
     expect(await screen.findByText("No fingerprint matches")).toBeInTheDocument();
-    expect(screen.getByText("Fingerprint matches a file as long as yours")).toBeInTheDocument();
+    expect(screen.getByText("Fingerprint matches a file about as long as yours")).toBeInTheDocument();
   });
 
   it("does not put an unlikely match in the place of one ruled out, and offers a search", async () => {
@@ -315,6 +315,52 @@ describe("Tagger rows from stored Research results", () => {
     expect(await screen.findByText("offline")).toBeInTheDocument();
     expect(await screen.findByText("20% · needed 99%")).toBeInTheDocument();
     expect(screen.queryByText("All suggestions rejected")).not.toBeInTheDocument();
+
+    // Finishing it lets Undo all take back both, the one that was saved the first time included.
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    await waitFor(() => expect(api.restoreRejectedMatch).toHaveBeenCalledTimes(1));
+    api.rejectMatch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+    await userEvent.click(await screen.findByRole("button", { name: "None of these (2)" }));
+    await userEvent.click((await screen.findAllByRole("button", { name: "Not a match" }))[0]);
+    expect(await screen.findByText("All suggestions rejected")).toBeInTheDocument();
+    api.restoreRejectedMatch.mockClear();
+    api.restoreRejectedMatch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    await screen.findByText("offline");
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    expect(await screen.findByRole("button", { name: "None of these (2)" })).toBeInTheDocument();
+    expect(api.restoreRejectedMatch).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves a row out of a bulk apply while its matches are being ruled out", async () => {
+    let answer = () => {};
+    api.rejectMatch.mockImplementation(() => new Promise<void>((resolve) => (answer = resolve)));
+    renderRows([result(1, { candidates: [candidate(FIRST, "a1", 0.97), candidate(SECOND, "b1", 0.2)] })]);
+    await userEvent.click(screen.getByRole("button", { name: "None of these (2)" }));
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
+    await act(async () => answer());
+    await act(async () => answer());
+    expect(await screen.findByText("All suggestions rejected")).toBeInTheDocument();
+  });
+
+  it("does not put an unlikely record of the same scene in the place of one ruled out, even at 0%", async () => {
+    renderRows([
+      result(1, {
+        candidates: [candidate(FIRST, "a1", 0.97), candidate(SECOND, "b1", 0.002)],
+        records: [record(FIRST, "a1", 0.97), record(SECOND, "b1", 0.002)],
+      }),
+    ]);
+    setThreshold(0);
+    await userEvent.click(screen.getByRole("button", { name: "Not a match" }));
+    expect(await screen.findByText("Only unlikely matches left")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("leaves a match that a run held back to the person, also when it is the only one", async () => {
+    renderRows([result(1, { records: [] })]);
+    expect(screen.getByText(/differ from what is on the video/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeEnabled();
   });
 
   it("says why rows are left out of a bulk apply", async () => {
@@ -408,14 +454,6 @@ describe("Tagger rows from stored Research results", () => {
     expect(screen.getByText("Found earlier, on 2025-12-01")).toBeInTheDocument();
     // The record has arrived too, so nothing changes after the test.
     expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeInTheDocument();
-  });
-
-  it("leaves a match that only an earlier run found to a person when no run chose it", async () => {
-    const kept = candidate(FIRST, "a1", 0.99, { foundAt: "2025-12-01T10:00:00Z" });
-    renderRows([result(1, { records: undefined, candidates: [kept] })]);
-    expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeInTheDocument();
-    setThreshold(80);
-    expect(screen.getByRole("button", { name: /on this page$/ })).toBeDisabled();
   });
 
   it("lets the record of an applied match be asked for again", async () => {

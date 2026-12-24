@@ -45,11 +45,11 @@ export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[
     return "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
   const live = matches.filter((match) => !match.rejected);
   if (live.length === 0) return undefined;
-  // A result from before runs stored their choice is still clear when only one match is plausible. One that
-  // was put together from several runs never chose.
-  if (!result.records?.length)
-    return !matches.some((match) => match.saved?.foundAt) &&
-      matches.filter((match) => !isUnlikelyMatch(match)).length === 1
+  if (result.records?.length === 0)
+    return "Runs found matches that were never compared with each other, or that differ from what is on the video. Compare them before you apply one.";
+  // A result from before runs stored their choice is still clear when only one match is plausible.
+  if (!result.records)
+    return matches.filter((match) => !isUnlikelyMatch(match)).length === 1
       ? undefined
       : "This result does not say which match a run would use. Open a match to review it.";
   const rejected = new Set(matches.filter((m) => m.rejected).map((m) => recordKey(m.endpoint, m.id)));
@@ -79,17 +79,17 @@ export function chooseSavedMatch(
     );
     if (applied >= 0) return applied;
   }
+  const replacesRuledOut = current != null && matches[current]?.rejected;
   for (const record of result.records ?? []) {
     if ((record.confidence ?? 0) < minPercent / 100) continue;
     const index = indexOf(record);
-    if (index >= 0) return index;
+    if (index >= 0 && !(replacesRuledOut && isUnlikelyMatch(matches[index]))) return index;
   }
   let best = 0;
   matches.forEach((match, index) => {
     if ((effectiveConfidence(match) ?? 0) > (effectiveConfidence(matches[best]) ?? 0)) best = index;
   });
-  if (current != null && matches[current]?.rejected && (matches[best].rejected || isUnlikelyMatch(matches[best])))
-    return current;
+  if (replacesRuledOut && (matches[best].rejected || isUnlikelyMatch(matches[best]))) return current;
   return best;
 }
 
@@ -182,7 +182,7 @@ export function savedFingerprintNote(match: Pick<SavedMatch, "signals">): string
   const signals = match.signals ?? [];
   if (!signals.some((signal) => FINGERPRINT_SIGNALS.includes(signal.key))) return undefined;
   return signals.some((signal) => signal.key === "fingerprint-duration" && signal.weight > 0)
-    ? "Fingerprint matches a file as long as yours"
+    ? "Fingerprint matches a file about as long as yours"
     : "Fingerprint matches";
 }
 
