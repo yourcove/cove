@@ -155,7 +155,7 @@
         {
           "type": "image",
           "src": "assets/research-dialog.webp",
-          "alt": "Research dialog with a choice of videos, the number of videos in the run, the 95% threshold and one metadata server",
+          "alt": "Research dialog with a choice of videos, the number of videos in the run, the choice that applies nothing selected and one metadata server",
           "caption": "The dialog shows how many videos a run includes before you start it."
         },
         {
