@@ -40,6 +40,7 @@ public sealed class VideoResearchResultTests
                 Organized = true,
                 ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.Applied },
                 ResearchConfidenceCriterion = new IntCriterion { Value = 100 },
+                ResearchWaitingCriterion = new BoolCriterion { Value = true },
             },
             null, null, Ct);
 
@@ -48,8 +49,8 @@ public sealed class VideoResearchResultTests
         Assert.Equal(1, Count(VideoMatchOutcomes.BelowThreshold, 80));
         Assert.Equal(0, Count(VideoMatchOutcomes.BelowThreshold, 50));
         Assert.Equal(1, Count(VideoMatchOutcomes.BelowThreshold, 0));
-        Assert.Equal(1, Count(VideoMatchOutcomes.Applied));
-        Assert.Equal(1, Count(VideoMatchOutcomes.WouldApply));
+        Assert.Equal(1, Count(VideoMatchOutcomes.Applied, 95));
+        Assert.Equal(1, Count(VideoMatchOutcomes.WouldApply, 95));
         Assert.Equal(2, Count(VideoMatchOutcomes.NoStoredResult));
         Assert.Equal(8, bins.Sum(bin => bin.Count));
     }

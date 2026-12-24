@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResearchBin } from "../api/types";
 import { ResearchPanel } from "../components/ResearchPanel";
-import { RESEARCH_BINS, activeResearchBin, withResearchBin } from "../components/researchBins";
+import { RESEARCH_OUTCOMES, RESEARCH_RANGES, readResearchFilter, withResearchFilter } from "../components/researchBins";
 
 const api = vi.hoisted(() => ({ jobs: vi.fn(), history: vi.fn(), load: vi.fn(), bins: vi.fn() }));
 vi.mock("../api/client", () => ({ jobs: { list: api.jobs, history: api.history } }));
@@ -70,7 +70,10 @@ describe("ResearchPanel", () => {
     api.bins.mockResolvedValue([
       { outcome: "BelowThreshold", fromPercent: 95, count: 3 },
       { outcome: "BelowThreshold", fromPercent: 80, count: 4 },
-      { outcome: "Applied", count: 5 },
+      { outcome: "WouldApply", fromPercent: 95, count: 2 },
+      { outcome: "Applied", fromPercent: 80, count: 5 },
+      // Applied from a scraper, which gives no confidence.
+      { outcome: "Applied", count: 1 },
     ] satisfies ResearchBin[]);
   });
   afterEach(() => {
@@ -78,41 +81,48 @@ describe("ResearchPanel", () => {
     vi.clearAllMocks();
   });
 
-  it("sets the page's filter from a bin, beside its other criteria, and takes it off again", async () => {
+  it("filters by waiting and by confidence apart from each other, beside the page's other criteria", async () => {
     render(wrap(<List ids={[1]} filter={{ organized: true }} />));
+    const range = { researchConfidenceCriterion: { value: 80, value2: 94, modifier: "BETWEEN" } };
+    const waiting = { researchWaitingCriterion: { value: true } };
+    // Any result: 4 that wait and 5 that were applied.
+    await userEvent.click(await screen.findByRole("button", { name: "80–94% 9" }));
+    expect(filterChanges).toHaveBeenLastCalledWith({ organized: true, ...range });
+
+    // The waiting filter is the page's own; a range keeps it and counts only what waits.
+    cleanup();
+    render(wrap(<List ids={[1]} filter={{ organized: true, ...waiting }} />));
     const bin = await screen.findByRole("button", { name: "80–94% 4" });
     await userEvent.click(bin);
+    expect(filterChanges).toHaveBeenLastCalledWith({ organized: true, ...waiting, ...range });
+    expect(bin).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(bin);
+    expect(filterChanges).toHaveBeenLastCalledWith({ organized: true, ...waiting });
+    await userEvent.click(screen.getByRole("button", { name: "Applied 6" }));
     expect(filterChanges).toHaveBeenLastCalledWith({
       organized: true,
-      researchOutcomeCriterion: { value: "BelowThreshold", modifier: "EQUALS" },
-      researchConfidenceCriterion: { value: 80, value2: 94, modifier: "BETWEEN" },
+      researchOutcomeCriterion: { value: "Applied", modifier: "EQUALS" },
     });
-    expect(bin).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(bin);
-    expect(filterChanges).toHaveBeenLastCalledWith({ organized: true });
+    expect(screen.getByRole("button", { name: "Review waiting matches (9)" })).toBeInTheDocument();
   });
 
-  it("says that the confidence bins hold only what waits for review", async () => {
-    render(wrap(<List ids={[1]} />));
-    const waiting = await screen.findByRole("group", { name: "Waiting for review" });
-    const other = screen.getByRole("group", { name: "Other results" });
-    expect(within(other).getByRole("button", { name: /^Applied/ })).toBeInTheDocument();
-    expect(screen.queryByText(/Only matches waiting for review are shown/)).not.toBeInTheDocument();
-    await userEvent.click(within(waiting).getByRole("button", { name: /^80–94%/ }));
-    expect(screen.getByText(/Only matches waiting for review are shown/)).toBeInTheDocument();
-    await userEvent.click(within(other).getByRole("button", { name: /^Applied/ }));
-    expect(screen.queryByText(/Only matches waiting for review are shown/)).not.toBeInTheDocument();
-  });
-
-  it("reads every bin back from the filter it sets", () => {
-    for (const bin of RESEARCH_BINS) expect(activeResearchBin(withResearchBin({}, bin))).toBe(bin);
-    expect(activeResearchBin({})).toBeUndefined();
+  it("reads every choice back from the filter it sets", () => {
+    for (const range of RESEARCH_RANGES)
+      for (const waiting of [true, false])
+        expect(readResearchFilter(withResearchFilter({}, { waiting, range }))).toEqual({ waiting, range });
+    for (const outcome of RESEARCH_OUTCOMES)
+      expect(readResearchFilter(withResearchFilter({}, { outcome }))).toEqual({ waiting: false, outcome });
   });
 
   it("points to the surest waiting matches before another run", async () => {
     render(wrap(<List ids={[1]} />));
-    await userEvent.click(await screen.findByRole("button", { name: "Review waiting matches (7)" }));
-    expect(screen.getByRole("button", { name: "95% and above 3" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(await screen.findByRole("button", { name: "Review waiting matches (9)" }));
+    expect(screen.getByRole("button", { name: "95% and above 5" })).toHaveAttribute("aria-pressed", "true");
+    expect(filterChanges).toHaveBeenLastCalledWith({
+      researchWaitingCriterion: { value: true },
+      researchConfidenceCriterion: { value: 95, value2: 100, modifier: "BETWEEN" },
+    });
   });
 
   it("keeps the rows under review while the list and its results change behind them", async () => {
@@ -144,13 +154,13 @@ describe("ResearchPanel", () => {
   });
 
   it("offers the next bin when the last page of one is done", async () => {
-    render(wrap(<List ids={[1]} filter={withResearchBin({}, RESEARCH_BINS[1])} />));
+    render(wrap(<List ids={[1]} filter={withResearchFilter({}, { waiting: true, range: RESEARCH_RANGES[0] })} />));
     await userEvent.click(await screen.findByRole("button", { name: "Review 80–94% (4)" }));
     expect(screen.getByRole("button", { name: "80–94% 4" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("explains an empty Link in question bin", async () => {
-    render(wrap(<List ids={[]} filter={withResearchBin({}, RESEARCH_BINS[5])} />));
+    render(wrap(<List ids={[]} filter={withResearchFilter({}, { outcome: RESEARCH_OUTCOMES[1] })} />));
     expect(await screen.findByText(/only for videos that already have a link/)).toBeInTheDocument();
     expect(api.load).not.toHaveBeenCalled();
   });

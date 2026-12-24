@@ -3,6 +3,7 @@ using Cove.Core.Interfaces;
 using Cove.Data;
 using Cove.Data.Repositories;
 using Cove.Tests.Postgres;
+using Microsoft.EntityFrameworkCore;
 
 namespace Cove.Tests;
 
@@ -46,8 +47,19 @@ public sealed class VideoResearchFilterTests
         {
             ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.NoStoredResult },
         }));
-        // Both together, as a confidence bin sets them.
-        Assert.Equal([1, 2], await FindAsync(new VideoFilter
+        // Waiting is asked apart from the confidence and combines with it.
+        await context.VideoMatchResults.Where(result => result.VideoId == 1).ExecuteUpdateAsync(
+            set => set.SetProperty(result => result.Outcome, VideoMatchOutcomes.WouldApply), TestContext.Current.CancellationToken);
+        await context.VideoMatchResults.Where(result => result.VideoId == 3).ExecuteUpdateAsync(
+            set => set.SetProperty(result => result.Outcome, VideoMatchOutcomes.Applied), TestContext.Current.CancellationToken);
+        Assert.Equal([1, 2, 4, 5, 6], await FindAsync(new VideoFilter { ResearchWaitingCriterion = new BoolCriterion { Value = true } }));
+        Assert.Equal([3, 7, 8], await FindAsync(new VideoFilter { ResearchWaitingCriterion = new BoolCriterion { Value = false } }));
+        Assert.Equal([4], await FindAsync(new VideoFilter
+        {
+            ResearchWaitingCriterion = new BoolCriterion { Value = true },
+            ResearchConfidenceCriterion = new IntCriterion { Modifier = CriterionModifier.Between, Value = 80, Value2 = 94 },
+        }));
+        Assert.Equal([2], await FindAsync(new VideoFilter
         {
             ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.BelowThreshold },
             ResearchConfidenceCriterion = new IntCriterion { Modifier = CriterionModifier.Between, Value = 95, Value2 = 100 },

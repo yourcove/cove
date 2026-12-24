@@ -2385,7 +2385,7 @@ public record ResearchBinDto
 {
     /// <summary>One of VideoMatchOutcomes, NoStoredResult included.</summary>
     public string Outcome { get; init; } = string.Empty;
-    /// <summary>For the results that wait for a person: the lowest whole percent of the bin.</summary>
+    /// <summary>How sure the best match is: the lowest whole percent of the range. Null without a confidence.</summary>
     public int? FromPercent { get; init; }
     public int Count { get; init; }
 }

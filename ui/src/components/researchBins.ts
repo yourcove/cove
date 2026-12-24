@@ -1,122 +1,106 @@
-import type { CriterionModifier, ResearchBin } from "../api/types";
+import type { ResearchBin } from "../api/types";
 
-export interface ResearchBinDefinition {
-  id: string;
+/** A range of how sure the best match is, in whole percent as a row shows it. */
+export interface ResearchRange {
+  label: string;
+  title: string;
+  from: number;
+  to: number;
+}
+
+export interface ResearchOutcome {
   label: string;
   title: string;
   outcome: string;
-  /** Whole percent, as a row shows it. Only for the results that wait for a person. */
-  from?: number;
-  to?: number;
-  /** The person has something to decide here, best first. */
-  review?: boolean;
 }
 
-/** Every stored result is in exactly one of these, and so is every item without one. */
-export const RESEARCH_BINS: ResearchBinDefinition[] = [
+/** Surest first. They leave no gap and do not overlap. */
+export const RESEARCH_RANGES: ResearchRange[] = [
+  { label: "95% and above", title: "The best match is at least 95% sure", from: 95, to: 100 },
+  { label: "80–94%", title: "The best match is 80% to 94% sure", from: 80, to: 94 },
+  { label: "50–79%", title: "The best match is 50% to 79% sure", from: 50, to: 79 },
+  { label: "Under 50%", title: "The best match is more likely wrong than right", from: 0, to: 49 },
+];
+
+export const RESEARCH_OUTCOMES: ResearchOutcome[] = [
+  { label: "Would apply", title: "A run that applied nothing would have applied these", outcome: "WouldApply" },
+  { label: "Link in question", title: "Research doubts a link these already have", outcome: "LinkQuestioned" },
   {
-    id: "would-apply",
-    label: "Would apply",
-    title: "A run that applied nothing would have applied these",
-    outcome: "WouldApply",
-    review: true,
-  },
-  {
-    id: "95",
-    label: "95% and above",
-    title: "Waiting for review. The best match is at least 95% sure",
-    outcome: "BelowThreshold",
-    from: 95,
-    to: 100,
-    review: true,
-  },
-  {
-    id: "80",
-    label: "80–94%",
-    title: "Waiting for review. The best match is 80% to 94% sure",
-    outcome: "BelowThreshold",
-    from: 80,
-    to: 94,
-    review: true,
-  },
-  {
-    id: "50",
-    label: "50–79%",
-    title: "Waiting for review. The best match is 50% to 79% sure",
-    outcome: "BelowThreshold",
-    from: 50,
-    to: 79,
-    review: true,
-  },
-  {
-    id: "0",
-    label: "Under 50%",
-    title: "Waiting for review. The best match is more likely wrong than right",
-    outcome: "BelowThreshold",
-    from: 0,
-    to: 49,
-    review: true,
-  },
-  {
-    id: "link",
-    label: "Link in question",
-    title: "Research doubts a link these already have",
-    outcome: "LinkQuestioned",
-  },
-  {
-    id: "none",
     label: "No candidates",
     title: "No server had a match, or you ruled every match out",
     outcome: "NoCandidates",
   },
-  { id: "failed", label: "Failed", title: "Research could not finish these", outcome: "Failed" },
-  { id: "applied", label: "Applied", title: "A match was applied", outcome: "Applied" },
-  {
-    id: "unstored",
-    label: "No stored result",
-    title: "No run has stored a result for these",
-    outcome: "NoStoredResult",
-  },
+  { label: "Failed", title: "Research could not finish these", outcome: "Failed" },
+  { label: "Applied", title: "A match was applied", outcome: "Applied" },
+  { label: "No stored result", title: "No run has stored a result for these", outcome: "NoStoredResult" },
 ];
 
-export function binCount(bin: ResearchBinDefinition, bins: ResearchBin[] | undefined): number {
-  return (
-    bins?.find((entry) => entry.outcome === bin.outcome && (entry.fromPercent ?? undefined) === bin.from)?.count ?? 0
-  );
+/** What a person has to decide on; the same outcomes as the server's waiting filter. */
+const WAITING_OUTCOMES = ["WouldApply", "BelowThreshold"];
+
+export interface ResearchFilter {
+  waiting: boolean;
+  range?: ResearchRange;
+  outcome?: ResearchOutcome;
 }
 
-type Criterion = { value?: unknown; value2?: unknown; modifier?: CriterionModifier } | undefined;
+type ObjectFilter = Record<string, unknown>;
+type Criterion = { value?: unknown; value2?: unknown; modifier?: string } | undefined;
 
-/** The bin the page's own filter amounts to, so a filter set by hand or from the address shows here too. */
-export function activeResearchBin(objectFilter: Record<string, unknown>): ResearchBinDefinition | undefined {
-  const outcome = objectFilter.researchOutcomeCriterion as Criterion;
+/** How many items have this kind of result. */
+export function researchCount(
+  bins: ResearchBin[] | undefined,
+  { waiting = false, range, outcome }: Partial<ResearchFilter>,
+): number {
+  return (bins ?? [])
+    .filter(
+      (bin) =>
+        (!waiting || WAITING_OUTCOMES.includes(bin.outcome)) &&
+        (!range || bin.fromPercent === range.from) &&
+        (!outcome || bin.outcome === outcome.outcome),
+    )
+    .reduce((sum, bin) => sum + bin.count, 0);
+}
+
+/** What the page's own filter says about research, so one set by hand or from the address shows here too. */
+export function readResearchFilter(objectFilter: ObjectFilter): ResearchFilter {
+  const waiting = objectFilter.researchWaitingCriterion as Criterion;
   const confidence = objectFilter.researchConfidenceCriterion as Criterion;
-  if (!outcome || (outcome.modifier && outcome.modifier !== "EQUALS")) return undefined;
-  return RESEARCH_BINS.find(
-    (bin) =>
-      bin.outcome === outcome.value &&
-      (bin.from == null
-        ? !confidence
-        : confidence?.modifier === "BETWEEN" &&
-          Number(confidence.value) === bin.from &&
-          Number(confidence.value2) === bin.to),
-  );
-}
-
-/** The page's filter with its research criteria set to one bin, or taken off. Every other criterion stays. */
-export function withResearchBin(objectFilter: Record<string, unknown>, bin: ResearchBinDefinition | undefined) {
-  const { researchOutcomeCriterion: _outcome, researchConfidenceCriterion: _confidence, ...rest } = objectFilter;
-  if (!bin) return rest;
+  const outcome = objectFilter.researchOutcomeCriterion as Criterion;
   return {
-    ...rest,
-    researchOutcomeCriterion: { value: bin.outcome, modifier: "EQUALS" },
-    ...(bin.from == null
-      ? {}
-      : { researchConfidenceCriterion: { value: bin.from, value2: bin.to, modifier: "BETWEEN" } }),
+    waiting: waiting?.value === true,
+    range:
+      confidence?.modifier === "BETWEEN"
+        ? RESEARCH_RANGES.find(
+            (range) => Number(confidence.value) === range.from && Number(confidence.value2) === range.to,
+          )
+        : undefined,
+    outcome:
+      outcome && (!outcome.modifier || outcome.modifier === "EQUALS")
+        ? RESEARCH_OUTCOMES.find((entry) => entry.outcome === outcome.value)
+        : undefined,
   };
 }
 
-/** The bin to look at next: the surest one that waits for a person, other than the one just worked through. */
-export function nextReviewBin(bins: ResearchBin[] | undefined, current?: ResearchBinDefinition) {
-  return RESEARCH_BINS.find((bin) => bin.review && bin.id !== current?.id && binCount(bin, bins) > 0);
+/** The page's filter with its research criteria replaced by these. Every other criterion stays. */
+export function withResearchFilter(objectFilter: ObjectFilter, next: Partial<ResearchFilter>): ObjectFilter {
+  const {
+    researchOutcomeCriterion: _outcome,
+    researchConfidenceCriterion: _confidence,
+    researchWaitingCriterion: _waiting,
+    ...rest
+  } = objectFilter;
+  return {
+    ...rest,
+    ...(next.waiting ? { researchWaitingCriterion: { value: true } } : {}),
+    ...(next.range
+      ? { researchConfidenceCriterion: { value: next.range.from, value2: next.range.to, modifier: "BETWEEN" } }
+      : {}),
+    ...(next.outcome ? { researchOutcomeCriterion: { value: next.outcome.outcome, modifier: "EQUALS" } } : {}),
+  };
+}
+
+/** The range to review next: the surest with waiting matches, other than the one just worked through. */
+export function nextReviewRange(bins: ResearchBin[] | undefined, current?: ResearchRange) {
+  return RESEARCH_RANGES.find((range) => range !== current && researchCount(bins, { waiting: true, range }) > 0);
 }

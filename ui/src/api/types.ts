@@ -3415,7 +3415,7 @@ export interface VideoMatchResultCandidate {
 /** How many of a list's videos have a stored Research result of one kind. */
 export interface ResearchBin {
   outcome: string;
-  /** For results that wait for a person: the lowest whole percent of the bin. */
+  /** How sure the best match is: the lowest whole percent of the range. Absent without a confidence. */
   fromPercent?: number;
   count: number;
 }
@@ -3673,6 +3673,8 @@ export interface VideoFilterCriteria {
   researchOutcomeCriterion?: StringCriterion;
   /** Whole percent, as shown beside the best candidate. */
   researchConfidenceCriterion?: IntCriterion;
+  /** Whether the last Research run left a match for a person to decide on. */
+  researchWaitingCriterion?: BoolCriterion;
   urlCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
   productionDateCriterion?: DateCriterion;

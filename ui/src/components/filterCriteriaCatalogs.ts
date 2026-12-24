@@ -78,6 +78,13 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
     modifiers: NON_NULL_NUMBER_MODIFIERS,
     searchTerms: ["research", "identify", "match", "confidence", "sure"],
   },
+  {
+    id: "researchWaiting",
+    label: "Waiting for Research Review",
+    type: "bool",
+    filterKey: "researchWaitingCriterion",
+    searchTerms: ["research", "identify", "match", "review", "waiting", "confidence"],
+  },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "likeCounter", label: "Likes", type: "number", filterKey: "likeCounterCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },

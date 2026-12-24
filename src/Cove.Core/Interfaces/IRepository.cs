@@ -418,6 +418,11 @@ public class VideoFilter
     /// shown beside it: 94.9% is 94, so 80 to 94 and 95 to 100 do not overlap and leave nothing out.
     /// </summary>
     public IntCriterion? ResearchConfidenceCriterion { get; set; }
+    /// <summary>
+    /// Whether the last Research run left the video a match for a person to decide on: one below its threshold,
+    /// or one a dry run would have applied.
+    /// </summary>
+    public BoolCriterion? ResearchWaitingCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public StringCriterion? CodeCriterion { get; set; }
     public StringCriterion? DetailsCriterion { get; set; }

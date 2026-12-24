@@ -831,6 +831,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         {
             filter.ResearchOutcomeCriterion = null;
             filter.ResearchConfidenceCriterion = null;
+            filter.ResearchWaitingCriterion = null;
             var matchingIds = await ApplyExtensionCriteriaAsync(filter, req.FindFilter ?? new FindFilter(), req.FilterExpression, ct);
             // An empty list of ids would not narrow the filter at all.
             return Ok(matchingIds.Count == 0 ? [] : await bins.CountAsync(new VideoFilter { Ids = [.. matchingIds] }, null, null, ct));
@@ -853,6 +854,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         {
             filter.ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.NoStoredResult };
             filter.ResearchConfidenceCriterion = null;
+            filter.ResearchWaitingCriterion = null;
         }
 
         var found = await FindIds(new VideoFilteredQueryRequest { FindFilter = req.FindFilter, ObjectFilter = filter, FilterExpression = req.FilterExpression }, ct);

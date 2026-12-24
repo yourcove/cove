@@ -5,12 +5,13 @@ import { jobs } from "../api/client";
 import type { ResearchBin } from "../api/types";
 import { ResearchIcon } from "./ResearchIcon";
 import {
-  RESEARCH_BINS,
-  activeResearchBin,
-  binCount,
-  nextReviewBin,
-  withResearchBin,
-  type ResearchBinDefinition,
+  RESEARCH_OUTCOMES,
+  RESEARCH_RANGES,
+  nextReviewRange,
+  readResearchFilter,
+  researchCount,
+  withResearchFilter,
+  type ResearchFilter,
 } from "./researchBins";
 
 interface StoredResult {
@@ -94,11 +95,26 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
     enabled: bins != null,
     placeholderData: (previous) => previous,
   });
-  const active = activeResearchBin(objectFilter);
-  const waiting = RESEARCH_BINS.filter((bin) => bin.review).reduce((sum, bin) => sum + binCount(bin, binCounts), 0);
-  const next = nextReviewBin(binCounts, active);
-  const chooseBin = (bin: ResearchBinDefinition | undefined) =>
-    onObjectFilterChange(withResearchBin(objectFilter, bin));
+  const active = readResearchFilter(objectFilter);
+  const waiting = researchCount(binCounts, { waiting: true });
+  const next = nextReviewRange(binCounts, active.waiting ? active.range : undefined);
+  const setFilter = (filter: Partial<ResearchFilter>) => onObjectFilterChange(withResearchFilter(objectFilter, filter));
+  const binButton = (bin: { label: string; title: string }, count: number, pressed: boolean, onClick: () => void) => (
+    <button
+      key={bin.label}
+      type="button"
+      aria-pressed={pressed}
+      title={bin.title}
+      onClick={onClick}
+      className={`rounded border px-2.5 py-1 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
+        pressed
+          ? "border-accent bg-accent/15 text-foreground"
+          : "border-border bg-input text-secondary hover:text-foreground"
+      }`}
+    >
+      {bin.label} <span className="font-semibold tabular-nums">{binCounts ? count.toLocaleString() : "…"}</span>
+    </button>
+  );
 
   // The rows a person is reviewing are a snapshot: an apply that takes a row out of the filter, or a run
   // that stores new results, changes the list behind them but never the rows. They ask for the new ones.
@@ -143,10 +159,10 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
         ? { label: "Next page", run: () => onPageChange(page + 1) }
         : totalCount > 0 && items.length === 0 && page > 1
           ? { label: `Show the ${named(totalCount)} left`, run: () => onPageChange(1) }
-          : next && active?.review
+          : next && active.waiting && active.range
             ? {
-                label: `Review ${next.label} (${binCount(next, binCounts).toLocaleString()})`,
-                run: () => chooseBin(next),
+                label: `Review ${next.label} (${researchCount(binCounts, { waiting: true, range: next }).toLocaleString()})`,
+                run: () => setFilter({ waiting: true, range: next }),
               }
             : undefined;
 
@@ -158,8 +174,8 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
             <ResearchIcon className="h-5 w-5 text-accent" />
             Research
           </h2>
-          {waiting > 0 && next && !active?.review && (
-            <button type="button" onClick={() => chooseBin(next)} className={primaryClass}>
+          {waiting > 0 && next && !active.waiting && (
+            <button type="button" onClick={() => setFilter({ waiting: true, range: next })} className={primaryClass}>
               Review waiting matches ({waiting.toLocaleString()})
             </button>
           )}
@@ -198,42 +214,24 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
               Latest result of each {singular} in this list, from all runs
             </p>
             <div role="group" aria-labelledby="research-bins-label" className="flex flex-wrap gap-x-6 gap-y-2">
-              {BIN_GROUPS.map((group) => (
-                <div key={group.label} role="group" aria-label={group.label}>
-                  <p className="mb-1 text-xs font-medium text-secondary">{group.label}</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {group.bins.map((bin) => {
-                      const pressed = active?.id === bin.id;
-                      return (
-                        <button
-                          key={bin.id}
-                          type="button"
-                          aria-pressed={pressed}
-                          title={bin.title}
-                          onClick={() => chooseBin(pressed ? undefined : bin)}
-                          className={`rounded border px-2.5 py-1 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
-                            pressed
-                              ? "border-accent bg-accent/15 text-foreground"
-                              : "border-border bg-input text-secondary hover:text-foreground"
-                          }`}
-                        >
-                          {bin.label}{" "}
-                          <span className="font-semibold tabular-nums">
-                            {binCounts ? binCount(bin, binCounts).toLocaleString() : "…"}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+              <BinGroup label={active.waiting ? "Confidence, waiting only" : "Confidence, any result"}>
+                {RESEARCH_RANGES.map((range) =>
+                  binButton(
+                    range,
+                    researchCount(binCounts, { waiting: active.waiting, range }),
+                    active.range === range,
+                    () => setFilter({ waiting: active.waiting, range: active.range === range ? undefined : range }),
+                  ),
+                )}
+              </BinGroup>
+              <BinGroup label="Result">
+                {RESEARCH_OUTCOMES.map((outcome) =>
+                  binButton(outcome, researchCount(binCounts, { outcome }), active.outcome === outcome, () =>
+                    setFilter(active.outcome === outcome ? {} : { outcome }),
+                  ),
+                )}
+              </BinGroup>
             </div>
-            {active?.from != null && (
-              <p className="mt-1.5 text-xs text-muted">
-                Only matches waiting for review are shown. The ones already applied are under Applied, whatever their
-                confidence.
-              </p>
-            )}
             {binsFailed && <p className="mt-1.5 text-xs text-red-400">The results could not be counted.</p>}
           </div>
         ) : (
@@ -262,9 +260,9 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
         </p>
       ) : rows.items.length === 0 ? (
         <p className="px-4 py-12 text-center text-sm text-secondary">
-          {active?.id === "link"
+          {active.outcome?.outcome === "LinkQuestioned"
             ? `No links are in question. This is only for ${plural} that already have a link: a run lists one here when the evidence points to another record.`
-            : active
+            : active.waiting || active.range || active.outcome
               ? `No ${plural} in this list have this result.`
               : `No ${plural} match the filters.`}
         </p>
@@ -293,8 +291,11 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
 
 const NOTHING: never[] = [];
 
-/** The confidence buttons hold only what waits for a person, so they stand apart under a label that says so. */
-const BIN_GROUPS = [
-  { label: "Waiting for review", bins: RESEARCH_BINS.filter((bin) => bin.review) },
-  { label: "Other results", bins: RESEARCH_BINS.filter((bin) => !bin.review) },
-];
+function BinGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <p className="mb-1 text-xs font-medium text-secondary">{label}</p>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  );
+}

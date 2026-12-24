@@ -361,6 +361,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
         {
             filter.ResearchOutcomeCriterion = null;
             filter.ResearchConfidenceCriterion = null;
+            filter.ResearchWaitingCriterion = null;
         }
 
         var query = await BuildFilteredQueryAsync(filter, findFilter, ct: ct, expression: expression);
@@ -370,8 +371,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
                 (video, result) => new
                 {
                     Outcome = result == null ? VideoMatchOutcomes.NoStoredResult : result.Outcome,
-                    // Only what waits for a person is told apart by how sure it is.
-                    From = result == null || result.Outcome != VideoMatchOutcomes.BelowThreshold ? (int?)null
+                    From = result == null || result.BestConfidence == null ? (int?)null
                         : result.BestConfidence >= 0.95 ? 95
                         : result.BestConfidence >= 0.80 ? 80
                         : result.BestConfidence >= 0.50 ? 50
@@ -558,6 +558,12 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
                 query = (filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals) == (outcome == VideoMatchOutcomes.NoStoredResult)
                     ? query.Where(video => matching.Any(result => result.VideoId == video.Id))
                     : query.Where(video => !matching.Any(result => result.VideoId == video.Id));
+            }
+            if (filter.ResearchWaitingCriterion != null)
+            {
+                var isWaiting = filter.ResearchWaitingCriterion.Value;
+                query = query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id
+                    && (result.Outcome == VideoMatchOutcomes.BelowThreshold || result.Outcome == VideoMatchOutcomes.WouldApply)) == isWaiting);
             }
             if (filter.ResearchConfidenceCriterion != null)
             {
