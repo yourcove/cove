@@ -57,6 +57,7 @@ import {
 import { invalidateVideoMetadataQueries } from "./videoMetadataQueryInvalidation";
 import { MetadataDiff, scalarStatus, summarizeDiff, type DiffSelection } from "./MetadataDiff";
 import { ChangeSummaryLine, MetadataDiffSummary } from "./MetadataDiffSummary";
+import { AppliedMatchDetails } from "./AppliedMatchDetails";
 import { AppliedResearchLine } from "./AppliedResearchLine";
 import { ReviewCoverPanel } from "./ReviewCoverPanel";
 import { metadataServerEntityUrl, metadataServerLabel } from "./MetadataServerLinks";
@@ -1065,6 +1066,10 @@ const matchKey = (match: { endpoint: string; id: string }) => `${match.endpoint}
  */
 function matchesWithoutRecord(state: VideoSearchState | undefined): { match: UnifiedVideoMatch; chosen: boolean }[] {
   if (!state?.savedResult) return [];
+  if (state.saved && state.savedResult.outcome === "Applied") {
+    const match = state.opened?.applied && appliedMatch(state.savedResult, (state.results ?? []) as SavedMatch[]);
+    return match && !match.saved?.loaded ? [{ match, chosen: false }] : [];
+  }
   return (state.results ?? []).flatMap((match, index) => {
     if (!match.saved || match.saved.loaded) return [];
     const chosen = index === (state.selectedIndex ?? 0);
@@ -2422,7 +2427,6 @@ function TaggerVideoRow({
   const savedResult = state?.savedResult;
   // Nothing is left to decide on these, so they take one line until the person asks for the match.
   const wasApplied = savedResult?.outcome === "Applied" && state?.saved === true;
-  const folded = wasApplied && !state?.opened?.applied;
   const applied = wasApplied ? appliedMatch(savedResult, (state?.results ?? []) as SavedMatch[]) : undefined;
   const showSearch =
     !savedMode ||
@@ -2872,7 +2876,7 @@ function TaggerVideoRow({
             videoTitle={video.title}
             remoteUrl={(applied && remoteMatchUrl(applied)) ?? undefined}
             serverName={applied && (applied.serverName || metadataServerLabel(applied.endpoint, metadataServers ?? []))}
-            open={!folded}
+            open={state?.opened?.applied ?? false}
             onOpenChange={(open) => onUpdateState({ opened: { ...state?.opened, applied: open } })}
           />
         )}
@@ -3108,13 +3112,26 @@ function TaggerVideoRow({
             <p className="w-full text-xs text-muted">No stored result. Start Research to look for a match.</p>
           )}
 
+          {wasApplied && state?.opened?.applied && (
+            <AppliedMatchDetails
+              result={savedResult}
+              match={applied}
+              matches={(state.results ?? []) as SavedMatch[]}
+              loadFailed={applied != null && state.failedRecords?.[matchKey(applied)] != null}
+              loading={applied != null && (state.loadingRecords?.includes(matchKey(applied)) ?? false)}
+              onLoad={() => {
+                if (applied) void onLoadSaved?.(applied).catch(() => undefined);
+              }}
+            />
+          )}
+
           {/* No results */}
-          {state?.results && state.results.length === 0 && savedResult?.outcome !== "Failed" && !folded && (
+          {state?.results && state.results.length === 0 && savedResult?.outcome !== "Failed" && !wasApplied && (
             <p className="w-full text-xs text-muted">No matches found.</p>
           )}
 
           {/* Results */}
-          {state?.results && state.results.length > 0 && !folded && (
+          {state?.results && state.results.length > 0 && !wasApplied && (
             <TaggerResults
               video={video}
               results={enrichedResults ?? state.results}

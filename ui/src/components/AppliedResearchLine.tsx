@@ -5,7 +5,7 @@ import type { SavedMatch } from "./savedResearch";
 
 /**
  * What became of a video whose stored match was applied, beside its title. The record says little that the
- * video does not say itself by then, so the match with its evidence opens on request.
+ * video does not say itself by then, so why it matched opens on request.
  */
 export function AppliedResearchLine({
   result,
@@ -29,11 +29,7 @@ export function AppliedResearchLine({
   const otherTitle = match?.title && match.title.trim() !== videoTitle?.trim() ? match.title : undefined;
   return (
     <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-muted">
-      {open ? (
-        <span>
-          Found <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time>
-        </span>
-      ) : otherTitle ? (
+      {otherTitle ? (
         <span className="max-w-64 truncate" title={`The record's title: ${otherTitle}`}>
           {otherTitle}
         </span>

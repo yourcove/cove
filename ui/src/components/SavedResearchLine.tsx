@@ -1,4 +1,5 @@
 import type { VideoMatchResult } from "../api/types";
+import { formatDateTime } from "../utils/dateFormat";
 import { savedReviewReason, type SavedMatch } from "./savedResearch";
 
 const OUTCOMES: Record<string, string> = {
@@ -15,8 +16,8 @@ export function SavedResearchStatus({ result, selected }: { result: VideoMatchRe
   return (
     <p className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs text-muted">
       <span>
-        Found <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time> by a run that
-        applied at {Math.round(result.threshold * 100)}%
+        Found <time dateTime={result.evaluatedAt}>{formatDateTime(result.evaluatedAt)}</time> by a run that applied at{" "}
+        {Math.round(result.threshold * 100)}%
       </span>
       {selected?.saved?.linked ? (
         <span className={chip} title="The video is already linked to this record. Apply all leaves it out.">

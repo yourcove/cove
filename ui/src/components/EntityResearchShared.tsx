@@ -76,6 +76,33 @@ export function confidenceTone(percent: number, applies: boolean): string {
   return applies ? `${band.tone} ${band.applies}` : band.tone;
 }
 
+/** What spoke for and against a candidate. */
+export function EvidenceList({ signals }: { signals: NonNullable<ScoredMatch["signals"]> }) {
+  return signals.length > 0 ? (
+    <ul className="mt-1 space-y-0.5" aria-label="Evidence">
+      {signals.map((signal, index) => (
+        <li key={`${signal.key}-${index}`} className="flex items-baseline gap-1.5">
+          <span
+            aria-hidden="true"
+            className={`w-2 shrink-0 text-center ${
+              signal.weight > 0 ? "text-green-400" : signal.weight < 0 ? "text-red-400" : "text-muted"
+            }`}
+          >
+            {signal.weight > 0 ? "+" : signal.weight < 0 ? "−" : "·"}
+          </span>
+          <span className="text-secondary">
+            <span className="sr-only">{signal.weight > 0 ? "Supports: " : signal.weight < 0 ? "Against: " : ""}</span>
+            {signal.label}
+            {signal.detail ? <span className="text-muted"> — {signal.detail}</span> : null}
+          </span>
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <p className="mt-1 text-muted">No evidence was recorded for this candidate.</p>
+  );
+}
+
 /**
  * How sure Cove is that a candidate is the item, the evidence behind that, and the way to say it is
  * not the item at all.
@@ -160,33 +187,7 @@ export function ConfidenceBadge({
           </span>
         ) : null}
       </div>
-      {open ? (
-        signals.length > 0 ? (
-          <ul className="mt-1 space-y-0.5" aria-label="Evidence">
-            {signals.map((signal, index) => (
-              <li key={`${signal.key}-${index}`} className="flex items-baseline gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className={`w-2 shrink-0 text-center ${
-                    signal.weight > 0 ? "text-green-400" : signal.weight < 0 ? "text-red-400" : "text-muted"
-                  }`}
-                >
-                  {signal.weight > 0 ? "+" : signal.weight < 0 ? "−" : "·"}
-                </span>
-                <span className="text-secondary">
-                  <span className="sr-only">
-                    {signal.weight > 0 ? "Supports: " : signal.weight < 0 ? "Against: " : ""}
-                  </span>
-                  {signal.label}
-                  {signal.detail ? <span className="text-muted"> — {signal.detail}</span> : null}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-1 text-muted">No evidence was recorded for this candidate.</p>
-        )
-      ) : null}
+      {open ? <EvidenceList signals={signals} /> : null}
     </div>
   );
 }

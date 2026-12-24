@@ -280,7 +280,10 @@ describe("Tagger rows from stored Research results", () => {
         outcome: "Applied",
         appliedSource: SECOND,
         appliedRemoteId: "b1",
-        candidates: [candidate(FIRST, "a1", 0.97), candidate(SECOND, "b1", 0.6)],
+        candidates: [
+          candidate(FIRST, "a1", 0.97),
+          candidate(SECOND, "b1", 0.6, { signals: [{ key: "title", label: "Same title", weight: 2 }] }),
+        ],
       }),
       result(2, { outcome: "Applied", appliedSource: "scraper:site", candidates: [], records: undefined }),
     ]);
@@ -293,11 +296,25 @@ describe("Tagger rows from stored Research results", () => {
     expect(api.findByIds).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole("button", { name: "Show match" }));
-    expect(screen.getByRole("button", { name: "Not a match" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "1 other match" })).toBeInTheDocument();
+    const details = within(screen.getByRole("region", { name: "Applied match" }));
+    expect(details.getByText("Same title")).toBeInTheDocument();
+    expect(details.getByText("Record a1")).toBeInTheDocument();
+    expect(details.getByText("2026-01-02 03:04:05 UTC")).toBeInTheDocument();
+    // Only the applied record is asked for, and nothing offers to change what is on the video.
+    expect(await details.findByText("The record has no more details.")).toBeInTheDocument();
+    expect(api.findByIds.mock.calls).toEqual([[{ endpoint: SECOND, ids: ["b1"] }]]);
+    expect(screen.queryByRole("button", { name: "Not a match" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Apply( \d+ changes?)?$/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Hide match" }));
-    expect(screen.queryByRole("button", { name: "Not a match" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Applied match" })).not.toBeInTheDocument();
+  });
+
+  it("lets the record of an applied match be asked for again", async () => {
+    api.findByIds.mockRejectedValueOnce(new Error("offline"));
+    renderRows([result(1, { outcome: "Applied", appliedSource: FIRST, appliedRemoteId: "a1" })]);
+    await userEvent.click(screen.getByRole("button", { name: "Show match" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("The record has no more details.")).toBeInTheDocument();
   });
 
   it("keeps a row that was saved with a warning, so the warning can be read", async () => {
