@@ -1699,16 +1699,16 @@ export function VideoTagger({
     const videoState = searchStates[video.id];
     if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return undefined;
     const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
-    if (videoState.savedResult) {
-      if (selected.rejected) return undefined;
-      if (savedReviewReason(videoState.savedResult, videoState.results as SavedMatch[])) return "undecided";
-      if (selected.saved?.linked) return "linked";
-      if (selected.saved?.changes) return "changed";
-    }
+    const { savedResult } = videoState;
+    if (savedResult && selected.rejected) return undefined;
     // Folded away as unlikely, so nobody has seen it.
     if (savedResults && isUnlikelyMatch(selected) && !videoState.opened?.unlikely) return "under";
     const confidence = effectiveConfidence(selected);
-    return confidence == null || confidence >= applyMinConfidence / 100 ? "apply" : "under";
+    if (confidence != null && confidence < applyMinConfidence / 100) return "under";
+    if (!savedResult) return "apply";
+    if (savedReviewReason(savedResult, videoState.results as SavedMatch[])) return "undecided";
+    if (selected.saved?.linked) return "linked";
+    return selected.saved?.changes ? "changed" : "apply";
   };
   const applyAllVerdicts = videoList.map((video) => ({ id: video.id, verdict: applyAllVerdict(video) }));
   const applyAllTargets = applyAllVerdicts.filter(({ verdict }) => verdict === "apply").map(({ id }) => id);

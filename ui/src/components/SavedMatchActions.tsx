@@ -49,7 +49,7 @@ export function SavedMatchActions({
       {canUndo ? (
         <button type="button" className={button} disabled={busy || locked} onClick={() => void setRejected(false)}>
           <Undo2 className="h-3 w-3" />
-          Undo None of these
+          Undo all
         </button>
       ) : canRuleOut ? (
         <button

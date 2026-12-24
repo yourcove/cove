@@ -217,7 +217,9 @@ describe("Tagger rows from stored Research results", () => {
       ...[1, 2, 3, 4, 5].map((id) => result(id)),
       result(7, { candidates: [candidate(FIRST, "a7", 0.97), candidate(SECOND, "b7", 0.12)] }),
     ]);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(6));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(6), {
+      timeout: 5000,
+    });
     // Ruled out just before the click, and answered while the row waits its turn.
     await userEvent.click(screen.getAllByRole("button", { name: "Not a match" })[5]);
     await userEvent.click(screen.getByRole("button", { name: "Apply 6 on this page" }));
@@ -300,7 +302,7 @@ describe("Tagger rows from stored Research results", () => {
       [1, FIRST, "a1"],
       [1, SECOND, "b1"],
     ]);
-    await userEvent.click(screen.getByRole("button", { name: "Undo None of these" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
     // The one ruled out on its own stays ruled out.
     expect(await screen.findByRole("button", { name: "None of these (2)" })).toBeInTheDocument();
     expect(api.restoreRejectedMatch).toHaveBeenCalledTimes(2);

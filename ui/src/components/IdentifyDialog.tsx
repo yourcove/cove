@@ -259,7 +259,11 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
   const startCount = researchesNamedVideos ? run.videoIds.length : undefined;
   const startLabel = [
     dryRun ? "Preview" : "Research",
-    startCount == null ? "all videos" : startCount > 0 ? `${startCount} video${startCount !== 1 ? "s" : ""}` : "",
+    startCount == null
+      ? "all videos"
+      : startCount > 0
+        ? `${startCount.toLocaleString()} video${startCount !== 1 ? "s" : ""}`
+        : "",
   ]
     .filter(Boolean)
     .join(" ");
