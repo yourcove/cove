@@ -263,8 +263,8 @@ interface VideoSearchState {
   failedRecords?: Record<string, string>;
   /** Which of the row's folded matches the person opened. */
   opened?: OpenedMatches;
-  /** Matches are being ruled out or taken back, so Apply all leaves the row alone until that is saved. */
-  rejecting?: boolean;
+  /** How many changes to what is ruled out are being saved. Apply all leaves the row alone until then. */
+  rejecting?: number;
   /** The stored matches that None of these ruled out together. */
   ruledOut?: SavedMatch[];
   /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
@@ -1731,7 +1731,7 @@ export function VideoTagger({
   const setMatchRejected = useCallback(
     async (videoId: number, matches: MetadataServerVideoMatch[], rejected: boolean) => {
       const changed = new Set<string>();
-      updateSearchState(videoId, { rejecting: true });
+      updateSearchState(videoId, (state) => ({ rejecting: (state?.rejecting ?? 0) + 1 }));
       try {
         for (const match of matches) {
           if (rejected) await videos.rejectMatch(videoId, match.endpoint, match.id);
@@ -1739,7 +1739,7 @@ export function VideoTagger({
           changed.add(matchKey(match));
         }
       } finally {
-        updateSearchState(videoId, { rejecting: undefined });
+        updateSearchState(videoId, (state) => ({ rejecting: (state?.rejecting ?? 1) - 1 }));
         // The ones the server took count, also when a later one failed.
         if (changed.size > 0) {
           updateSearchState(videoId, (state) => {

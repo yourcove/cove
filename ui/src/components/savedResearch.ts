@@ -36,6 +36,12 @@ const reviewedRecord = (candidate: VideoMatchResultCandidate): SavedCandidate["r
   date: candidate.date,
 });
 
+/** Every other match was ruled out, so what is on the video stands. */
+export function onlyLinkedLeft(matches: SavedMatch[]) {
+  const left = matchesLeft(matches);
+  return left.length > 0 && left.length < matches.length && left.every((match) => match.saved?.linked);
+}
+
 /**
  * Why Apply all leaves the video's stored result alone; undefined when the choice at any threshold is
  * clear. The person can still open the row and decide.
@@ -44,7 +50,7 @@ export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[
   if (result.outcome === "LinkQuestioned")
     return "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
   const live = matches.filter((match) => !match.rejected);
-  if (live.length === 0) return undefined;
+  if (live.length === 0 || onlyLinkedLeft(matches)) return undefined;
   if (result.records?.length === 0)
     return "Runs found matches that were never compared with each other, or that differ from what is on the video. Compare them before you apply one.";
   // A result from before runs stored their choice is still clear when only one match is plausible.

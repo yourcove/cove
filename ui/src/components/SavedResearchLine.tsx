@@ -1,7 +1,7 @@
 import type { VideoMatchResult } from "../api/types";
 import { formatDateTime } from "../utils/dateFormat";
 import { isUnlikelyMatch } from "./EntityResearchShared";
-import { matchesLeft, savedReviewReason, type SavedMatch } from "./savedResearch";
+import { matchesLeft, onlyLinkedLeft, savedReviewReason, type SavedMatch } from "./savedResearch";
 
 const OUTCOMES: Record<string, string> = {
   WouldApply: "Would apply",
@@ -14,6 +14,7 @@ const OUTCOMES: Record<string, string> = {
 function statusLabel(result: VideoMatchResult, matches: SavedMatch[], selected?: SavedMatch) {
   const left = matchesLeft(matches);
   if (matches.length > 0 && left.length === 0) return "All suggestions rejected";
+  if (onlyLinkedLeft(matches)) return "Nothing left to review";
   if (left.length < matches.length && left.every(isUnlikelyMatch)) return "Only unlikely matches left";
   if (result.outcome === "BelowThreshold" && selected && !selected.rejected) {
     const confidence = selected.confidence ?? 0;
