@@ -144,6 +144,16 @@ public sealed class MatchEvidenceService(CoveContext db)
             keepsEarlier,
             linkedKeys);
 
+        // A run offers no match that was ruled out, but one the video is still linked to says what the link is.
+        // Without it, a later run that cannot check the link would not know it.
+        var ruledOutLinks = scored
+            .Where(candidate => candidate.Rejected)
+            .Select(candidate => ToStoredCandidate(candidate) with { Rejected = true })
+            .Where(candidate => linkedKeys.Contains(KeyOf(candidate)))
+            .ToList();
+        if (merged != null && ruledOutLinks.Count > 0)
+            merged = merged with { Candidates = [.. merged.Candidates, .. ruledOutLinks] };
+
         var result = await db.VideoMatchResults.FirstOrDefaultAsync(existing => existing.VideoId == videoId, ct);
         if (result == null)
         {
@@ -284,13 +294,13 @@ public sealed class MatchEvidenceService(CoveContext db)
     /// <summary>
     /// Moves the video's stored result to where it belongs once a person has marked a candidate as not a
     /// match, or taken that back: a match a run would have applied waits for a person when one of its records
-    /// is ruled out, and a result with no candidate left has none to offer. An applied or failed result says
-    /// what happened and stays. Saves on its own.
+    /// is ruled out, and a result with no candidate left has none to offer. One with nothing left but what is on
+    /// the video is done. An applied or failed result says what happened and stays. Saves on its own.
     /// </summary>
     public async Task UpdateForRejectionsAsync(int videoId, CancellationToken ct)
     {
         var stored = await db.VideoMatchResults.FirstOrDefaultAsync(result => result.VideoId == videoId, ct);
-        if (stored == null || stored.Outcome is VideoMatchOutcomes.Applied or VideoMatchOutcomes.Failed)
+        if (stored == null || (stored.RunOutcome == null && stored.Outcome is VideoMatchOutcomes.Applied or VideoMatchOutcomes.Failed))
             return;
 
         var result = (await GetResultsAsync([videoId], ct)).Single();
@@ -306,13 +316,18 @@ public sealed class MatchEvidenceService(CoveContext db)
         stored.Outcome = decided switch
         {
             _ when left.Count == 0 => VideoMatchOutcomes.NoCandidates,
+            VideoMatchOutcomes.BelowThreshold or VideoMatchOutcomes.LinkQuestioned when rejected.Count > 0 && left.All(candidate => candidate.Linked)
+                => left.Any(candidate => result.AppliedSource != null && result.AppliedRemoteId != null
+                    && KeyOf(candidate) == MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId))
+                    ? VideoMatchOutcomes.Applied
+                    : VideoMatchOutcomes.NoCandidates,
             VideoMatchOutcomes.WouldApply when chosenRejected => VideoMatchOutcomes.BelowThreshold,
             // The rival of the linked scene is ruled out, so nothing questions the link any more.
             VideoMatchOutcomes.LinkQuestioned when !left.Any(candidate => !candidate.Linked && candidate.Confidence >= StoredResultMerge.RivalConfidence) => VideoMatchOutcomes.BelowThreshold,
             _ => decided,
         };
         stored.RunOutcome = stored.Outcome == decided ? null : decided;
-        stored.BestConfidence = left.Count == 0 ? null : left.Max(candidate => candidate.Confidence);
+        stored.BestConfidence = stored.Outcome == VideoMatchOutcomes.NoCandidates ? null : left.Max(candidate => candidate.Confidence);
         await db.SaveChangesAsync(ct);
     }
 

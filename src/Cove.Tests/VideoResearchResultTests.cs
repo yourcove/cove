@@ -132,9 +132,65 @@ public sealed class VideoResearchResultTests
         await RejectAsync(context, evidence, First, "rival", videoId: 2);
 
         var result = await evidence.GetResultAsync(1, Ct);
-        Assert.Equal(VideoMatchOutcomes.BelowThreshold, result!.Outcome);
+        // Only what is on the video is left, so nothing waits for a person.
+        Assert.Equal(VideoMatchOutcomes.NoCandidates, result!.Outcome);
         Assert.True(result.Candidates.Single(candidate => candidate.Id == "linked").Linked);
         Assert.Equal(VideoMatchOutcomes.Applied, (await evidence.GetResultAsync(2, Ct))!.Outcome);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task RulingOutTheOtherScene_ReturnsAVideoToTheMatchThatWasAppliedToIt()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        var video = new Video { Id = 1, Title = "Video" };
+        video.RemoteIds.Add(new VideoRemoteId { Endpoint = First, RemoteId = "applied" });
+        context.Videos.Add(video);
+        AddResult(context, 1, VideoMatchOutcomes.BelowThreshold, 0.97, [(Second, "other", 0.97), (First, "applied", 0.9)], records: []);
+        await context.SaveChangesAsync(Ct);
+        await context.VideoMatchResults.ExecuteUpdateAsync(
+            set => set.SetProperty(result => result.AppliedSource, First).SetProperty(result => result.AppliedRemoteId, "applied"), Ct);
+        context.ChangeTracker.Clear();
+        var evidence = new MatchEvidenceService(context);
+
+        await RejectAsync(context, evidence, Second, "other");
+        Assert.Equal(VideoMatchOutcomes.Applied, (await evidence.GetResultAsync(1, Ct))!.Outcome);
+
+        context.VideoMatchRejections.RemoveRange(context.VideoMatchRejections);
+        await context.SaveChangesAsync(Ct);
+        await evidence.UpdateForRejectionsAsync(1, Ct);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, (await evidence.GetResultAsync(1, Ct))!.Outcome);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ARuledOutRecordTheVideoIsStillLinkedTo_StaysStoredAfterARunThatChecksIt()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        var video = new Video { Id = 1, Title = "Video" };
+        video.RemoteIds.Add(new VideoRemoteId { Endpoint = First, RemoteId = "linked" });
+        context.Videos.Add(video);
+        AddResult(context, 1, VideoMatchOutcomes.LinkQuestioned, 0.97, [(Second, "b", 0.97), (First, "linked", 0.004)]);
+        await context.SaveChangesAsync(Ct);
+        var evidence = new MatchEvidenceService(context);
+        await RejectAsync(context, evidence, First, "linked");
+        static ScoredMatch Scored(string endpoint, string id, double confidence, bool rejected = false) => new(
+            new MetadataServerVideoMatchDto(endpoint, "Server", id, id, null, null, null, null, null, null, null, [], [], [], [], 0, [], null, [], []),
+            confidence,
+            []) { Rejected = rejected };
+        Task Save(string outcome, ScoredMatch[] scored, Func<string, bool, bool> keeps)
+            => evidence.SaveResultAsync(1, "next", outcome, 0.95, scored,
+                [new MatchServerRecordDto { Endpoint = Second, RemoteId = "b", Confidence = 0.97 }], null, null, null, keeps, Ct);
+
+        // Both servers are asked, then only the one that does not hold the link.
+        await Save(VideoMatchOutcomes.LinkQuestioned, [Scored(Second, "b", 0.97), Scored(First, "linked", 0.004, rejected: true)], (_, _) => false);
+        var both = (await evidence.GetResultAsync(1, Ct))!;
+        Assert.Equal(["b", "linked"], both.Candidates.Select(candidate => candidate.Id));
+        Assert.Equal(0.97, both.BestConfidence);
+        await Save(VideoMatchOutcomes.WouldApply, [Scored(Second, "b", 0.97)], (endpoint, _) => endpoint == First);
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, (await evidence.GetResultAsync(1, Ct))!.Outcome);
     }
 
     [Fact]

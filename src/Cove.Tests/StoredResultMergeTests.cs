@@ -327,15 +327,16 @@ public sealed class StoredResultMergeTests
     }
 
     [Theory]
-    [InlineData("b")]
-    [InlineData("another")]
-    public void ADoubtedLinkThatNoRunCouldCheck_StaysInDoubtHoweverOftenARunFindsSomethingElse(string foundId)
+    [InlineData("b", VideoMatchOutcomes.LinkQuestioned)]
+    [InlineData("another", VideoMatchOutcomes.BelowThreshold)]
+    public void ADoubtedLinkThatNoRunCouldCheck_IsNeverReplacedHoweverOftenARunFindsAnotherScene(string foundId, string outcome)
     {
         var stored = Result(VideoMatchOutcomes.LinkQuestioned, [Match(Asked, "b", 0.97), Match(Other, "a", 0.004) with { Rejected = true }]);
         for (var run = 0; run < 3; run++)
         {
             stored = Merge(stored, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, foundId, 0.97)], chosen: (Asked, foundId)), linked: [(Other, "a")])!;
-            Assert.Equal(VideoMatchOutcomes.LinkQuestioned, stored.Outcome);
+            Assert.Equal(outcome, stored.Outcome);
+            Assert.Equal([], stored.Records);
         }
     }
 
@@ -365,6 +366,15 @@ public sealed class StoredResultMergeTests
             Assert.Equal([], stored.Records);
             Assert.Equal("by hand", stored.AppliedRemoteId);
         }
+    }
+
+    [Fact]
+    public void WhatAScraperApplied_DoesNotHideThatAnUncheckedLinkIsAnotherScene()
+    {
+        var scraped = Result(VideoMatchOutcomes.Applied, [Match(Other, "a", 0.05)]) with { AppliedSource = "scraper:site" };
+
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold,
+            Merge(scraped, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b")), linked: [(Other, "a")])!.Outcome);
     }
 
     [Fact]

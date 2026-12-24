@@ -111,7 +111,8 @@ public sealed class IdentifyJobService(
 
             static bool SameEndpoint(string first, string second)
                 => string.Equals(first.Trim().TrimEnd('/'), second.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-            // A match from a server that is no longer set up cannot be applied, so it does not stay.
+            // A match from a server that is no longer set up cannot be applied, so it only stays to say what a
+            // link on the video is.
             bool IsConfigured(string endpoint) => config.Scraping.MetadataServers.Any(server => SameEndpoint(server.Endpoint, endpoint));
 
             Task<Video> LoadVideoAsync(int videoId) => dbCtx.Videos

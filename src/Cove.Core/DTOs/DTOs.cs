@@ -2369,7 +2369,7 @@ public record VideoMatchResultDto
     /// <summary>
     /// The best match's records in the run's order of preference: the first that reaches a threshold is the
     /// one to apply there, and the others that reach it are the same scene elsewhere. Null when the run left
-    /// no such choice, so a person has to make it.
+    /// no such choice, and empty when matches point at different scenes, so a person has to make it.
     /// </summary>
     public List<MatchServerRecordDto>? Records { get; init; }
 }

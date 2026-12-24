@@ -85,13 +85,9 @@ internal static class StoredResultMerge
             return false;
         var earlierKeys = earlier.Candidates.Select(KeyOf).ToHashSet();
         bool IsLinked(VideoMatchResultCandidateDto candidate) => linkedKeys.Contains(KeyOf(candidate));
-        var uncheckedLinks = kept.Where(IsLinked).ToList();
-        // A new match questions an unchecked link as much as the one that did so before.
         bool Questions(VideoMatchResultCandidateDto candidate)
-            => !IsLinked(candidate) && !candidate.Rejected && IsRival(candidate)
-                && (earlierKeys.Contains(KeyOf(candidate))
-                    || (uncheckedLinks.Count > 0 && !uncheckedLinks.Any(link => IsSameScene(link, candidate))));
-        return (uncheckedLinks.Count > 0 || (kept.Any(Questions) && checkedKeys.Overlaps(linkedKeys)))
+            => !IsLinked(candidate) && !candidate.Rejected && IsRival(candidate) && earlierKeys.Contains(KeyOf(candidate));
+        return (kept.Any(IsLinked) || (kept.Any(Questions) && checkedKeys.Overlaps(linkedKeys)))
             && kept.Concat(found).Any(Questions);
     }
 
@@ -158,7 +154,7 @@ internal static class StoredResultMerge
                 return Undecided(merged) with { Outcome = VideoMatchOutcomes.BelowThreshold };
         }
         // The same goes for a link that this run did not check, whatever became of the result since.
-        else if (IsRival(best)
+        if (IsRival(best)
             && (IsChoiceOnVideo(earlier, linkedKeys) || kept.Any(candidate => linkedKeys.Contains(KeyOf(candidate))))
             && IsAnotherScene(earlier, found, best, linkedKeys))
         {

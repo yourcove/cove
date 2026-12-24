@@ -52,7 +52,8 @@ public class VideoMatchResult
     /// The best match's records, one per server that holds the scene, in the run's order of preference, as a
     /// JSON array of MatchServerRecordDto. The first that reaches a threshold is the one a run at that
     /// threshold takes the fields from. Null when the run left no such choice: nothing was found, the link is
-    /// in question, or the result is older than this column.
+    /// in question, or the result is older than this column. Empty when matches of several runs, or what is on
+    /// the video, point at different scenes, so a person has to choose.
     /// </summary>
     public string? RecordsJson { get; set; }
     /// <summary>
