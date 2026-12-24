@@ -21,7 +21,8 @@
             "Generate perceptual hashes for your videos.",
             "Open Tagger view on Videos.",
             "Check a few matches by hand before you apply them.",
-            "When the matches are reliable, run Research with a confidence threshold. The default is 95%.",
+            "When the matches are reliable, start a run in Research view. The default confidence threshold is 95%.",
+            "Review the matches that Research did not apply.",
             "For videos without a match, try a scraper."
           ]
         }
@@ -141,18 +142,29 @@
         {
           "type": "steps",
           "items": [
-            "On the Videos page, select the videos. Select all takes the page you are on.",
-            "Select Research in the selection bar.",
+            "On the Videos page, switch to Research with the view buttons in the toolbar. It is directly left of Tagger.",
+            "To research only a part of the library, set the filters of the page first.",
+            "Select Start Research….",
+            "Under Videos to research, keep Only videos with no stored result. Select All videos matching the filters to research videos again.",
+            "Read how many videos the run includes and how many it skips.",
+            "Select Don't apply anything, only show what would be applied for your first run. It saves nothing to your videos.",
             "Check Sources. When two servers have the same scene, fields come from the one higher in the list.",
-            "Apply matches that are at least 95 % sure is the confidence threshold. 95 is the default.",
-            "Select Research. It runs as a background job under Settings → Operations → Jobs."
+            "Select Research. The Research view shows how far the run is."
           ]
         },
         {
           "type": "image",
           "src": "assets/research-dialog.webp",
-          "alt": "Research dialog for three selected videos, with one metadata server ticked and the 95% sure setting",
-          "caption": "Research on three selected videos."
+          "alt": "Research dialog with a choice of videos, the number of videos in the run, the 95% threshold and one metadata server",
+          "caption": "The dialog shows how many videos a run includes before you start it."
+        },
+        {
+          "type": "paragraph",
+          "text": "When you agree with the results, start a run with Apply matches at 95% or higher. A run replaces the results that earlier runs stored for the same videos."
+        },
+        {
+          "type": "paragraph",
+          "text": "A run from the whole list skips videos that are already linked to a selected server. It does not check their links or add missing links to other servers. To research them too, select Include videos already linked to a selected server."
         },
         {
           "type": "paragraph",
@@ -162,50 +174,76 @@
     },
     {
       "id": "see-what-research-left",
-      "title": "See what Research left",
+      "title": "Review what Research left",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "On the Videos page, add the Research Result filter."
+          "text": "Research view shows the saved result of each video, with the evidence and the values that a match would change. It does not search until you ask it to."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "In Research view, select Review waiting matches. The list then shows the surest matches that wait for you.",
+            "Compare the match with your video. Select the % sure button to read the evidence.",
+            "Right scene: select Apply on the row. The row leaves the list.",
+            "Wrong scene: select Not a match.",
+            "To see other candidates, open the other or unlikely matches on the row and select the correct one.",
+            "To save a batch that you have checked, set Apply matches at least … % sure and select Apply all.",
+            "At the end of the page, select the button for the next videos or the next confidence range."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The buttons at the top show how many videos have each result. A confidence button shows all results in that range. While the Waiting for Research Review filter is on, it shows only the matches that wait for you. To see a match that you saved, select Applied."
         },
         {
           "type": "table",
           "columns": [
-            "Research Result",
+            "Result",
             "What happened",
             "What to do"
           ],
           "rows": [
             [
-              "Applied",
-              "A match was sure enough and was saved.",
-              "Nothing."
+              "Would apply",
+              "A run that applied nothing found a match that is sure enough.",
+              "Review it, then apply it."
             ],
             [
               "Below confidence",
               "Candidates were found, none sure enough.",
-              "Decide in Tagger view."
-            ],
-            [
-              "No candidates",
-              "No server knows the file or its name.",
-              "Scrape its web page."
+              "Review it. The confidence buttons show these."
             ],
             [
               "Link in question",
               "The video is linked to a scene and the evidence points at another. Nothing was changed.",
-              "Compare the two in Tagger view."
+              "Compare the two, then search again on the row."
+            ],
+            [
+              "No candidates",
+              "No server had a match, or you ruled out every match.",
+              "Scrape its web page."
             ],
             [
               "Failed",
               "A server did not answer.",
               "Run Research on these again."
+            ],
+            [
+              "Applied",
+              "A match was saved.",
+              "Nothing."
+            ],
+            [
+              "No stored result",
+              "No run has stored a result for the video.",
+              "Start Research."
             ]
           ]
         },
         {
           "type": "paragraph",
-          "text": "For Below confidence, keep the filter on and switch to Tagger view. To save a batch you have looked over, lower Apply matches at least … % sure in the toolbar and select Apply all."
+          "text": "You can use the same results in every view of the Videos page. Add the Research Result, Research Confidence (%) or Waiting for Research Review filter."
         }
       ]
     },
