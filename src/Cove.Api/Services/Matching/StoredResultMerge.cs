@@ -179,6 +179,11 @@ internal static class StoredResultMerge
             && (earlier.Outcome == VideoMatchOutcomes.Applied || earlier.Candidates.Any(candidate => !candidate.Rejected)))
             merged = merged with { Outcome = VideoMatchOutcomes.BelowThreshold, AppliedSource = null, AppliedRemoteId = null };
 
+        // Nothing was left to decide on this video, and an unlikely match does not change that.
+        if (earlier.Outcome == VideoMatchOutcomes.NoCandidates
+            && IsSettled([.. found.Candidates, .. live], candidate => linkedKeys.Contains(KeyOf(candidate))))
+            return Undecided(merged) with { Outcome = VideoMatchOutcomes.NoCandidates };
+
         var rivals = live.Where(IsRival).ToList();
         if (rivals.Count == 0)
             return merged;

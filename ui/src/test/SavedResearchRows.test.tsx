@@ -361,21 +361,25 @@ describe("Tagger rows from stored Research results", () => {
     expect(await screen.findByText("All suggestions rejected")).toBeInTheDocument();
   });
 
-  it("has nothing left to review once only the match on the video is left", async () => {
-    renderRows([
-      result(1, {
-        records: [],
-        candidates: [
-          candidate(SECOND, "b1", 0.97),
-          candidate(FIRST, "a1", 0.9, { linked: true }),
-          candidate(SECOND, "c1", 0.002),
-        ],
-      }),
-    ]);
-    await userEvent.click(screen.getByRole("button", { name: "Not a match" }));
-    expect(await screen.findByText("Nothing left to review")).toBeInTheDocument();
-    expect(screen.queryByText(/never compared with each other/)).not.toBeInTheDocument();
-  });
+  it.each(["BelowThreshold", "LinkQuestioned"])(
+    "has nothing left to review with only its own match: %s",
+    async (outcome) => {
+      renderRows([
+        result(1, {
+          outcome,
+          records: [],
+          candidates: [
+            candidate(SECOND, "b1", 0.97),
+            candidate(FIRST, "a1", 0.9, { linked: true }),
+            candidate(SECOND, "c1", 0.002),
+          ],
+        }),
+      ]);
+      await userEvent.click(screen.getByRole("button", { name: "Not a match" }));
+      expect(await screen.findByText("Nothing left to review")).toBeInTheDocument();
+      expect(screen.queryByText(/never compared with each other|Research doubts a link/)).not.toBeInTheDocument();
+    },
+  );
 
   it("does not put an unlikely record of the same scene in the place of one ruled out, even at 0%", async () => {
     renderRows([

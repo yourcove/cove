@@ -51,10 +51,11 @@ export function onlyLinkedLeft(matches: SavedMatch[]) {
  * clear. The person can still open the row and decide.
  */
 export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[]): string | undefined {
+  if (onlyLinkedLeft(matches)) return undefined;
   if (result.outcome === "LinkQuestioned")
     return "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
   const live = matches.filter((match) => !match.rejected);
-  if (live.length === 0 || onlyLinkedLeft(matches)) return undefined;
+  if (live.length === 0) return undefined;
   if (result.records?.length === 0)
     return "Runs found matches that were never compared with each other, or that differ from what is on the video. Compare them before you apply one.";
   // A result from before runs stored their choice is still clear when only one match is plausible.

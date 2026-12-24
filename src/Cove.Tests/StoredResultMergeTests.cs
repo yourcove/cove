@@ -391,6 +391,17 @@ public sealed class StoredResultMergeTests
         Assert.Equal(outcome, Merge(earlier, Result(VideoMatchOutcomes.NoCandidates, []), linked: [(Other, "a")])!.Outcome);
     }
 
+    [Theory]
+    [InlineData(0.002, VideoMatchOutcomes.NoCandidates)]
+    [InlineData(0.3, VideoMatchOutcomes.BelowThreshold)]
+    public void ASettledVideo_WaitsAgainOnlyForAMatchWorthALook(double confidence, string outcome)
+    {
+        var settled = Result(VideoMatchOutcomes.NoCandidates, [Match(Asked, "b", 0.97) with { Rejected = true }, Match(Other, "a", 0.9)]);
+
+        Assert.Equal(outcome,
+            Merge(settled, Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "c", confidence)], chosen: (Asked, "c")), linked: [(Other, "a")])!.Outcome);
+    }
+
     [Fact]
     public void WhatAScraperApplied_DoesNotHideThatAnUncheckedLinkIsAnotherScene()
     {
