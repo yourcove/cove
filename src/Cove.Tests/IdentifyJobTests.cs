@@ -185,6 +185,30 @@ public sealed class IdentifyJobTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task AMatchAgainstAQuestionedLink_IsNotAppliedByARunThatCannotCheckTheLink()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"],
+            arrange: (video, _) => video.RemoteIds.Add(new VideoRemoteId { Endpoint = BrokenEndpoint, RemoteId = "linked" }),
+            stored: new VideoMatchResult
+            {
+                RunId = "before",
+                Outcome = VideoMatchOutcomes.LinkQuestioned,
+                CandidatesJson = System.Text.Json.JsonSerializer.Serialize(
+                    new[]
+                    {
+                        new VideoMatchResultCandidateDto { Endpoint = GoodEndpoint, Id = "remote-video-1", Confidence = 0.97 },
+                        new VideoMatchResultCandidateDto { Endpoint = BrokenEndpoint, Id = "linked", Confidence = 0.004 },
+                    },
+                    System.Text.Json.JsonSerializerOptions.Web),
+            });
+
+        Assert.Equal("linked", Assert.Single((await run.LoadVideoAsync()).RemoteIds).RemoteId);
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, (await run.LoadResultAsync()).Outcome);
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task ACandidateBelowTheRunsThreshold_IsStoredAndNotApplied()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

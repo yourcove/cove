@@ -187,6 +187,88 @@ public sealed class StoredResultMergeTests
         Assert.Equal("a", Assert.Single(merged.Records!).RemoteId);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AQuestionedLink_StaysQuestionedWhenOnlyOneSideIsCheckedAgain(bool linkedSideChecked)
+    {
+        // The match of one scene against the link of another; the run reaches one of the two servers.
+        var (linkedOn, rivalOn) = linkedSideChecked ? (Asked, Other) : (Other, Asked);
+        var earlier = Result(VideoMatchOutcomes.LinkQuestioned, [Match(rivalOn, "b", 0.97), Match(linkedOn, "a", 0.004)]);
+        var found = linkedSideChecked
+            ? Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "a", 0.99)], chosen: (Asked, "a"))
+            : Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b"));
+
+        var merged = Merge(earlier, found, linked: [(linkedOn, "a")])!;
+
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, merged.Outcome);
+        Assert.Null(merged.Records);
+        Assert.Null(merged.AppliedRemoteId);
+    }
+
+    [Fact]
+    public void AQuestionedLink_IsSettledWhenTheMatchAgainstItIsGone()
+    {
+        var merged = Merge(
+            Result(VideoMatchOutcomes.LinkQuestioned, [Match(Asked, "b", 0.97), Match(Other, "a", 0.1)]),
+            Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "c", 0.05)], chosen: (Asked, "c")),
+            linked: [(Other, "a")])!;
+
+        Assert.NotEqual(VideoMatchOutcomes.LinkQuestioned, merged.Outcome);
+    }
+
+    [Fact]
+    public void AKeptMatchSurerThanTheNewOnes_IsNotTakenWhenTheNewOnesAreSplit()
+    {
+        var merged = Merge(
+            Result(VideoMatchOutcomes.BelowThreshold, [Match(Other, "b", 0.97, "The Scene", "2020-01-02")], chosen: (Other, "b")),
+            Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "c", 0.55, "The Scene", "2020-01-02"), Match(Asked, "d", 0.44)], chosen: (Asked, "c")))!;
+
+        Assert.Null(merged.Records);
+    }
+
+    [Fact]
+    public void AnAppliedMatch_StaysAppliedWhenAnotherServerHasTheSameScene()
+    {
+        VideoMatchResultDto Rerun(string title) => Merge(
+            Result(VideoMatchOutcomes.Applied, [Match(Other, "a", 0.99, "The Scene", "2020-01-02")], chosen: (Other, "a")),
+            Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.98, title, "2020-01-02")], chosen: (Asked, "b")),
+            linked: [(Other, "a")])!;
+
+        Assert.Equal(VideoMatchOutcomes.Applied, Rerun("The Scene").Outcome);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, Rerun("Another Scene").Outcome);
+    }
+
+    [Fact]
+    public void AWeakMatch_StandsInNobodysWay()
+    {
+        var sure = Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "a", 0.99)], chosen: (Asked, "a"));
+        var kept = Merge(Result(VideoMatchOutcomes.BelowThreshold, [Match(Other, "b", 0.02)], chosen: (Other, "b")), sure)!;
+        var found = Merge(
+            Result(VideoMatchOutcomes.WouldApply, [Match(Other, "a", 0.99)], chosen: (Other, "a")),
+            Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "b", 0.02)], chosen: (Asked, "b")))!;
+
+        Assert.All([kept, found], merged =>
+        {
+            Assert.Equal(VideoMatchOutcomes.WouldApply, merged.Outcome);
+            Assert.Equal("a", Assert.Single(merged.Records!).RemoteId);
+            Assert.Equal(2, merged.Candidates.Count);
+        });
+    }
+
+    [Fact]
+    public void WhatAScraperApplied_KeepsTheMatchesAndIsNotReplacedByAFailure()
+    {
+        var scraped = Result(VideoMatchOutcomes.Applied, []) with { AppliedSource = "scraper:site" };
+
+        var applied = Merge(Result(VideoMatchOutcomes.BelowThreshold, [Match(Other, "a", 0.94)], chosen: (Other, "a")), scraped)!;
+        var failed = Merge(scraped, Result(VideoMatchOutcomes.Failed, [Match(Asked, "b", 0.99)], chosen: (Asked, "b")))!;
+
+        Assert.Equal(VideoMatchOutcomes.Applied, applied.Outcome);
+        Assert.Equal("a", Assert.Single(applied.Candidates).Id);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, failed.Outcome);
+    }
+
     private static VideoMatchResultDto? Merge(VideoMatchResultDto? earlier, VideoMatchResultDto found, (string Endpoint, string Id)[]? linked = null)
         => StoredResultMerge.Merge(
             earlier == null ? null : earlier with { RunId = "monday", EvaluatedAt = Monday },

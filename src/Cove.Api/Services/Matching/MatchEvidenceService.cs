@@ -131,12 +131,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         CancellationToken ct)
     {
         var earlier = await GetResultAsync(videoId, ct);
-        var linkedKeys = (await db.Set<VideoRemoteId>().AsNoTracking()
-                .Where(link => link.VideoId == videoId)
-                .Select(link => new { link.Endpoint, link.RemoteId })
-                .ToListAsync(ct))
-            .Select(link => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId))
-            .ToHashSet();
+        var linkedKeys = await LinkedKeysAsync(videoId, ct);
         var merged = StoredResultMerge.Merge(
             earlier,
             new VideoMatchResultDto
@@ -162,19 +157,40 @@ public sealed class MatchEvidenceService(CoveContext db)
             result = new VideoMatchResult { VideoId = videoId };
             db.VideoMatchResults.Add(result);
         }
-        result.Error = error;
         if (merged != null)
-            Fill(result, merged);
+            Fill(result, merged, linkedKeys);
+        // A result that stands and is a failure itself keeps its reason.
+        if (merged != null || error != null || result.Outcome != VideoMatchOutcomes.Failed)
+            result.Error = error;
         await db.SaveChangesAsync(ct);
     }
 
-    private static void Fill(VideoMatchResult result, VideoMatchResultDto merged)
+    /// <summary>
+    /// Whether an earlier run questioned a link of the video and this one did not check both sides of it, so
+    /// that nothing may be applied over the link.
+    /// </summary>
+    public async Task<bool> LinkStaysQuestionedAsync(int videoId, IReadOnlyList<ScoredMatch> scored, Func<string, bool> keepsEarlier, CancellationToken ct)
+        => StoredResultMerge.LinkStaysQuestioned(
+            await GetResultAsync(videoId, ct),
+            scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
+            scored.Select(candidate => MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)).ToHashSet(),
+            keepsEarlier,
+            await LinkedKeysAsync(videoId, ct));
+
+    private async Task<HashSet<string>> LinkedKeysAsync(int videoId, CancellationToken ct)
+        => (await db.Set<VideoRemoteId>().AsNoTracking()
+                .Where(link => link.VideoId == videoId)
+                .Select(link => new { link.Endpoint, link.RemoteId })
+                .ToListAsync(ct))
+            .Select(link => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId))
+            .ToHashSet();
+
+    private static void Fill(VideoMatchResult result, VideoMatchResultDto merged, HashSet<string> linkedKeys)
     {
-        // The best match's own records, and the one on the video, come first in line for the places, so each
+        // The best match's own records, and those on the video, come first in line for the places, so each
         // can be shown with its evidence.
         var firstKeys = (merged.Records ?? []).Select(record => MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)).ToHashSet();
-        if (merged.AppliedSource != null && merged.AppliedRemoteId != null)
-            firstKeys.Add(MatchScorer.CandidateKey(merged.AppliedSource, merged.AppliedRemoteId));
+        firstKeys.UnionWith(linkedKeys);
         var stored = merged.Candidates
             .OrderBy(candidate => firstKeys.Contains(KeyOf(candidate)) ? 0 : 1)
             .ThenByDescending(candidate => candidate.Confidence)
@@ -186,7 +202,9 @@ public sealed class MatchEvidenceService(CoveContext db)
         result.EvaluatedAt = merged.EvaluatedAt;
         result.Outcome = merged.Outcome;
         result.Threshold = merged.Threshold;
-        result.BestConfidence = merged.Candidates.Count == 0 ? null : merged.Candidates.Max(candidate => candidate.Confidence);
+        // A scraper's record has no confidence, and the matches kept beside it are not what was applied.
+        var fromScraper = merged.AppliedSource?.StartsWith("scraper:", StringComparison.OrdinalIgnoreCase) == true;
+        result.BestConfidence = fromScraper || merged.Candidates.Count == 0 ? null : merged.Candidates.Max(candidate => candidate.Confidence);
         result.CandidatesJson = JsonSerializer.Serialize(stored, JsonOptions);
         result.RecordsJson = merged.Records is { Count: > 0 } ? JsonSerializer.Serialize(merged.Records, JsonOptions) : null;
         result.RunOutcome = null;

@@ -148,6 +148,7 @@ public sealed class IdentifyJobService(
                     string? mergeSource = null;
                     // Which servers were checked in full: only their earlier matches are replaced.
                     IReadOnlyList<string> answered = [];
+                    bool KeepsEarlier(string endpoint) => IsConfigured(endpoint) && !answered.Any(other => SameEndpoint(other, endpoint));
                     // The best match's record on each server, so that applying it later chooses as this run would.
                     IReadOnlyList<MatchServerRecordDto>? records = null;
 
@@ -176,7 +177,8 @@ public sealed class IdentifyJobService(
                             }
 
                             var best = ResearchPlanner.Group(scored, PrecedenceOf, threshold).FirstOrDefault(group => !group.Primary.Rejected);
-                            var linkQuestioned = scored.Any(candidate => candidate.LinkQuestioned);
+                            var linkQuestioned = scored.Any(candidate => candidate.LinkQuestioned)
+                                || await evidence.LinkStaysQuestionedAsync(video.Id, scored, KeepsEarlier, ct);
                             if (best != null && !linkQuestioned)
                                 records = ResearchPlanner.RecordsOf(best, PrecedenceOf);
                             if (linkQuestioned)
@@ -291,7 +293,7 @@ public sealed class IdentifyJobService(
                     await evidence.SaveResultAsync(
                         video.Id, runId, outcome, threshold, scored, records, appliedSource, appliedRemoteId,
                         videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null,
-                        endpoint => IsConfigured(endpoint) && !answered.Any(other => SameEndpoint(other, endpoint)), ct);
+                        KeepsEarlier, ct);
 
                     switch (outcome)
                     {

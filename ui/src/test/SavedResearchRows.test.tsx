@@ -316,10 +316,18 @@ describe("Tagger rows from stored Research results", () => {
         candidates: [candidate(FIRST, "a1", 0.97, { foundAt: "2025-12-01T10:00:00Z" })],
       }),
     ]);
-    expect(screen.getByText(/could not check every server. Second: no answer/)).toBeInTheDocument();
+    expect(screen.getByText(/The latest run had a problem. Second: no answer/)).toBeInTheDocument();
     expect(screen.getByText("Found earlier, on 2025-12-01")).toBeInTheDocument();
     // The record has arrived too, so nothing changes after the test.
     expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeInTheDocument();
+  });
+
+  it("leaves a match that only an earlier run found to a person when no run chose it", async () => {
+    const kept = candidate(FIRST, "a1", 0.99, { foundAt: "2025-12-01T10:00:00Z" });
+    renderRows([result(1, { records: undefined, candidates: [kept] })]);
+    expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeInTheDocument();
+    setThreshold(80);
+    expect(screen.getByRole("button", { name: /^Apply all/ })).toBeDisabled();
   });
 
   it("lets the record of an applied match be asked for again", async () => {

@@ -54,7 +54,7 @@ export function SavedResearchNotes({
       ) : reason ? (
         <p className="text-secondary">{reason}</p>
       ) : null}
-      {trouble ? <p className="text-secondary">The latest run could not check every server. {trouble}</p> : null}
+      {trouble ? <p className="text-secondary">The latest run had a problem. {trouble}</p> : null}
       {selected?.saved?.changes ? (
         <p role="status" className="text-amber-300">
           The record has changed on the server since Research found it: {selected.saved.changes}. Changes to other

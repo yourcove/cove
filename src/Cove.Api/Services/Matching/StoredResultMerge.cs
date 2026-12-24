@@ -10,10 +10,16 @@ namespace Cove.Api.Services.Matching;
 /// </summary>
 internal static class StoredResultMerge
 {
-    /// <summary>A match below this is not a rival to anything; the interface folds it away.</summary>
+    /// <summary>A match below this is folded away as unlikely and questions nothing.</summary>
     private const double PlausibleConfidence = 0.01;
 
-    /// <param name="earlier">The stored result, its candidates marked as rejected and linked as of now.</param>
+    /// <summary>
+    /// A match below this does not stand in the way of one from another run. Scored together it would have
+    /// taken about this much from the other's confidence at most.
+    /// </summary>
+    private const double RivalConfidence = 0.1;
+
+    /// <param name="earlier">The stored result, its candidates marked as rejected as of now.</param>
     /// <param name="found">This run's own result.</param>
     /// <param name="checkedKeys">Every record the run scored, the ruled out ones included.</param>
     /// <param name="keeps">Whether earlier matches of a server stay: it can still be asked, and did not answer this run.</param>
@@ -34,13 +40,42 @@ internal static class StoredResultMerge
             .Where(candidate => !candidate.Rejected)
             .Select(candidate => candidate with { FoundAt = candidate.FoundAt ?? earlier.EvaluatedAt })
             .ToList();
-        var questioned = earlier.Outcome == VideoMatchOutcomes.LinkQuestioned
-            && live.Any(candidate => candidate.Linked)
-            && live.Any(candidate => !candidate.Linked && IsPlausible(candidate));
-
         return found.Candidates.Count == 0
-            ? KeepEarlier(earlier, found, kept, live, questioned, linkedKeys)
-            : Combine(earlier, found, live, questioned, linkedKeys);
+            ? KeepEarlier(earlier, found, kept, live, linkedKeys)
+            : Combine(earlier, found, live, linkedKeys);
+    }
+
+    /// <summary>
+    /// Whether a link the stored result questions is still in question: the linked record and the match that
+    /// spoke against it are both left, and this run did not check both of them.
+    /// </summary>
+    public static bool LinkStaysQuestioned(
+        VideoMatchResultDto? earlier,
+        IReadOnlyCollection<VideoMatchResultCandidateDto> found,
+        IReadOnlySet<string> checkedKeys,
+        Func<string, bool> keeps,
+        IReadOnlySet<string> linkedKeys)
+        => earlier != null && LinkStaysQuestioned(
+            earlier,
+            found,
+            earlier.Candidates.Where(candidate => !candidate.Rejected && keeps(candidate.Endpoint) && !checkedKeys.Contains(KeyOf(candidate))).ToList(),
+            linkedKeys);
+
+    private static bool LinkStaysQuestioned(
+        VideoMatchResultDto earlier,
+        IReadOnlyCollection<VideoMatchResultCandidateDto> found,
+        IReadOnlyCollection<VideoMatchResultCandidateDto> live,
+        IReadOnlySet<string> linkedKeys)
+    {
+        if (earlier.Outcome != VideoMatchOutcomes.LinkQuestioned)
+            return false;
+        var earlierKeys = earlier.Candidates.Select(KeyOf).ToHashSet();
+        bool IsLinked(VideoMatchResultCandidateDto candidate) => linkedKeys.Contains(KeyOf(candidate));
+        bool Questions(VideoMatchResultCandidateDto candidate)
+            => !IsLinked(candidate) && IsPlausible(candidate) && earlierKeys.Contains(KeyOf(candidate));
+        return (live.Any(IsLinked) || live.Any(Questions))
+            && live.Concat(found).Any(IsLinked)
+            && live.Concat(found).Any(Questions);
     }
 
     private static VideoMatchResultDto? KeepEarlier(
@@ -48,12 +83,11 @@ internal static class StoredResultMerge
         VideoMatchResultDto found,
         List<VideoMatchResultCandidateDto> kept,
         List<VideoMatchResultCandidateDto> live,
-        bool questioned,
         IReadOnlySet<string> linkedKeys)
     {
-        // A scraper's record was applied, or a scraper found one just now.
+        // A scraper found a record just now.
         if (found.Outcome == VideoMatchOutcomes.Applied)
-            return found;
+            return found with { Candidates = live };
         if (IsStillApplied(earlier, linkedKeys))
             return null;
         // Nothing of it was checked again. An applied match that is off the video again is the exception.
@@ -62,11 +96,9 @@ internal static class StoredResultMerge
         if (live.Count == 0)
             return found;
 
-        var liveKeys = live.Select(KeyOf).ToHashSet();
-        var choiceStands = earlier.Outcome != VideoMatchOutcomes.Applied
-            && earlier.Records is { Count: > 0 } records
-            && records.All(record => liveKeys.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)));
-        var wouldApply = choiceStands && earlier.Outcome == VideoMatchOutcomes.WouldApply;
+        var choiceStands = ChoiceStands(earlier, live);
+        var questioned = LinkStaysQuestioned(earlier, [], live, linkedKeys);
+        var wouldApply = choiceStands && !questioned && earlier.Outcome == VideoMatchOutcomes.WouldApply;
         return earlier with
         {
             RunId = found.RunId,
@@ -75,7 +107,7 @@ internal static class StoredResultMerge
                 : wouldApply ? VideoMatchOutcomes.WouldApply
                 : VideoMatchOutcomes.BelowThreshold,
             Candidates = live,
-            Records = choiceStands ? earlier.Records : null,
+            Records = choiceStands && !questioned ? earlier.Records : null,
             AppliedSource = wouldApply ? earlier.AppliedSource : null,
             AppliedRemoteId = wouldApply ? earlier.AppliedRemoteId : null,
             Error = found.Error,
@@ -86,31 +118,35 @@ internal static class StoredResultMerge
         VideoMatchResultDto earlier,
         VideoMatchResultDto found,
         List<VideoMatchResultCandidateDto> live,
-        bool questioned,
         IReadOnlySet<string> linkedKeys)
     {
         var merged = found with { Candidates = [.. found.Candidates, .. live] };
         if (found.Outcome is VideoMatchOutcomes.Applied or VideoMatchOutcomes.LinkQuestioned)
             return merged;
+        if (LinkStaysQuestioned(earlier, found.Candidates, live, linkedKeys))
+            return Undecided(merged) with { Outcome = VideoMatchOutcomes.LinkQuestioned };
 
-        // The match is on the video already, and what the run found is that match or less sure than the run's
-        // threshold. A scraper's record leaves no link to compare with, so a new match is worth a look.
-        var foundApplied = found.Outcome != VideoMatchOutcomes.WouldApply
-            || (found.Records ?? []).Any(record => linkedKeys.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)));
-        if (foundApplied && !IsFromScraper(earlier) && IsStillApplied(earlier, linkedKeys))
+        var best = found.Candidates.MaxBy(candidate => candidate.Confidence)!;
+        if (!IsFromScraper(earlier) && IsStillApplied(earlier, linkedKeys) && !IsAnotherScene(earlier, found, best, linkedKeys))
             return merged with { Outcome = VideoMatchOutcomes.Applied, AppliedSource = earlier.AppliedSource, AppliedRemoteId = earlier.AppliedRemoteId };
-        if (questioned)
-            return merged with { Outcome = VideoMatchOutcomes.LinkQuestioned, Records = null, AppliedSource = null, AppliedRemoteId = null };
 
-        // The record was found but could not be applied. That is no reason to hide what waits for review.
-        if (found.Outcome == VideoMatchOutcomes.Failed && earlier.Candidates.Any(candidate => !candidate.Rejected))
+        // The record was found but could not be applied. That is no reason to hide what was there before.
+        if (found.Outcome == VideoMatchOutcomes.Failed
+            && (earlier.Outcome == VideoMatchOutcomes.Applied || earlier.Candidates.Any(candidate => !candidate.Rejected)))
             merged = merged with { Outcome = VideoMatchOutcomes.BelowThreshold, AppliedSource = null, AppliedRemoteId = null };
 
-        var rivals = live.Where(IsPlausible).ToList();
+        var rivals = live.Where(IsRival).ToList();
         if (rivals.Count == 0)
             return merged;
-        var best = found.Candidates.MaxBy(candidate => candidate.Confidence)!;
-        if (merged.Records != null && rivals.All(rival => IsSameScene(best, rival)))
+        // What is new is too weak to question the match an earlier run chose.
+        if (best.Confidence < RivalConfidence && ChoiceStands(earlier, live)
+            && earlier.Outcome is VideoMatchOutcomes.WouldApply or VideoMatchOutcomes.BelowThreshold)
+            return merged with { Outcome = earlier.Outcome, Records = earlier.Records, AppliedSource = earlier.AppliedSource, AppliedRemoteId = earlier.AppliedRemoteId };
+
+        // The kept record is as sure as it was without the other new matches, so it only joins the choice
+        // when it is no surer than the best new one or nothing else speaks against it.
+        var contested = found.Candidates.Any(candidate => IsRival(candidate) && candidate != best && !IsSameScene(best, candidate));
+        if (merged.Records != null && rivals.All(rival => IsSameScene(best, rival) && (!contested || rival.Confidence <= best.Confidence)))
         {
             return merged with
             {
@@ -125,13 +161,33 @@ internal static class StoredResultMerge
         }
 
         // The two were never scored against each other, so a person chooses.
-        return merged with
+        return Undecided(merged) with
         {
             Outcome = merged.Outcome == VideoMatchOutcomes.WouldApply ? VideoMatchOutcomes.BelowThreshold : merged.Outcome,
-            Records = null,
-            AppliedSource = null,
-            AppliedRemoteId = null,
         };
+    }
+
+    private static VideoMatchResultDto Undecided(VideoMatchResultDto result)
+        => result with { Records = null, AppliedSource = null, AppliedRemoteId = null };
+
+    /// <summary>Every record the earlier run chose is among these, so its choice still holds.</summary>
+    private static bool ChoiceStands(VideoMatchResultDto earlier, List<VideoMatchResultCandidateDto> live)
+    {
+        var liveKeys = live.Select(KeyOf).ToHashSet();
+        return earlier.Outcome != VideoMatchOutcomes.Applied
+            && earlier.Records is { Count: > 0 } records
+            && records.All(record => liveKeys.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)));
+    }
+
+    /// <summary>Whether a dry run would apply another scene than the one that is on the video.</summary>
+    private static bool IsAnotherScene(
+        VideoMatchResultDto earlier, VideoMatchResultDto found, VideoMatchResultCandidateDto best, IReadOnlySet<string> linkedKeys)
+    {
+        if (found.Outcome != VideoMatchOutcomes.WouldApply
+            || (found.Records ?? []).Any(record => linkedKeys.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId))))
+            return false;
+        var applied = earlier.Candidates.Concat(found.Candidates).Where(candidate => linkedKeys.Contains(KeyOf(candidate)));
+        return !applied.Any(candidate => IsSameScene(candidate, best));
     }
 
     private static bool IsStillApplied(VideoMatchResultDto result, IReadOnlySet<string> linkedKeys)
@@ -146,11 +202,14 @@ internal static class StoredResultMerge
 
     private static bool IsPlausible(VideoMatchResultCandidateDto candidate) => candidate.Confidence >= PlausibleConfidence;
 
+    private static bool IsRival(VideoMatchResultCandidateDto candidate) => candidate.Confidence >= RivalConfidence;
+
     // Only what a result keeps is known here, so without a date or a studio to confirm it, a shared title is
     // not enough.
     private static bool IsSameScene(VideoMatchResultCandidateDto first, VideoMatchResultCandidateDto second)
     {
-        if (!Same(first.Title, second.Title))
+        // Two records on one server are two scenes, as they are to the scorer.
+        if (MatchScorer.CandidateKey(first.Endpoint, "") == MatchScorer.CandidateKey(second.Endpoint, "") || !Same(first.Title, second.Title))
             return false;
         return string.IsNullOrWhiteSpace(first.Date) || string.IsNullOrWhiteSpace(second.Date)
             ? Same(first.StudioName, second.StudioName)

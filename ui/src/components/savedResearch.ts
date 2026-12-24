@@ -45,9 +45,11 @@ export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[
     return "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
   const live = matches.filter((match) => !match.rejected);
   if (live.length === 0) return undefined;
-  // A result from before runs stored their choice is still clear when only one match is plausible.
+  // A result from before runs stored their choice is still clear when only one match is plausible. One that
+  // was put together from several runs never chose.
   if (!result.records?.length)
-    return matches.filter((match) => !isUnlikelyMatch(match)).length === 1
+    return !matches.some((match) => match.saved?.foundAt) &&
+      matches.filter((match) => !isUnlikelyMatch(match)).length === 1
       ? undefined
       : "This result does not say which match a run would use. Open a match to review it.";
   const rejected = new Set(matches.filter((m) => m.rejected).map((m) => recordKey(m.endpoint, m.id)));
