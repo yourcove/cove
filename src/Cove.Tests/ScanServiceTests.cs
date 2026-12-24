@@ -313,6 +313,53 @@ public class ScanServiceTests
         Assert.Contains("shorter than a declared box", failure);
     }
 
+    // Some exports append raw XMP text after the last box. Its first eight bytes read as a box header with a huge size
+    // and a printable type, "mpme" or "acke".
+    private const string XmpMetaTail = "<x:xmpmeta keyword=\"123456\"></x:xmpmeta>";
+    private const string XmpPacketTail = "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta></x:xmpmeta><?xpacket end=\"w\"?>";
+
+    [Theory]
+    [InlineData("ftyp mdat moov", XmpMetaTail)]
+    [InlineData("ftyp free mdat moov", XmpMetaTail)]
+    [InlineData("ftyp moov mdat", XmpMetaTail)]
+    [InlineData("ftyp moov mdat64", XmpMetaTail)]
+    [InlineData("ftyp mdat moov", XmpPacketTail)]
+    [InlineData("ftyp moov mdat", XmpPacketTail)]
+    public async Task ValidateDeclaredContainerLengthAsync_AcceptsXmpTextAfterCompleteMovieAndMediaData(string layout, string tail)
+    {
+        var failure = await ValidateIsoBoxesWithTailAsync(layout, System.Text.Encoding.ASCII.GetBytes(tail));
+
+        Assert.Null(failure);
+    }
+
+    [Theory]
+    [InlineData("ftyp mdat", XmpMetaTail)]
+    [InlineData("ftyp moov", XmpMetaTail)]
+    [InlineData("ftyp moov moof mdat", XmpMetaTail)]
+    [InlineData("ftyp mdat", XmpPacketTail)]
+    [InlineData("ftyp moov", XmpPacketTail)]
+    [InlineData("ftyp moov moof mdat", XmpPacketTail)]
+    public async Task ValidateDeclaredContainerLengthAsync_RejectsXmpTextWithoutCompleteUnfragmentedMovie(string layout, string tail)
+    {
+        var failure = await ValidateIsoBoxesWithTailAsync(layout, System.Text.Encoding.ASCII.GetBytes(tail));
+
+        Assert.Contains("shorter than a declared box", failure);
+    }
+
+    [Theory]
+    // Only the recognized signatures are accepted, not any text or any tail with an unknown printable type.
+    [InlineData("<x:xmpmeto keyword=\"123456\">")]
+    [InlineData("<?xml version=\"1.0\"?><note/>")]
+    [InlineData("plain text after the movie")]
+    // Shorter than a signature.
+    [InlineData("<x:xmpme")]
+    public async Task ValidateDeclaredContainerLengthAsync_RejectsUnrecognizedTextAfterCompleteMovieAndMediaData(string tail)
+    {
+        var failure = await ValidateIsoBoxesWithTailAsync("ftyp mdat moov", System.Text.Encoding.ASCII.GetBytes(tail));
+
+        Assert.Contains("shorter than a declared box", failure);
+    }
+
     private static async Task<string?> ValidateIsoBoxesWithTailAsync(string layout, byte[] tail)
     {
         var bytes = new List<byte>();
