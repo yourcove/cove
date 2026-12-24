@@ -19,28 +19,46 @@ internal static class StoredResultMerge
     /// <param name="earlier">The stored result, its candidates marked as rejected as of now.</param>
     /// <param name="found">This run's own result.</param>
     /// <param name="checkedKeys">Every record the run scored, the ruled out ones included.</param>
-    /// <param name="keeps">Whether earlier matches of a server stay: it can still be asked, and did not answer this run.</param>
+    /// <param name="keeps">
+    /// Whether an earlier match stays, by its server and whether the video is linked to it: the server did not
+    /// answer this run, and can still be asked or holds a link.
+    /// </param>
     /// <param name="linkedKeys">The records the video is linked to now.</param>
     /// <returns>The result to store; null when the stored one stays as it is.</returns>
     public static VideoMatchResultDto? Merge(
         VideoMatchResultDto? earlier,
         VideoMatchResultDto found,
         IReadOnlySet<string> checkedKeys,
-        Func<string, bool> keeps,
+        Func<string, bool, bool> keeps,
         IReadOnlySet<string> linkedKeys)
     {
         if (earlier == null)
             return found;
 
-        var kept = earlier.Candidates.Where(candidate => keeps(candidate.Endpoint) && !checkedKeys.Contains(KeyOf(candidate))).ToList();
-        var live = kept
-            .Where(candidate => !candidate.Rejected)
+        var kept = Kept(earlier, checkedKeys, keeps, linkedKeys);
+        var merged = found.Candidates.Count == 0
+            ? KeepEarlier(earlier, found, kept, checkedKeys, linkedKeys)
+            : Combine(earlier, found, kept, checkedKeys, linkedKeys);
+        // What is on the video is remembered through every result that waits, or a later run would not know it.
+        return merged is { AppliedSource: null } && IsChoiceOnVideo(earlier, linkedKeys)
+            ? merged with { AppliedSource = earlier.AppliedSource, AppliedRemoteId = earlier.AppliedRemoteId }
+            : merged;
+    }
+
+    /// <summary>
+    /// The earlier matches this run did not check. One that was ruled out goes, unless the video is still
+    /// linked to it: a later run has to know what the link is.
+    /// </summary>
+    private static List<VideoMatchResultCandidateDto> Kept(
+        VideoMatchResultDto earlier, IReadOnlySet<string> checkedKeys, Func<string, bool, bool> keeps, IReadOnlySet<string> linkedKeys)
+        => earlier.Candidates
+            .Where(candidate =>
+            {
+                var linked = linkedKeys.Contains(KeyOf(candidate));
+                return !checkedKeys.Contains(KeyOf(candidate)) && keeps(candidate.Endpoint, linked) && (linked || !candidate.Rejected);
+            })
             .Select(candidate => candidate with { FoundAt = candidate.FoundAt ?? earlier.EvaluatedAt })
             .ToList();
-        return found.Candidates.Count == 0
-            ? KeepEarlier(earlier, found, kept, live, checkedKeys, linkedKeys)
-            : Combine(earlier, found, kept, live, checkedKeys, linkedKeys);
-    }
 
     /// <summary>
     /// Whether a link the stored result questions is still in question: the linked record and the match that
@@ -51,14 +69,10 @@ internal static class StoredResultMerge
         VideoMatchResultDto? earlier,
         IReadOnlyCollection<VideoMatchResultCandidateDto> found,
         IReadOnlySet<string> checkedKeys,
-        Func<string, bool> keeps,
+        Func<string, bool, bool> keeps,
         IReadOnlySet<string> linkedKeys)
-        => earlier != null && LinkStaysQuestioned(
-            earlier,
-            found,
-            earlier.Candidates.Where(candidate => keeps(candidate.Endpoint) && !checkedKeys.Contains(KeyOf(candidate))).ToList(),
-            checkedKeys,
-            linkedKeys);
+        => earlier != null
+            && LinkStaysQuestioned(earlier, found, Kept(earlier, checkedKeys, keeps, linkedKeys), checkedKeys, linkedKeys);
 
     private static bool LinkStaysQuestioned(
         VideoMatchResultDto earlier,
@@ -71,10 +85,13 @@ internal static class StoredResultMerge
             return false;
         var earlierKeys = earlier.Candidates.Select(KeyOf).ToHashSet();
         bool IsLinked(VideoMatchResultCandidateDto candidate) => linkedKeys.Contains(KeyOf(candidate));
+        var uncheckedLinks = kept.Where(IsLinked).ToList();
+        // A new match questions an unchecked link as much as the one that did so before.
         bool Questions(VideoMatchResultCandidateDto candidate)
-            => !IsLinked(candidate) && !candidate.Rejected && IsRival(candidate) && earlierKeys.Contains(KeyOf(candidate));
-        return (kept.Any(IsLinked) || kept.Any(Questions))
-            && (kept.Any(IsLinked) || checkedKeys.Overlaps(linkedKeys))
+            => !IsLinked(candidate) && !candidate.Rejected && IsRival(candidate)
+                && (earlierKeys.Contains(KeyOf(candidate))
+                    || (uncheckedLinks.Count > 0 && !uncheckedLinks.Any(link => IsSameScene(link, candidate))));
+        return (uncheckedLinks.Count > 0 || (kept.Any(Questions) && checkedKeys.Overlaps(linkedKeys)))
             && kept.Concat(found).Any(Questions);
     }
 
@@ -82,20 +99,20 @@ internal static class StoredResultMerge
         VideoMatchResultDto earlier,
         VideoMatchResultDto found,
         List<VideoMatchResultCandidateDto> kept,
-        List<VideoMatchResultCandidateDto> live,
         IReadOnlySet<string> checkedKeys,
         IReadOnlySet<string> linkedKeys)
     {
         // A scraper found a record just now.
         if (found.Outcome == VideoMatchOutcomes.Applied)
-            return found with { Candidates = live };
+            return found with { Candidates = kept };
         if (IsStillApplied(earlier, linkedKeys))
             return null;
         // Nothing of it was checked again. An applied match that is off the video again is the exception.
         if (kept.Count > 0 && kept.Count == earlier.Candidates.Count && earlier.Outcome != VideoMatchOutcomes.Applied)
             return null;
+        var live = kept.Where(candidate => !candidate.Rejected).ToList();
         if (live.Count == 0)
-            return found;
+            return kept.Count == 0 ? found : found with { Candidates = kept };
 
         var choiceStands = ChoiceStands(earlier, live);
         var questioned = LinkStaysQuestioned(earlier, [], kept, checkedKeys, linkedKeys);
@@ -107,8 +124,8 @@ internal static class StoredResultMerge
             Outcome = questioned ? VideoMatchOutcomes.LinkQuestioned
                 : wouldApply ? VideoMatchOutcomes.WouldApply
                 : VideoMatchOutcomes.BelowThreshold,
-            Candidates = live,
-            Records = choiceStands && !questioned ? earlier.Records : null,
+            Candidates = kept,
+            Records = choiceStands && !questioned ? earlier.Records : [],
             AppliedSource = wouldApply ? earlier.AppliedSource : null,
             AppliedRemoteId = wouldApply ? earlier.AppliedRemoteId : null,
             Error = found.Error,
@@ -119,11 +136,11 @@ internal static class StoredResultMerge
         VideoMatchResultDto earlier,
         VideoMatchResultDto found,
         List<VideoMatchResultCandidateDto> kept,
-        List<VideoMatchResultCandidateDto> live,
         IReadOnlySet<string> checkedKeys,
         IReadOnlySet<string> linkedKeys)
     {
-        var merged = found with { Candidates = [.. found.Candidates, .. live] };
+        var live = kept.Where(candidate => !candidate.Rejected).ToList();
+        var merged = found with { Candidates = [.. found.Candidates, .. kept] };
         if (found.Outcome is VideoMatchOutcomes.Applied or VideoMatchOutcomes.LinkQuestioned)
             return merged;
         if (LinkStaysQuestioned(earlier, found.Candidates, kept, checkedKeys, linkedKeys))
@@ -133,12 +150,19 @@ internal static class StoredResultMerge
         if (IsStillApplied(earlier, linkedKeys))
         {
             // A scraper's record leaves nothing to compare a match with, so a match worth a look gets one.
-            var stays = IsFromScraper(earlier) ? !IsRival(best) : !IsAnotherScene(earlier, found, best, linkedKeys);
+            var stays = IsFromScraper(earlier) ? !IsRival(best) : found.Outcome != VideoMatchOutcomes.WouldApply || !IsAnotherScene(earlier, found, best, linkedKeys);
             if (stays)
                 return merged with { Outcome = VideoMatchOutcomes.Applied, AppliedSource = earlier.AppliedSource, AppliedRemoteId = earlier.AppliedRemoteId };
             // Never offered in bulk over what is on the video, however sure that was when it was applied.
             if (!IsFromScraper(earlier))
                 return Undecided(merged) with { Outcome = VideoMatchOutcomes.BelowThreshold };
+        }
+        // The same goes for a link that this run did not check, whatever became of the result since.
+        else if (IsRival(best)
+            && (IsChoiceOnVideo(earlier, linkedKeys) || kept.Any(candidate => linkedKeys.Contains(KeyOf(candidate))))
+            && IsAnotherScene(earlier, found, best, linkedKeys))
+        {
+            return Undecided(merged) with { Outcome = VideoMatchOutcomes.BelowThreshold };
         }
 
         // The record was found but could not be applied. That is no reason to hide what was there before.
@@ -154,11 +178,13 @@ internal static class StoredResultMerge
             && earlier.Outcome is VideoMatchOutcomes.WouldApply or VideoMatchOutcomes.BelowThreshold)
             return merged with { Outcome = earlier.Outcome, Threshold = earlier.Threshold, Records = earlier.Records, AppliedSource = earlier.AppliedSource, AppliedRemoteId = earlier.AppliedRemoteId };
 
-        // The kept record is as sure as it was without the other new matches, so it only joins the choice
-        // when it is no surer than the best new one or nothing else speaks against it.
-        var contested = found.Candidates.Any(candidate => IsRival(candidate) && candidate != best && !IsSameScene(best, candidate));
-        if (merged.Records != null && rivals.All(rival => IsSameScene(best, rival) && (!contested || rival.Confidence <= best.Confidence)))
+        if (merged.Records != null && rivals.All(rival => IsSameScene(best, rival)))
         {
+            // The kept record is as sure as it was without the other new matches. When one of those speaks
+            // against it, it is no reason to take the scene in bulk. The run's own match stays as sure as it is.
+            var contested = found.Candidates.Any(candidate => IsRival(candidate) && candidate != best && !IsSameScene(best, candidate));
+            if (contested && rivals.Any(rival => rival.Confidence > best.Confidence))
+                return merged with { Records = [] };
             return merged with
             {
                 Records = [.. merged.Records, .. rivals.Select(rival => new MatchServerRecordDto
@@ -178,8 +204,9 @@ internal static class StoredResultMerge
         };
     }
 
+    /// <summary>No records, rather than none recorded: the matches were compared and a person has to choose.</summary>
     private static VideoMatchResultDto Undecided(VideoMatchResultDto result)
-        => result with { Records = null, AppliedSource = null, AppliedRemoteId = null };
+        => result with { Records = [], AppliedSource = null, AppliedRemoteId = null };
 
     /// <summary>Every record the earlier run chose is among these, so its choice still holds.</summary>
     private static bool ChoiceStands(VideoMatchResultDto earlier, List<VideoMatchResultCandidateDto> live)
@@ -190,11 +217,11 @@ internal static class StoredResultMerge
             && records.All(record => liveKeys.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)));
     }
 
-    /// <summary>Whether a dry run would apply another scene than the one that is on the video.</summary>
+    /// <summary>Whether the run's best match is another scene than the one that is on the video.</summary>
     private static bool IsAnotherScene(
         VideoMatchResultDto earlier, VideoMatchResultDto found, VideoMatchResultCandidateDto best, IReadOnlySet<string> linkedKeys)
     {
-        if (found.Outcome != VideoMatchOutcomes.WouldApply
+        if (linkedKeys.Contains(KeyOf(best))
             || (found.Records ?? []).Any(record => linkedKeys.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId))))
             return false;
         var applied = earlier.Candidates.Concat(found.Candidates).Where(candidate => linkedKeys.Contains(KeyOf(candidate)));
@@ -205,8 +232,13 @@ internal static class StoredResultMerge
         => result.Outcome == VideoMatchOutcomes.Applied
             && (IsFromScraper(result)
                 || (result.AppliedSource != null && result.AppliedRemoteId != null
-                    ? linkedKeys.Contains(MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId))
+                    ? IsChoiceOnVideo(result, linkedKeys)
                     : linkedKeys.Count > 0));
+
+    /// <summary>Whether the video is linked to the record the result chose or applied.</summary>
+    private static bool IsChoiceOnVideo(VideoMatchResultDto result, IReadOnlySet<string> linkedKeys)
+        => result.AppliedSource != null && result.AppliedRemoteId != null
+            && linkedKeys.Contains(MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId));
 
     private static bool IsFromScraper(VideoMatchResultDto result)
         => result.AppliedSource?.StartsWith("scraper:", StringComparison.OrdinalIgnoreCase) == true;

@@ -149,7 +149,7 @@ public sealed class IdentifyJobService(
                     var waitsForAPerson = false;
                     // Which servers were checked in full: only their earlier matches are replaced.
                     IReadOnlyList<string> answered = [];
-                    bool KeepsEarlier(string endpoint) => IsConfigured(endpoint) && !answered.Any(other => SameEndpoint(other, endpoint));
+                    bool KeepsEarlier(string endpoint, bool linked) => (linked || IsConfigured(endpoint)) && !answered.Any(other => SameEndpoint(other, endpoint));
                     // The best match's record on each server, so that applying it later chooses as this run would.
                     IReadOnlyList<MatchServerRecordDto>? records = null;
 

@@ -55,7 +55,7 @@ public sealed class StoredResultMergeTests
         Assert.Equal("b", Assert.Single(merged.Candidates).Id);
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, merged.Outcome);
         // The match the earlier run chose is gone, and it never chose this one.
-        Assert.Null(merged.Records);
+        Assert.Equal([], merged.Records);
         Assert.Equal(Monday, merged.Candidates[0].FoundAt);
     }
 
@@ -68,7 +68,7 @@ public sealed class StoredResultMergeTests
 
         Assert.Equal(["b", "a"], merged.Candidates.Select(candidate => candidate.Id));
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, merged.Outcome);
-        Assert.Null(merged.Records);
+        Assert.Equal([], merged.Records);
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class StoredResultMergeTests
             Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.99)], chosen: (Asked, "b")))!;
 
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, merged.Outcome);
-        Assert.Null(merged.Records);
+        Assert.Equal([], merged.Records);
         Assert.Null(merged.AppliedRemoteId);
     }
 
@@ -202,7 +202,7 @@ public sealed class StoredResultMergeTests
         var merged = Merge(earlier, found, linked: [(linkedOn, "a")])!;
 
         Assert.Equal(VideoMatchOutcomes.LinkQuestioned, merged.Outcome);
-        Assert.Null(merged.Records);
+        Assert.Equal([], merged.Records);
         Assert.Null(merged.AppliedRemoteId);
     }
 
@@ -224,7 +224,7 @@ public sealed class StoredResultMergeTests
             Result(VideoMatchOutcomes.BelowThreshold, [Match(Other, "b", 0.97, "The Scene", "2020-01-02")], chosen: (Other, "b")),
             Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "c", 0.55, "The Scene", "2020-01-02"), Match(Asked, "d", 0.44)], chosen: (Asked, "c")))!;
 
-        Assert.Null(merged.Records);
+        Assert.Equal([], merged.Records);
     }
 
     [Fact]
@@ -280,7 +280,7 @@ public sealed class StoredResultMergeTests
         var merged = Merge(earlier, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b")), linked: [(Other, appliedId)])!;
 
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, merged.Outcome);
-        Assert.Null(merged.Records);
+        Assert.Equal([], merged.Records);
     }
 
     [Fact]
@@ -326,12 +326,73 @@ public sealed class StoredResultMergeTests
         Assert.Equal(0.8, merged.Threshold);
     }
 
+    [Theory]
+    [InlineData("b")]
+    [InlineData("another")]
+    public void ADoubtedLinkThatNoRunCouldCheck_StaysInDoubtHoweverOftenARunFindsSomethingElse(string foundId)
+    {
+        var stored = Result(VideoMatchOutcomes.LinkQuestioned, [Match(Asked, "b", 0.97), Match(Other, "a", 0.004) with { Rejected = true }]);
+        for (var run = 0; run < 3; run++)
+        {
+            stored = Merge(stored, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, foundId, 0.97)], chosen: (Asked, foundId)), linked: [(Other, "a")])!;
+            Assert.Equal(VideoMatchOutcomes.LinkQuestioned, stored.Outcome);
+        }
+    }
+
+    [Theory]
+    [InlineData(VideoMatchOutcomes.WouldApply)]
+    [InlineData(VideoMatchOutcomes.BelowThreshold)]
+    public void AnotherSceneThanAnUncheckedLink_WaitsHoweverTheStoredResultEnded(string outcome)
+    {
+        // A person ruled out the match that questioned the link, which confirms the link.
+        var stored = Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "b", 0.97) with { Rejected = true }, Match(Other, "a", 0.004)]);
+        for (var run = 0; run < 2; run++)
+        {
+            stored = Merge(stored, Result(outcome, [Match(Asked, "c", 0.97)], chosen: (Asked, "c")), linked: [(Other, "a")])!;
+            Assert.Equal(VideoMatchOutcomes.BelowThreshold, stored.Outcome);
+            Assert.Equal([], stored.Records);
+        }
+    }
+
+    [Fact]
+    public void AMatchAppliedByHand_IsRememberedThroughEveryRunThatFindsAnotherScene()
+    {
+        var stored = Result(VideoMatchOutcomes.Applied, []) with { AppliedSource = Other, AppliedRemoteId = "by hand" };
+        for (var run = 0; run < 3; run++)
+        {
+            stored = Merge(stored, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b")), linked: [(Other, "by hand")])!;
+            Assert.Equal(VideoMatchOutcomes.BelowThreshold, stored.Outcome);
+            Assert.Equal([], stored.Records);
+            Assert.Equal("by hand", stored.AppliedRemoteId);
+        }
+    }
+
+    [Fact]
+    public void ALinkTakenOffTheVideo_NoLongerHoldsAnythingBack()
+    {
+        var stored = Result(VideoMatchOutcomes.LinkQuestioned, [Match(Asked, "b", 0.97), Match(Other, "a", 0.004)]);
+
+        Assert.Equal(VideoMatchOutcomes.WouldApply,
+            Merge(stored, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b")))!.Outcome);
+    }
+
+    [Fact]
+    public void TheSameSceneSurerOnAnUncheckedServer_DoesNotHoldBackTheRunsOwnMatch()
+    {
+        var merged = Merge(
+            Result(VideoMatchOutcomes.BelowThreshold, [Match(Other, "a", 0.97, "The Scene", "2020-01-02")], chosen: (Other, "a")),
+            Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.85, "The Scene", "2020-01-02"), Match(Asked, "c", 0.12)], chosen: (Asked, "b")))!;
+
+        Assert.Equal(VideoMatchOutcomes.WouldApply, merged.Outcome);
+        Assert.Equal([], merged.Records);
+    }
+
     private static VideoMatchResultDto? Merge(VideoMatchResultDto? earlier, VideoMatchResultDto found, (string Endpoint, string Id)[]? linked = null)
         => StoredResultMerge.Merge(
             earlier == null ? null : earlier with { RunId = "monday", EvaluatedAt = Monday },
             found,
             found.Candidates.Select(candidate => MatchScorer.CandidateKey(candidate.Endpoint, candidate.Id)).ToHashSet(),
-            endpoint => endpoint == Other,
+            (endpoint, _) => endpoint == Other,
             (linked ?? []).Select(link => MatchScorer.CandidateKey(link.Endpoint, link.Id)).ToHashSet());
 
     private static VideoMatchResultDto Result(string outcome, List<VideoMatchResultCandidateDto> matches, (string Endpoint, string Id)? chosen = null) => new()

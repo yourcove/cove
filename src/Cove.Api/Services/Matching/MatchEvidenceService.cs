@@ -116,7 +116,7 @@ public sealed class MatchEvidenceService(CoveContext db)
     /// Stores what a run found for the video, together with the earlier matches the run did not check again.
     /// Saves on its own.
     /// </summary>
-    /// <param name="keepsEarlier">Whether the earlier matches of a server, by endpoint, were left unchecked and stay.</param>
+    /// <param name="keepsEarlier">Whether an earlier match was left unchecked and stays, by its server and whether the video is linked to it.</param>
     public async Task SaveResultAsync(
         int videoId,
         string runId,
@@ -127,7 +127,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         string? appliedSource,
         string? appliedRemoteId,
         string? error,
-        Func<string, bool> keepsEarlier,
+        Func<string, bool, bool> keepsEarlier,
         CancellationToken ct)
     {
         var earlier = await GetResultAsync(videoId, ct);
@@ -167,7 +167,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         double threshold,
         IReadOnlyList<ScoredMatch> scored,
         IReadOnlyList<MatchServerRecordDto>? records,
-        Func<string, bool> keepsEarlier,
+        Func<string, bool, bool> keepsEarlier,
         CancellationToken ct)
         => StoredResultMerge.Merge(
             await GetResultAsync(videoId, ct),
@@ -196,7 +196,7 @@ public sealed class MatchEvidenceService(CoveContext db)
     /// Whether an earlier run questioned a link of the video and this one did not check both sides of it, so
     /// that nothing may be applied over the link.
     /// </summary>
-    public async Task<bool> LinkStaysQuestionedAsync(int videoId, IReadOnlyList<ScoredMatch> scored, Func<string, bool> keepsEarlier, CancellationToken ct)
+    public async Task<bool> LinkStaysQuestionedAsync(int videoId, IReadOnlyList<ScoredMatch> scored, Func<string, bool, bool> keepsEarlier, CancellationToken ct)
         => StoredResultMerge.LinkStaysQuestioned(
             await GetResultAsync(videoId, ct),
             scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
@@ -231,9 +231,10 @@ public sealed class MatchEvidenceService(CoveContext db)
         result.Threshold = merged.Threshold;
         // A scraper's record has no confidence, and the matches kept beside it are not what was applied.
         var fromScraper = merged.AppliedSource?.StartsWith("scraper:", StringComparison.OrdinalIgnoreCase) == true;
-        result.BestConfidence = fromScraper || merged.Candidates.Count == 0 ? null : merged.Candidates.Max(candidate => candidate.Confidence);
+        result.BestConfidence = fromScraper ? null
+            : merged.Candidates.Where(candidate => !candidate.Rejected).Max(candidate => (double?)candidate.Confidence);
         result.CandidatesJson = JsonSerializer.Serialize(stored, JsonOptions);
-        result.RecordsJson = merged.Records is { Count: > 0 } ? JsonSerializer.Serialize(merged.Records, JsonOptions) : null;
+        result.RecordsJson = merged.Records != null ? JsonSerializer.Serialize(merged.Records, JsonOptions) : null;
         result.RunOutcome = null;
         result.AppliedSource = merged.AppliedSource;
         result.AppliedRemoteId = merged.AppliedRemoteId;
@@ -298,8 +299,9 @@ public sealed class MatchEvidenceService(CoveContext db)
         var left = result.Candidates.Where(candidate => !candidate.Rejected).ToList();
         var rejected = result.Candidates.Where(candidate => candidate.Rejected).Select(KeyOf).ToHashSet();
         var decided = stored.RunOutcome ?? stored.Outcome;
-        var chosenRejected = result.Records?.Any(record => rejected.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)))
-            ?? (result.AppliedSource != null && result.AppliedRemoteId != null
+        var chosenRejected = result.Records is { Count: > 0 } records
+            ? records.Any(record => rejected.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)))
+            : (result.AppliedSource != null && result.AppliedRemoteId != null
                 && rejected.Contains(MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId)));
         stored.Outcome = decided switch
         {

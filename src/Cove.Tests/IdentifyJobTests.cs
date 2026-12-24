@@ -242,7 +242,7 @@ public sealed class IdentifyJobTests
         }
         Assert.DoesNotContain("remote-video-1", linked);
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, result.Outcome);
-        Assert.Null(result.RecordsJson);
+        Assert.Equal("[]", result.RecordsJson);
         Assert.Contains("1 left for you to review because another match points at a different scene", run.Progress.Summary);
         Assert.StartsWith("Researched 1 video: 0 applied, 0 below", run.Progress.Summary);
     }
