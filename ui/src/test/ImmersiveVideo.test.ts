@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sharedModuleSpecifiers } from "../generated/extensions/runtime/v1/contract";
 import {
+  aimAtPanel,
   canUseMediaLayer,
   cancelSessionHandoff,
   claimHandedOffSession,
   createControllerMapping,
   equirectLayerInit,
+  eyeOffset,
   flatEyeAspect,
   formatTime,
   formatVrLayout,
@@ -16,8 +18,10 @@ import {
   offerSessionHandoff,
   placeHud,
   playVideoInSession,
+  Scrubber,
   seekStepAfter,
   steeringAxes,
+  upscaleSharpening,
   type VrDescriptor,
   type XRSessionLike,
 } from "../vr/immersiveVideo";
@@ -278,11 +282,108 @@ describe("immersive video", () => {
     }
   });
 
+  it("finds each eye from the middle of a tilted, moved head", () => {
+    // Head at (1, 2, 3) rolled 90° to the left: its right points up, so the right eye is above the left.
+    const eye = (side: number) => ({
+      transform: {
+        // R^T for that roll, then the eye's own shift of 3 cm along its x axis.
+        inverse: { matrix: new Float32Array([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -2 - side * 0.03, 1, -3, 1]) },
+      },
+    });
+    const views = [eye(-1), eye(1)];
+    const level = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const right = eyeOffset(views[1], views, level);
+    expect(right[0]).toBeCloseTo(0);
+    expect(right[1]).toBeCloseTo(0.03);
+    expect(right[2]).toBeCloseTo(0);
+    expect(eyeOffset(views[0], views, level)[1]).toBeCloseTo(-0.03);
+  });
+
+  it("sharpens a video only as far as it falls short of the headset", () => {
+    expect(upscaleSharpening(4096 / 180)).toBe(0);
+    expect(upscaleSharpening(2700 / 180)).toBeCloseTo(0.175);
+    expect(upscaleSharpening(1920 / 180)).toBeGreaterThan(0.3);
+    expect(upscaleSharpening(1)).toBe(0.5);
+  });
+
+  it("reports A going down and coming up, or plays and pauses for callers that do not ask", () => {
+    const buttons = Array.from({ length: 5 }, () => ({ pressed: false }));
+    const session = {
+      inputSources: [{ handedness: "right", gamepad: { axes: [], buttons } }],
+    } as unknown as XRSessionLike;
+    const calls: string[] = [];
+    const handlers = {
+      exit() {},
+      zoom() {},
+      seeked() {},
+      recenter() {},
+      togglePlay: () => void calls.push("play"),
+    };
+    const transport = { currentTime: () => 0, duration: () => 100, seek() {} };
+    const primary = (_source: object, pressed: boolean) => void calls.push(pressed ? "down" : "up");
+    const both = [handlers, { ...handlers, primary }].map((h) =>
+      createControllerMapping(session, transport, 10, () => false, h),
+    );
+    for (const pressed of [true, true, false]) {
+      buttons[4].pressed = pressed;
+      for (const controls of both) controls.poll();
+    }
+    expect(calls).toEqual(["play", "down", "up"]);
+  });
+
+  it("works out which spot of the panel a controller points at", () => {
+    const placement = placeHud({ transform: { inverse: { matrix: identity } } });
+    // Held at the panel's own height, straight ahead of it.
+    const ray = [...identity];
+    ray[13] = placement.center[1];
+    const hit = aimAtPanel(ray, placement)!;
+    expect(hit.u).toBeCloseTo(0.5);
+    expect(hit.v).toBeCloseTo(0.5);
+    expect(hit.to[2]).toBeCloseTo(-1.6);
+    ray[12] = 0.35;
+    expect(aimAtPanel(ray, placement)!.u).toBeCloseTo(0.75);
+    // Turned round, it points away.
+    ray[8] = 0;
+    ray[10] = -1;
+    expect(aimAtPanel(ray, placement)).toBeNull();
+  });
+
+  it("seeks once on a click of the timeline, and no faster than the video can follow on a drag", () => {
+    const seeks: number[] = [];
+    const shown: (number | null)[] = [];
+    let busy = false;
+    const transport = {
+      currentTime: () => 0,
+      duration: () => 1000,
+      seek: (seconds: number) => void seeks.push(seconds),
+    };
+    const scrubber = new Scrubber(
+      transport,
+      () => busy,
+      (target) => shown.push(target),
+    );
+    scrubber.moveTo(0.9, 0);
+    expect(seeks).toEqual([]);
+    scrubber.begin();
+    scrubber.moveTo(0.5, 0);
+    scrubber.end();
+    expect(seeks).toEqual([500]);
+    scrubber.begin();
+    scrubber.moveTo(0.1, 1000);
+    busy = true;
+    scrubber.moveTo(0.2, 2000);
+    scrubber.moveTo(0.3, 3000);
+    expect(seeks).toEqual([500, 100]);
+    scrubber.end();
+    expect(seeks).toEqual([500, 100, 300]);
+    expect(shown).toEqual([500, null, 100, 200, 300, null]);
+  });
+
   it("places the timeline ahead of and below the viewer's gaze", () => {
     // Identity view: eye at the origin looking down -z.
     const ahead = placeHud({ transform: { inverse: { matrix: identity } } });
     expect(ahead.center[0]).toBeCloseTo(0);
-    expect(ahead.center[1]).toBeCloseTo(-0.5);
+    expect(ahead.center[1]).toBeCloseTo(-0.46);
     expect(ahead.center[2]).toBeCloseTo(-1.6);
     expect(ahead.right[0]).toBeCloseTo(1);
     expect(ahead.right[2]).toBeCloseTo(0);
@@ -302,8 +403,8 @@ describe("immersive video", () => {
       transform: { inverse: { matrix: new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]) } },
     });
     // Gaze is (0, -s, -c); "up" in the gaze frame is (0, c, -s).
-    expect(down.center[1]).toBeCloseTo(-s * 1.6 - c * 0.5);
-    expect(down.center[2]).toBeCloseTo(-c * 1.6 + s * 0.5);
+    expect(down.center[1]).toBeCloseTo(-s * 1.6 - c * 0.46);
+    expect(down.center[2]).toBeCloseTo(-c * 1.6 + s * 0.46);
     expect(down.up[1]).toBeCloseTo(c);
   });
 
@@ -363,6 +464,12 @@ describe("choosing how a video is drawn in a session it owns", () => {
     );
     vi.stubGlobal("XRWebGLLayer", class {});
     vi.stubGlobal(
+      "Worker",
+      class {
+        terminate() {}
+      },
+    );
+    vi.stubGlobal(
       "XRMediaBinding",
       class {
         createEquirectLayer() {
@@ -383,6 +490,18 @@ describe("choosing how a video is drawn in a session it owns", () => {
 
     expect(playback.mode).toBe("webgl");
     expect(renderStates[0]).toEqual({ layers: [projectionLayer] });
+    playback.stop();
+  });
+
+  it("draws into an XRWebGLLayer when the session was not granted layers, even if the binding offers them", async () => {
+    const { session, renderStates } = fakeSession();
+    (session as unknown as { enabledFeatures: string[] }).enabledFeatures = ["local"];
+
+    const playback = await playVideoInSession(session, video, equirect);
+
+    expect(playback.mode).toBe("webgl");
+    expect(Object.keys(renderStates[0])).toEqual(["baseLayer"]);
+    expect(renderStates[0].baseLayer).toBeInstanceOf(XRWebGLLayer as unknown as new () => object);
     playback.stop();
   });
 

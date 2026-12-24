@@ -13,6 +13,8 @@ import {
   type ImmersiveSupport,
   type ImmersiveVideoSession,
   type PlaybackTransport,
+  type TimelineDetails,
+  type ViewerControls,
   type VrDescriptor,
 } from "../vr/immersiveVideo";
 
@@ -75,12 +77,21 @@ export function EnterVrButton({
   vr,
   title,
   transport,
+  timeline,
+  smoothSource,
+  controls,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   vr: VrDescriptor;
   title?: string;
   /** The player's own playhead, so seeking and the timeline agree with it even on a transcode. */
   transport?: PlaybackTransport;
+  /** Segments and stills for the timeline in the headset. */
+  timeline?: TimelineDetails;
+  /** The address of the file being played as it is; null while it is being converted for the browser. */
+  smoothSource?: string | null;
+  /** What the panel in the headset offers besides playback. */
+  controls?: ViewerControls;
 }) {
   const support = useImmersiveSupport();
   const insecure = support?.supported === false && support.reason === "insecure-context";
@@ -92,12 +103,21 @@ export function EnterVrButton({
   const liveRef = useRef<{ end: () => void } | null>(null);
   // The player rebuilds its transport as the stream changes; the headset always calls the latest one.
   const transportRef = useRef(transport);
+  const timelineRef = useRef(timeline);
+  const smoothSourceRef = useRef(smoothSource);
+  const controlsRef = useRef(controls);
   useLayoutEffect(() => {
     transportRef.current = transport;
-  }, [transport]);
+    timelineRef.current = timeline;
+    smoothSourceRef.current = smoothSource;
+    controlsRef.current = controls;
+  }, [transport, timeline, smoothSource, controls]);
   const playbackOptions = () => ({
     title,
     element: () => videoRef.current,
+    timeline: () => timelineRef.current ?? {},
+    smoothSource: () => smoothSourceRef.current ?? null,
+    controls: () => controlsRef.current ?? {},
     transport: transportRef.current
       ? {
           currentTime: () => transportRef.current?.currentTime() ?? videoRef.current?.currentTime ?? 0,
