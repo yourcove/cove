@@ -188,6 +188,77 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task PathCriterion_NotUnderPath_ExcludesSeveralFoldersTogetherWithOtherConditions()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = await CreateContextAsync(database);
+        var twoDrives = CreateVideoWithFile("keep-b-and-d", folderPath: @"B:\movies", basename: "two.mp4");
+        twoDrives.Files.Add(new VideoFile { Basename = "copy.mp4", ParentFolder = FolderAt(@"D:\copies"), Size = 1024, ModTime = DateTime.UtcNow });
+        context.Videos.AddRange(
+            CreateVideoWithFile("keep-b", folderPath: @"B:\movies", basename: "b.mp4"),
+            CreateVideoWithFile("other-b", folderPath: @"B:\movies", basename: "other.mp4"),
+            CreateVideoWithFile("keep-c-root", folderPath: "C:", basename: "root.mp4"),
+            CreateVideoWithFile("keep-d-nested", folderPath: @"D:\clips\deep", basename: "d.mp4"),
+            CreateVideoWithFile("keep-bd-prefix", folderPath: @"BD:\movies", basename: "bd.mp4"),
+            twoDrives,
+            new Video { Title = "keep-no-files" });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        static FilterExpressionNode<VideoFilter> Path(string value, CriterionModifier modifier, string? title = null) => new()
+        {
+            Filter = new VideoFilter
+            {
+                PathCriterion = new StringCriterion { Modifier = modifier, Value = value },
+                TitleCriterion = title == null ? null : new StringCriterion { Modifier = CriterionModifier.Includes, Value = title },
+            },
+        };
+        static FilterExpressionNode<VideoFilter> NotUnder(string value, string? title = null) => Path(value, CriterionModifier.NotUnderPath, title);
+        async Task<string[]> Find(FilterExpression<VideoFilter> expression, VideoFilter? filter = null, int threshold = VideoRepository.FolderSubqueryThreshold)
+        {
+            var (items, count) = await new VideoRepository(context, threshold).FindAsync(
+                filter, new FindFilter { Page = 1, PerPage = 50 }, TestContext.Current.CancellationToken, expression);
+            Assert.Equal(items.Count, count);
+            return items.Select(video => video.Title ?? string.Empty).Order().ToArray();
+        }
+
+        // A video with a file on an excluded drive is left out even when it also has one elsewhere.
+        var excluded = new FilterExpression<VideoFilter> { Children = [NotUnder("C:/"), NotUnder(@"D:\")] };
+        Assert.Equal(["keep-b", "keep-bd-prefix", "keep-no-files", "other-b"], await Find(excluded));
+        Assert.Equal(["keep-b", "keep-bd-prefix", "keep-no-files", "other-b"], await Find(excluded, threshold: 1));
+
+        // Other conditions in the same leaf, in the plain filter and in a sibling group all still apply.
+        Assert.Equal(["keep-b", "keep-bd-prefix", "keep-no-files"], await Find(new() { Children = [NotUnder("C:/", title: "keep"), NotUnder("D:/")] }));
+        Assert.Equal(["keep-bd-prefix", "keep-no-files"], await Find(excluded, NotUnder("B:/").Filter));
+        Assert.Equal(["keep-b", "other-b"], await Find(new()
+        {
+            Children =
+            [
+                NotUnder("D:/"),
+                new() { Group = new() { Operator = FilterExpressionOperator.Or, Children = [Path("B:/", CriterionModifier.UnderPath), Path("D:/", CriterionModifier.UnderPath)] } },
+            ],
+        }));
+
+        // The path of one file excludes only the video of that file.
+        Assert.Equal(["keep-b-and-d", "keep-bd-prefix", "keep-d-nested", "keep-no-files", "other-b"], await Find(new() { Children = [NotUnder("B:/movies/b.mp4"), NotUnder("C:/root.mp4")] }));
+        // Groups of excluded folders in an "any of" group are each judged as a whole.
+        Assert.Equal(["keep-b", "keep-bd-prefix", "keep-c-root", "keep-no-files", "other-b"], await Find(new()
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new() { Group = new() { Children = [NotUnder("C:/"), NotUnder("D:/")] } },
+                new() { Group = new() { Children = [NotUnder("B:/"), NotUnder("D:/")] } },
+            ],
+        }));
+
+        // In an "any of" group each condition is judged on its own: only a video on both drives matches neither.
+        Assert.Equal(
+            ["keep-b", "keep-bd-prefix", "keep-c-root", "keep-d-nested", "keep-no-files", "other-b"],
+            await Find(new() { Operator = FilterExpressionOperator.Or, Children = [NotUnder("B:/"), NotUnder("D:/")] }));
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task PathCriterion_UnderPath_UsesPlatformPathCaseSemantics()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

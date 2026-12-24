@@ -80,6 +80,53 @@ public sealed class FilterExpressionQueryShapeTests
     }
 
     [Fact]
+    [RequiresPostgres]
+    public async Task NotUnderSeveralFolders_ReadsTheFilesOnceAndNoVideoText()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = new CoveContext(database.CreateOptions());
+        static FilterExpressionNode<VideoFilter> NotUnder(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.NotUnderPath, Value = folder } } };
+        var expression = new FilterExpression<VideoFilter> { Children = [NotUnder("B:/"), NotUnder("C:/"), NotUnder("P:/")] };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        Assert.Equal(1, sql.Split("FROM files").Length - 1);
+        // NOT EXISTS becomes an anti-join; NOT IN would run once for every video.
+        Assert.Equal(1, sql.Split("NOT EXISTS").Length - 1);
+        Assert.Contains("\"ParentFolderId\" = ANY", sql, StringComparison.Ordinal);
+        // Matching the text of every video once per folder timed out on millions of videos.
+        Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnyOfGroupsOfExcludedFolders_ReadTheVideosOnce()
+    {
+        await using var db = CreatePostgresContext();
+        static FilterExpressionNode<VideoFilter> NotUnder(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.NotUnderPath, Value = folder } } };
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new() { Group = new() { Children = [NotUnder("B:/"), NotUnder("C:/")] } },
+                new() { Group = new() { Children = [NotUnder("P:/"), Title("alpha")] } },
+            ],
+        };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        // Every branch tests only the video row, so a page can stop at its limit instead of uniting id lists.
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM files", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnyOfRowAndRelatedConditions_UnionsTheRowConditionsAsOneBranch()
     {
         await using var db = CreatePostgresContext();
