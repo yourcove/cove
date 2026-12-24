@@ -35,7 +35,7 @@ function renderDialog(videoIds: number[] = []) {
   );
 }
 
-const start = () => screen.getByRole("button", { name: "Research" });
+const start = () => screen.getByRole("button", { name: /^(Preview|Research)/ });
 
 describe("starting Research from a list", () => {
   beforeEach(() => {
@@ -114,10 +114,10 @@ describe("starting Research from a list", () => {
     );
     renderDialog([7]);
     expect(await screen.findByRole("checkbox", { name: /Site/ })).toBeChecked();
-    expect(start()).toBeEnabled();
-    fireEvent.click(screen.getByRole("radio", { name: /Don't apply anything/ }));
     expect(start()).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("asks only metadata servers");
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
+    expect(start()).toBeEnabled();
   });
 
   it("takes an explicit selection as it is, linked videos included", async () => {
@@ -129,8 +129,33 @@ describe("starting Research from a list", () => {
     expect(api.researchScope).not.toHaveBeenCalled();
   });
 
+  it("opens on the choice that applies nothing, until the person keeps the other one", async () => {
+    renderDialog([7]);
+    expect(screen.getByRole("radio", { name: /Don't apply anything/ })).toBeChecked();
+    expect(start()).toHaveTextContent("Preview 1 video");
+    // Applying once does not carry over to the next run.
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
+    expect(start()).toHaveTextContent("Research 1 video");
+    fireEvent.click(start());
+    await waitFor(() => expect(api.identify).toHaveBeenCalledTimes(1));
+    expect(api.identify.mock.calls[0][0].dryRun).toBeUndefined();
+    cleanup();
+    renderDialog([7]);
+    expect(screen.getByRole("radio", { name: /Don't apply anything/ })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /every time I open Research/ }));
+    fireEvent.click(start());
+    await waitFor(() => expect(api.identify).toHaveBeenCalledTimes(2));
+    cleanup();
+    renderDialog([7, 8]);
+    expect(screen.getByRole("radio", { name: /Apply matches at/ })).toBeChecked();
+    expect(start()).toHaveTextContent("Research 2 videos");
+  });
+
   it("warns when the threshold is lower than the default", () => {
     renderDialog();
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
     expect(screen.queryByText(/lower than your default/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Minimum confidence to apply (percent)"), { target: { value: "80" } });
     expect(screen.getByText(/lower than your default of 95%/)).toBeInTheDocument();

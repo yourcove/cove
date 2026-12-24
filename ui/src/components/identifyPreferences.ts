@@ -23,6 +23,8 @@ export interface IdentifyPreferences {
   setCoverImage: boolean;
   markOrganized: boolean;
   skipSingleNamePerformers: boolean;
+  // Unset opens the dialog on the choice that applies nothing, so a run cannot write to the library unasked.
+  applyByDefault?: boolean;
   // Percent. Unset until the user changes it, so the configured default applies until then.
   minConfidence?: number;
   // Unset until a run has been made, so the server's Research Defaults apply until then.
@@ -91,6 +93,7 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
         stored.skipSingleNamePerformers,
         DEFAULT_IDENTIFY_PREFERENCES.skipSingleNamePerformers,
       ),
+      applyByDefault: optionalBool(stored.applyByDefault),
       minConfidence: optionalPercent(stored.minConfidence),
       createTags: optionalBool(stored.createTags),
       createPerformers: optionalBool(stored.createPerformers),

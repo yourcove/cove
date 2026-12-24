@@ -115,7 +115,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
   const selectedCount = videoIds?.length ?? 0;
   const [scope, setScope] = useState<ResearchScope>(selectedCount > 0 || !list ? "selected" : "withoutResult");
   const [includeLinked, setIncludeLinked] = useState(false);
-  const [dryRun, setDryRun] = useState(false);
+  const [dryRun, setDryRun] = useState(!saved.applyByDefault);
   const run = useResearchRunScope({
     list,
     selectedIds: videoIds,
@@ -169,6 +169,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     if (open) {
       const last = resetKey.open ? saved : loadIdentifyPreferences();
       setSaved(last);
+      if (!resetKey.open) setDryRun(!last.applyByDefault);
       setSources(applySavedSources(buildIdentifySources(metadataServers, scrapers), last.sources));
       setSetCoverImage(last.setCoverImage);
       setSetOrganized(last.markOrganized);
@@ -195,6 +196,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
         setCoverImage,
         markOrganized: setOrganized,
         skipSingleNamePerformers,
+        applyByDefault: saved.applyByDefault,
         minConfidence,
         createTags,
         createPerformers,
@@ -236,6 +238,12 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     saveIdentifyPreferences(remembered);
   };
 
+  const setApplyByDefault = (applyByDefault: boolean) => {
+    const remembered = { ...saved, applyByDefault: applyByDefault || undefined };
+    setSaved(remembered);
+    saveIdentifyPreferences(remembered);
+  };
+
   const setFieldStrategy = (key: string, strategy: FieldStrategy) => {
     setFieldStrategies((current) => ({ ...current, [key]: strategy }));
   };
@@ -246,6 +254,15 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
 
   const defaultMinConfidence = identifyDefaults.autoApplyMinConfidence ?? 95;
   const shownMinConfidence = minConfidence ?? defaultMinConfidence;
+
+  // Nothing to name while the videos are still counted, or when there are none.
+  const startCount = researchesNamedVideos ? run.videoIds.length : undefined;
+  const startLabel = [
+    dryRun ? "Preview" : "Research",
+    startCount == null ? "all videos" : startCount > 0 ? `${startCount} video${startCount !== 1 ? "s" : ""}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   if (!open) return null;
 
@@ -263,8 +280,8 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
               {list
                 ? "Finds metadata for many videos at once"
                 : videoIds
-                  ? `Finds and applies metadata for ${videoIds.length} video${videoIds.length !== 1 ? "s" : ""}`
-                  : "Finds and applies metadata for all videos"}
+                  ? `Finds metadata for ${videoIds.length} video${videoIds.length !== 1 ? "s" : ""}`
+                  : "Finds metadata for all videos"}
             </p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-foreground">
@@ -314,6 +331,17 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
               />
               <span>% or higher</span>
             </div>
+            {!dryRun && (
+              <label className="ml-6 flex items-center gap-2 text-xs text-secondary">
+                <input
+                  type="checkbox"
+                  checked={saved.applyByDefault ?? false}
+                  onChange={(event) => setApplyByDefault(event.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-border bg-card text-accent focus:ring-0"
+                />
+                Select this choice every time I open Research
+              </label>
+            )}
             <label className="flex items-center gap-2 text-sm text-secondary">
               <input
                 type="radio"
@@ -515,7 +543,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             ) : (
               <ResearchIcon className="w-4 h-4" />
             )}
-            Research
+            {startLabel}
           </button>
         </div>
       </div>
