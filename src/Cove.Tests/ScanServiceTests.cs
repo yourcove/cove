@@ -1041,6 +1041,107 @@ public class ScanServiceTests
         }
     }
 
+    [Theory]
+    [RequiresPostgres]
+    // Rejected by a version that did not recognize the tail; the container check accepts it now.
+    [InlineData(XmpMetaTail, "the ISO media container is shorter than a declared box", false, true)]
+    [InlineData(XmpMetaTail, "the ISO media container is shorter than a declared box", true, true)]
+    // Still cut short, so it stays rejected without a full validation.
+    [InlineData("\0\0\0\u0040udta1234", "the ISO media container is shorter than a declared box", false, false)]
+    // Rejected for another reason, which the container check says nothing about.
+    [InlineData(XmpMetaTail, "invalid media data", false, false)]
+    public async Task StartScan_ImportsUnchangedFileOnceTheContainerCheckNoLongerRejectsIt(string tail, string reason, bool scanFileOnly, bool recovers)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "rejected.mp4");
+            await WriteValidVideoAsync(videoPath);
+            await File.AppendAllTextAsync(videoPath, tail, ct);
+            var modTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(videoPath, modTime);
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                db.ScanRejectedFiles.Add(new ScanRejectedFile
+                {
+                    Path = ScanPath.NormalizeStoredFilePath(videoPath),
+                    Size = new FileInfo(videoPath).Length,
+                    ModTime = modTime,
+                    Reason = reason,
+                });
+                await db.SaveChangesAsync(ct);
+            }
+
+            environment.Service.StartScan(scanFileOnly ? new ScanOperationOptions { Paths = [videoPath] } : null);
+
+            await using var verificationScope = environment.Services.CreateAsyncScope();
+            var verificationDb = verificationScope.ServiceProvider.GetRequiredService<CoveContext>();
+            Assert.Equal(recovers ? 1 : 0, await verificationDb.VideoFiles.CountAsync(ct));
+            Assert.Equal(recovers ? 0 : 1, await verificationDb.ScanRejectedFiles.CountAsync(ct));
+            if (!recovers)
+            {
+                Assert.Equal(0, probe.CallCount);
+                Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_RemembersTheNewReasonWhenARetriedTruncatedFileIsRejectedAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "rejected.mp4");
+            await WriteValidVideoAsync(videoPath);
+            await File.AppendAllTextAsync(videoPath, XmpMetaTail, ct);
+            var probe = new StubMediaProbeService(MediaProbeResult.RejectedContent("invalid media data"));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            async Task<ScanRejectedFile> UpdateRememberedAsync(string? reason)
+            {
+                await using var scope = environment.Services.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var remembered = await db.ScanRejectedFiles.SingleAsync(ct);
+                remembered.Reason = reason ?? remembered.Reason;
+                await db.SaveChangesAsync(ct);
+                return remembered;
+            }
+
+            // The first scan remembers the file and the second verifies its directory, as after normal use.
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+            Assert.Equal(1, probe.CallCount);
+            await UpdateRememberedAsync("the ISO media container is shorter than a declared box");
+
+            // The container check passes now, so the file is validated in full, once.
+            environment.Service.StartScan();
+            Assert.Equal(2, probe.CallCount);
+            Assert.Equal("invalid media data", (await UpdateRememberedAsync(null)).Reason);
+
+            environment.Service.StartScan();
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     [Fact]
     [RequiresPostgres]
     public async Task StartScan_ForcedRescanValidatesRejectedFileAgain()

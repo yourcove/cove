@@ -1796,6 +1796,33 @@ public sealed class FileHealthTests : IAsyncLifetime
             Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync()).Status);
     }
 
+    [Theory]
+    [InlineData("the ISO media container is shorter than a declared box", FileHealthIssueStatus.Resolved)]
+    // The container check says nothing about a file the scan refused for another reason.
+    [InlineData("the file could not be imported", FileHealthIssueStatus.Open)]
+    public async Task CheckAgainClosesANotImportedFileOnceTheContainerCheckNoLongerRejectsIt(string reason, FileHealthIssueStatus expected)
+    {
+        var path = Path.Combine(root, "library", "xmp.mp4");
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("mdat", 40, 40), .. Box("moov", 24, 24), .. "<x:xmpmeta></x:xmpmeta>"u8]);
+        var modTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, modTime);
+        await RecordRejectedAsync((path, ScanFileValidationResult.Invalid(reason)));
+        long issueId;
+        await using (var db = NewDb())
+        {
+            db.ScanRejectedFiles.Add(new ScanRejectedFile { Path = path, Size = new FileInfo(path).Length, ModTime = modTime, Reason = reason });
+            await db.SaveChangesAsync();
+            issueId = (await db.FileHealthIssues.SingleAsync()).Id;
+        }
+
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.Reprobe, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+
+        await using var verify = NewDb();
+        Assert.Equal(expected, (await verify.FileHealthIssues.SingleAsync()).Status);
+    }
+
     [Fact]
     public async Task ANotImportedFileClosesWhenGoneReadableImportedOrOutsideTheLibraryAndStaysOpenWhileItsFolderIsOffline()
     {

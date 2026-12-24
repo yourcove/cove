@@ -559,6 +559,12 @@ public sealed class ScanFileValidator(
     internal static readonly string[] IsoBmffLeadingBoxTypes =
         ["ftyp", "styp", "moov", "mdat", "moof", "free", "skip", "wide", "pnot", "pdin", "uuid", "sidx"];
 
+    /// <summary>
+    /// The verdict on an ISO media file with a box that runs past its end. Remembered rejections are recognized by this
+    /// text, see <see cref="ScanRejectedFileIndex.StillStandsAsync"/>, so changing it leaves the older ones standing.
+    /// </summary>
+    internal const string IsoBmffTruncatedReason = "the ISO media container is shorter than a declared box";
+
     private static async Task<string?> ValidateIsoBmffLengthAsync(string path, CancellationToken ct)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
@@ -635,7 +641,7 @@ public sealed class ScanFileValidator(
             if (boxSize < headerSize)
                 return "the ISO media container declares an invalid box size";
             if (boxSize > length - offset)
-                return "the ISO media container is shorter than a declared box";
+                return IsoBmffTruncatedReason;
 
             var boxType = header.AsSpan(4, 4);
             hasMovie |= boxType.SequenceEqual("moov"u8);
