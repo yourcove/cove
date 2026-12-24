@@ -147,9 +147,9 @@
             "Select Start Research….",
             "Under Videos to research, keep Only videos with no stored result. Select All videos matching the filters to research videos again.",
             "Read how many videos the run includes and how many it skips.",
-            "Select Don't apply anything, only show what would be applied for your first run. It saves nothing to your videos.",
+            "Keep Don't apply anything, only show what would be applied for your first run. It saves nothing to your videos.",
             "Check Sources. When two servers have the same scene, fields come from the one higher in the list.",
-            "Select Research. The Research view shows how far the run is."
+            "Select Preview. The button shows the number of videos. The Research view shows how far the run is."
           ]
         },
         {
@@ -160,7 +160,7 @@
         },
         {
           "type": "paragraph",
-          "text": "When you agree with the results, start a run with Apply matches at 95% or higher. You can research the same videos again later. A run updates the matches from each server that it asks. Matches from other servers, or from a server that does not answer, stay."
+          "text": "When you agree with the results, start a run with Apply matches at 95% or higher. The dialog opens on Don't apply anything each time, unless you select Select this choice every time I open Research. A run does not apply a match while an earlier one that it did not check points at a different scene. It leaves the video for you to review. You can research the same videos again later. A run updates the matches from each server that it asks. Matches from other servers, or from a server that does not answer, stay."
         },
         {
           "type": "paragraph",
@@ -186,9 +186,10 @@
             "In Research view, select Review waiting matches. The list then shows the surest matches that wait for you.",
             "Compare the match with your video. Select the % sure button to read the evidence.",
             "Right scene: select Apply on the row. The row leaves the list.",
-            "Wrong scene: select Not a match.",
+            "Wrong scene: select Not a match. If no match is right, select None of these.",
+            "To look for other scenes, select Search again and change the search text.",
             "To see other candidates, open the other or unlikely matches on the row and select the correct one.",
-            "To save a batch that you have checked, set Apply matches at least … % sure and select Apply all.",
+            "To save a batch that you have checked, set Apply matches at least … % sure and select Apply … on this page. The text beside the button says which videos are left out.",
             "At the end of the page, select the button for the next videos or the next confidence range."
           ]
         },
@@ -210,7 +211,7 @@
               "Review it, then apply it."
             ],
             [
-              "Below confidence",
+              "Not sure enough",
               "Candidates were found, none sure enough.",
               "Review it. The confidence buttons show these."
             ],

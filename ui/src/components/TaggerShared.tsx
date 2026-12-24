@@ -238,6 +238,10 @@ export function TaggerToolbar({
     progress?: { done: number; total: number };
     /** How many rows would be applied; the button is disabled at zero. */
     count: number;
+    /** The button's text, where "Apply all" could be taken for more than the page. */
+    label?: string;
+    /** Which rows are left out, and why. */
+    leftOut?: string;
     /** Present when the matches carry a confidence: only rows at or above it (percent) are applied. */
     minConfidence?: {
       value: number;
@@ -411,8 +415,9 @@ export function TaggerToolbar({
               className="flex items-center gap-1.5 rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500 disabled:opacity-50 disabled:hover:bg-green-600"
             >
               <Check className="w-3.5 h-3.5" />
-              Apply all{applyAll.count > 0 ? ` (${applyAll.count})` : ""}
+              {applyAll.label ?? `Apply all${applyAll.count > 0 ? ` (${applyAll.count})` : ""}`}
             </button>
+            {applyAll.leftOut ? <span className="text-xs text-muted">{applyAll.leftOut}</span> : null}
           </>
         ))}
 

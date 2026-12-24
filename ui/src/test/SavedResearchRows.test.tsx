@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   importRecord: vi.fn(),
   research: vi.fn(),
   rejectMatch: vi.fn(),
+  restoreRejectedMatch: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
@@ -29,6 +30,7 @@ vi.mock("../api/client", () => ({
     importFromMetadataServer: api.importRecord,
     research: api.research,
     rejectMatch: api.rejectMatch,
+    restoreRejectedMatch: api.restoreRejectedMatch,
   },
 }));
 
@@ -129,6 +131,7 @@ describe("Tagger rows from stored Research results", () => {
     );
     api.importRecord.mockResolvedValue({});
     api.rejectMatch.mockResolvedValue(undefined);
+    api.restoreRejectedMatch.mockResolvedValue(undefined);
   });
   afterEach(() => {
     cleanup();
@@ -168,14 +171,14 @@ describe("Tagger rows from stored Research results", () => {
     expect(screen.getByText("Already linked")).toBeInTheDocument();
     expect(screen.getByText(/does not say which match a run would use/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Apply all (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply 2 on this page" }));
     expect(await screen.findByText(/Saved 2 videos and removed them/)).toBeInTheDocument();
     expect(api.importRecord.mock.calls.map(([id]) => id).sort()).toEqual([1, 4]);
     // Saved rows leave; the ones that need a person, and the one a run had applied, stay.
     expect(screen.queryByText("Record a1")).not.toBeInTheDocument();
     expect(screen.queryByText("Record a4")).not.toBeInTheDocument();
     for (const id of ["a2", "a3", "a5", "a6"]) expect(screen.getAllByText(`Record ${id}`)).not.toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Apply all" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
   });
 
   it("removes a row once it is saved and brings the next one into view", async () => {
@@ -217,7 +220,7 @@ describe("Tagger rows from stored Research results", () => {
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(6));
     // Ruled out just before the click, and answered while the row waits its turn.
     await userEvent.click(screen.getAllByRole("button", { name: "Not a match" })[5]);
-    await userEvent.click(screen.getByRole("button", { name: "Apply all (6)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply 6 on this page" }));
     await waitFor(() => expect(answers).toHaveLength(5));
     for (const button of screen.getAllByRole("button", { name: "Not a match" })) expect(button).toBeDisabled();
     await act(async () => rejected());
@@ -235,11 +238,94 @@ describe("Tagger rows from stored Research results", () => {
         new Promise((resolve) => answers.push(() => resolve(ids.map((id) => serverRecord(endpoint, id))))),
     );
     renderRows([result(1)]);
-    await userEvent.click(screen.getByRole("button", { name: "Apply all (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply 1 on this page" }));
     await waitFor(() => expect(answers).not.toHaveLength(0));
     cleanup();
     await act(async () => answers.forEach((answer) => answer()));
     expect(api.importRecord).not.toHaveBeenCalled();
+  });
+
+  it("says which fingerprints matched from the run's evidence, not from the record", async () => {
+    const signal = (key: string, weight: number) => ({ key, label: key, weight });
+    api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+      ids.map((id) => ({
+        ...serverRecord(endpoint, id),
+        fingerprints: [{ algorithm: "phash", hash: "0", duration: 60, submissions: 1 }],
+      })),
+    );
+    renderRows([
+      result(1, {
+        candidates: [
+          candidate(FIRST, "a1", 0.97, { signals: [signal("phash", 0), signal("fingerprint-duration", 0.9)] }),
+        ],
+      }),
+      result(2, { candidates: [candidate(FIRST, "a2", 0.97, { signals: [signal("title", 1)] })] }),
+    ]);
+    expect(await screen.findByText("No fingerprint matches")).toBeInTheDocument();
+    expect(screen.getByText("Fingerprint matches a file as long as yours")).toBeInTheDocument();
+  });
+
+  it("does not put an unlikely match in the place of one ruled out, and offers a search", async () => {
+    renderRows([result(1, { candidates: [candidate(FIRST, "a1", 0.97), candidate(SECOND, "b1", 0.002)] })]);
+    expect(screen.getByText("97% · needed 99%")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Not a match" }));
+    expect(await screen.findByText("Only unlikely matches left")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByText("Record b1")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+  });
+
+  it("opens the search of a row whose matches are still there", async () => {
+    renderRows([result(1)]);
+    await userEvent.click(screen.getByRole("button", { name: "Search again" }));
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    expect(screen.getByText("97% · needed 99%")).toBeInTheDocument();
+    expect(api.research).not.toHaveBeenCalled();
+  });
+
+  it("rules out every match at once and takes that back", async () => {
+    renderRows([
+      result(1, {
+        candidates: [
+          candidate(FIRST, "a1", 0.8),
+          candidate(SECOND, "b1", 0.2),
+          candidate(SECOND, "c1", 0.3, { rejected: true }),
+        ],
+      }),
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "None of these (2)" }));
+    expect(await screen.findByText("All suggestions rejected")).toBeInTheDocument();
+    expect(api.rejectMatch.mock.calls).toEqual([
+      [1, FIRST, "a1"],
+      [1, SECOND, "b1"],
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Undo None of these" }));
+    // The one ruled out on its own stays ruled out.
+    expect(await screen.findByRole("button", { name: "None of these (2)" })).toBeInTheDocument();
+    expect(api.restoreRejectedMatch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the matches the server took when a later one fails", async () => {
+    renderRows([result(1, { candidates: [candidate(FIRST, "a1", 0.8), candidate(SECOND, "b1", 0.2)] })]);
+    api.rejectMatch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+    await userEvent.click(screen.getByRole("button", { name: "None of these (2)" }));
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+    expect(await screen.findByText("20% · needed 99%")).toBeInTheDocument();
+    expect(screen.queryByText("All suggestions rejected")).not.toBeInTheDocument();
+  });
+
+  it("says why rows are left out of a bulk apply", async () => {
+    renderRows([
+      result(1),
+      result(2, { candidates: [candidate(FIRST, "a2", 0.6)] }),
+      result(3, { candidates: [candidate(FIRST, "a3", 0.97, { linked: true })] }),
+      result(4, { outcome: "LinkQuestioned", records: undefined }),
+    ]);
+    expect(
+      screen.getByText("Left out: 1 under 95% sure, 1 to decide one by one, 1 already linked"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Loading details…")).not.toBeInTheDocument());
   });
 
   it("leaves a folded unlikely match out of Apply all until it has been opened", async () => {
@@ -248,9 +334,9 @@ describe("Tagger rows from stored Research results", () => {
       result(2),
     ]);
     setThreshold(0);
-    expect(screen.getByRole("button", { name: "Apply all (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 1 on this page" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /1 unlikely match hidden/ }));
-    expect(screen.getByRole("button", { name: "Apply all (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 2 on this page" })).toBeInTheDocument();
   });
 
   it("searches the metadata servers whatever the Tagger last used, and keeps what the search found", async () => {
@@ -327,7 +413,7 @@ describe("Tagger rows from stored Research results", () => {
     renderRows([result(1, { records: undefined, candidates: [kept] })]);
     expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeInTheDocument();
     setThreshold(80);
-    expect(screen.getByRole("button", { name: /^Apply all/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /on this page$/ })).toBeDisabled();
   });
 
   it("lets the record of an applied match be asked for again", async () => {
@@ -360,7 +446,7 @@ describe("Tagger rows from stored Research results", () => {
     expect(screen.getByRole("button", { name: "Use Record b1" })).toBeInTheDocument();
     expect(screen.getByText("Also on Second")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Apply all (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply 1 on this page" }));
     await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
     expect(api.importRecord.mock.calls[0][1]).toMatchObject({
       endpoint: FIRST,
@@ -463,7 +549,7 @@ describe("Tagger rows from stored Research results", () => {
     });
     renderRows([result(1), result(2)]);
     // Clicked while the rows are still filling in, so nobody has seen that the records differ.
-    await userEvent.click(screen.getByRole("button", { name: "Apply all (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply 2 on this page" }));
     answer();
 
     expect(await screen.findByText(/Applied 0, failed 2/)).toBeInTheDocument();
@@ -472,7 +558,7 @@ describe("Tagger rows from stored Research results", () => {
     expect(api.importRecord).not.toHaveBeenCalled();
     // Each record was asked for once, and Apply all now leaves the changed row out.
     expect(api.findByIds.mock.calls.filter(([request]) => request.ids[0] === "a1")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Apply all (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 1 on this page" })).toBeInTheDocument();
     // The changed one can still be applied by the person who has now seen it, as it is now.
     await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
     await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
@@ -485,7 +571,7 @@ describe("Tagger rows from stored Research results", () => {
     await userEvent.click(screen.getByRole("button", { name: "Not a match" }));
     expect(await screen.findByText(/No saved candidates remain/)).toBeInTheDocument();
     expect(screen.queryByText("No matches found.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Apply all" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
     expect(screen.getByPlaceholderText("Search query...")).toBeVisible();
   });
 

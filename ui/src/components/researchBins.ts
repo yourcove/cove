@@ -25,7 +25,7 @@ export const RESEARCH_RANGES: ResearchRange[] = [
 export const RESEARCH_OUTCOMES: ResearchOutcome[] = [
   { label: "Would apply", title: "A run that applied nothing would have applied these", outcome: "WouldApply" },
   {
-    label: "Below confidence",
+    label: "Not sure enough",
     title: "Research found matches, but none was sure enough to apply",
     outcome: "BelowThreshold",
   },

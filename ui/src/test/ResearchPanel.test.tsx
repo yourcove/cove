@@ -115,7 +115,7 @@ describe("ResearchPanel", () => {
     expect(filterChanges).toHaveBeenLastCalledWith({ ...range, ...applied });
     const both = [screen.getByRole("button", { name: "80–94% 5" }), screen.getByRole("button", { name: "Applied 5" })];
     for (const button of both) expect(button).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Below confidence 4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not sure enough 4" })).toBeInTheDocument();
 
     await userEvent.click(both[0]);
     expect(filterChanges).toHaveBeenLastCalledWith(applied);

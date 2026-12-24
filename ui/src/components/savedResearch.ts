@@ -60,9 +60,15 @@ export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[
 
 /**
  * The candidate that applies at a threshold, as a run would choose it: the first of the best match's
- * records that is sure enough. Below the threshold it is simply the surest one left.
+ * records that is sure enough. Below the threshold it is simply the surest one left. When a person ruled
+ * out the match at `current`, an unlikely one does not take its place.
  */
-export function chooseSavedMatch(result: VideoMatchResult, matches: SavedMatch[], minPercent: number): number {
+export function chooseSavedMatch(
+  result: VideoMatchResult,
+  matches: SavedMatch[],
+  minPercent: number,
+  current?: number,
+): number {
   const indexOf = (record: MatchServerRecord) =>
     matches.findIndex(
       (match) => !match.rejected && recordKey(match.endpoint, match.id) === recordKey(record.endpoint, record.remoteId),
@@ -82,6 +88,8 @@ export function chooseSavedMatch(result: VideoMatchResult, matches: SavedMatch[]
   matches.forEach((match, index) => {
     if ((effectiveConfidence(match) ?? 0) > (effectiveConfidence(matches[best]) ?? 0)) best = index;
   });
+  if (current != null && matches[current]?.rejected && (matches[best].rejected || isUnlikelyMatch(matches[best])))
+    return current;
   return best;
 }
 
@@ -158,6 +166,24 @@ export function savedRowState(result: VideoMatchResult, minPercent: number) {
     saved: result.outcome === "Applied",
     error: result.outcome === "Failed" ? (result.error ?? "Research could not finish this video.") : undefined,
   };
+}
+
+/** The matches that nobody ruled out. */
+export const matchesLeft = <T extends { rejected?: boolean }>(matches: T[]) =>
+  matches.filter((match) => !match.rejected);
+
+const FINGERPRINT_SIGNALS = ["exact-hash", "phash"];
+
+/**
+ * What the stored evidence says about fingerprints. A record fetched by its id does not say which of its
+ * fingerprints matched, so only the run knows.
+ */
+export function savedFingerprintNote(match: Pick<SavedMatch, "signals">): string | undefined {
+  const signals = match.signals ?? [];
+  if (!signals.some((signal) => FINGERPRINT_SIGNALS.includes(signal.key))) return undefined;
+  return signals.some((signal) => signal.key === "fingerprint-duration" && signal.weight > 0)
+    ? "Fingerprint matches a file as long as yours"
+    : "Fingerprint matches";
 }
 
 const quote = (value?: string) => (value?.trim() ? `"${value.trim()}"` : "empty");

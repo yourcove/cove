@@ -62,7 +62,7 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
     searchTerms: ["research", "identify", "match", "link", "review", "confidence"],
     options: [
       { value: "LinkQuestioned", label: "Link in question" },
-      { value: "BelowThreshold", label: "Below confidence" },
+      { value: "BelowThreshold", label: "Not sure enough" },
       { value: "Applied", label: "Applied" },
       { value: "WouldApply", label: "Would apply (dry run)" },
       { value: "NoCandidates", label: "No candidates" },
@@ -274,7 +274,7 @@ const entityResearchOutcomeCriterion = () => ({
   modifiers: VALUE_ONLY_ENUM_MODIFIERS,
   searchTerms: ["research", "identify", "match", "link", "review", "confidence"],
   options: [
-    { value: "BelowThreshold", label: "Below confidence" },
+    { value: "BelowThreshold", label: "Not sure enough" },
     { value: "Applied", label: "Applied" },
     { value: "NoCandidates", label: "No candidates" },
     { value: "Failed", label: "Failed" },
