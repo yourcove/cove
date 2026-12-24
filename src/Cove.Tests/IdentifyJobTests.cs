@@ -135,6 +135,20 @@ public sealed class IdentifyJobTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task DryRunWithoutAMetadataServer_FailsInsteadOfStoringNoCandidates()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => RunIdentifyAsync(database, ["scraper:site"], options => options with { DryRun = true }));
+
+        Assert.Contains("asks only metadata servers", failure.Message);
+        await using var db = new CoveContext(database.CreateOptions());
+        Assert.Empty(db.VideoMatchResults);
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task ACandidateBelowTheRunsThreshold_IsStoredAndNotApplied()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

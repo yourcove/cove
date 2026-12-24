@@ -65,6 +65,9 @@ public sealed class IdentifyJobService(
                     .Where(endpoint => !string.IsNullOrWhiteSpace(endpoint))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
+            // It leaves the scrapers out, so it would only replace every stored result with "no candidates".
+            if (dryRun && endpoints.Count == 0)
+                throw new InvalidOperationException("A run that applies nothing asks only metadata servers, and none is selected.");
             var sourceOrder = endpoints
                 .Select((endpoint, index) => new { endpoint, index })
                 .ToDictionary(item => item.endpoint, item => item.index, StringComparer.OrdinalIgnoreCase);

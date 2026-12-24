@@ -101,6 +101,25 @@ describe("starting Research from a list", () => {
     expect(start()).toBeDisabled();
   });
 
+  it("does not start a run that applies nothing without a metadata server, which would only wipe results", async () => {
+    api.listScrapers.mockResolvedValue([{ id: "site", name: "Site", entityType: "video", supportedScrapes: ["URL"] }]);
+    localStorage.setItem(
+      IDENTIFY_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        sources: [
+          ...api.servers.map((server) => ({ id: `metadata-server:${server.endpoint}`, enabled: false })),
+          { id: "scraper:site", enabled: true },
+        ],
+      }),
+    );
+    renderDialog([7]);
+    expect(await screen.findByRole("checkbox", { name: /Site/ })).toBeChecked();
+    expect(start()).toBeEnabled();
+    fireEvent.click(screen.getByRole("radio", { name: /Don't apply anything/ }));
+    expect(start()).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("asks only metadata servers");
+  });
+
   it("takes an explicit selection as it is, linked videos included", async () => {
     renderDialog([7, 8]);
     expect(screen.getByRole("radio", { name: "Selected videos (2)" })).toBeChecked();

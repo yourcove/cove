@@ -182,6 +182,12 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     }
   }
 
+  // It leaves the scrapers out, so with nothing but scrapers it would only replace results with "No candidates".
+  const dryRunAsksNothing =
+    dryRun &&
+    sources.some((source) => source.enabled) &&
+    !sources.some((source) => source.enabled && source.type === "metadata-server");
+
   const identifyMut = useMutation({
     mutationFn: () => {
       saveIdentifyPreferences({
@@ -340,6 +346,11 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             {sources.length > 0 && !sources.some((s) => s.enabled) && (
               <p className="mt-2 text-xs text-muted">Select the sources to research from.</p>
             )}
+            {dryRunAsksNothing && (
+              <p role="alert" className="mt-2 text-xs text-amber-300">
+                A run that applies nothing asks only metadata servers. Select at least one.
+              </p>
+            )}
             {sources.length === 0 && (
               <div className="text-sm text-muted text-center py-4">
                 No sources available. Configure MetadataServer endpoints in Settings &gt; Metadata Providers.
@@ -494,6 +505,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             disabled={
               identifyMut.isPending ||
               sources.filter((s) => s.enabled).length === 0 ||
+              dryRunAsksNothing ||
               (researchesNamedVideos && run.videoIds.length === 0)
             }
             className="inline-flex items-center gap-2 px-5 py-2 bg-accent hover:bg-accent-hover text-white rounded-lg font-medium disabled:opacity-50 transition-colors"
