@@ -3187,6 +3187,14 @@ describe("ListPage sticky toolbar", () => {
     );
   });
 
+  it("is lifted above the navbar while it contains a dialog", () => {
+    const { sticky } = renderListPage();
+
+    // jsdom applies no stylesheet, so check the class. `has-[...]` would wrap the selector in `:is()`, which leaves the
+    // toolbar lifted in Firefox after a dialog is removed together with the selection bar.
+    expect(sticky).toHaveClass("lg:[&:has(.fixed.inset-0,[role=dialog])]:z-[150]");
+  });
+
   it("does not condense a toolbar that is not sticky", async () => {
     const { sticky, sentinel } = renderListPage();
     await scrollTo(sentinel, -600);
@@ -3312,6 +3320,7 @@ describe("ListPage sticky toolbar", () => {
       // The same element moved into the dock, so the actions keep their state.
       expect(screen.getByRole("group", { name: "Selection actions" })).toBe(bar);
       expect(bar).toHaveClass("list-page-selection-dock", "fixed");
+      expect(bar).toHaveClass("[&:has(.fixed.inset-0,[role=dialog])]:z-[150]");
       expect(bar).toContainElement(bulkEdit);
       expect(screen.getByRole("button", { name: "Clear selection" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Deselect all" })).not.toBeInTheDocument();
