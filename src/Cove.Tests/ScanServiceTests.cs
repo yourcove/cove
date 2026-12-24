@@ -313,6 +313,53 @@ public class ScanServiceTests
         Assert.Contains("shorter than a declared box", failure);
     }
 
+    // Some exports append raw XMP text after the last box. Its first eight bytes read as a box header with a huge size
+    // and a printable type, "mpme" or "acke".
+    private const string XmpMetaTail = "<x:xmpmeta keyword=\"123456\"></x:xmpmeta>";
+    private const string XmpPacketTail = "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta></x:xmpmeta><?xpacket end=\"w\"?>";
+
+    [Theory]
+    [InlineData("ftyp mdat moov", XmpMetaTail)]
+    [InlineData("ftyp free mdat moov", XmpMetaTail)]
+    [InlineData("ftyp moov mdat", XmpMetaTail)]
+    [InlineData("ftyp moov mdat64", XmpMetaTail)]
+    [InlineData("ftyp mdat moov", XmpPacketTail)]
+    [InlineData("ftyp moov mdat", XmpPacketTail)]
+    public async Task ValidateDeclaredContainerLengthAsync_AcceptsXmpTextAfterCompleteMovieAndMediaData(string layout, string tail)
+    {
+        var failure = await ValidateIsoBoxesWithTailAsync(layout, System.Text.Encoding.ASCII.GetBytes(tail));
+
+        Assert.Null(failure);
+    }
+
+    [Theory]
+    [InlineData("ftyp mdat", XmpMetaTail)]
+    [InlineData("ftyp moov", XmpMetaTail)]
+    [InlineData("ftyp moov moof mdat", XmpMetaTail)]
+    [InlineData("ftyp mdat", XmpPacketTail)]
+    [InlineData("ftyp moov", XmpPacketTail)]
+    [InlineData("ftyp moov moof mdat", XmpPacketTail)]
+    public async Task ValidateDeclaredContainerLengthAsync_RejectsXmpTextWithoutCompleteUnfragmentedMovie(string layout, string tail)
+    {
+        var failure = await ValidateIsoBoxesWithTailAsync(layout, System.Text.Encoding.ASCII.GetBytes(tail));
+
+        Assert.Contains("shorter than a declared box", failure);
+    }
+
+    [Theory]
+    // Only the recognized signatures are accepted, not any text or any tail with an unknown printable type.
+    [InlineData("<x:xmpmeto keyword=\"123456\">")]
+    [InlineData("<?xml version=\"1.0\"?><note/>")]
+    [InlineData("plain text after the movie")]
+    // Shorter than a signature.
+    [InlineData("<x:xmpme")]
+    public async Task ValidateDeclaredContainerLengthAsync_RejectsUnrecognizedTextAfterCompleteMovieAndMediaData(string tail)
+    {
+        var failure = await ValidateIsoBoxesWithTailAsync("ftyp mdat moov", System.Text.Encoding.ASCII.GetBytes(tail));
+
+        Assert.Contains("shorter than a declared box", failure);
+    }
+
     private static async Task<string?> ValidateIsoBoxesWithTailAsync(string layout, byte[] tail)
     {
         var bytes = new List<byte>();
@@ -987,6 +1034,110 @@ public class ScanServiceTests
 
             environment.Service.StartScan();
             Assert.Equal(4, probe.CallCount);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Theory]
+    [RequiresPostgres]
+    // Rejected by a version that did not recognize the tail; the container check accepts it now.
+    [InlineData(XmpMetaTail, "the ISO media container is shorter than a declared box", false, true)]
+    [InlineData(XmpMetaTail, "the ISO media container is shorter than a declared box", true, true)]
+    // Still cut short, so it stays rejected without a full validation.
+    [InlineData("\0\0\0\u0040udta1234", "the ISO media container is shorter than a declared box", false, false)]
+    // Rejected for another reason, which the container check says nothing about.
+    [InlineData(XmpMetaTail, "invalid media data", false, false)]
+    public async Task StartScan_ImportsUnchangedFileOnceTheContainerCheckNoLongerRejectsIt(string tail, string reason, bool scanFileOnly, bool recovers)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "rejected.mp4");
+            await WriteValidVideoAsync(videoPath);
+            await File.AppendAllTextAsync(videoPath, tail, ct);
+            var modTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(videoPath, modTime);
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                db.ScanRejectedFiles.Add(new ScanRejectedFile
+                {
+                    Path = ScanPath.NormalizeStoredFilePath(videoPath),
+                    Size = new FileInfo(videoPath).Length,
+                    ModTime = modTime,
+                    Reason = reason,
+                });
+                await db.SaveChangesAsync(ct);
+            }
+
+            environment.Service.StartScan(scanFileOnly ? new ScanOperationOptions { Paths = [videoPath] } : null);
+
+            await using var verificationScope = environment.Services.CreateAsyncScope();
+            var verificationDb = verificationScope.ServiceProvider.GetRequiredService<CoveContext>();
+            Assert.Equal(recovers ? 1 : 0, await verificationDb.VideoFiles.CountAsync(ct));
+            Assert.Equal(recovers ? 0 : 1, await verificationDb.ScanRejectedFiles.CountAsync(ct));
+            if (!recovers)
+            {
+                Assert.Equal(0, probe.CallCount);
+                Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_RemembersTheNewReasonWhenARetriedTruncatedFileIsRejectedAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "rejected.mp4");
+            await WriteValidVideoAsync(videoPath);
+            await File.AppendAllTextAsync(videoPath, XmpMetaTail, ct);
+            // Old enough for the scan to verify the directory and skip listing it later.
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-20));
+            var probe = new StubMediaProbeService(MediaProbeResult.RejectedContent("invalid media data"));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            async Task<ScanRejectedFile> UpdateRememberedAsync(string? reason)
+            {
+                await using var scope = environment.Services.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var remembered = await db.ScanRejectedFiles.SingleAsync(ct);
+                remembered.Reason = reason ?? remembered.Reason;
+                await db.SaveChangesAsync(ct);
+                return remembered;
+            }
+
+            // The first scan remembers the file and the second verifies its directory, as after normal use.
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+            Assert.Equal(1, probe.CallCount);
+            await UpdateRememberedAsync("the ISO media container is shorter than a declared box");
+
+            // The container check passes now, so the file is validated in full, once.
+            environment.Service.StartScan();
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains(environment.JobService.SubTasks, task => task.Contains("1 unchanged folder skipped"));
+            Assert.Equal("invalid media data", (await UpdateRememberedAsync(null)).Reason);
+
+            environment.Service.StartScan();
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("1 previously rejected file unchanged", environment.JobService.LatestSubTask);
         }
         finally
         {

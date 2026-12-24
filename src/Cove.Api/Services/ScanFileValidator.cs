@@ -559,6 +559,12 @@ public sealed class ScanFileValidator(
     internal static readonly string[] IsoBmffLeadingBoxTypes =
         ["ftyp", "styp", "moov", "mdat", "moof", "free", "skip", "wide", "pnot", "pdin", "uuid", "sidx"];
 
+    /// <summary>
+    /// The verdict on an ISO media file with a box that runs past its end. Remembered rejections are recognized by this
+    /// text, see <see cref="ScanRejectedFileIndex.StillStandsAsync"/>, so changing it leaves the older ones standing.
+    /// </summary>
+    internal const string IsoBmffTruncatedReason = "the ISO media container is shorter than a declared box";
+
     private static async Task<string?> ValidateIsoBmffLengthAsync(string path, CancellationToken ct)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
@@ -601,13 +607,13 @@ public sealed class ScanFileValidator(
                 return "the ISO media container ends in a partial box header";
             }
 
+            var headerLength = (int)Math.Min(header.Length, length - offset);
             stream.Position = offset;
-            await stream.ReadExactlyAsync(header.AsMemory(0, 8), ct);
+            await stream.ReadExactlyAsync(header.AsMemory(0, headerLength), ct);
             // Some exports also append a longer run of non-box bytes after the last box. Once complete movie
-            // metadata and media data are in hand, a header whose type is not printable ASCII is that tail
-            // rather than the start of a real box, so its "size" means nothing. A real trailing box cut short
-            // keeps the strict check, as do fragmented files.
-            if (hasCompleteUnfragmentedMovie && !IsPrintableBoxType(header.AsSpan(4, 4)))
+            // metadata and media data are in hand, such a tail is harmless and its "size" means nothing. A real
+            // trailing box cut short keeps the strict check, as do fragmented files.
+            if (hasCompleteUnfragmentedMovie && ClassifyIsoBmffTail(header.AsSpan(0, headerLength)) != IsoBmffTail.Box)
                 return null;
 
             var size32 = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0, 4));
@@ -615,9 +621,8 @@ public sealed class ScanFileValidator(
             var headerSize = 8;
             if (size32 == 1)
             {
-                if (length - offset < 16)
+                if (headerLength < 16)
                     return "the ISO media container ends in a partial extended box header";
-                await stream.ReadExactlyAsync(header.AsMemory(8, 8), ct);
                 var size64 = BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(8, 8));
                 if (size64 > long.MaxValue)
                     return "the ISO media container declares an unsupported box size";
@@ -636,7 +641,7 @@ public sealed class ScanFileValidator(
             if (boxSize < headerSize)
                 return "the ISO media container declares an invalid box size";
             if (boxSize > length - offset)
-                return "the ISO media container is shorter than a declared box";
+                return IsoBmffTruncatedReason;
 
             var boxType = header.AsSpan(4, 4);
             hasMovie |= boxType.SequenceEqual("moov"u8);
@@ -649,8 +654,29 @@ public sealed class ScanFileValidator(
         return boxes == 0 ? "the ISO media container has no boxes" : null;
     }
 
-    private static bool IsPrintableBoxType(ReadOnlySpan<byte> type) =>
-        type.IndexOfAnyExceptInRange((byte)0x20, (byte)0x7e) < 0;
+    /// <summary>What the bytes after a box are, see <see cref="ClassifyIsoBmffTail"/>.</summary>
+    internal enum IsoBmffTail
+    {
+        /// <summary>They can be the header of another box, so the size they declare counts.</summary>
+        Box,
+        /// <summary>Raw XMP metadata text, written without a box around it.</summary>
+        XmpText,
+        /// <summary>Their box type is not printable ASCII, which no real top-level box has.</summary>
+        NotABox,
+    }
+
+    /// <summary>
+    /// Tells a real box header from bytes some exports append after the last box. Shared by the scan and the Diagnose
+    /// report so they agree. Only meaningful after a complete, unfragmented movie. XMP text is recognized by how it starts,
+    /// because its box type is printable like a real one; other text stays a box, so that a real box cut short is reported.
+    /// </summary>
+    /// <param name="start">The first bytes at the offset: 16, or all that remain, but at least 8.</param>
+    internal static IsoBmffTail ClassifyIsoBmffTail(ReadOnlySpan<byte> start)
+    {
+        if (start.StartsWith("<x:xmpmeta"u8) || start.StartsWith("<?xpacket"u8))
+            return IsoBmffTail.XmpText;
+        return start.Slice(4, 4).IndexOfAnyExceptInRange((byte)0x20, (byte)0x7e) < 0 ? IsoBmffTail.Box : IsoBmffTail.NotABox;
+    }
 
     private static async Task<string?> ValidateRiffLengthAsync(string path, CancellationToken ct)
     {

@@ -1796,6 +1796,33 @@ public sealed class FileHealthTests : IAsyncLifetime
             Assert.Equal(FileHealthIssueStatus.Resolved, (await verify.FileHealthIssues.SingleAsync()).Status);
     }
 
+    [Theory]
+    [InlineData("the ISO media container is shorter than a declared box", FileHealthIssueStatus.Resolved)]
+    // The container check says nothing about a file the scan refused for another reason.
+    [InlineData("the file could not be imported", FileHealthIssueStatus.Open)]
+    public async Task CheckAgainClosesANotImportedFileOnceTheContainerCheckNoLongerRejectsIt(string reason, FileHealthIssueStatus expected)
+    {
+        var path = Path.Combine(root, "library", "xmp.mp4");
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("mdat", 40, 40), .. Box("moov", 24, 24), .. "<x:xmpmeta></x:xmpmeta>"u8]);
+        var modTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, modTime);
+        await RecordRejectedAsync((path, ScanFileValidationResult.Invalid(reason)));
+        long issueId;
+        await using (var db = NewDb())
+        {
+            db.ScanRejectedFiles.Add(new ScanRejectedFile { Path = path, Size = new FileInfo(path).Length, ModTime = modTime, Reason = reason });
+            await db.SaveChangesAsync();
+            issueId = (await db.FileHealthIssues.SingleAsync()).Id;
+        }
+
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<FileHealthFixService>().ApplyAsync(HealthFixIds.Reprobe, new FileHealthFixRequest([issueId]), null, CancellationToken.None);
+        await jobs.Work!(new SilentProgress(), CancellationToken.None);
+
+        await using var verify = NewDb();
+        Assert.Equal(expected, (await verify.FileHealthIssues.SingleAsync()).Status);
+    }
+
     [Fact]
     public async Task ANotImportedFileClosesWhenGoneReadableImportedOrOutsideTheLibraryAndStaysOpenWhileItsFolderIsOffline()
     {
@@ -2024,6 +2051,52 @@ public sealed class FileHealthTests : IAsyncLifetime
         await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("a|`b", 400, 16)]);
         layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
         Assert.Equal("0x617C6062", layout!.Boxes[^1].Type);
+    }
+
+    [Theory]
+    [InlineData("<x:xmpmeta keyword=\"123456\"></x:xmpmeta>")]
+    [InlineData("<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta></x:xmpmeta><?xpacket end=\"w\"?>")]
+    public async Task TheDiagnosticLayoutCallsXmpTextAfterACompleteMovieHarmless(string tail)
+    {
+        var path = Path.Combine(root, "library", "xmp.mp4");
+        var xmp = System.Text.Encoding.ASCII.GetBytes(tail);
+        byte[] ftyp = Box("ftyp", 16, 16, "isom"u8.ToArray()), moov = Box("moov", 24, 24), mdat = Box("mdat", 40, 40);
+
+        foreach (var movie in new byte[][] { [.. ftyp, .. moov, .. mdat], [.. ftyp, .. mdat, .. moov] })
+        {
+            await File.WriteAllBytesAsync(path, [.. movie, .. xmp]);
+            var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+            Assert.StartsWith("The movie is complete", layout!.Summary);
+            Assert.Contains("XMP", layout.Summary);
+            Assert.Contains("which Cove accepts", layout.Summary);
+            Assert.Equal(3, layout.Boxes.Count);
+            Assert.Equal(xmp.Length, layout.TrailingBytes);
+        }
+
+        // The scan rejects the same text when the movie is incomplete or fragmented, so it is not called harmless there.
+        foreach (var movie in new byte[][] { [.. ftyp, .. mdat], [.. ftyp, .. moov], [.. ftyp, .. moov, .. Box("moof", 8, 8), .. mdat] })
+        {
+            await File.WriteAllBytesAsync(path, [.. movie, .. xmp]);
+            var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+            Assert.DoesNotContain("which Cove accepts", layout!.Summary);
+            Assert.True(layout.Boxes[^1].MissingBytes > 0);
+        }
+    }
+
+    [Theory]
+    [InlineData("udta")]
+    [InlineData("mdat")]
+    // Printable, so the scan reads it as a box, although the report shows the type as hex.
+    [InlineData("a|`b")]
+    public async Task TheDiagnosticLayoutReportsACutBoxAfterACompleteMovieAsTheScanDoes(string type)
+    {
+        var path = Path.Combine(root, "library", "cut-tail.mp4");
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("mdat", 40, 40), .. Box("moov", 24, 24), .. Box(type, 64, 20)]);
+
+        Assert.NotNull(await ScanFileValidator.ValidateDeclaredContainerLengthAsync(path, CancellationToken.None));
+        var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.Equal(44, layout!.Boxes[^1].MissingBytes);
+        Assert.Contains("44 bytes are missing", layout.Summary);
     }
 
     [Fact]

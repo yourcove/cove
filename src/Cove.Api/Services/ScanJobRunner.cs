@@ -173,7 +173,8 @@ internal sealed class ScanJobRunner(
                 }
 
                 // Phase 2a: classify every discovered file against the in-memory index.
-                // This is cheap (no I/O, no DB) so it stays single-threaded; it skips
+                // This is cheap (no DB, and no I/O except box headers of files remembered
+                // as truncated MP4) so it stays single-threaded; it skips
                 // unchanged files and collects only the ones that actually need work.
                 using var filesToProcess = new ScanDiskCollection<ScanWorkItem>(
                     db,
@@ -217,7 +218,7 @@ internal sealed class ScanJobRunner(
                         var contentChanged = false;
                         var forceMetadataProbe = false;
                         var isKnownFile = existingFiles.TryGetValue(file.StoredPath, out var existingFile);
-                        var unchangedRejection = rejectedFiles.IsUnchangedRejection(file);
+                        var unchangedRejection = await rejectedFiles.IsUnchangedRejectionAsync(file, ct);
                         if (isKnownFile)
                         {
                             var changeReason = ScanExistingFileIndex.GetChangeReason(existingFile!, file, options.Rescan);
