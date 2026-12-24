@@ -2131,6 +2131,31 @@ describe("ListPage active filter chips", () => {
     );
   });
 
+  it("leaves a page past the end to the Research view, which still shows the rows under review", () => {
+    const onFilterChange = vi.fn();
+    const renderPage = (displayMode: "grid" | "research") => (
+      <QueryClientProvider client={new QueryClient()}>
+        <RouteRegistryProvider>
+          <ListPage
+            title="Videos"
+            pageKey="videos"
+            filter={{ page: 3, perPage: 40 }}
+            onFilterChange={onFilterChange}
+            totalCount={80}
+            isLoading={false}
+            displayMode={displayMode}
+          >
+            <div>content</div>
+          </ListPage>
+        </RouteRegistryProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderPage("research"));
+    expect(onFilterChange).not.toHaveBeenCalled();
+    rerender(renderPage("grid"));
+    expect(onFilterChange).toHaveBeenCalledWith(expect.objectContaining({ page: 2 }));
+  });
+
   it("uses relevance for a new search and restores the previous sort when cleared", async () => {
     vi.useFakeTimers();
     const queryClient = new QueryClient();

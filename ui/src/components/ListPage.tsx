@@ -788,6 +788,8 @@ export function ListPage({
     if (
       infinitePageSize ||
       totalCountPending ||
+      // Reviewing the last page empties it; the Research view keeps its rows and offers the ones left.
+      displayMode === "research" ||
       resolvedLoadState.status === "pending" ||
       resolvedLoadState.status === "error" ||
       page <= totalPages
@@ -796,7 +798,16 @@ export function ListPage({
     }
 
     onFilterChange({ ...filter, page: totalPages });
-  }, [filter, infinitePageSize, onFilterChange, page, resolvedLoadState.status, totalCountPending, totalPages]);
+  }, [
+    displayMode,
+    filter,
+    infinitePageSize,
+    onFilterChange,
+    page,
+    resolvedLoadState.status,
+    totalCountPending,
+    totalPages,
+  ]);
 
   return (
     <div className="list-page space-y-0">

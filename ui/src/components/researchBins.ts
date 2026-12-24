@@ -105,7 +105,9 @@ export function withResearchFilter(objectFilter: ObjectFilter, changes: Partial<
   return next;
 }
 
-/** The range to review next: the surest with waiting matches, other than the one just worked through. */
-export function nextReviewRange(bins: ResearchBin[] | undefined, current?: ResearchRange) {
-  return RESEARCH_RANGES.find((range) => range !== current && researchCount(bins, { waiting: true, range }) > 0);
+/** The range to review next: the surest with waiting matches of this result, other than the current one. */
+export function nextReviewRange(bins: ResearchBin[] | undefined, current?: ResearchRange, outcome?: ResearchOutcome) {
+  return RESEARCH_RANGES.find(
+    (range) => range !== current && researchCount(bins, { waiting: true, range, outcome }) > 0,
+  );
 }

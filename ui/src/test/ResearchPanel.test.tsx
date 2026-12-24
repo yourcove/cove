@@ -162,6 +162,29 @@ describe("ResearchPanel", () => {
     expect(await screen.findByText("rows 2,3 runs two,two")).toBeInTheDocument();
   });
 
+  it("waits for fresh results instead of showing the ones it remembers", async () => {
+    const first = render(wrap(<List ids={[1]} />));
+    expect(await screen.findByText("rows 1 runs one")).toBeInTheDocument();
+    first.unmount();
+    // Applied on the video's own page meanwhile.
+    await client.invalidateQueries({ queryKey: ["videos"] });
+    api.load.mockImplementation(async (ids: number[]) => ids.map((videoId) => ({ videoId, runId: "two" })));
+    render(wrap(<List ids={[1]} />));
+    expect(screen.queryByText("rows 1 runs one")).not.toBeInTheDocument();
+    expect(await screen.findByText("rows 1 runs two")).toBeInTheDocument();
+  });
+
+  it("counts only the chosen result in the range it offers next", async () => {
+    api.bins.mockResolvedValue([
+      { outcome: "WouldApply", fromPercent: 95, count: 2 },
+      { outcome: "WouldApply", fromPercent: 50, count: 1 },
+      { outcome: "BelowThreshold", fromPercent: 80, count: 4 },
+    ] satisfies ResearchBin[]);
+    const filter = withResearchFilter({}, { waiting: true, range: RESEARCH_RANGES[0], outcome: RESEARCH_OUTCOMES[0] });
+    render(wrap(<List ids={[1]} filter={filter} />));
+    expect(await screen.findByRole("button", { name: "Review 50–79% (1)" })).toBeInTheDocument();
+  });
+
   it("says that the rows are outdated when a run takes them out of the filter", async () => {
     const { rerender } = render(wrap(<List ids={[1]} />));
     expect(await screen.findByText("rows 1 runs one")).toBeInTheDocument();

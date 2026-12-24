@@ -98,7 +98,8 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
   });
   const active = readResearchFilter(objectFilter);
   const waiting = researchCount(binCounts, { waiting: true });
-  const next = nextReviewRange(binCounts, active.waiting ? active.range : undefined);
+  const surest = nextReviewRange(binCounts);
+  const next = active.waiting && active.range ? nextReviewRange(binCounts, active.range, active.outcome) : undefined;
   const setFilter = (filter: Partial<ResearchFilter>) => onObjectFilterChange(withResearchFilter(objectFilter, filter));
   const binButton = (bin: { label: string; title: string }, count: number, pressed: boolean, onClick: () => void) => (
     <button
@@ -132,7 +133,8 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
     enabled: ready && ids.length > 0,
   });
   const latest = ids.length === 0 ? (ready ? NOTHING : undefined) : (stored.data as TResult[] | undefined);
-  if (ready && latest && shown?.key !== listKey)
+  // Not from the cache while it is being asked again: a match applied or ruled out elsewhere would still wait.
+  if (ready && latest && !stored.isFetching && shown?.key !== listKey)
     setShown({ key: listKey, version: (shown?.version ?? 0) + 1, items, results: latest as TResult[] });
   const show = (nextItems: TItem[]) => {
     if (!latest) return;
@@ -160,9 +162,9 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
         ? { label: "Next page", run: () => onPageChange(page + 1) }
         : totalCount > 0 && items.length === 0 && page > 1
           ? { label: `Show the ${named(totalCount)} left`, run: () => onPageChange(1) }
-          : next && active.waiting && active.range
+          : next
             ? {
-                label: `Review ${next.label} (${researchCount(binCounts, { waiting: true, range: next }).toLocaleString()})`,
+                label: `Review ${next.label} (${researchCount(binCounts, { ...active, range: next }).toLocaleString()})`,
                 run: () => setFilter({ range: next }),
               }
             : undefined;
@@ -175,10 +177,10 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
             <ResearchIcon className="h-5 w-5 text-accent" />
             Research
           </h2>
-          {waiting > 0 && next && !active.waiting && (
+          {waiting > 0 && surest && !active.waiting && (
             <button
               type="button"
-              onClick={() => setFilter({ waiting: true, range: next, outcome: undefined })}
+              onClick={() => setFilter({ waiting: true, range: surest, outcome: undefined })}
               className={primaryClass}
             >
               Review waiting matches ({waiting.toLocaleString()})
@@ -287,7 +289,7 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
 
       {nextStep && (
         <div className="flex justify-end border-t border-border px-4 py-3">
-          <button type="button" onClick={nextStep.run} className={secondaryClass}>
+          <button type="button" onClick={nextStep.run} disabled={stored.isFetching} className={secondaryClass}>
             {nextStep.label} <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
