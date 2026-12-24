@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,6 +90,18 @@ describe("ResearchPanel", () => {
     expect(bin).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(bin);
     expect(filterChanges).toHaveBeenLastCalledWith({ organized: true });
+  });
+
+  it("says that the confidence bins hold only what waits for review", async () => {
+    render(wrap(<List ids={[1]} />));
+    const waiting = await screen.findByRole("group", { name: "Waiting for review" });
+    const other = screen.getByRole("group", { name: "Other results" });
+    expect(within(other).getByRole("button", { name: /^Applied/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Only matches waiting for review are shown/)).not.toBeInTheDocument();
+    await userEvent.click(within(waiting).getByRole("button", { name: /^80–94%/ }));
+    expect(screen.getByText(/Only matches waiting for review are shown/)).toBeInTheDocument();
+    await userEvent.click(within(other).getByRole("button", { name: /^Applied/ }));
+    expect(screen.queryByText(/Only matches waiting for review are shown/)).not.toBeInTheDocument();
   });
 
   it("reads every bin back from the filter it sets", () => {

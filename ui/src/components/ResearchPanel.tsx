@@ -197,30 +197,43 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
             <p id="research-bins-label" className="mb-1.5 text-xs text-muted">
               Latest result of each {singular} in this list, from all runs
             </p>
-            <div role="group" aria-labelledby="research-bins-label" className="flex flex-wrap gap-1.5">
-              {RESEARCH_BINS.map((bin) => {
-                const pressed = active?.id === bin.id;
-                return (
-                  <button
-                    key={bin.id}
-                    type="button"
-                    aria-pressed={pressed}
-                    title={bin.title}
-                    onClick={() => chooseBin(pressed ? undefined : bin)}
-                    className={`rounded border px-2.5 py-1 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
-                      pressed
-                        ? "border-accent bg-accent/15 text-foreground"
-                        : "border-border bg-input text-secondary hover:text-foreground"
-                    }`}
-                  >
-                    {bin.label}{" "}
-                    <span className="font-semibold tabular-nums">
-                      {binCounts ? binCount(bin, binCounts).toLocaleString() : "…"}
-                    </span>
-                  </button>
-                );
-              })}
+            <div role="group" aria-labelledby="research-bins-label" className="flex flex-wrap gap-x-6 gap-y-2">
+              {BIN_GROUPS.map((group) => (
+                <div key={group.label} role="group" aria-label={group.label}>
+                  <p className="mb-1 text-xs font-medium text-secondary">{group.label}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {group.bins.map((bin) => {
+                      const pressed = active?.id === bin.id;
+                      return (
+                        <button
+                          key={bin.id}
+                          type="button"
+                          aria-pressed={pressed}
+                          title={bin.title}
+                          onClick={() => chooseBin(pressed ? undefined : bin)}
+                          className={`rounded border px-2.5 py-1 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
+                            pressed
+                              ? "border-accent bg-accent/15 text-foreground"
+                              : "border-border bg-input text-secondary hover:text-foreground"
+                          }`}
+                        >
+                          {bin.label}{" "}
+                          <span className="font-semibold tabular-nums">
+                            {binCounts ? binCount(bin, binCounts).toLocaleString() : "…"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
+            {active?.from != null && (
+              <p className="mt-1.5 text-xs text-muted">
+                Only matches waiting for review are shown. The ones already applied are under Applied, whatever their
+                confidence.
+              </p>
+            )}
             {binsFailed && <p className="mt-1.5 text-xs text-red-400">The results could not be counted.</p>}
           </div>
         ) : (
@@ -279,3 +292,9 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
 }
 
 const NOTHING: never[] = [];
+
+/** The confidence buttons hold only what waits for a person, so they stand apart under a label that says so. */
+const BIN_GROUPS = [
+  { label: "Waiting for review", bins: RESEARCH_BINS.filter((bin) => bin.review) },
+  { label: "Other results", bins: RESEARCH_BINS.filter((bin) => !bin.review) },
+];
