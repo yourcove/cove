@@ -1109,6 +1109,8 @@ public class ScanServiceTests
             var videoPath = Path.Combine(tempRoot, "rejected.mp4");
             await WriteValidVideoAsync(videoPath);
             await File.AppendAllTextAsync(videoPath, XmpMetaTail, ct);
+            // Old enough for the scan to verify the directory and skip listing it later.
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-20));
             var probe = new StubMediaProbeService(MediaProbeResult.RejectedContent("invalid media data"));
             await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
             async Task<ScanRejectedFile> UpdateRememberedAsync(string? reason)
@@ -1130,6 +1132,7 @@ public class ScanServiceTests
             // The container check passes now, so the file is validated in full, once.
             environment.Service.StartScan();
             Assert.Equal(2, probe.CallCount);
+            Assert.Contains(environment.JobService.SubTasks, task => task.Contains("1 unchanged folder skipped"));
             Assert.Equal("invalid media data", (await UpdateRememberedAsync(null)).Reason);
 
             environment.Service.StartScan();
