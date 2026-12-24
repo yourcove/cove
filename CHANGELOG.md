@@ -10,6 +10,8 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- Flat videos can be shown in 3D in a headset when an extension has made a depth track for them. The headset's control panel then has a **3D** button with the levels off, low, medium and high, and Cove remembers the level. For extension authors: declare the `video.depthTrack` feature with the address of the tracks.
+
 ## [1.9.0] - 2026-12-20
 
 - Fixed: the **Stats** page no longer takes seconds to load on a library with a lot of AI data. The counts of segments, embeddings, detections, tag applications and face appearances in a table with more than a million rows are now PostgreSQL's estimate instead of an exact count for the owner, and for other users the counts of segments and detections, which every user with access to the page sees in full anyway; the estimate follows the table as it grows and is usually within a few percent. Those cards show the estimate rounded, such as ≈1.47M, and say **Estimated**; hover over one for details. The other counts, and smaller tables, stay exact. The file size and duration totals are also read in one pass, which made the page about twice as fast on a library with about a million images. Durations on the page now read as days, hours and minutes, such as 640d 3h 0m, like the totals on the media lists, instead of an hour count such as 15363:00:43.

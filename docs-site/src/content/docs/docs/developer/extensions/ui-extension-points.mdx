@@ -295,6 +295,19 @@ Validate your guides against the schema in your extension's own build. Cove's ho
 
 `UIFeatureDefinition` publishes a case-insensitive feature key and string options. Host UI code must explicitly look up that key; declaring one does not create visible UI on its own. Use a feature declaration when Cove already defines the integration key, and pair custom behavior with another visible contribution.
 
+### Depth tracks for flat videos
+
+The feature `video.depthTrack` lets the headset player show flat videos in 3D. Its `url` option is the address of a video's depth track, with `{entityId}` in place of the video ID:
+
+```csharp
+ManifestBuilder().AddFeature("video.depthTrack", new() { ["url"] = "/api/ext/my-depth/videos/{entityId}/track" });
+```
+
+- The track is a video file that a browser can decode, such as H.264 in MP4. It covers the same picture as the video after rotation, but it can be much smaller. White is nearest and black is furthest.
+- Each frame of the track must have the timestamp of the video frame it belongs to.
+- The endpoint must answer `HEAD` and range requests. It answers 404 when the video has no track. Any other error shows as **3D: failed** on the headset's panel.
+- Cove adds `fileId` to the query when the user plays a file that is not the video's primary file. Answer 404 if the track is for a different file.
+
 ## Entity media overrides
 
 A `UIComponentOverride` with the target `entity.media` replaces an entity's primary media, the image or preview that cards, heroes, and similar surfaces show. Use `UIManifestBuilder.OverrideComponent("entity.media", componentName, priority)` and export that component from the owning extension's frontend bundle. The frontend SDK exports `ENTITY_MEDIA_TARGET` for code that needs the same target string.

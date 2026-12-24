@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEPTH_LEVELS,
   markAt,
   PANEL_HEIGHT,
   PANEL_WIDTH,
@@ -52,6 +53,31 @@ describe("VR playback panel", () => {
     expect(buttonsOf(panel(false))).toEqual(["sharpness"]);
     new PlaybackSettings().stepZoom(1);
     expect(buttonsOf(panel(false))).toEqual(["sharpness", "zoomReset"]);
+  });
+
+  it("offers 3D for a video with a depth track, says when it fails and remembers the strength", () => {
+    let depth: "failed" | "ready" | null = null;
+    const settings = new PlaybackSettings();
+    const target = new PlaybackPanel(
+      {
+        paused: () => false,
+        currentTime: () => 0,
+        duration: () => 100,
+        filmedStereo: false,
+        backHint: () => "B",
+        depth: () => depth,
+      },
+      settings,
+      new StereoFocus(),
+    );
+    expect(buttonsOf(target)).toEqual(["sharpness"]);
+    depth = "failed";
+    expect(buttonsOf(target)).toEqual(["depth", "sharpness"]);
+    depth = "ready";
+    expect(DEPTH_LEVELS[settings.depth].label).toBe("medium");
+    settings.nextDepth();
+    settings.nextDepth();
+    expect(DEPTH_LEVELS[new PlaybackSettings().depth].label).toBe("off");
   });
 
   it("opens and closes with A, also over a paused video", () => {

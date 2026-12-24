@@ -17,9 +17,11 @@
  * it). A/X opens and closes the panel, see {@link PlaybackPanel}. While the panel shows, the controllers
  * are pointers, and the trigger or A/X works its buttons and drags along its timeline.
  */
+import { DepthTrack } from "./depthTrack";
 import { SmoothPlayback } from "./smoothPlayback";
 import type { SmoothPlayer } from "./smoothPlayer";
 import {
+  DEPTH_LEVELS,
   PANEL_HEIGHT,
   PANEL_WIDTH,
   PlaybackPanel,
@@ -113,6 +115,12 @@ export interface InSessionVideoOptions {
    * file is decoded ahead of time, which keeps 8K smooth; the element then answers for that playback.
    */
   smoothSource?: () => string | null;
+  /**
+   * Addresses that may have a depth track for the file being played, asked in turn; one that has none answers
+   * 404. With a track, a flat video ("flat" and "mono") is shown in 3D. The track is a video with the file's own
+   * timestamps, covering the same picture, in greys: white is nearest.
+   */
+  depthTracks?: () => readonly string[];
   /** @deprecated WebGL is the default now; kept so extensions that pass it keep compiling. */
   preferWebGl?: boolean;
   /** Shown on the in-headset panel. */
@@ -460,6 +468,7 @@ export async function playVideoInSession(
   const filmedStereo = isFilmedStereo(vr);
   const { smoothSource } = options;
   let smooth: SmoothPlayback | null = null;
+  let depth: DepthTrack | null = null;
   let subtitles: Subtitles | null = null;
   if (useLayer) {
     const MediaBinding = xrGlobal<XRMediaBindingCtor>("XRMediaBinding")!;
@@ -478,6 +487,7 @@ export async function playVideoInSession(
         details: options.timeline,
         controls: options.controls,
         subtitles: () => shownSubtitles.label,
+        depth: () => depth?.status ?? null,
         filmedStereo,
         backHint: backButtonHint,
       },
@@ -497,10 +507,25 @@ export async function playVideoInSession(
       presenter ? { gl: presenter.gl, layer: presenter.layer as XRWebGlLayerLike } : undefined,
     );
     const renderer = webGlRenderer;
+    if (options.depthTracks && vr.projection === "flat" && vr.stereoMode === "mono")
+      depth = new DepthTrack(options.depthTracks, renderer.takeDepth);
     if (smoothSource) smooth = new SmoothPlayback(renderer.gl, element, smoothSource, () => settings.smooth);
     pointers = new PanelPointers(xrSession, space, panel, renderer.panelPlacement);
-    render = (frame) => renderer.render(frame, pointers!.update(frame));
-    dispose = webGlRenderer.dispose;
+    const hasDepth = () => {
+      depth?.look(); // even while it is off, or there would be no button to turn it on
+      if (depth?.status !== "ready" || !DEPTH_LEVELS[settings.depth].shift) return null;
+      const player = smooth?.player;
+      const time = transport.currentTime();
+      if (player) return depth.follow(player.shownTime, time);
+      const taken = isSeeking() ? null : renderer.pictureTime;
+      // A stream made for the video starts its clock where it was asked to begin.
+      return depth.follow(taken == null ? null : taken + time - element().currentTime, time);
+    };
+    render = (frame) => renderer.render(frame, pointers!.update(frame), hasDepth);
+    dispose = () => {
+      depth?.dispose();
+      renderer.dispose();
+    };
   }
   // The page's copy of the video is not looked at while the headset shows it; not painting it saves
   // the compositor some work (decoding happens once either way).
@@ -545,6 +570,10 @@ export async function playVideoInSession(
         break;
       case "sharpness":
         settings.nextSharpness();
+        break;
+      case "depth":
+        if (depth?.status === "failed") depth.retry();
+        else settings.nextDepth();
         break;
       case "zoomReset":
         settings.resetZoom();
@@ -1210,6 +1239,9 @@ precision highp float;
 in vec2 v_ndc;
 out vec4 outColor;
 uniform sampler2D u_video;
+uniform highp sampler2D u_depth; // how near each part of a flat picture is, 1 nearest
+uniform float u_shift;      // how far depth moves things, all of it, in widths of the picture; 0 without depth
+uniform float u_relief;     // how much of the depth is applied, 0 to 1
 uniform mat4 u_inverseViewProjection;
 uniform int u_projection;   // 0 equirect, 1 fisheye (equidistant; MKX200 approximated), 2 flat screen
 uniform float u_screenHalfWidth; // flat: half the screen width at unit distance, zoom applied
@@ -1224,6 +1256,11 @@ uniform float u_sharpen;    // how much fine detail is brought out; 0 when off
 uniform vec3 u_turn;        // small rotation (axis times radians) that straightens a crooked camera
 uniform mat3 u_orientation; // world to video: the video's centre sits where the viewer looked at the start
 const float PI = 3.141592653589793;
+
+// Depth at a spot, with the screen itself in the middle.
+float nearness(vec2 at) {
+  return mix(0.5, texture(u_depth, at).r, u_relief);
+}
 
 void main() {
   vec4 far = u_inverseViewProjection * vec4(v_ndc, 1.0, 1.0);
@@ -1242,8 +1279,37 @@ void main() {
     float x = dir.x * t;
     float y = dir.y * t;
     float halfHeight = u_screenHalfWidth / u_aspect;
+    // Without depth the screen is infinitely far away. With it the screen comes closer, each eye's by half the
+    // shift, so that what lies behind it is never further than that: eyes cannot turn outwards.
+    float side = 1.0 - 2.0 * u_eye;
+    x -= side * u_shift * u_screenHalfWidth;
     if (abs(x) > u_screenHalfWidth || abs(y) > halfHeight) { outColor = vec4(0.02, 0.02, 0.03, 1.0); return; }
     uv = vec2(x / (2.0 * u_screenHalfWidth) + 0.5, 0.5 - y / (2.0 * halfHeight));
+    if (u_shift > 0.0) {
+      // Room at the sides for the shift, so that it never reaches past the picture.
+      uv.x = mix(0.5 * u_shift, 1.0 - 0.5 * u_shift, uv.x);
+      // Go from the nearest possible surface to the furthest. The first one met hides those behind it.
+      const float STEP = 1.0 / 16.0;
+      float level = 1.0;
+      float inside = 0.0;
+      for (int i = 0; i <= 16; i++) {
+        inside = 1.0 - float(i) * STEP;
+        if (nearness(vec2(uv.x - side * u_shift * (inside - 0.5), uv.y)) >= inside) break;
+        level = inside;
+      }
+      // Close in on it from the front.
+      for (int i = 0; i < 5; i++) {
+        float middle = 0.5 * (level + inside);
+        if (nearness(vec2(uv.x - side * u_shift * (middle - 0.5), uv.y)) >= middle) inside = middle;
+        else level = middle;
+      }
+      uv.x -= side * u_shift * (level - 0.5);
+      // Where the way led behind something near, it ends at that thing's edge, and what is there fills the part
+      // only this eye sees. The edge is soft in the depth: step back out of it, or its colours are smeared.
+      float texel = side / float(textureSize(u_depth, 0).x);
+      float rise = nearness(uv + vec2(2.0 * texel, 0.0)) - nearness(uv - vec2(2.0 * texel, 0.0));
+      uv.x -= 3.0 * texel * smoothstep(0.08, 0.2, rise);
+    }
   } else if (u_projection == 0) {
     float lon = atan(dir.x, -dir.z) / u_zoom;
     float lat = asin(clamp(dir.y, -1.0, 1.0)) / u_zoom;
@@ -1375,6 +1441,8 @@ function createWebGlRenderer(
     orientation: gl.getUniformLocation(program, "u_orientation"),
     screenHalfWidth: gl.getUniformLocation(program, "u_screenHalfWidth"),
     aspect: gl.getUniformLocation(program, "u_aspect"),
+    shift: gl.getUniformLocation(program, "u_shift"),
+    relief: gl.getUniformLocation(program, "u_relief"),
   };
   // Where the video's centre points: the viewer's gaze, pitch included, taken once the head has been
   // still for a moment after the video appears (the first frames land while the viewer is still looking
@@ -1382,6 +1450,7 @@ function createWebGlRenderer(
   let orientation: Float32Array | null = null;
   const gaze = new GazeSettler();
   gl.uniform1i(gl.getUniformLocation(program, "u_video"), 0);
+  gl.uniform1i(gl.getUniformLocation(program, "u_depth"), 1);
   gl.uniform1i(
     gl.getUniformLocation(program, "u_projection"),
     vr.projection === "flat" ? 2 : vr.projection === "equirectangular" ? 0 : 1,
@@ -1404,6 +1473,8 @@ function createWebGlRenderer(
   gl.vertexAttribPointer(hudPosition, 2, gl.FLOAT, false, 0, 0);
   const hudTexture = createPictureTexture(gl);
   const subtitleTexture = createPictureTexture(gl);
+  const depthTexture = createPictureTexture(gl);
+  const depthEase = new DepthEase();
   gl.useProgram(hudProgram);
   gl.uniform1i(gl.getUniformLocation(hudProgram, "u_hud"), 0);
   const hudUniforms = {
@@ -1461,6 +1532,8 @@ function createWebGlRenderer(
   };
   let hasFrame = false;
   let disposed = false;
+  let timesPictures = false;
+  let pictureTime: number | null = null;
   // Taking a frame from the video waits for its decoder, up to 9 ms with 8K, however little is taken. Within
   // the headset's frame that wait makes it late, so it is done right after one, while there is time to spare.
   // Every time, not just for new frames, and no later: both were measured to make more frames late.
@@ -1480,7 +1553,16 @@ function createWebGlRenderer(
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    if (timesPictures) {
+      // The element's clock runs ahead of its pictures; only the picture itself knows its time.
+      const frame = new VideoFrame(video);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      pictureTime = video.seeking ? null : frame.timestamp / 1e6;
+      frame.close();
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      pictureTime = null;
+    }
     hasFrame = true;
   };
   let hudUploaded = false;
@@ -1518,7 +1600,23 @@ function createWebGlRenderer(
   return {
     /** Where the panel hangs in the room, while it shows. */
     panelPlacement: () => hudPlacement,
-    render(frame: XRFrameLike, pointers: readonly PointerRay[] = []) {
+    /** The time of the picture taken from the element, on its clock; null when unknown or while it seeks. */
+    get pictureTime(): number | null {
+      return pictureTime;
+    },
+    /** The depth of the picture shown from now on. */
+    takeDepth(picture: VideoFrame) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, depthTexture);
+      // Upload state may be a borrowed context's owner's.
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+      gl.activeTexture(gl.TEXTURE0);
+    },
+    /** `hasDepth` says whether the depth taken belongs to the picture shown, or null without any to use. */
+    render(frame: XRFrameLike, pointers: readonly PointerRay[] = [], hasDepth: () => boolean | null = () => null) {
       const pose = frame.getViewerPose(space);
       if (!pose) return;
       // A borrowed context may have any state left from its owner's last draw.
@@ -1530,6 +1628,13 @@ function createWebGlRenderer(
       gl.colorMask(true, true, true, true);
       const smoothPicture = smoothPlayer()?.tick() ?? null;
       const picture = smoothPicture ?? texture;
+      const matches = hasDepth();
+      timesPictures = matches != null;
+      const depth = depthEase.advance(DEPTH_LEVELS[settings.depth].shift, matches, performance.now());
+      if (depth.shift > 0) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, depthTexture);
+      }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, picture);
       const video = element();
@@ -1557,6 +1662,8 @@ function createWebGlRenderer(
         // Zoom makes the screen larger; the frame's own aspect ratio shapes it.
         gl.uniform1f(uniforms.screenHalfWidth, Math.tan(FLAT_SCREEN_HALF_ANGLE) * settings.zoom);
         gl.uniform1f(uniforms.aspect, flatEyeAspect(video.videoWidth, video.videoHeight, vr.stereoMode));
+        gl.uniform1f(uniforms.shift, depth.shift);
+        gl.uniform1f(uniforms.relief, depth.relief);
       }
       // Zoom spreads the lenses' pictures apart as if the lenses were.
       const cameraHalfSpacing = CAMERA_HALF_SPACING * settings.zoom;
@@ -1655,6 +1762,7 @@ function createWebGlRenderer(
       gl.deleteTexture(texture);
       gl.deleteTexture(hudTexture);
       gl.deleteTexture(subtitleTexture);
+      gl.deleteTexture(depthTexture);
       gl.deleteBuffer(buffer);
       gl.deleteBuffer(hudBuffer);
       gl.deleteVertexArray(vao);
@@ -1663,6 +1771,29 @@ function createWebGlRenderer(
       gl.deleteProgram(hudProgram);
     },
   };
+}
+
+const DEPTH_EASE_MS = 300;
+
+/**
+ * Brings depth in without a jolt. The screen glides to its new distance; the picture's relief rises on it, and
+ * goes at once when the depth no longer belongs to the picture, as after a seek. Exported for tests.
+ */
+export class DepthEase {
+  private shift = 0;
+  private relief = 0;
+  private at: number | null = null;
+
+  /** `matches` is whether the depth belongs to the picture, or null when the video has none in use. */
+  advance(wanted: number, matches: boolean | null, now: number): { shift: number; relief: number } {
+    const passed = Math.max(0, now - (this.at ?? now));
+    this.at = now;
+    const target = matches == null ? 0 : wanted;
+    this.shift += (target - this.shift) * (1 - Math.exp(-passed / DEPTH_EASE_MS));
+    if (Math.abs(target - this.shift) < 1e-5) this.shift = target;
+    this.relief = matches ? Math.min(1, this.relief + passed / DEPTH_EASE_MS) : 0;
+    return { shift: this.shift, relief: this.relief };
+  }
 }
 
 /** How many of the video's pixels one eye gets for each degree of view, side to side. */

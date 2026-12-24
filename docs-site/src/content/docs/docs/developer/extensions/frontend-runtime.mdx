@@ -47,6 +47,9 @@ so media layers are available, then hands a video off with
 layers until the viewer presses B/Y, then the previous layers are restored and `onExit` runs. Pause
 your own rendering meanwhile (with three.js, `renderer.setAnimationLoop(null)`).
 
+To show a flat video in 3D, pass `depthTracks`, a function that returns the addresses where a
+[depth track](../ui-extension-points/#depth-tracks-for-flat-videos) may be.
+
 To open a video's page in the browser while the headset keeps the session, hand the session over instead:
 `offerSessionHandoff(session, { onReturn })`, then navigate to the video (`onNavigate({ page: "video", id })`).
 The page's player claims the session and plays into it; when the viewer presses back (B or the stick click) it restores the

@@ -156,6 +156,11 @@ export class SmoothPlayer {
     return this.speed;
   }
 
+  /** The time of the picture shown, or null while it is only a stand-in for one being looked for. */
+  get shownTime(): number | null {
+    return this.shown?.time ?? null;
+  }
+
   /** How many different pictures have been shown. */
   get framesShown(): number {
     return this.shownCount;
