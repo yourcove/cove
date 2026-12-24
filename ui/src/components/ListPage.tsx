@@ -436,8 +436,10 @@ export function ListPage({
   const resultsChildren = reloading ? settledChildrenRef.current : children;
   const effectivePerPage = infinitePageSize ? Math.max(shownTotalCount, 1) : perPage;
   const totalPages = Math.max(1, Math.ceil(shownTotalCount / effectivePerPage));
-  const start = shownTotalCount > 0 ? (infinitePageSize ? 1 : (page - 1) * effectivePerPage + 1) : 0;
-  const end = infinitePageSize ? shownTotalCount : Math.min(page * effectivePerPage, shownTotalCount);
+  const pageStart = infinitePageSize ? 1 : (page - 1) * effectivePerPage + 1;
+  // The Research view can stand on a page its reviews have emptied.
+  const start = pageStart <= shownTotalCount ? pageStart : 0;
+  const end = infinitePageSize ? shownTotalCount : start && Math.min(page * effectivePerPage, shownTotalCount);
   const sortedSortOptions = useMemo(() => {
     const customSortOptions = createCustomFieldQueryDefinitions(customFieldDefinitions, "sortable").map(
       (definition) => ({

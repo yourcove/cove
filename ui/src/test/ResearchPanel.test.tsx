@@ -185,6 +185,30 @@ describe("ResearchPanel", () => {
     expect(await screen.findByRole("button", { name: "Review 50–79% (1)" })).toBeInTheDocument();
   });
 
+  it("keeps the rows under review when the results cannot be asked again", async () => {
+    render(wrap(<List ids={[1]} />));
+    expect(await screen.findByText("rows 1 runs one")).toBeInTheDocument();
+    api.load.mockRejectedValue(new Error("offline"));
+    await client.invalidateQueries({ queryKey: ["videos"] });
+    expect(await screen.findByText(/may be out of date/)).toBeInTheDocument();
+    expect(screen.getByText("rows 1 runs one")).toBeInTheDocument();
+  });
+
+  it("takes off a confidence set by hand, which the counts leave out", async () => {
+    const byHand = { researchConfidenceCriterion: { value: 60, modifier: "GREATER_THAN" } };
+    render(wrap(<List ids={[1]} filter={{ organized: true, ...byHand }} />));
+    await userEvent.click(await screen.findByRole("button", { name: "Applied 6" }));
+    expect(filterChanges).toHaveBeenLastCalledWith({
+      organized: true,
+      researchOutcomeCriterion: { value: "Applied", modifier: "EQUALS" },
+    });
+  });
+
+  it("does not say that nothing matches when the list goes on elsewhere", async () => {
+    render(wrap(<List ids={[]} totalCount={80} filter={withResearchFilter({}, { waiting: true })} />));
+    expect(await screen.findByText("No videos are left on this page.")).toBeInTheDocument();
+  });
+
   it("says that the rows are outdated when a run takes them out of the filter", async () => {
     const { rerender } = render(wrap(<List ids={[1]} />));
     expect(await screen.findByText("rows 1 runs one")).toBeInTheDocument();

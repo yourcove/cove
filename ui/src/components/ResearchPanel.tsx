@@ -100,7 +100,9 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
   const waiting = researchCount(binCounts, { waiting: true });
   const surest = nextReviewRange(binCounts);
   const next = active.waiting && active.range ? nextReviewRange(binCounts, active.range, active.outcome) : undefined;
-  const setFilter = (filter: Partial<ResearchFilter>) => onObjectFilterChange(withResearchFilter(objectFilter, filter));
+  const setFilter = (filter: Partial<ResearchFilter>) =>
+    // A criterion no button stands for, set by hand, is not in the counts either, so it goes.
+    onObjectFilterChange(withResearchFilter(objectFilter, { ...active, ...filter }));
   const binButton = (bin: { label: string; title: string }, count: number, pressed: boolean, onClick: () => void) => (
     <button
       key={bin.label}
@@ -134,7 +136,7 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
   });
   const latest = ids.length === 0 ? (ready ? NOTHING : undefined) : (stored.data as TResult[] | undefined);
   // Not from the cache while it is being asked again: a match applied or ruled out elsewhere would still wait.
-  if (ready && latest && !stored.isFetching && shown?.key !== listKey)
+  if (ready && latest && !stored.isFetching && !stored.isError && shown?.key !== listKey)
     setShown({ key: listKey, version: (shown?.version ?? 0) + 1, items, results: latest as TResult[] });
   const show = (nextItems: TItem[]) => {
     if (!latest) return;
@@ -262,7 +264,13 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
         </div>
       )}
 
-      {stored.isError ? (
+      {stored.isError && rows ? (
+        <p role="status" className="border-b border-border px-4 py-2 text-xs text-secondary">
+          The latest results could not be loaded. The rows below may be out of date.
+        </p>
+      ) : null}
+
+      {stored.isError && !rows ? (
         <p role="alert" className="px-4 py-8 text-center text-sm text-red-400">
           The stored results could not be loaded.
         </p>
@@ -274,9 +282,11 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
         <p className="px-4 py-12 text-center text-sm text-secondary">
           {active.outcome?.outcome === "LinkQuestioned"
             ? `No links are in question. This is only for ${plural} that already have a link: a run lists one here when the evidence points to another record.`
-            : active.waiting || active.range || active.outcome
-              ? `No ${plural} in this list have this result.`
-              : `No ${plural} match the filters.`}
+            : totalCount > 0
+              ? `No ${plural} are left on this page.`
+              : active.waiting || active.range || active.outcome
+                ? `No ${plural} in this list have this result.`
+                : `No ${plural} match the filters.`}
         </p>
       ) : (
         <div key={rows.version}>

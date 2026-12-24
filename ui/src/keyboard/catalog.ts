@@ -245,7 +245,6 @@ const stashSupported = new Set([
   "list.view.grid",
   "list.view.list",
   "list.view.wall",
-  "list.view.research",
   "list.view.tagger",
   "list.select.all",
   "list.select.none",

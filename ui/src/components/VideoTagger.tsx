@@ -1688,13 +1688,13 @@ export function VideoTagger({
       const videoState = searchStates[video.id];
       if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return false;
       const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
+      // Folded away as unlikely, so nobody has seen it.
+      if (savedResults && isUnlikelyMatch(selected) && !videoState.opened?.unlikely) return false;
       if (
         videoState.savedResult &&
         (selected.saved?.linked ||
           selected.saved?.changes ||
           selected.rejected ||
-          // Folded away as unlikely, so nobody has seen it.
-          (isUnlikelyMatch(selected) && !videoState.opened?.unlikely) ||
           savedReviewReason(videoState.savedResult, videoState.results as SavedMatch[]))
       )
         return false;
@@ -1714,9 +1714,8 @@ export function VideoTagger({
         return state?.savedResult ? chooseSavedAgain({ ...state, results }, applyMinConfidence) : { results };
       });
       // The stored result may have moved to another bin.
-      if (savedResults)
-        for (const key of ["research-bins", "match-results"])
-          void queryClient.invalidateQueries({ queryKey: ["videos", key] });
+      // Elsewhere it is only marked as out of date, so the Research view asks again and no row moves here.
+      void queryClient.invalidateQueries({ queryKey: ["videos"], refetchType: savedResults ? "active" : "none" });
     },
     [updateSearchState, applyMinConfidence, savedResults, queryClient],
   );
