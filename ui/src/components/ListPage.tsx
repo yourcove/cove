@@ -794,10 +794,12 @@ export function ListPage({
           same elements condense in place: secondary controls hide (staying mounted) and a compact pager replaces the
           operations. The outer element keeps the expanded height while condensed so nothing below moves; it is
           transparent to the pointer outside the visible bar. Many dialogs and menus are rendered inside the bar
-          without a portal, so while one is open the wrapper is lifted above the navbar and every other overlay. */}
+          without a portal, so while one is open the wrapper is lifted above the navbar and every other overlay.
+          The lift spells out `[&:has(...)]` because the `has-[...]` variant adds an `:is()` inside `:has()`, and Firefox
+          then keeps the lift after a dialog is removed together with the element around it. */}
       <div
         ref={stickyToolbarRef}
-        className={`list-page-sticky ${toolbarPinnable ? "lg:sticky lg:z-40 lg:has-[:is(.fixed.inset-0,[role=dialog])]:z-[150]" : ""} ${toolbarCondensed ? "list-page-sticky-condensed pointer-events-none" : ""}`}
+        className={`list-page-sticky ${toolbarPinnable ? "lg:sticky lg:z-40 lg:[&:has(.fixed.inset-0,[role=dialog])]:z-[150]" : ""} ${toolbarCondensed ? "list-page-sticky-condensed pointer-events-none" : ""}`}
         style={{
           top: toolbarPinnable ? navHeight : undefined,
           height: toolbarCondensed && expandedToolbarHeight > 0 ? expandedToolbarHeight : undefined,
@@ -1183,7 +1185,7 @@ export function ListPage({
                 aria-label="Selection actions"
                 className={
                   selectionBarDocked
-                    ? "list-page-selection-dock fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[45] flex flex-col gap-1.5 rounded-2xl border border-border bg-background px-3 py-2 shadow-2xl shadow-black/60 has-[:is(.fixed.inset-0,[role=dialog])]:z-[150]"
+                    ? "list-page-selection-dock fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[45] flex flex-col gap-1.5 rounded-2xl border border-border bg-background px-3 py-2 shadow-2xl shadow-black/60 [&:has(.fixed.inset-0,[role=dialog])]:z-[150]"
                     : "grid grid-cols-1 items-center gap-2 bg-card/80 border border-border rounded-lg px-3 py-1.5 mx-1 mt-1 sm:grid-cols-[1fr_auto_1fr]"
                 }
               >
