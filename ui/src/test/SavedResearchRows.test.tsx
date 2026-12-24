@@ -205,6 +205,32 @@ describe("Tagger rows from stored Research results", () => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
+  it("folds a match that was already applied into one line and opens it on request", async () => {
+    renderRows([
+      result(1, {
+        outcome: "Applied",
+        appliedSource: SECOND,
+        appliedRemoteId: "b1",
+        candidates: [candidate(FIRST, "a1", 0.97), candidate(SECOND, "b1", 0.6)],
+      }),
+      result(2, { outcome: "Applied", appliedSource: "scraper:site", candidates: [], records: undefined }),
+    ]);
+    // The confidence is the applied record's, not the best match's.
+    expect(screen.getByText("Record b1")).toBeInTheDocument();
+    expect(screen.getByText(/60% sure/)).toBeInTheDocument();
+    expect(screen.getByText(/from a scraper/)).toBeInTheDocument();
+    expect(screen.queryByText("No matches found.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Not a match" })).not.toBeInTheDocument();
+    expect(api.findByIds).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show match" }));
+    expect(screen.getByRole("button", { name: "Not a match" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 other match" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Apply( \d+ changes?)?$/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide match" }));
+    expect(screen.queryByRole("button", { name: "Not a match" })).not.toBeInTheDocument();
+  });
+
   it("keeps a row that was saved with a warning, so the warning can be read", async () => {
     api.importRecord.mockResolvedValue({ importWarnings: ["The cover could not be saved."] });
     renderRows([result(1)]);

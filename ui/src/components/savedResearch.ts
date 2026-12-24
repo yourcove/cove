@@ -81,6 +81,13 @@ export function chooseSavedMatch(result: VideoMatchResult, matches: SavedMatch[]
   return best;
 }
 
+/** The stored match a run or a person applied; a scraper's record has none. */
+export function appliedMatch(result: VideoMatchResult, matches: SavedMatch[]): SavedMatch | undefined {
+  if (!result.appliedSource || !result.appliedRemoteId) return undefined;
+  const key = recordKey(result.appliedSource, result.appliedRemoteId);
+  return matches.find((match) => recordKey(match.endpoint, match.id) === key);
+}
+
 /** The chosen scene's records on other servers that the same threshold lets in. */
 function sameSceneOn(result: VideoMatchResult, matches: SavedMatch[], chosen: SavedMatch, minPercent: number) {
   const key = recordKey(chosen.endpoint, chosen.id);

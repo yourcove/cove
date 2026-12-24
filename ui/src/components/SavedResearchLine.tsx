@@ -2,7 +2,6 @@ import type { VideoMatchResult } from "../api/types";
 import { savedReviewReason, type SavedMatch } from "./savedResearch";
 
 const OUTCOMES: Record<string, string> = {
-  Applied: "Applied",
   WouldApply: "Would apply",
   BelowThreshold: "Waiting for review",
   LinkQuestioned: "Link in question",
@@ -10,41 +9,41 @@ const OUTCOMES: Record<string, string> = {
   Failed: "Failed",
 };
 
-/** When a row's stored result was found, at which threshold, and what the person can do with it. */
-export function SavedResearchLine({
+/** What a row's stored result is, when it was found and at which threshold, beside the video's title. */
+export function SavedResearchStatus({ result, selected }: { result: VideoMatchResult; selected?: SavedMatch }) {
+  const chip = "rounded border border-border bg-surface px-1.5 py-0.5 font-medium text-secondary";
+  return (
+    <p className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs text-muted">
+      <span>
+        Found <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time> by a run that
+        applied at {Math.round(result.threshold * 100)}%
+      </span>
+      {selected?.saved?.linked ? (
+        <span className={chip} title="The video is already linked to this record. Apply all leaves it out.">
+          Already linked
+        </span>
+      ) : null}
+      <span className={chip}>{OUTCOMES[result.outcome] ?? result.outcome}</span>
+    </p>
+  );
+}
+
+/** What the person has to know before deciding on a row's stored result; nothing when it speaks for itself. */
+export function SavedResearchNotes({
   result,
   matches,
   selected,
-  saved,
 }: {
   result: VideoMatchResult;
   matches: SavedMatch[];
   selected?: SavedMatch;
-  saved: boolean;
 }) {
-  const reason = saved ? undefined : savedReviewReason(result, matches);
+  const reason = savedReviewReason(result, matches);
   const noneLeft = matches.length > 0 && matches.every((match) => match.rejected);
-  const found = new Date(result.evaluatedAt);
+  if (!noneLeft && !reason && !selected?.saved?.changes) return null;
   return (
     <div className="w-full space-y-1 text-xs">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted">
-        <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-medium text-secondary">
-          {saved ? "Applied" : (OUTCOMES[result.outcome] ?? result.outcome)}
-        </span>
-        {!saved && selected?.saved?.linked ? (
-          <span
-            className="rounded border border-border bg-surface px-1.5 py-0.5 font-medium text-secondary"
-            title="The video is already linked to this record. Apply all leaves it out."
-          >
-            Already linked
-          </span>
-        ) : null}
-        <span>
-          Found <time dateTime={result.evaluatedAt}>{found.toLocaleString()}</time> by a run that applied at{" "}
-          {Math.round(result.threshold * 100)}%
-        </span>
-      </p>
-      {!saved && noneLeft ? (
+      {noneLeft ? (
         <p className="text-secondary">
           No saved candidates remain: you ruled out every match that was saved. Research may have found others that were
           not saved. Search again to look for them.
@@ -52,7 +51,7 @@ export function SavedResearchLine({
       ) : reason ? (
         <p className="text-secondary">{reason}</p>
       ) : null}
-      {selected?.saved?.changes && !saved ? (
+      {selected?.saved?.changes ? (
         <p role="status" className="text-amber-300">
           The record has changed on the server since Research found it: {selected.saved.changes}. Changes to other
           fields are not known. Apply all leaves this row to you.

@@ -57,6 +57,7 @@ import {
 import { invalidateVideoMetadataQueries } from "./videoMetadataQueryInvalidation";
 import { MetadataDiff, scalarStatus, summarizeDiff, type DiffSelection } from "./MetadataDiff";
 import { ChangeSummaryLine, MetadataDiffSummary } from "./MetadataDiffSummary";
+import { AppliedResearchLine } from "./AppliedResearchLine";
 import { ReviewCoverPanel } from "./ReviewCoverPanel";
 import { metadataServerEntityUrl, metadataServerLabel } from "./MetadataServerLinks";
 import {
@@ -118,7 +119,7 @@ import { VideoPreviewThumbnail } from "./VideoPreviewThumbnail";
 import type { EntityMediaFit } from "./EntityMedia";
 import { LoadedImage } from "./LoadedImage";
 import { MatchRecord } from "./MatchRecord";
-import { SavedResearchLine } from "./SavedResearchLine";
+import { SavedResearchNotes, SavedResearchStatus } from "./SavedResearchLine";
 import {
   chooseSavedMatch,
   reviewedForImport,
@@ -128,6 +129,7 @@ import {
   withServerRecord,
   type SavedCandidate,
   type SavedMatch,
+  appliedMatch,
 } from "./savedResearch";
 import { flushSync } from "react-dom";
 
@@ -230,6 +232,8 @@ type SearchStateUpdate =
   | ((state: VideoSearchState | undefined) => Partial<VideoSearchState>);
 
 interface OpenedMatches {
+  /** The match of a row that was already applied, which is folded into the row's first line. */
+  applied?: boolean;
   others?: boolean;
   unlikely?: boolean;
 }
@@ -2379,6 +2383,10 @@ function TaggerVideoRow({
   const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
   const [refreshBusyEndpoint, setRefreshBusyEndpoint] = useState<string | null>(null);
   const savedResult = state?.savedResult;
+  // Nothing is left to decide on these, so they take one line until the person asks for the match.
+  const wasApplied = savedResult?.outcome === "Applied" && state?.saved === true;
+  const folded = wasApplied && !state?.opened?.applied;
+  const applied = wasApplied ? appliedMatch(savedResult, (state?.results ?? []) as SavedMatch[]) : undefined;
   const showSearch =
     !savedMode ||
     !savedResult ||
@@ -2820,6 +2828,22 @@ function TaggerVideoRow({
           </div>
         </a>
 
+        {wasApplied && (
+          <AppliedResearchLine
+            result={savedResult}
+            match={applied}
+            videoTitle={video.title}
+            remoteUrl={(applied && remoteMatchUrl(applied)) ?? undefined}
+            serverName={applied && (applied.serverName || metadataServerLabel(applied.endpoint, metadataServers ?? []))}
+            open={!folded}
+            onOpenChange={(open) => onUpdateState({ opened: { ...state?.opened, applied: open } })}
+          />
+        )}
+
+        {savedResult && !state?.saved && (
+          <SavedResearchStatus result={savedResult} selected={selectedResult as SavedMatch | undefined} />
+        )}
+
         {/* Search + Results: laid out by the row's own flex so the query can sit beside the title */}
         <div className="contents">
           {/* Locked while Apply all applies the row: a new search would replace what is being applied. */}
@@ -3036,12 +3060,11 @@ function TaggerVideoRow({
             </p>
           )}
 
-          {savedResult && (
-            <SavedResearchLine
+          {savedResult && !state?.saved && (
+            <SavedResearchNotes
               result={savedResult}
               matches={(state?.results ?? []) as SavedMatch[]}
               selected={selectedResult as SavedMatch | undefined}
-              saved={state?.saved ?? false}
             />
           )}
           {savedMode && !savedResult && !state?.results && !state?.loading && (
@@ -3049,12 +3072,12 @@ function TaggerVideoRow({
           )}
 
           {/* No results */}
-          {state?.results && state.results.length === 0 && savedResult?.outcome !== "Failed" && (
+          {state?.results && state.results.length === 0 && savedResult?.outcome !== "Failed" && !folded && (
             <p className="w-full text-xs text-muted">No matches found.</p>
           )}
 
           {/* Results */}
-          {state?.results && state.results.length > 0 && (
+          {state?.results && state.results.length > 0 && !folded && (
             <TaggerResults
               video={video}
               results={enrichedResults ?? state.results}
