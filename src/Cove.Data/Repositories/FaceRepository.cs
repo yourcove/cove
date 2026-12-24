@@ -114,12 +114,7 @@ public class FaceRepository : IFaceRepository
 
             suggestionQuery = ApplyStoredConfidenceCriterion(suggestionQuery, filter.SuggestionConfidenceCriterion);
 
-            var sortedFiltered = IsSuggestionConfidenceSort(sort)
-                ? suggestionQuery
-                    .OrderByDescending(face => face.TopSuggestionConfidence ?? -1f)
-                    .ThenByDescending(face => face.UpdatedAt)
-                    .ThenBy(face => face.Id)
-                : ApplyFaceSort(_db, suggestionQuery, sort, descending, findFilter?.Seed);
+            var sortedFiltered = ApplyFaceSort(_db, suggestionQuery, sort, descending, findFilter?.Seed);
 
             return await PageAsync(sortedFiltered, findFilter, ct);
         }
@@ -196,7 +191,12 @@ public class FaceRepository : IFaceRepository
             // Composite "best ordering" sort used as the default surface; intentionally direction-agnostic.
             "appearance" => query.OrderBy(face => face.MergedIntoFaceId != null).ThenByDescending(face => face.AppearanceCount).ThenByDescending(face => face.FrameSampleCount).ThenBy(face => face.Label).ThenBy(face => face.Id),
             // Suggestion review ordering: unlinked faces with the strongest suggestions first; direction-agnostic.
-            "suggestion_confidence" => query.OrderBy(face => face.PerformerId != null).ThenByDescending(face => face.TopSuggestionConfidence ?? -1f).ThenByDescending(face => face.UpdatedAt).ThenBy(face => face.Id),
+            // Match the cards' half-up rounding. Keep namesakes separate and ignore refresh timestamps.
+            "suggestion_confidence" => query.OrderBy(face => face.PerformerId != null)
+                .ThenByDescending(face => Math.Floor((face.TopSuggestionConfidence ?? -1f) + 0.5))
+                .ThenBy(face => NaturalSort.Key(face.TopSuggestionPerformerName))
+                .ThenBy(face => face.TopSuggestionPerformerId)
+                .ThenBy(face => face.Id),
             _ => query.OrderBy(face => face.MergedIntoFaceId != null).ThenByDescending(face => face.AppearanceCount).ThenByDescending(face => face.FrameSampleCount).ThenBy(face => face.Label).ThenBy(face => face.Id),
         };
     }
@@ -205,9 +205,6 @@ public class FaceRepository : IFaceRepository
         => descending
             ? query.OrderByDescending(keySelector).ThenByDescending(face => face.Id)
             : query.OrderBy(keySelector).ThenBy(face => face.Id);
-
-    private static bool IsSuggestionConfidenceSort(string? sort)
-        => string.Equals(sort?.Trim(), "suggestion_confidence", StringComparison.OrdinalIgnoreCase);
 
     // The older minSuggestionConfidence parameter is a percent, or a 0..1 fraction from older clients.
     private static float NormalizeConfidenceThreshold(float confidence)
