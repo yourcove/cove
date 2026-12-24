@@ -1659,6 +1659,13 @@ export function VideoTagger({
     !showUnmatched &&
     !searchStates[videoId]?.saved &&
     !searchStates[videoId]?.results?.some((result) => !isUnlikelyMatch(result));
+  // A stored match saved here is reviewed, so its row leaves the list. One saved with a warning stays to
+  // show it, and one a run had already applied was never waiting for review.
+  const hasLeftReview = (videoId: number) => {
+    const state = searchStates[videoId];
+    return Boolean(savedResults && state?.saved && !state.warning && state.savedResult?.outcome !== "Applied");
+  };
+  const reviewedCount = videoList.filter((video) => hasLeftReview(video.id)).length;
   // Apply all takes the shown videos with results they have not been saved from yet. A scored match must
   // also reach the confidence asked for; an unscored one is applied as before.
   const applyAllTargets = videoList
@@ -1722,6 +1729,29 @@ export function VideoTagger({
     setApplyAllRun(null);
     videoListRef.current?.focus();
   }, []);
+  // The Apply button sits at the end of a tall row, so without this the next row would take its place with
+  // its top off screen. Focus goes to the list when it left with the button.
+  const leavingRowRef = useRef<number | null>(null);
+  const findRow = (videoId: number) =>
+    videoListRef.current?.querySelector<HTMLElement>(`:scope > [data-video-row="${videoId}"]`);
+  const noteLeavingRow = (videoId: number) => {
+    const row = findRow(videoId)?.getBoundingClientRect();
+    leavingRowRef.current = row && row.top < 0 && row.bottom > 0 ? videoId : null;
+  };
+  useLayoutEffect(() => {
+    if (reviewedCount === 0) return;
+    if (document.activeElement === document.body) videoListRef.current?.focus({ preventScroll: true });
+    const left = leavingRowRef.current;
+    leavingRowRef.current = null;
+    if (left == null) return;
+    const next = videoList
+      .slice(videoList.findIndex((video) => video.id === left) + 1)
+      .map((video) => findRow(video.id))
+      .find((row) => row != null);
+    next?.scrollIntoView({ block: "start" });
+    // Only a row leaving moves the list; the rows themselves are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewedCount]);
   // Rows Apply all is applying and has not finished with. Their search, result choice and review are locked,
   // so what was on screen at the click is what gets applied; each unlocks once its apply has settled.
   const [applyAllLocked, setApplyAllLocked] = useState<ReadonlySet<number>>(() => new Set());
@@ -1882,7 +1912,7 @@ export function VideoTagger({
     );
   }
 
-  const unnarrowedList = videoList.filter((video) => !isHiddenUnmatched(video.id));
+  const unnarrowedList = videoList.filter((video) => !isHiddenUnmatched(video.id) && !hasLeftReview(video.id));
   const matchingList =
     mode === "detail" || !onlyConfident || !anyScoredResult
       ? unnarrowedList
@@ -2220,6 +2250,15 @@ export function VideoTagger({
 
         <LookupAnnouncementRegion queryKey="tagger-resolve-relations" itemsLabel="videos" />
 
+        {reviewedCount > 0 && (
+          <p role="status" className="flex items-center gap-1 border-b border-border px-4 py-2 text-xs text-green-400">
+            <Check className="h-3.5 w-3.5" />
+            Saved {reviewedCount} video{reviewedCount !== 1 ? "s" : ""} and removed{" "}
+            {reviewedCount !== 1 ? "them" : "it"} from the rows below.
+            {reviewedCount === videoList.length && " No rows are left here."}
+          </p>
+        )}
+
         {/* Video list */}
         <div
           ref={videoListRef}
@@ -2242,7 +2281,11 @@ export function VideoTagger({
               savedMode={savedResults != null}
               queryEdited={Boolean(queryOverrides[video.id]?.trim())}
               onRefreshFromRemote={(endpoint, remoteId) => refreshVideoFromRemote(video, endpoint, remoteId)}
-              onUpdateState={(update) => updateSearchState(video.id, update)}
+              onUpdateState={(update) => {
+                if (savedResults && typeof update === "object" && update.saved && !applyAllLocked.has(video.id))
+                  noteLeavingRow(video.id);
+                updateSearchState(video.id, update);
+              }}
               source={selectedSource}
               metadataServers={metadataServers}
               taggerConfig={taggerConfig}
@@ -2732,7 +2775,7 @@ function TaggerVideoRow({
   });
 
   return (
-    <div className={`px-3 py-2.5 ${selected ? "bg-accent/5" : ""}`}>
+    <div data-video-row={video.id} className={`scroll-mt-32 px-3 py-2.5 ${selected ? "bg-accent/5" : ""}`}>
       {/* Wraps: thumbnail + title, the query beside them when there is room, and every result full width. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {onSelect && (

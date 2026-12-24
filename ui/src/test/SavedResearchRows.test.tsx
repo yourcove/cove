@@ -169,11 +169,48 @@ describe("Tagger rows from stored Research results", () => {
     expect(screen.getByText(/does not say which match a run would use/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Apply all (2)" }));
-    await waitFor(() => expect(screen.getAllByText("Saved successfully")).toHaveLength(2));
+    expect(await screen.findByText(/Saved 2 videos and removed them/)).toBeInTheDocument();
     expect(api.importRecord.mock.calls.map(([id]) => id).sort()).toEqual([1, 4]);
-    // Applied rows stay where they were, without anything left to apply.
-    expect(screen.getByText("Record a1")).toBeInTheDocument();
+    // Saved rows leave; the ones that need a person, and the one a run had applied, stay.
+    expect(screen.queryByText("Record a1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Record a4")).not.toBeInTheDocument();
+    for (const id of ["a2", "a3", "a5", "a6"]) expect(screen.getAllByText(`Record ${id}`)).not.toHaveLength(0);
     expect(screen.getByRole("button", { name: "Apply all" })).toBeDisabled();
+  });
+
+  it("removes a row once it is saved and brings the next one into view", async () => {
+    const scrolled: Element[] = [];
+    // jsdom has no scrollIntoView.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    // The reviewed row starts above the screen, as when its Apply button is in view.
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ top: -400, bottom: 300 } as DOMRect);
+    renderRows([result(1), result(2)]);
+    const list = screen.getByRole("region", { name: "Videos" });
+    const apply = await screen.findAllByRole("button", { name: /^Apply( \d+ changes?)?$/ });
+    scrolled.length = 0;
+    await userEvent.click(apply[0]);
+    expect(await screen.findByText(/Saved 1 video and removed it/)).toBeInTheDocument();
+    expect(screen.queryByText("Record a1")).not.toBeInTheDocument();
+    expect(scrolled).toEqual([list.firstElementChild]);
+    expect(list).toHaveTextContent("Record a2");
+    expect(list).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    expect(await screen.findByText(/Saved 2 videos .* No rows are left here/)).toBeInTheDocument();
+    rect.mockRestore();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("keeps a row that was saved with a warning, so the warning can be read", async () => {
+    api.importRecord.mockResolvedValue({ importWarnings: ["The cover could not be saved."] });
+    renderRows([result(1)]);
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    expect(await screen.findByText(/Saved with warnings: The cover could not be saved/)).toBeInTheDocument();
+    expect(screen.getByText("Record a1")).toBeInTheDocument();
   });
 
   it("shows the record a lower threshold would apply before it is applied", async () => {
