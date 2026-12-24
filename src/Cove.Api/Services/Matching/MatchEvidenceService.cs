@@ -241,7 +241,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         result.Threshold = merged.Threshold;
         // A scraper's record has no confidence, and the matches kept beside it are not what was applied.
         var fromScraper = merged.AppliedSource?.StartsWith("scraper:", StringComparison.OrdinalIgnoreCase) == true;
-        result.BestConfidence = fromScraper ? null
+        result.BestConfidence = fromScraper || merged.Outcome == VideoMatchOutcomes.NoCandidates ? null
             : merged.Candidates.Where(candidate => !candidate.Rejected).Max(candidate => (double?)candidate.Confidence);
         result.CandidatesJson = JsonSerializer.Serialize(stored, JsonOptions);
         result.RecordsJson = merged.Records != null ? JsonSerializer.Serialize(merged.Records, JsonOptions) : null;
@@ -316,7 +316,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         stored.Outcome = decided switch
         {
             _ when left.Count == 0 => VideoMatchOutcomes.NoCandidates,
-            VideoMatchOutcomes.BelowThreshold or VideoMatchOutcomes.LinkQuestioned when rejected.Count > 0 && left.All(candidate => candidate.Linked)
+            VideoMatchOutcomes.BelowThreshold or VideoMatchOutcomes.LinkQuestioned when rejected.Count > 0 && StoredResultMerge.IsSettled(left, candidate => candidate.Linked)
                 => left.Any(candidate => result.AppliedSource != null && result.AppliedRemoteId != null
                     && KeyOf(candidate) == MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId))
                     ? VideoMatchOutcomes.Applied

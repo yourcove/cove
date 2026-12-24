@@ -368,6 +368,29 @@ public sealed class StoredResultMergeTests
         }
     }
 
+    [Theory]
+    [InlineData(VideoMatchOutcomes.BelowThreshold, false)]
+    [InlineData(VideoMatchOutcomes.NoCandidates, true)]
+    public void ARunThatCheckedNothing_KeepsWhatWasRuledOutSoItCanBeTakenBack(string earlierOutcome, bool allRuledOut)
+    {
+        var earlier = Result(earlierOutcome, [Match(Other, "x", 0.97) with { Rejected = true }, Match(Other, "y", 0.3) with { Rejected = allRuledOut }]);
+
+        Assert.Null(Merge(earlier, Result(VideoMatchOutcomes.Failed, [])));
+        Assert.Null(Merge(earlier, Result(VideoMatchOutcomes.NoCandidates, [])));
+    }
+
+    [Theory]
+    [InlineData(null, VideoMatchOutcomes.NoCandidates)]
+    [InlineData("a", VideoMatchOutcomes.Applied)]
+    public void AVideoWithOnlyItsOwnMatchLeft_DoesNotWaitAgainAfterARunThatFindsNothing(string? appliedId, string outcome)
+    {
+        // The other scene was ruled out or is gone; a match under 1% asks nobody for a decision.
+        var earlier = Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "b", 0.97) with { Rejected = true }, Match(Other, "a", 0.9), Match(Other, "c", 0.002)])
+            with { AppliedSource = appliedId == null ? null : Other, AppliedRemoteId = appliedId };
+
+        Assert.Equal(outcome, Merge(earlier, Result(VideoMatchOutcomes.NoCandidates, []), linked: [(Other, "a")])!.Outcome);
+    }
+
     [Fact]
     public void WhatAScraperApplied_DoesNotHideThatAnUncheckedLinkIsAnotherScene()
     {

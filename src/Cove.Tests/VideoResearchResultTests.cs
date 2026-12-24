@@ -147,7 +147,7 @@ public sealed class VideoResearchResultTests
         var video = new Video { Id = 1, Title = "Video" };
         video.RemoteIds.Add(new VideoRemoteId { Endpoint = First, RemoteId = "applied" });
         context.Videos.Add(video);
-        AddResult(context, 1, VideoMatchOutcomes.BelowThreshold, 0.97, [(Second, "other", 0.97), (First, "applied", 0.9)], records: []);
+        AddResult(context, 1, VideoMatchOutcomes.BelowThreshold, 0.97, [(Second, "other", 0.97), (First, "applied", 0.9), (Second, "unlikely", 0.002)], records: []);
         await context.SaveChangesAsync(Ct);
         await context.VideoMatchResults.ExecuteUpdateAsync(
             set => set.SetProperty(result => result.AppliedSource, First).SetProperty(result => result.AppliedRemoteId, "applied"), Ct);

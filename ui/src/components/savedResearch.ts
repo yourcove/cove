@@ -36,10 +36,14 @@ const reviewedRecord = (candidate: VideoMatchResultCandidate): SavedCandidate["r
   date: candidate.date,
 });
 
-/** Every other match was ruled out, so what is on the video stands. */
+/** Every other match was ruled out or is unlikely, so what is on the video stands. */
 export function onlyLinkedLeft(matches: SavedMatch[]) {
   const left = matchesLeft(matches);
-  return left.length > 0 && left.length < matches.length && left.every((match) => match.saved?.linked);
+  return (
+    left.length < matches.length &&
+    left.some((match) => match.saved?.linked) &&
+    left.every((match) => match.saved?.linked || isUnlikelyMatch(match))
+  );
 }
 
 /**

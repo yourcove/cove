@@ -365,7 +365,11 @@ describe("Tagger rows from stored Research results", () => {
     renderRows([
       result(1, {
         records: [],
-        candidates: [candidate(SECOND, "b1", 0.97), candidate(FIRST, "a1", 0.9, { linked: true })],
+        candidates: [
+          candidate(SECOND, "b1", 0.97),
+          candidate(FIRST, "a1", 0.9, { linked: true }),
+          candidate(SECOND, "c1", 0.002),
+        ],
       }),
     ]);
     await userEvent.click(screen.getByRole("button", { name: "Not a match" }));

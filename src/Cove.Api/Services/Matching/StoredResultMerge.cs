@@ -16,6 +16,13 @@ internal static class StoredResultMerge
     /// </summary>
     internal const double RivalConfidence = 0.1;
 
+    /// <summary>A match below this is folded away in the list, so nobody is asked to decide on it.</summary>
+    private const double PlausibleConfidence = 0.01;
+
+    /// <summary>Whether the matches that are left are what is on the video, and at most some unlikely ones.</summary>
+    internal static bool IsSettled(IReadOnlyCollection<VideoMatchResultCandidateDto> left, Func<VideoMatchResultCandidateDto, bool> isLinked)
+        => left.Any(isLinked) && left.All(candidate => isLinked(candidate) || candidate.Confidence < PlausibleConfidence);
+
     /// <param name="earlier">The stored result, its candidates marked as rejected as of now.</param>
     /// <param name="found">This run's own result.</param>
     /// <param name="checkedKeys">Every record the run scored, the ruled out ones included.</param>
@@ -36,8 +43,11 @@ internal static class StoredResultMerge
             return found;
 
         var kept = Kept(earlier, checkedKeys, keeps, linkedKeys);
+        // The ones that were ruled out count too: a run that failed must not lose them, or they cannot be taken back.
+        var nothingChecked = earlier.Candidates.Count > 0 && earlier.Candidates.All(candidate =>
+            !checkedKeys.Contains(KeyOf(candidate)) && keeps(candidate.Endpoint, linkedKeys.Contains(KeyOf(candidate))));
         var merged = found.Candidates.Count == 0
-            ? KeepEarlier(earlier, found, kept, checkedKeys, linkedKeys)
+            ? KeepEarlier(earlier, found, kept, nothingChecked, checkedKeys, linkedKeys)
             : Combine(earlier, found, kept, checkedKeys, linkedKeys);
         // What is on the video is remembered through every result that waits, or a later run would not know it.
         return merged is { AppliedSource: null } && IsChoiceOnVideo(earlier, linkedKeys)
@@ -95,6 +105,7 @@ internal static class StoredResultMerge
         VideoMatchResultDto earlier,
         VideoMatchResultDto found,
         List<VideoMatchResultCandidateDto> kept,
+        bool nothingChecked,
         IReadOnlySet<string> checkedKeys,
         IReadOnlySet<string> linkedKeys)
     {
@@ -104,7 +115,7 @@ internal static class StoredResultMerge
         if (IsStillApplied(earlier, linkedKeys))
             return null;
         // Nothing of it was checked again. An applied match that is off the video again is the exception.
-        if (kept.Count > 0 && kept.Count == earlier.Candidates.Count && earlier.Outcome != VideoMatchOutcomes.Applied)
+        if (nothingChecked && earlier.Outcome != VideoMatchOutcomes.Applied)
             return null;
         var live = kept.Where(candidate => !candidate.Rejected).ToList();
         if (live.Count == 0)
@@ -119,7 +130,9 @@ internal static class StoredResultMerge
             EvaluatedAt = found.EvaluatedAt,
             Outcome = questioned ? VideoMatchOutcomes.LinkQuestioned
                 : wouldApply ? VideoMatchOutcomes.WouldApply
-                : VideoMatchOutcomes.BelowThreshold,
+                : !IsSettled(live, candidate => linkedKeys.Contains(KeyOf(candidate))) ? VideoMatchOutcomes.BelowThreshold
+                : IsChoiceOnVideo(earlier, linkedKeys) ? VideoMatchOutcomes.Applied
+                : VideoMatchOutcomes.NoCandidates,
             Candidates = kept,
             Records = choiceStands && !questioned ? earlier.Records : [],
             AppliedSource = wouldApply ? earlier.AppliedSource : null,

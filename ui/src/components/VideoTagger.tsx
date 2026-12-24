@@ -1739,7 +1739,7 @@ export function VideoTagger({
           changed.add(matchKey(match));
         }
       } finally {
-        updateSearchState(videoId, (state) => ({ rejecting: (state?.rejecting ?? 1) - 1 }));
+        updateSearchState(videoId, (state) => ({ rejecting: Math.max(0, (state?.rejecting ?? 0) - 1) }));
         // The ones the server took count, also when a later one failed.
         if (changed.size > 0) {
           updateSearchState(videoId, (state) => {
