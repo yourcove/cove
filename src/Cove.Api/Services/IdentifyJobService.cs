@@ -146,6 +146,7 @@ public sealed class IdentifyJobService(
                     string? appliedSource = null;
                     string? appliedRemoteId = null;
                     string? mergeSource = null;
+                    var waitsForAPerson = false;
                     // Which servers were checked in full: only their earlier matches are replaced.
                     IReadOnlyList<string> answered = [];
                     bool KeepsEarlier(string endpoint) => IsConfigured(endpoint) && !answered.Any(other => SameEndpoint(other, endpoint));
@@ -206,8 +207,10 @@ public sealed class IdentifyJobService(
                                 appliedSource = primary.Endpoint;
                                 appliedRemoteId = primary.Id;
 
-                                if (dryRun)
+                                waitsForAPerson = await evidence.WaitsForAPersonAsync(video.Id, threshold, scored, records, KeepsEarlier, ct);
+                                if (dryRun || waitsForAPerson)
                                 {
+                                    // Saving it beside the earlier matches is what turns it into one to review.
                                     outcome = VideoMatchOutcomes.WouldApply;
                                 }
                                 else
@@ -294,6 +297,8 @@ public sealed class IdentifyJobService(
                         video.Id, runId, outcome, threshold, scored, records, appliedSource, appliedRemoteId,
                         videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null,
                         KeepsEarlier, ct);
+                    if (waitsForAPerson && outcome == VideoMatchOutcomes.WouldApply)
+                        outcome = VideoMatchOutcomes.BelowThreshold;
 
                     switch (outcome)
                     {
@@ -306,7 +311,10 @@ public sealed class IdentifyJobService(
                             unit.Complete(JobUnitOutcome.Succeeded);
                             break;
                         case VideoMatchOutcomes.BelowThreshold:
-                            counts.BelowThreshold++;
+                            if (waitsForAPerson)
+                                counts.Contested++;
+                            else
+                                counts.BelowThreshold++;
                             unit.Complete(JobUnitOutcome.Skipped);
                             break;
                         case VideoMatchOutcomes.LinkQuestioned:
@@ -353,6 +361,8 @@ public sealed class IdentifyJobService(
         public int Applied { get; set; }
         public int WouldApply { get; set; }
         public int BelowThreshold { get; set; }
+        /// <summary>Sure enough, but a match this run did not check points at another scene.</summary>
+        public int Contested { get; set; }
         public int LinkQuestioned { get; set; }
         public int NoCandidates { get; set; }
         public int Failed { get; set; }
@@ -370,6 +380,8 @@ public sealed class IdentifyJobService(
         var summary = new StringBuilder($"Researched {counts.Total} {(counts.Total == 1 ? "video" : "videos")}: ");
         summary.Append(counts.DryRun ? $"{counts.WouldApply} would be applied" : $"{counts.Applied} applied");
         summary.Append($", {counts.BelowThreshold} below {Math.Round(counts.Threshold * 100):0}% confidence");
+        if (counts.Contested > 0)
+            summary.Append($", {counts.Contested} left for you to review because another match points at a different scene");
         if (counts.LinkQuestioned > 0)
             summary.Append($", {counts.LinkQuestioned} linked to a scene the evidence does not support (left as they are; filter videos by Research result to review them)");
         summary.Append($", {counts.NoCandidates} with no candidates");

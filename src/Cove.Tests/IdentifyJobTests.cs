@@ -207,6 +207,46 @@ public sealed class IdentifyJobTests
         Assert.Equal(VideoMatchOutcomes.LinkQuestioned, (await run.LoadResultAsync()).Outcome);
     }
 
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(0.9, false, false)]
+    [InlineData(0.05, false, true)]
+    [InlineData(0.9, true, false)]
+    public async Task AMatchIsNotAppliedWhileOneTheRunDidNotCheckPointsAtAnotherScene(double earlierConfidence, bool appliedBefore, bool applies)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"],
+            arrange: (video, _) =>
+            {
+                if (appliedBefore)
+                    video.RemoteIds.Add(new VideoRemoteId { Endpoint = BrokenEndpoint, RemoteId = "earlier" });
+            },
+            stored: new VideoMatchResult
+            {
+                RunId = "before",
+                Outcome = appliedBefore ? VideoMatchOutcomes.Applied : VideoMatchOutcomes.BelowThreshold,
+                AppliedSource = appliedBefore ? BrokenEndpoint : null,
+                AppliedRemoteId = appliedBefore ? "earlier" : null,
+                CandidatesJson = System.Text.Json.JsonSerializer.Serialize(
+                    new[] { new VideoMatchResultCandidateDto { Endpoint = BrokenEndpoint, Id = "earlier", Title = "Earlier", Confidence = earlierConfidence } },
+                    System.Text.Json.JsonSerializerOptions.Web),
+            });
+
+        var linked = (await run.LoadVideoAsync()).RemoteIds.Select(link => link.RemoteId);
+        var result = await run.LoadResultAsync();
+        if (applies)
+        {
+            Assert.Contains("remote-video-1", linked);
+            Assert.Equal(VideoMatchOutcomes.Applied, result.Outcome);
+            return;
+        }
+        Assert.DoesNotContain("remote-video-1", linked);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, result.Outcome);
+        Assert.Null(result.RecordsJson);
+        Assert.Contains("1 left for you to review because another match points at a different scene", run.Progress.Summary);
+        Assert.StartsWith("Researched 1 video: 0 applied, 0 below", run.Progress.Summary);
+    }
+
     [Fact]
     [RequiresPostgres]
     public async Task ACandidateBelowTheRunsThreshold_IsStoredAndNotApplied()

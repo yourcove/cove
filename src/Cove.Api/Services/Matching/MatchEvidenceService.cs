@@ -134,20 +134,13 @@ public sealed class MatchEvidenceService(CoveContext db)
         var linkedKeys = await LinkedKeysAsync(videoId, ct);
         var merged = StoredResultMerge.Merge(
             earlier,
-            new VideoMatchResultDto
+            Found(videoId, runId, outcome, threshold, scored, records) with
             {
-                VideoId = videoId,
-                RunId = runId,
-                EvaluatedAt = DateTime.UtcNow,
-                Outcome = outcome,
-                Threshold = threshold,
-                Candidates = scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
-                Records = records is { Count: > 0 } ? [.. records] : null,
                 AppliedSource = appliedSource,
                 AppliedRemoteId = appliedRemoteId,
                 Error = error,
             },
-            scored.Select(candidate => MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)).ToHashSet(),
+            KeysOf(scored),
             keepsEarlier,
             linkedKeys);
 
@@ -166,6 +159,40 @@ public sealed class MatchEvidenceService(CoveContext db)
     }
 
     /// <summary>
+    /// Whether a match that is sure enough still waits for a person: a match from an earlier run, which this run
+    /// did not check again, or the one that is on the video, points at another scene.
+    /// </summary>
+    public async Task<bool> WaitsForAPersonAsync(
+        int videoId,
+        double threshold,
+        IReadOnlyList<ScoredMatch> scored,
+        IReadOnlyList<MatchServerRecordDto>? records,
+        Func<string, bool> keepsEarlier,
+        CancellationToken ct)
+        => StoredResultMerge.Merge(
+            await GetResultAsync(videoId, ct),
+            Found(videoId, "", VideoMatchOutcomes.WouldApply, threshold, scored, records),
+            KeysOf(scored),
+            keepsEarlier,
+            await LinkedKeysAsync(videoId, ct))?.Outcome == VideoMatchOutcomes.BelowThreshold;
+
+    private static VideoMatchResultDto Found(
+        int videoId, string runId, string outcome, double threshold, IReadOnlyList<ScoredMatch> scored, IReadOnlyList<MatchServerRecordDto>? records)
+        => new()
+        {
+            VideoId = videoId,
+            RunId = runId,
+            EvaluatedAt = DateTime.UtcNow,
+            Outcome = outcome,
+            Threshold = threshold,
+            Candidates = scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
+            Records = records is { Count: > 0 } ? [.. records] : null,
+        };
+
+    private static HashSet<string> KeysOf(IReadOnlyList<ScoredMatch> scored)
+        => scored.Select(candidate => MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)).ToHashSet();
+
+    /// <summary>
     /// Whether an earlier run questioned a link of the video and this one did not check both sides of it, so
     /// that nothing may be applied over the link.
     /// </summary>
@@ -173,7 +200,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         => StoredResultMerge.LinkStaysQuestioned(
             await GetResultAsync(videoId, ct),
             scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
-            scored.Select(candidate => MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)).ToHashSet(),
+            KeysOf(scored),
             keepsEarlier,
             await LinkedKeysAsync(videoId, ct));
 
