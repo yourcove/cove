@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ResearchIcon } from "./ResearchIcon";
 import { ViewInVrButton } from "./ViewInVrButton";
 import type { VrListSource } from "../vr/vrListRegistry";
 import {
@@ -100,7 +101,7 @@ import { MultiSortControl } from "./MultiSortControl";
 import { getWallColumnCountFromSizeLevel, getWallSizeLevelFromColumnCount, WallSizeControl } from "./WallSizeControl";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 
-export type DisplayMode = "grid" | "list" | "wall" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
+export type DisplayMode = "grid" | "list" | "wall" | "research" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
 
 export interface ListPageProps {
   title: string;
@@ -435,8 +436,10 @@ export function ListPage({
   const resultsChildren = reloading ? settledChildrenRef.current : children;
   const effectivePerPage = infinitePageSize ? Math.max(shownTotalCount, 1) : perPage;
   const totalPages = Math.max(1, Math.ceil(shownTotalCount / effectivePerPage));
-  const start = shownTotalCount > 0 ? (infinitePageSize ? 1 : (page - 1) * effectivePerPage + 1) : 0;
-  const end = infinitePageSize ? shownTotalCount : Math.min(page * effectivePerPage, shownTotalCount);
+  const pageStart = infinitePageSize ? 1 : (page - 1) * effectivePerPage + 1;
+  // The Research view can stand on a page its reviews have emptied.
+  const start = pageStart <= shownTotalCount ? pageStart : 0;
+  const end = infinitePageSize ? shownTotalCount : start && Math.min(page * effectivePerPage, shownTotalCount);
   const sortedSortOptions = useMemo(() => {
     const customSortOptions = createCustomFieldQueryDefinitions(customFieldDefinitions, "sortable").map(
       (definition) => ({
@@ -637,6 +640,16 @@ export function ListPage({
                   },
                 ]
               : []),
+            ...(availableDisplayModes.includes("research")
+              ? [
+                  {
+                    id: "list.view.research",
+                    keys: "v r",
+                    surface: "list" as const,
+                    action: () => onDisplayModeChange("research"),
+                  },
+                ]
+              : []),
             ...(availableDisplayModes.includes("tagger")
               ? [
                   {
@@ -777,6 +790,8 @@ export function ListPage({
     if (
       infinitePageSize ||
       totalCountPending ||
+      // Reviewing the last page empties it; the Research view keeps its rows and offers the ones left.
+      displayMode === "research" ||
       resolvedLoadState.status === "pending" ||
       resolvedLoadState.status === "error" ||
       page <= totalPages
@@ -785,7 +800,16 @@ export function ListPage({
     }
 
     onFilterChange({ ...filter, page: totalPages });
-  }, [filter, infinitePageSize, onFilterChange, page, resolvedLoadState.status, totalCountPending, totalPages]);
+  }, [
+    displayMode,
+    filter,
+    infinitePageSize,
+    onFilterChange,
+    page,
+    resolvedLoadState.status,
+    totalCountPending,
+    totalPages,
+  ]);
 
   return (
     <div className="list-page space-y-0">
@@ -919,6 +943,15 @@ export function ListPage({
                       title="Wall"
                     >
                       <Grid3X3 className="size-4" />
+                    </button>
+                  )}
+                  {availableDisplayModes.includes("research") && (
+                    <button
+                      onClick={() => onDisplayModeChange("research")}
+                      className={`${toolbarIconButtonClass} ${displayMode === "research" ? "bg-background/60 text-accent shadow-sm" : ""}`}
+                      title="Research"
+                    >
+                      <ResearchIcon className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("tagger") && (

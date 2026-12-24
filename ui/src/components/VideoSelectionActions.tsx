@@ -1,10 +1,11 @@
 import { captureActionStatusSession } from "../state/actionStatus";
+import { ResearchIcon } from "./ResearchIcon";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { VideoMergeEditor } from "./VideoMergeEditor";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Download, Edit, FileVideoCamera, Loader2, Merge, Play, Search, Trash2 } from "lucide-react";
+import { Clapperboard, Download, Edit, FileVideoCamera, Loader2, Merge, Play, Trash2 } from "lucide-react";
 import type { BulkDeletionJobStart, BulkVideoUpdate, Video } from "../api/types";
 import { videos } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -219,7 +220,7 @@ export function VideoSelectionActions({
           onClick={() => setShowIdentify(true)}
           className={`${actionClass} text-accent hover:text-accent-hover hover:bg-accent/10`}
         >
-          <Search className="w-3 h-3" />
+          <ResearchIcon className="w-3.5 h-3.5" />
           Research
         </button>
       )}

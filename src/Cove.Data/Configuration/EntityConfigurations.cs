@@ -1198,6 +1198,7 @@ public class VideoMatchResultConfiguration : IEntityTypeConfiguration<VideoMatch
         builder.Property(result => result.CandidatesJson).IsRequired();
         builder.Property(result => result.AppliedSource).HasMaxLength(1000);
         builder.Property(result => result.AppliedRemoteId).HasMaxLength(500);
+        builder.Property(result => result.RunOutcome).HasMaxLength(50);
         builder.HasOne(result => result.Video).WithMany().HasForeignKey(result => result.VideoId).OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(result => result.VideoId).IsUnique();
         builder.HasIndex(result => result.RunId);

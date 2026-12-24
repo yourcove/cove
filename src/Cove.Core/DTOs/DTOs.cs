@@ -2366,6 +2366,68 @@ public record VideoMatchResultDto
     public string? AppliedSource { get; init; }
     public string? AppliedRemoteId { get; init; }
     public string? Error { get; init; }
+    /// <summary>
+    /// The best match's records in the run's order of preference: the first that reaches a threshold is the
+    /// one to apply there, and the others that reach it are the same scene elsewhere. Null when the run left
+    /// no such choice, and empty when matches point at different scenes, so a person has to make it.
+    /// </summary>
+    public List<MatchServerRecordDto>? Records { get; init; }
+}
+
+/// <summary>Asks for the stored results of these videos, a page of a list at a time.</summary>
+public record VideoMatchResultsRequestDto
+{
+    public List<int> VideoIds { get; init; } = [];
+}
+
+/// <summary>How many of the matching videos have a stored result of one kind.</summary>
+public record ResearchBinDto
+{
+    /// <summary>One of VideoMatchOutcomes, NoStoredResult included.</summary>
+    public string Outcome { get; init; } = string.Empty;
+    /// <summary>How sure the best match is: the lowest whole percent of the range. Null without a confidence.</summary>
+    public int? FromPercent { get; init; }
+    public int Count { get; init; }
+}
+
+/// <summary>
+/// Which videos a Research run would take: those a filter matches, set against the metadata servers it
+/// would ask.
+/// </summary>
+public class VideoResearchScopeRequestDto : FilteredQueryRequest<VideoFilter>
+{
+    /// <summary>The metadata servers the run would ask, by endpoint.</summary>
+    public List<string> Endpoints { get; set; } = [];
+    /// <summary>Only videos no run has stored a result for, whatever result the filter asks for.</summary>
+    public bool WithoutResult { get; set; }
+}
+
+public record VideoResearchScopeDto
+{
+    /// <summary>The matching videos that are linked to none of the servers.</summary>
+    public List<int> VideoIds { get; init; } = [];
+    /// <summary>The matching videos that are linked to at least one of them.</summary>
+    public List<int> LinkedVideoIds { get; init; } = [];
+}
+
+/// <summary>
+/// The stored result a person reviewed, as it was shown to them. An import that carries it is refused when
+/// what it would save is no longer that.
+/// </summary>
+public record ReviewedResearchDto
+{
+    public string RunId { get; init; } = string.Empty;
+    /// <summary>The records the import takes, with the fields a stored result keeps of each.</summary>
+    public List<ReviewedResearchRecordDto> Records { get; init; } = [];
+}
+
+public record ReviewedResearchRecordDto
+{
+    public string Endpoint { get; init; } = string.Empty;
+    public string RemoteId { get; init; } = string.Empty;
+    public string? Title { get; init; }
+    public string? StudioName { get; init; }
+    public string? Date { get; init; }
 }
 
 public record VideoMatchResultCandidateDto
@@ -2378,6 +2440,15 @@ public record VideoMatchResultCandidateDto
     public string? Date { get; init; }
     public double Confidence { get; init; }
     public List<MatchSignalDto> Signals { get; init; } = [];
+    /// <summary>
+    /// When the candidate was last checked, if that was before the result's own run: that run did not ask its
+    /// server, or got no answer. Null when the run checked it.
+    /// </summary>
+    public DateTime? FoundAt { get; init; }
+    /// <summary>A person marked the candidate as not a match since the run. Not stored with it.</summary>
+    public bool Rejected { get; init; }
+    /// <summary>The video is linked to this record now. Not stored with it.</summary>
+    public bool Linked { get; init; }
 }
 
 public record VideoMatchRejectionDto
@@ -2514,6 +2585,9 @@ public record MetadataServerVideoImportRequestDto
     // Links to another scene that this record takes the place of. Each is removed from the video
     // once this record is applied; a video is one scene.
     public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
+    // Set when the record comes from a stored Research result: refuses the import when that result or a
+    // record it names is no longer what the person reviewed.
+    public ReviewedResearchDto? Reviewed { get; init; }
 }
 
 public record MetadataServerEndpointDto(string Endpoint);

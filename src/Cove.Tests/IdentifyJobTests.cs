@@ -127,8 +127,124 @@ public sealed class IdentifyJobTests
         var video = await run.LoadVideoAsync();
         Assert.Equal("Local Video", video.Title);
         Assert.Empty(video.RemoteIds);
-        Assert.Equal(VideoMatchOutcomes.WouldApply, (await run.LoadResultAsync()).Outcome);
+        var result = await run.LoadResultAsync();
+        Assert.Equal(VideoMatchOutcomes.WouldApply, result.Outcome);
+        Assert.Contains("\"remoteId\":\"remote-video-1\"", result.RecordsJson);
         Assert.StartsWith("Researched 1 video: 1 would be applied, 0 below 95% confidence, 0 with no candidates. Dry run: no video was changed.", run.Progress.Summary);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task DryRunWithoutAMetadataServer_FailsInsteadOfStoringNoCandidates()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => RunIdentifyAsync(database, ["scraper:site"], options => options with { DryRun = true }));
+
+        Assert.Contains("asks only metadata servers", failure.Message);
+        await using var db = new CoveContext(database.CreateOptions());
+        Assert.Empty(db.VideoMatchResults);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ARunWhoseServerFails_KeepsTheEarlierMatchesOfThatServerOnly()
+    {
+        static string Candidates(params string[] endpoints) => System.Text.Json.JsonSerializer.Serialize(
+            endpoints.Select(endpoint => new VideoMatchResultCandidateDto { Endpoint = endpoint, Id = "earlier", Title = "Earlier", Confidence = 0.9 }),
+            System.Text.Json.JsonSerializerOptions.Web);
+        static async Task<VideoMatchResult> RerunAsync(List<string> sources, string candidates)
+        {
+            await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+            await using var run = await RunIdentifyAsync(database, sources,
+                configure: options => options with { DryRun = true },
+                stored: new VideoMatchResult { RunId = "before", Outcome = VideoMatchOutcomes.BelowThreshold, BestConfidence = 0.9, CandidatesJson = candidates });
+            return await run.LoadResultAsync();
+        }
+
+        // Nothing could be checked: the result stands, with what went wrong.
+        var failed = await RerunAsync(["Broken Box"], Candidates(BrokenEndpoint));
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, failed.Outcome);
+        Assert.Equal("before", failed.RunId);
+        Assert.Contains("Broken Box", failed.Error);
+
+        // One server answered and no longer has its match; the other one's stays beside the new one.
+        var partly = await RerunAsync(["Good Box", "Broken Box"], Candidates(GoodEndpoint, BrokenEndpoint));
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, partly.Outcome);
+        Assert.Equal(2, partly.CandidatesJson.Split("\"endpoint\"").Length - 1);
+        Assert.Contains("remote-video-1", partly.CandidatesJson);
+        Assert.Contains(BrokenEndpoint, partly.CandidatesJson);
+        Assert.Contains("Broken Box", partly.Error);
+
+        // A server that was not asked keeps its match too.
+        var other = await RerunAsync(["Good Box"], Candidates(BrokenEndpoint));
+        Assert.Contains(BrokenEndpoint, other.CandidatesJson);
+        Assert.Null(other.Error);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AMatchAgainstAQuestionedLink_IsNotAppliedByARunThatCannotCheckTheLink()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"],
+            arrange: (video, _) => video.RemoteIds.Add(new VideoRemoteId { Endpoint = BrokenEndpoint, RemoteId = "linked" }),
+            stored: new VideoMatchResult
+            {
+                RunId = "before",
+                Outcome = VideoMatchOutcomes.LinkQuestioned,
+                CandidatesJson = System.Text.Json.JsonSerializer.Serialize(
+                    new[]
+                    {
+                        new VideoMatchResultCandidateDto { Endpoint = GoodEndpoint, Id = "remote-video-1", Confidence = 0.97 },
+                        new VideoMatchResultCandidateDto { Endpoint = BrokenEndpoint, Id = "linked", Confidence = 0.004 },
+                    },
+                    System.Text.Json.JsonSerializerOptions.Web),
+            });
+
+        Assert.Equal("linked", Assert.Single((await run.LoadVideoAsync()).RemoteIds).RemoteId);
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, (await run.LoadResultAsync()).Outcome);
+    }
+
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(0.9, false, false)]
+    [InlineData(0.05, false, true)]
+    [InlineData(0.9, true, false)]
+    public async Task AMatchIsNotAppliedWhileOneTheRunDidNotCheckPointsAtAnotherScene(double earlierConfidence, bool appliedBefore, bool applies)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(database, ["Good Box"],
+            arrange: (video, _) =>
+            {
+                if (appliedBefore)
+                    video.RemoteIds.Add(new VideoRemoteId { Endpoint = BrokenEndpoint, RemoteId = "earlier" });
+            },
+            stored: new VideoMatchResult
+            {
+                RunId = "before",
+                Outcome = appliedBefore ? VideoMatchOutcomes.Applied : VideoMatchOutcomes.BelowThreshold,
+                AppliedSource = appliedBefore ? BrokenEndpoint : null,
+                AppliedRemoteId = appliedBefore ? "earlier" : null,
+                CandidatesJson = System.Text.Json.JsonSerializer.Serialize(
+                    new[] { new VideoMatchResultCandidateDto { Endpoint = BrokenEndpoint, Id = "earlier", Title = "Earlier", Confidence = earlierConfidence } },
+                    System.Text.Json.JsonSerializerOptions.Web),
+            });
+
+        var linked = (await run.LoadVideoAsync()).RemoteIds.Select(link => link.RemoteId);
+        var result = await run.LoadResultAsync();
+        if (applies)
+        {
+            Assert.Contains("remote-video-1", linked);
+            Assert.Equal(VideoMatchOutcomes.Applied, result.Outcome);
+            return;
+        }
+        Assert.DoesNotContain("remote-video-1", linked);
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, result.Outcome);
+        Assert.Equal("[]", result.RecordsJson);
+        Assert.Contains("1 left for you to review because another match points at a different scene", run.Progress.Summary);
+        Assert.StartsWith("Researched 1 video: 0 applied, 0 below", run.Progress.Summary);
     }
 
     [Fact]
@@ -144,6 +260,8 @@ public sealed class IdentifyJobTests
         var result = await run.LoadResultAsync();
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, result.Outcome);
         Assert.Contains("remote-video-1", result.CandidatesJson);
+        // Which record applying it later should use, chosen by the run.
+        Assert.Contains("\"remoteId\":\"remote-video-1\"", result.RecordsJson);
         Assert.Equal(JobUnitOutcome.Skipped, Assert.Single(run.Progress.Units).Outcome);
         Assert.StartsWith("Researched 1 video: 0 applied, 1 below 99% confidence, 0 with no candidates.", run.Progress.Summary);
     }
@@ -182,6 +300,8 @@ public sealed class IdentifyJobTests
         var result = await run.LoadResultAsync();
         Assert.Equal(VideoMatchOutcomes.LinkQuestioned, result.Outcome);
         Assert.Null(result.AppliedRemoteId);
+        // A person decides this one, so no record is named as the one to apply.
+        Assert.Null(result.RecordsJson);
         Assert.Contains("\"link-questioned\"", result.CandidatesJson);
         Assert.StartsWith("{\"endpoint\"", result.CandidatesJson.TrimStart('['));
         Assert.Equal(JobUnitOutcome.Skipped, Assert.Single(run.Progress.Units).Outcome);
@@ -198,6 +318,8 @@ public sealed class IdentifyJobTests
         Assert.Equal(0, await CountAsync(VideoMatchOutcomes.Applied));
         Assert.Equal(0, await CountAsync(VideoMatchOutcomes.LinkQuestioned, CriterionModifier.NotEquals));
         Assert.Equal(1, await CountAsync(VideoMatchOutcomes.Applied, CriterionModifier.NotEquals));
+        Assert.Equal(0, await CountAsync(VideoMatchOutcomes.NoStoredResult));
+        Assert.Equal(1, await CountAsync(VideoMatchOutcomes.NoStoredResult, CriterionModifier.NotEquals));
     }
 
     [Fact]
@@ -220,7 +342,8 @@ public sealed class IdentifyJobTests
         Func<IdentifyOptionsDto, IdentifyOptionsDto>? configure = null,
         Action<Video, VideoFile>? arrange = null,
         Func<string, string>? respond = null,
-        DatabaseOutage? outage = null)
+        DatabaseOutage? outage = null,
+        VideoMatchResult? stored = null)
     {
         var config = new CoveConfiguration
         {
@@ -268,6 +391,12 @@ public sealed class IdentifyJobTests
             db.Videos.Add(video);
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
             videoId = video.Id;
+            if (stored != null)
+            {
+                stored.VideoId = videoId;
+                db.VideoMatchResults.Add(stored);
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
         }
 
         var jobs = new CapturingJobService

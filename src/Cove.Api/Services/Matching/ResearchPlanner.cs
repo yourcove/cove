@@ -186,6 +186,23 @@ public static partial class ResearchPlanner
         return groups;
     }
 
+    /// <summary>
+    /// The group's records in order of preference, whatever threshold they were grouped at: the first that
+    /// reaches a threshold is the group's primary record there.
+    /// </summary>
+    public static List<MatchServerRecordDto> RecordsOf(ResearchGroup group, Func<MetadataServerVideoMatchDto, int> precedenceOf)
+        => group.Others.Prepend(group.Primary)
+            .OrderBy(member => precedenceOf(member.Match))
+            .ThenByDescending(member => member.Confidence)
+            .Select(member => new MatchServerRecordDto
+            {
+                Endpoint = member.Match.Endpoint,
+                ServerName = member.Match.MetadataServerName,
+                RemoteId = member.Match.Id,
+                Confidence = member.Confidence,
+            })
+            .ToList();
+
     private static string KeyOf(MetadataServerVideoMatchDto match) => MatchScorer.CandidateKey(match.Endpoint, match.Id);
 
     /// <summary>The group's primary record, carrying where else the scene is held.</summary>

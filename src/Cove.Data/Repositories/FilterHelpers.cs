@@ -1536,6 +1536,37 @@ public static class FilterHelpers
     }
 
     /// <summary>
+    /// Filters a confidence stored as 0 to 1 by the whole percent it is shown as, rounded down, so that
+    /// neighbouring ranges neither overlap nor leave a gap. A row without a confidence satisfies only the
+    /// negative modifiers and IsNull.
+    /// </summary>
+    public static IQueryable<T> ApplyShownPercent<T>(IQueryable<T> query, IntCriterion? criterion, Expression<Func<T, double?>> selector)
+    {
+        if (criterion == null) return query;
+        var lower = Math.Min(criterion.Value, criterion.Value2 ?? criterion.Value);
+        var upper = Math.Max(criterion.Value, criterion.Value2 ?? criterion.Value);
+        var body = selector.Body;
+        static ConstantExpression Bound(int percent) => Expression.Constant(percent / 100d, typeof(double?));
+        Expression AtLeast(int percent) => Expression.GreaterThanOrEqual(body, Bound(percent));
+        Expression Below(int percent) => Expression.LessThan(body, Bound(percent));
+        var isNull = Expression.Equal(body, Expression.Constant(null, typeof(double?)));
+
+        var predicate = criterion.Modifier switch
+        {
+            CriterionModifier.Equals => Expression.AndAlso(AtLeast(criterion.Value), Below(criterion.Value + 1)),
+            CriterionModifier.NotEquals => Expression.OrElse(isNull, Expression.OrElse(Below(criterion.Value), AtLeast(criterion.Value + 1))),
+            CriterionModifier.GreaterThan => AtLeast(criterion.Value + 1),
+            CriterionModifier.LessThan => Below(criterion.Value),
+            CriterionModifier.Between => Expression.AndAlso(AtLeast(lower), Below(upper + 1)),
+            CriterionModifier.NotBetween => Expression.OrElse(isNull, Expression.OrElse(Below(lower), AtLeast(upper + 1))),
+            CriterionModifier.IsNull => isNull,
+            CriterionModifier.NotNull => Expression.Not(isNull),
+            _ => null,
+        };
+        return predicate == null ? query : query.Where(Expression.Lambda<Func<T, bool>>(predicate, selector.Parameters));
+    }
+
+    /// <summary>
     /// <see cref="ApplyDouble{T}"/> for a column that may be null. A row without a value never satisfies a
     /// bound, but it does satisfy the negative modifiers (NotEquals, NotBetween), which is how the segment
     /// library has always treated a missing confidence.

@@ -1,5 +1,6 @@
 using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
+using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
@@ -148,6 +149,120 @@ public sealed class MetadataReconciliationApiTests(
         appliedResult.Outcome.Should().Be(VideoMatchOutcomes.Applied);
         appliedResult.AppliedRemoteId.Should().Be(metadataScene.Id);
         appliedResult.Candidates.Should().ContainSingle().Which.Confidence.Should().BeGreaterThanOrEqualTo(0.95);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/videos/match-results")]
+    [CoversEndpoint("POST", "/api/videos/match-results/bins")]
+    [CoversEndpoint("POST", "/api/videos/research-scope")]
+    public async Task GivenDryRunResult_WhenItIsReviewedAndApplied_ThenOnlyTheReviewedRecordIsSaved()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var member = AsUser(ApiTestUsers.Eva);
+        var token = Guid.NewGuid().ToString("N");
+        const string matchingMd5 = "0123456789abcdef0123456789abcdef";
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder()
+                .WithId($"remote-{token}")
+                .WithTitle($"Reviewed title {token}")
+                .WithFingerprint("MD5", matchingMd5, duration: 1)
+                .Build());
+        var video = await member.CreateVideoAsync($"Local title {token}", ct);
+        var other = await member.CreateVideoAsync($"Other title {token}", ct);
+        await AsDbUser().AttachVideoFileAsync(video.Id, duration: 1, size: 1, fingerprints: new Dictionary<string, string> { ["md5"] = matchingMd5 }, cancellationToken: ct);
+        VideoFilter Both() => new() { Ids = [video.Id, other.Id] };
+
+        // Act: a run that only shows what it would apply, then the import of what it chose.
+        await member.WaitForTerminalJobAsync(await member.StartMetadataIdentifyAsync(new IdentifyOptionsDto
+        {
+            VideoIds = [video.Id],
+            Sources = [metadataScene.Endpoint.AbsoluteUri],
+            SetCoverImage = false,
+            DryRun = true,
+        }, ct), ct);
+        var stored = await member.GetVideoMatchResultsAsync([video.Id, other.Id], ct);
+        var bins = await member.GetVideoMatchResultBinsAsync(Both(), ct);
+        var withoutResult = await member.GetVideoResearchScopeAsync(Both(), metadataScene, withoutResult: true, ct);
+
+        var result = stored.Should().ContainSingle().Which;
+        var candidate = result.Candidates.Should().ContainSingle().Which;
+        ReviewedResearchDto Reviewed(string runId, string? title) => new()
+        {
+            RunId = runId,
+            Records =
+            [
+                new ReviewedResearchRecordDto
+                {
+                    Endpoint = candidate.Endpoint, RemoteId = candidate.Id, Title = title, StudioName = candidate.StudioName, Date = candidate.Date,
+                },
+            ],
+        };
+        var importReplaced = () => member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed("another-run", candidate.Title), ct);
+        var importChanged = () => member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed(result.RunId, "An earlier title"), ct);
+        await importReplaced.Should().ThrowAsync<Exception>().WithMessage("*RESEARCH_RESULT_REPLACED*");
+        await importChanged.Should().ThrowAsync<Exception>().WithMessage("*RESEARCH_RECORD_CHANGED*");
+        var untouched = await member.GetVideoByIdAsync(video.Id, ct);
+        await member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed(result.RunId, candidate.Title), ct);
+        var importAgain = () => member.ImportReviewedVideoAsync(video.Id, metadataScene, Reviewed(result.RunId, candidate.Title), ct);
+        await importAgain.Should().ThrowAsync<Exception>().WithMessage("*already been applied*");
+        var applied = await member.GetVideoByIdAsync(video.Id, ct);
+        var afterBins = await member.GetVideoMatchResultBinsAsync(Both(), ct);
+        var scope = await member.GetVideoResearchScopeAsync(Both(), metadataScene, withoutResult: false, ct);
+
+        // Assert
+        result.Outcome.Should().Be(VideoMatchOutcomes.WouldApply);
+        result.Records.Should().ContainSingle().Which.RemoteId.Should().Be(metadataScene.Id);
+        candidate.Linked.Should().BeFalse();
+        bins.Select(bin => (bin.Outcome, bin.Count)).Should().BeEquivalentTo([(VideoMatchOutcomes.WouldApply, 1), (VideoMatchOutcomes.NoStoredResult, 1)]);
+        withoutResult.VideoIds.Should().Equal(other.Id);
+        withoutResult.LinkedVideoIds.Should().BeEmpty();
+
+        untouched.Title.Should().Be($"Local title {token}");
+        untouched.RemoteIds.Should().BeEmpty();
+        applied.Title.Should().Be($"Reviewed title {token}");
+        afterBins.Should().Contain(bin => bin.Outcome == VideoMatchOutcomes.Applied && bin.Count == 1);
+        scope.VideoIds.Should().Equal(other.Id);
+        scope.LinkedVideoIds.Should().Equal(video.Id);
+    }
+
+    [Fact]
+    public async Task GivenVideoHiddenFromARole_WhenStoredResultsAreRead_ThenItIsNeitherShownNorCounted()
+    {
+        // Arrange: one visible and one hidden video, both researched.
+        var ct = TestContext.Current.CancellationToken;
+        var owner = AsUser();
+        var token = Guid.NewGuid().ToString("N");
+        var hiddenTag = await owner.CreateTagAsync($"Research hidden tag {token}", ct);
+        var metadataScene = AsMetadataService().CreateScene(new MetadataServiceSceneBuilder().WithId($"remote-{token}").WithTitle($"Elsewhere {token}").Build());
+        var visible = await owner.CreateVideoAsync($"Research visible {token}", ct);
+        var hidden = await owner.CreateVideoAsync(new VideoBuilder().WithTitle($"Research hidden {token}").WithTags([hiddenTag]).Build(), ct);
+        await owner.WaitForTerminalJobAsync(await owner.StartMetadataIdentifyAsync(new IdentifyOptionsDto
+        {
+            VideoIds = [visible.Id, hidden.Id],
+            Sources = [metadataScene.Endpoint.AbsoluteUri],
+            SetCoverImage = false,
+            DryRun = true,
+        }, ct), ct);
+        var roleName = $"Research viewer {token}";
+        var role = await owner.CreateRoleAsync(new CreateRoleRequest(roleName, "Reads videos without one tag.", [Permissions.VideosRead]), ct);
+        await owner.CreateContentRuleAsync(new CreateContentRuleRequest(role.Id, EntityKinds.Video, "deny", "tag", $"{{\"tagId\":{hiddenTag.Id}}}", "read"), ct);
+        const string password = "Research viewer password 123!";
+        await owner.CreateUserAsync(new CreateUserRequest($"research-{token}", password, Roles: [roleName]), ct);
+        using var session = await owner.CreateAuthSessionAsync($"research-{token}", password, ct);
+        VideoFilter Both() => new() { Ids = [visible.Id, hidden.Id] };
+
+        // Act
+        var ownerResults = await owner.GetVideoMatchResultsAsync([visible.Id, hidden.Id], ct);
+        var results = await session.Client.GetVideoMatchResultsAsync([visible.Id, hidden.Id], ct);
+        var bins = await session.Client.GetVideoMatchResultBinsAsync(Both(), ct);
+        var scope = await session.Client.GetVideoResearchScopeAsync(Both(), metadataScene, withoutResult: false, ct);
+
+        // Assert
+        ownerResults.Should().HaveCount(2);
+        results.Should().ContainSingle().Which.VideoId.Should().Be(visible.Id);
+        bins.Sum(bin => bin.Count).Should().Be(1);
+        scope.VideoIds.Concat(scope.LinkedVideoIds).Should().Equal(visible.Id);
     }
 
     [Fact]

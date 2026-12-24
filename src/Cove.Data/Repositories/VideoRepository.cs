@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore.Query;
 using PermissionKeys = Cove.Core.Auth.Permissions;
+using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 using Cove.Core.Common;
@@ -11,7 +12,7 @@ using Cove.Data.Services;
 
 namespace Cove.Data.Repositories;
 
-public class VideoRepository : IVideoRepository
+public class VideoRepository : IVideoRepository, IVideoResearchBins
 {
     private readonly CoveContext _db;
     private string? _searchText;
@@ -353,6 +354,35 @@ public class VideoRepository : IVideoRepository
             ?? new VideoAggregate(0, 0, 0);
     }
 
+    async Task<IReadOnlyList<ResearchBinDto>> IVideoResearchBins.CountAsync(
+        VideoFilter? filter, FindFilter? findFilter, FilterExpression<VideoFilter>? expression, CancellationToken ct)
+    {
+        if (filter != null)
+        {
+            filter.ResearchOutcomeCriterion = null;
+            filter.ResearchConfidenceCriterion = null;
+            filter.ResearchWaitingCriterion = null;
+        }
+
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct: ct, expression: expression);
+        var counts = await query.AsNoTracking()
+            .SelectMany(
+                video => _db.VideoMatchResults.Where(result => result.VideoId == video.Id).DefaultIfEmpty(),
+                (video, result) => new
+                {
+                    Outcome = result == null ? VideoMatchOutcomes.NoStoredResult : result.Outcome,
+                    From = result == null || result.BestConfidence == null ? (int?)null
+                        : result.BestConfidence >= 0.95 ? 95
+                        : result.BestConfidence >= 0.80 ? 80
+                        : result.BestConfidence >= 0.50 ? 50
+                        : 0,
+                })
+            .GroupBy(item => new { item.Outcome, item.From })
+            .Select(group => new { group.Key.Outcome, group.Key.From, Count = group.Count() })
+            .ToListAsync(ct);
+        return counts.Select(item => new ResearchBinDto { Outcome = item.Outcome, FromPercent = item.From, Count = item.Count }).ToList();
+    }
+
     private IQueryable<Video> ApplyFilters(IQueryable<Video> query, VideoFilter? filter, IReadOnlyList<int[]>? hierarchicalTagGroups = null, IReadOnlyList<int[]>? requiredTagGroups = null, IReadOnlyList<int[]>? hierarchicalStudioGroups = null, IReadOnlyList<int[]>? requiredStudioGroups = null, IReadOnlyList<int[]>? performerTagGroups = null)
     {
         if (filter == null) return query;
@@ -521,9 +551,27 @@ public class VideoRepository : IVideoRepository
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
             {
                 var outcome = filter.ResearchOutcomeCriterion.Value;
-                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
-                    ? query.Where(video => !_db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome))
-                    : query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome));
+                var matching = outcome == VideoMatchOutcomes.NoStoredResult
+                    ? _db.VideoMatchResults
+                    : _db.VideoMatchResults.Where(result => result.Outcome == outcome);
+                // Without a stored result is the one value that is true when no row matches.
+                query = (filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals) == (outcome == VideoMatchOutcomes.NoStoredResult)
+                    ? query.Where(video => matching.Any(result => result.VideoId == video.Id))
+                    : query.Where(video => !matching.Any(result => result.VideoId == video.Id));
+            }
+            if (filter.ResearchWaitingCriterion != null)
+            {
+                var isWaiting = filter.ResearchWaitingCriterion.Value;
+                query = query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id
+                    && (result.Outcome == VideoMatchOutcomes.BelowThreshold || result.Outcome == VideoMatchOutcomes.WouldApply)) == isWaiting);
+            }
+            if (filter.ResearchConfidenceCriterion != null)
+            {
+                // Asked of the video through its one result, so a video without a result has no confidence.
+                query = FilterHelpers.ApplyShownPercent(
+                    query,
+                    filter.ResearchConfidenceCriterion,
+                    video => _db.VideoMatchResults.Where(result => result.VideoId == video.Id).Select(result => result.BestConfidence).FirstOrDefault());
             }
 
         return query;

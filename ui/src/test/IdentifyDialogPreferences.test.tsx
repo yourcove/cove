@@ -116,7 +116,7 @@ describe("IdentifyDialog remembered choices", () => {
     renderDialog();
     expect(await screen.findByRole("checkbox", { name: /Site A/ })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Box/ })).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Research" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^(Preview|Research)/ })).toBeDisabled();
     expect(screen.getByRole("spinbutton", { name: "Minimum confidence to apply (percent)" })).toHaveValue(95);
   });
 
@@ -128,7 +128,8 @@ describe("IdentifyDialog remembered choices", () => {
       target: { value: "80" },
     });
     fireEvent.click(screen.getByRole("checkbox", { name: "Mark researched videos as organized" }));
-    fireEvent.click(screen.getByRole("button", { name: "Research" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^(Preview|Research)/ }));
 
     await waitFor(() => expect(first.onClose).toHaveBeenCalled());
     expect(api.identify).toHaveBeenCalledWith(

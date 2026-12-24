@@ -24,6 +24,7 @@ import type {
   ScraperSummary,
   ScrapeCollectionItemSelection,
   VideoCoverComparison,
+  VideoMatchResult,
 } from "../api/types";
 import { useAppConfig, useOptionalAppConfig } from "../state/AppConfigContext";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
@@ -56,6 +57,9 @@ import {
 import { invalidateVideoMetadataQueries } from "./videoMetadataQueryInvalidation";
 import { MetadataDiff, scalarStatus, summarizeDiff, type DiffSelection } from "./MetadataDiff";
 import { ChangeSummaryLine, MetadataDiffSummary } from "./MetadataDiffSummary";
+import { formatDate } from "../utils/dateFormat";
+import { AppliedMatchDetails } from "./AppliedMatchDetails";
+import { AppliedResearchLine } from "./AppliedResearchLine";
 import { ReviewCoverPanel } from "./ReviewCoverPanel";
 import { metadataServerEntityUrl, metadataServerLabel } from "./MetadataServerLinks";
 import {
@@ -116,6 +120,22 @@ import {
 import { VideoPreviewThumbnail } from "./VideoPreviewThumbnail";
 import type { EntityMediaFit } from "./EntityMedia";
 import { LoadedImage } from "./LoadedImage";
+import { MatchRecord } from "./MatchRecord";
+import { SavedMatchActions } from "./SavedMatchActions";
+import { SavedResearchNotes, SavedResearchStatus } from "./SavedResearchLine";
+import {
+  chooseSavedMatch,
+  savedFingerprintNote,
+  reviewedForImport,
+  savedReviewReason,
+  savedRowState,
+  withSameScene,
+  withServerRecord,
+  type SavedCandidate,
+  type SavedMatch,
+  appliedMatch,
+} from "./savedResearch";
+import { flushSync } from "react-dom";
 
 interface VideoTaggerProps {
   videos: Video[];
@@ -127,6 +147,11 @@ interface VideoTaggerProps {
   // Identifies the list the videos came from (page, sort, search and filters); a new value is a new
   // list, which starts again with unmatched videos shown.
   resetKey?: string;
+  /**
+   * The stored Research results to start the rows from, instead of searching. Read when the list is
+   * mounted: results that come in later must not change a row someone is reviewing.
+   */
+  savedResults?: VideoMatchResult[];
 }
 
 interface TaggerConfig {
@@ -202,13 +227,22 @@ interface MatchConfidenceContextValue {
   /** 0 to 1: the confidence at which Apply all applies a row. */
   minConfidence: number;
   /** Records, or takes back, that a candidate is not this video. Rejects when the server refuses. */
-  setRejected: (videoId: number, result: MetadataServerVideoMatch, rejected: boolean) => Promise<void>;
+  setRejected: (videoId: number, results: MetadataServerVideoMatch[], rejected: boolean) => Promise<void>;
 }
 const MatchConfidenceContext = createContext<MatchConfidenceContextValue | null>(null);
 
 type SearchStateUpdate =
   | Partial<VideoSearchState>
   | ((state: VideoSearchState | undefined) => Partial<VideoSearchState>);
+
+interface OpenedMatches {
+  /** The match of a row that was already applied, which is folded into the row's first line. */
+  applied?: boolean;
+  others?: boolean;
+  unlikely?: boolean;
+  /** The search of a row that has stored matches to show instead. */
+  search?: boolean;
+}
 
 interface VideoSearchState {
   loading: boolean;
@@ -221,6 +255,20 @@ interface VideoSearchState {
   /** When the row last started a search: a library lookup answered before then is asked again. */
   searchedAt?: number;
   saved?: boolean;
+  /** The stored Research result the row shows; gone once the row has searched. */
+  savedResult?: VideoMatchResult;
+  /** The stored matches, by `matchKey`, whose records are being fetched. */
+  loadingRecords?: string[];
+  /** Why a stored match's record could not be fetched, by `matchKey`. It is not asked for again without a click. */
+  failedRecords?: Record<string, string>;
+  /** Which of the row's folded matches the person opened. */
+  opened?: OpenedMatches;
+  /** How many changes to what is ruled out are being saved. Apply all leaves the row alone until then. */
+  rejecting?: number;
+  /** The stored matches that None of these ruled out together. */
+  ruledOut?: SavedMatch[];
+  /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
+  picked?: boolean;
   excludedPerformers?: Set<string>;
   excludedTags?: Set<string>;
   forceIncludedPerformers?: Set<string>;
@@ -435,6 +483,8 @@ type TaggerSource =
   | { kind: "scraper"; value: string; label: string; scraper: ScraperSummary };
 
 interface UnifiedVideoMatch extends MetadataServerVideoMatch {
+  /** Set for a match that comes from a stored Research result. */
+  saved?: SavedCandidate;
   sourceKind: "metadata-server" | "scraper";
   scrapeAttemptId?: string;
   selectedCandidateIndex?: number;
@@ -1012,6 +1062,56 @@ function relationshipEditFields(state: VideoSearchState | undefined, taggerConfi
 }
 
 const CONCURRENCY_LIMIT = 5;
+// Fewer than a search: a Research job may be sharing the server's request limit.
+const RECORD_CONCURRENCY = 3;
+const RECORD_FAILURES_BEFORE_STOP = 3;
+const RECORD_FRESH_MS = 5 * 60_000;
+
+const matchKey = (match: { endpoint: string; id: string }) => `${match.endpoint}|${match.id}`;
+
+/**
+ * The stored matches a row shows without their servers' records: the chosen one, and the others once the
+ * person has opened them.
+ */
+function matchesWithoutRecord(state: VideoSearchState | undefined): { match: UnifiedVideoMatch; chosen: boolean }[] {
+  if (!state?.savedResult) return [];
+  if (state.saved && state.savedResult.outcome === "Applied") {
+    const match = state.opened?.applied && appliedMatch(state.savedResult, (state.results ?? []) as SavedMatch[]);
+    return match && !match.saved?.loaded ? [{ match, chosen: false }] : [];
+  }
+  return (state.results ?? []).flatMap((match, index) => {
+    if (!match.saved || match.saved.loaded) return [];
+    const chosen = index === (state.selectedIndex ?? 0);
+    const shown = isUnlikelyMatch(match) ? state.opened?.unlikely : chosen || state.opened?.others;
+    return shown && !(chosen && state.saved) ? [{ match, chosen }] : [];
+  });
+}
+
+/** Drops the review of the match a row showed before, which says nothing about another match. */
+const NO_REVIEW_EDITS: Partial<VideoSearchState> = {
+  fieldStrategies: undefined,
+  collectionModes: undefined,
+  excludedPerformers: undefined,
+  excludedTags: undefined,
+  forceIncludedPerformers: undefined,
+  forceIncludedTags: undefined,
+  createdStudio: undefined,
+  linkedStudio: undefined,
+  linkedPerformers: undefined,
+  tagEdits: undefined,
+  performerEdits: undefined,
+};
+
+/** Which stored match a row shows at this threshold; a match the person picked stays, unless they ruled it out. */
+function chooseSavedAgain(state: VideoSearchState, minPercent: number): Partial<VideoSearchState> {
+  const { savedResult } = state;
+  if (!savedResult || !state.results) return {};
+  const results = withSameScene(savedResult, state.results as SavedMatch[], minPercent);
+  const current = state.selectedIndex ?? 0;
+  if (state.picked && !results[current]?.rejected) return { results };
+  const selectedIndex = chooseSavedMatch(savedResult, results, minPercent, current);
+  return selectedIndex === current ? { results } : { results, selectedIndex, picked: false, ...NO_REVIEW_EDITS };
+}
 
 interface BatchLifecycle {
   onStart: () => void;
@@ -1083,7 +1183,9 @@ export function VideoTagger({
   onSelect,
   mode = "bulk",
   resetKey = "",
+  savedResults,
 }: VideoTaggerProps) {
+  const queryClient = useQueryClient();
   const { config } = useAppConfig();
   const metadataServers = useMemo(() => config?.scraping?.metadataServers ?? [], [config?.scraping?.metadataServers]);
   const videoPreviewObjectFit: EntityMediaFit = config?.ui?.videoObjectFit === "contain" ? "contain" : "cover";
@@ -1190,14 +1292,25 @@ export function VideoTagger({
     setShowUnmatched(true);
     setOnlyConfident(false);
   }
-  const [searchStates, setSearchStates] = useState<Record<number, VideoSearchState>>({});
+  const [searchStates, setSearchStates] = useState<Record<number, VideoSearchState>>(() =>
+    Object.fromEntries(
+      (savedResults ?? []).map((result) => [
+        result.videoId,
+        savedRowState(result, config?.scraping?.identifyDefaults?.autoApplyMinConfidence ?? 95),
+      ]),
+    ),
+  );
   // The rows share their library lookups, so a page of results asks the server once rather than once a row.
   const [resolveRelations] = useState(() =>
     createRelationLookupBatcher((request) => scrapeAttempts.resolveRelations(request)),
   );
   const [queryOverrides, setQueryOverrides] = useState<Record<number, string>>({});
   const [scraperInputKinds, setScraperInputKinds] = useState<Record<number, InputKind>>({});
-  const selectedSource = resolveSource(taggerConfig.selectedEndpoint, taggerSources);
+  // Stored results come from metadata servers, and the Research view has no menu to choose another source.
+  const selectedSource = resolveSource(
+    savedResults ? ALL_METADATA_SERVERS : taggerConfig.selectedEndpoint,
+    taggerSources,
+  );
   // The servers to ask and their order. Remembered with the Research dialog's sources, so a run asks
   // the servers the Tagger showed, in the same order.
   const [serverChoicesVersion, setServerChoicesVersion] = useState(0);
@@ -1207,6 +1320,12 @@ export function VideoTagger({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [metadataServers, serverChoicesVersion],
   );
+
+  // What the rows hold now, for a batch that started from an earlier render.
+  const searchStatesRef = useRef(searchStates);
+  useLayoutEffect(() => {
+    searchStatesRef.current = searchStates;
+  });
 
   const updateSearchState = useCallback((videoId: number, update: SearchStateUpdate) => {
     setSearchStates((prev) => ({
@@ -1351,6 +1470,8 @@ export function VideoTagger({
         error: undefined,
         warning: undefined,
         searchWarning: undefined,
+        savedResult: undefined,
+        opened: undefined,
         results: undefined,
         saved: false,
         tagEdits: undefined,
@@ -1424,6 +1545,8 @@ export function VideoTagger({
         searchedAt: Date.now(),
         error: undefined,
         warning: undefined,
+        savedResult: undefined,
+        opened: undefined,
         results: undefined,
         saved: false,
         tagEdits: undefined,
@@ -1489,6 +1612,62 @@ export function VideoTagger({
     if (apply) applyHandlersRef.current.set(videoId, apply);
     else applyHandlersRef.current.delete(videoId);
   }, []);
+  // Requests that failed in a row; a record the server no longer has is an answer, not a failure.
+  const recordFailuresRef = useRef(0);
+  // Fills a stored match in with its record, asked for by id. A record that is gone is reported and no
+  // other candidate takes its place.
+  const loadSavedMatch = useCallback(
+    async (videoId: number, match: UnifiedVideoMatch) => {
+      const isMatch = (result: UnifiedVideoMatch) => result.endpoint === match.endpoint && result.id === match.id;
+      const key = matchKey(match);
+      const others = (state: VideoSearchState | undefined) =>
+        state?.loadingRecords?.filter((loading) => loading !== key) ?? [];
+      updateSearchState(videoId, (state) => {
+        const { [key]: failed, ...failedRecords } = state?.failedRecords ?? {};
+        return {
+          loadingRecords: [...others(state), key],
+          failedRecords,
+          // Apply all reports the same failure on the row.
+          error: failed && state?.error === failed ? undefined : state?.error,
+        };
+      });
+      const queryKey = ["metadata-server-video", match.endpoint, match.id];
+      try {
+        const records = await queryClient.fetchQuery({
+          queryKey,
+          queryFn: () => videos.findMetadataServerByIds({ endpoint: match.endpoint, ids: [match.id] }),
+          staleTime: RECORD_FRESH_MS,
+        });
+        recordFailuresRef.current = 0;
+        const record = records.find((candidate) => candidate.id === match.id);
+        if (!record) {
+          queryClient.removeQueries({ queryKey });
+          throw new TaggerPreconditionError("The server no longer has this record, so it cannot be applied.");
+        }
+        const loaded = withServerRecord(match as SavedMatch, record);
+        // Apply all sends the row right after this, so the row has to be rendered with the record first.
+        flushSync(() =>
+          updateSearchState(videoId, (state) => ({
+            loadingRecords: others(state),
+            results: state?.results?.map((result) =>
+              isMatch(result) && result.saved && !result.saved.loaded
+                ? { ...loaded, alsoOn: result.alsoOn, rejected: result.rejected }
+                : result,
+            ),
+          })),
+        );
+        return loaded;
+      } catch (error) {
+        if (!(error instanceof TaggerPreconditionError)) recordFailuresRef.current++;
+        updateSearchState(videoId, (state) => ({
+          loadingRecords: others(state),
+          failedRecords: { ...state?.failedRecords, [key]: taggerFailureReason(error) },
+        }));
+        throw error;
+      }
+    },
+    [updateSearchState, queryClient],
+  );
   const [applyingAll, setApplyingAll] = useState(false);
   const applyBatchRef = useRef<AbortController | null>(null);
   // Percent. Starts at the confidence Research applies at, so Apply all is no bolder than the job.
@@ -1499,31 +1678,97 @@ export function VideoTagger({
   const anyScoredResult = Object.values(searchStates).some((videoState) =>
     videoState?.results?.some((result) => result.confidence != null),
   );
-  // A video counts as matched once a search returned results it has not been saved from yet. A scored
-  // match must also reach the confidence asked for; an unscored one is applied as before.
-  const applyAllTargets = videoList
-    .filter((video) => {
-      if (dismissedIds.has(video.id)) return false;
-      const videoState = searchStates[video.id];
-      if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return false;
-      const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
-      const confidence = effectiveConfidence(selected);
-      return confidence == null || confidence >= applyMinConfidence / 100;
-    })
-    .map((video) => video.id);
+  // Detail mode was opened for this specific video, so always show it (the bulk "hide unmatched"
+  // convenience filter would otherwise leave the dialog empty). Hiding unmatched keeps only videos
+  // that are saved or have a match to show right now: one that has not been searched at all is unmatched
+  // too, and so is one whose every candidate the row folds away as unlikely.
+  const isHiddenUnmatched = (videoId: number) =>
+    mode !== "detail" &&
+    !showUnmatched &&
+    !searchStates[videoId]?.saved &&
+    !searchStates[videoId]?.results?.some((result) => !isUnlikelyMatch(result));
+  // A stored match saved here is reviewed, so its row leaves the list. One saved with a warning stays to
+  // show it, and one a run had already applied was never waiting for review.
+  const hasLeftReview = (videoId: number) => {
+    const state = searchStates[videoId];
+    return Boolean(savedResults && state?.saved && !state.warning && state.savedResult?.outcome !== "Applied");
+  };
+  const reviewedCount = videoList.filter((video) => hasLeftReview(video.id)).length;
+  // Apply all takes the shown videos with results they have not been saved from yet. A scored match must
+  // also reach the confidence asked for; an unscored one is applied as before.
+  const applyAllVerdict = (video: Video): "apply" | "under" | "linked" | "changed" | "undecided" | undefined => {
+    if (dismissedIds.has(video.id) || isHiddenUnmatched(video.id)) return undefined;
+    const videoState = searchStates[video.id];
+    if (videoState?.saved || !videoState?.results || videoState.results.length === 0) return undefined;
+    if (videoState.rejecting) return undefined;
+    const selected = videoState.results[videoState.selectedIndex ?? 0] ?? videoState.results[0];
+    const { savedResult } = videoState;
+    if (savedResult && selected.rejected) return undefined;
+    // Folded away as unlikely, so nobody has seen it.
+    if (savedResults && isUnlikelyMatch(selected) && !videoState.opened?.unlikely) return "under";
+    const confidence = effectiveConfidence(selected);
+    if (confidence != null && confidence < applyMinConfidence / 100) return "under";
+    if (!savedResult) return "apply";
+    if (savedReviewReason(savedResult, videoState.results as SavedMatch[])) return "undecided";
+    if (selected.saved?.linked) return "linked";
+    return selected.saved?.changes ? "changed" : "apply";
+  };
+  const applyAllVerdicts = videoList.map((video) => ({ id: video.id, verdict: applyAllVerdict(video) }));
+  const applyAllTargets = applyAllVerdicts.filter(({ verdict }) => verdict === "apply").map(({ id }) => id);
+  const applyAllLeftOut = (
+    [
+      ["under", `under ${applyMinConfidence}% sure`],
+      ["undecided", "to decide one by one"],
+      ["linked", "already linked"],
+      ["changed", "changed on the server"],
+    ] as const
+  )
+    .map(([kind, text]) => ({ text, count: applyAllVerdicts.filter(({ verdict }) => verdict === kind).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ text, count }) => `${count} ${text}`)
+    .join(", ");
 
   const setMatchRejected = useCallback(
-    async (videoId: number, result: MetadataServerVideoMatch, rejected: boolean) => {
-      if (rejected) await videos.rejectMatch(videoId, result.endpoint, result.id);
-      else await videos.restoreRejectedMatch(videoId, result.endpoint, result.id);
-      updateSearchState(videoId, (state) => ({
-        results: state?.results?.map((candidate) =>
-          candidate.endpoint === result.endpoint && candidate.id === result.id ? { ...candidate, rejected } : candidate,
-        ),
-      }));
+    async (videoId: number, matches: MetadataServerVideoMatch[], rejected: boolean) => {
+      const changed = new Set<string>();
+      updateSearchState(videoId, (state) => ({ rejecting: (state?.rejecting ?? 0) + 1 }));
+      try {
+        for (const match of matches) {
+          if (rejected) await videos.rejectMatch(videoId, match.endpoint, match.id);
+          else await videos.restoreRejectedMatch(videoId, match.endpoint, match.id);
+          changed.add(matchKey(match));
+        }
+      } finally {
+        updateSearchState(videoId, (state) => ({ rejecting: Math.max(0, (state?.rejecting ?? 0) - 1) }));
+        // The ones the server took count, also when a later one failed.
+        if (changed.size > 0) {
+          updateSearchState(videoId, (state) => {
+            const results = state?.results?.map((candidate) =>
+              changed.has(matchKey(candidate)) ? { ...candidate, rejected } : candidate,
+            );
+            return state?.savedResult ? chooseSavedAgain({ ...state, results }, applyMinConfidence) : { results };
+          });
+          // The stored result may have moved to another bin.
+          // Elsewhere it is only marked as out of date, so the Research view asks again and no row moves here.
+          void queryClient.invalidateQueries({ queryKey: ["videos"], refetchType: savedResults ? "active" : "none" });
+        }
+      }
     },
-    [updateSearchState],
+    [updateSearchState, applyMinConfidence, savedResults, queryClient],
   );
+  // A lower threshold can let in a more preferred server's record, so the rows show the one that applies.
+  const changeApplyMinConfidence = (value: number) => {
+    setApplyMinConfidence(value);
+    if (!savedResults) return;
+    setSearchStates((states) =>
+      Object.fromEntries(
+        Object.entries(states).map(([id, state]) => [
+          id,
+          state.savedResult && !state.saved ? { ...state, ...chooseSavedAgain(state, value) } : state,
+        ]),
+      ),
+    );
+  };
   const matchConfidence = useMemo(
     () => ({ minConfidence: applyMinConfidence / 100, setRejected: setMatchRejected }),
     [applyMinConfidence, setMatchRejected],
@@ -1539,9 +1784,33 @@ export function VideoTagger({
     setApplyAllRun(null);
     videoListRef.current?.focus();
   }, []);
+  // The Apply button sits at the end of a tall row, so without this the next row would take its place with
+  // its top off screen. Focus goes to the list when it left with the button.
+  const leavingRowRef = useRef<number | null>(null);
+  const findRow = (videoId: number) =>
+    videoListRef.current?.querySelector<HTMLElement>(`:scope > [data-video-row="${videoId}"]`);
+  const noteLeavingRow = (videoId: number) => {
+    const row = findRow(videoId)?.getBoundingClientRect();
+    leavingRowRef.current = row && row.top < 0 && row.bottom > 0 ? videoId : null;
+  };
+  useLayoutEffect(() => {
+    if (reviewedCount === 0) return;
+    if (document.activeElement === document.body) videoListRef.current?.focus({ preventScroll: true });
+    const left = leavingRowRef.current;
+    leavingRowRef.current = null;
+    if (left == null) return;
+    const next = videoList
+      .slice(videoList.findIndex((video) => video.id === left) + 1)
+      .map((video) => findRow(video.id))
+      .find((row) => row != null);
+    next?.scrollIntoView({ block: "start" });
+    // Only a row leaving moves the list; the rows themselves are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewedCount]);
   // Rows Apply all is applying and has not finished with. Their search, result choice and review are locked,
   // so what was on screen at the click is what gets applied; each unlocks once its apply has settled.
   const [applyAllLocked, setApplyAllLocked] = useState<ReadonlySet<number>>(() => new Set());
+  const [applyAllTotal, setApplyAllTotal] = useState(0);
   const unlockApplyAllRow = useCallback((videoId: number) => {
     setApplyAllLocked((current) => {
       if (!current.has(videoId)) return current;
@@ -1574,6 +1843,7 @@ export function VideoTagger({
           setApplyingAll(true);
           setApplyAllRun(null);
           setApplyAllLocked(new Set(targetIds));
+          setApplyAllTotal(targetIds.length);
         },
         onFinish: (cancelled) => {
           setApplyingAll(false);
@@ -1602,15 +1872,50 @@ export function VideoTagger({
         return;
       }
       // A row unmounted or saved since the click no longer has a handler; skip it rather than fail.
-      const row = applyHandlersRef.current.get(videoId);
-      if (!row) {
+      if (!applyHandlersRef.current.has(videoId)) {
+        skippedIds.push(videoId);
+        return;
+      }
+      const chosen = (states: typeof searchStates) => {
+        const state = states[videoId];
+        return state?.results?.[state.selectedIndex ?? 0];
+      };
+      const match = chosen(searchStates);
+      // Only the match that was on the row at the click is applied. One ruled out since then, by a request
+      // that was already on its way, does not hand its place to the next candidate.
+      const isStillChosen = () => {
+        const now = chosen(searchStatesRef.current);
+        return match != null && now != null && matchKey(now) === matchKey(match) && (!now.rejected || match.rejected);
+      };
+      if (!isStillChosen()) {
         skippedIds.push(videoId);
         return;
       }
       startedIds.push(videoId);
+      if (match?.saved && !match.saved.loaded) {
+        try {
+          const loaded = await loadSavedMatch(videoId, match);
+          if (loaded.saved?.changes)
+            throw new TaggerPreconditionError("The record has changed since Research found it. Review it on this row.");
+        } catch (error) {
+          updateSearchState(videoId, { error: taggerFailureReason(error) });
+          return;
+        }
+        if (signal.aborted) {
+          startedIds.splice(startedIds.indexOf(videoId), 1);
+          return;
+        }
+      }
       // The row records its own outcome, and one row's failure must not abandon the batch. A row still
       // waiting for its library lookup when the batch is cancelled sends nothing, so it was not attempted.
-      await row.apply(signal, !failedWhileWaitingIds.has(videoId)).catch((error: unknown) => {
+      // Loading the record gave the row a new lookup and with it a new handler.
+      const current = applyHandlersRef.current.get(videoId);
+      if (!current || !isStillChosen()) {
+        startedIds.splice(startedIds.indexOf(videoId), 1);
+        skippedIds.push(videoId);
+        return;
+      }
+      await current.apply(signal, !failedWhileWaitingIds.has(videoId)).catch((error: unknown) => {
         const index = startedIds.indexOf(videoId);
         if (!(error instanceof TaggerApplyCancelled) || index < 0) return;
         // Nothing was sent: not attempted when Apply all was cancelled, skipped when the row's result
@@ -1619,7 +1924,51 @@ export function VideoTagger({
         if (!signal.aborted) skippedIds.push(videoId);
       });
     }
-  }, [applyAllTargets, unlockApplyAllRow]);
+  }, [applyAllTargets, unlockApplyAllRow, searchStates, loadSavedMatch, updateSearchState]);
+
+  // Stored rows fill themselves in from the top of the page, so nobody has to open each one. Only records
+  // of matches on screen are asked for, by id: this never searches. Matches a person just opened go first,
+  // even when loading the page was stopped. Each answer runs the effect again. Leaving the page stops it.
+  const [autoLoadRecords, setAutoLoadRecords] = useState(true);
+  const [, setRecordsSettled] = useState(0);
+  const recordsInFlightRef = useRef(new Set<string>());
+  const missingRecords = (savedResults ? videoList : [])
+    .filter(
+      (video) =>
+        !dismissedIds.has(video.id) &&
+        !applyAllLocked.has(video.id) &&
+        !(onlyConfident && hiddenBelowConfidence(searchStates[video.id], applyMinConfidence)),
+    )
+    .flatMap((video) => matchesWithoutRecord(searchStates[video.id]).map((entry) => ({ ...entry, videoId: video.id })))
+    .sort((a, b) => Number(a.chosen) - Number(b.chosen));
+  const recordQueue = missingRecords.filter(
+    ({ videoId, match }) => !searchStates[videoId]?.failedRecords?.[matchKey(match)],
+  );
+  const loadingRecords = autoLoadRecords && recordQueue.length > 0;
+  useEffect(() => {
+    const inFlight = recordsInFlightRef.current;
+    for (const { videoId, match, chosen } of recordQueue) {
+      if (inFlight.size >= RECORD_CONCURRENCY) return;
+      const key = `${videoId}|${matchKey(match)}`;
+      if ((chosen && !autoLoadRecords) || inFlight.has(key)) continue;
+      inFlight.add(key);
+      void loadSavedMatch(videoId, match)
+        // The match shows why. A server that keeps failing is not asked for the rest of the page.
+        .catch(() => {
+          if (recordFailuresRef.current >= RECORD_FAILURES_BEFORE_STOP) setAutoLoadRecords(false);
+        })
+        .finally(() => {
+          inFlight.delete(key);
+          setRecordsSettled((count) => count + 1);
+        });
+    }
+  });
+  const loadAllRecords = () => {
+    recordFailuresRef.current = 0;
+    for (const videoId of new Set(missingRecords.map((entry) => entry.videoId)))
+      updateSearchState(videoId, { failedRecords: undefined });
+    setAutoLoadRecords(true);
+  };
   const cancelApplyAll = useCallback(() => {
     applyBatchRef.current?.abort();
   }, []);
@@ -1635,16 +1984,7 @@ export function VideoTagger({
     );
   }
 
-  // Detail mode was opened for this specific video, so always show it (the bulk "hide unmatched"
-  // convenience filter would otherwise leave the dialog empty). Hiding unmatched keeps only videos
-  // that actually have a match right now: one that has not been searched at all is unmatched too.
-  const unnarrowedList =
-    mode === "detail" || showUnmatched
-      ? videoList
-      : videoList.filter((s) => {
-          const state = searchStates[s.id];
-          return !!state?.results && state.results.length > 0;
-        });
+  const unnarrowedList = videoList.filter((video) => !isHiddenUnmatched(video.id) && !hasLeftReview(video.id));
   const matchingList =
     mode === "detail" || !onlyConfident || !anyScoredResult
       ? unnarrowedList
@@ -1698,6 +2038,7 @@ export function VideoTagger({
               </DismissibleMenu>
             ) : undefined
           }
+          showSource={!savedResults}
           onSourceChange={(value) => {
             setTaggerConfig((c) => ({ ...c, selectedEndpoint: value }));
             setSearchStates({});
@@ -1708,7 +2049,7 @@ export function VideoTagger({
             setApplyAllRun(null);
           }}
           showToggle={
-            mode === "bulk"
+            mode === "bulk" && !savedResults
               ? {
                   value: showUnmatched,
                   onChange: setShowUnmatched,
@@ -1717,10 +2058,12 @@ export function VideoTagger({
                 }
               : undefined
           }
-          batchSearching={batchSearching}
-          onCancelBatch={cancelBatchSearch}
-          onRunAll={() => void searchAll()}
-          showRunAll={mode === "bulk"}
+          batchSearching={savedResults ? loadingRecords : batchSearching}
+          onCancelBatch={savedResults ? () => setAutoLoadRecords(false) : cancelBatchSearch}
+          onRunAll={savedResults ? loadAllRecords : () => void searchAll()}
+          runAllLabel={savedResults ? "Load all details" : undefined}
+          cancelLabel={savedResults ? `Stop loading details (${recordQueue.length} left)` : undefined}
+          showRunAll={mode === "bulk" && (!savedResults || missingRecords.length > 0)}
           countLabel={`${visibleVideos.length} video${visibleVideos.length !== 1 ? "s" : ""}`}
           dismissed={mode === "bulk" ? { count: dismissedVisibleCount, onRestore: restoreDismissed } : undefined}
           applyAll={
@@ -1729,11 +2072,16 @@ export function VideoTagger({
                   onApply: () => void applyAll(),
                   onCancel: cancelApplyAll,
                   busy: applyingAll,
+                  progress: savedResults
+                    ? { done: applyAllTotal - applyAllLocked.size, total: applyAllTotal }
+                    : undefined,
                   count: applyAllTargets.length,
+                  label: savedResults ? `Apply ${applyAllTargets.length} on this page` : undefined,
+                  leftOut: savedResults && applyAllLeftOut ? `Left out: ${applyAllLeftOut}` : undefined,
                   minConfidence: anyScoredResult
                     ? {
                         value: applyMinConfidence,
-                        onChange: setApplyMinConfidence,
+                        onChange: changeApplyMinConfidence,
                         onlyThese: {
                           value: onlyConfident,
                           onChange: setOnlyConfident,
@@ -1976,6 +2324,15 @@ export function VideoTagger({
 
         <LookupAnnouncementRegion queryKey="tagger-resolve-relations" itemsLabel="videos" />
 
+        {reviewedCount > 0 && (
+          <p role="status" className="flex items-center gap-1 border-b border-border px-4 py-2 text-xs text-green-400">
+            <Check className="h-3.5 w-3.5" />
+            Saved {reviewedCount} video{reviewedCount !== 1 ? "s" : ""} and removed{" "}
+            {reviewedCount !== 1 ? "them" : "it"} from the rows below.
+            {reviewedCount === videoList.length && " No rows are left here."}
+          </p>
+        )}
+
         {/* Video list */}
         <div
           ref={videoListRef}
@@ -1994,9 +2351,21 @@ export function VideoTagger({
               scraperInputKind={getScraperInputKind(video, selectedSource)}
               onScraperInputKindChange={(inputKind) => handleScraperInputKindChange(video, selectedSource, inputKind)}
               onSearch={() => searchVideo(video)}
+              onLoadSaved={(match) => loadSavedMatch(video.id, match)}
+              savedMode={savedResults != null}
               queryEdited={Boolean(queryOverrides[video.id]?.trim())}
               onRefreshFromRemote={(endpoint, remoteId) => refreshVideoFromRemote(video, endpoint, remoteId)}
-              onUpdateState={(update) => updateSearchState(video.id, update)}
+              onUpdateState={(update) => {
+                if (
+                  savedResults &&
+                  typeof update === "object" &&
+                  update.saved &&
+                  !update.warning &&
+                  !applyAllLocked.has(video.id)
+                )
+                  noteLeavingRow(video.id);
+                updateSearchState(video.id, update);
+              }}
               source={selectedSource}
               metadataServers={metadataServers}
               taggerConfig={taggerConfig}
@@ -2028,6 +2397,10 @@ interface TaggerVideoRowProps {
   scraperInputKind: InputKind;
   onScraperInputKindChange: (inputKind: InputKind) => void;
   onSearch: () => void;
+  /** Fetches the record of a stored match, so it can be reviewed. */
+  onLoadSaved?: (match: UnifiedVideoMatch) => Promise<unknown>;
+  /** The list shows stored results: a row searches only where they leave nothing to review. */
+  savedMode?: boolean;
   /** The query box holds words the user typed, so the search looks for them. */
   queryEdited: boolean;
   onRefreshFromRemote: (endpoint: string, remoteId: string) => void | Promise<void>;
@@ -2064,6 +2437,8 @@ function TaggerVideoRow({
   scraperInputKind,
   onScraperInputKindChange,
   onSearch,
+  onLoadSaved,
+  savedMode = false,
   queryEdited,
   onRefreshFromRemote,
   onUpdateState,
@@ -2083,6 +2458,19 @@ function TaggerVideoRow({
 }: TaggerVideoRowProps) {
   const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
   const [refreshBusyEndpoint, setRefreshBusyEndpoint] = useState<string | null>(null);
+  const savedResult = state?.savedResult;
+  // Nothing is left to decide on these, so they take one line until the person asks for the match.
+  const wasApplied = savedResult?.outcome === "Applied" && state?.saved === true;
+  const applied = wasApplied ? appliedMatch(savedResult, (state?.results ?? []) as SavedMatch[]) : undefined;
+  const showSearch =
+    !savedMode ||
+    !savedResult ||
+    (!state?.saved &&
+      (state?.opened?.search ||
+        savedResult.outcome === "LinkQuestioned" ||
+        savedResult.outcome === "Failed" ||
+        !state?.results?.some((result) => !result.rejected && !isUnlikelyMatch(result))));
+  const matchContext = useContext(MatchConfidenceContext);
   const handleRefreshFromRemote = async (endpoint: string, remoteId: string) => {
     setRefreshBusyEndpoint(endpoint);
     try {
@@ -2345,6 +2733,7 @@ function TaggerVideoRow({
       endpoint: selectedResult.endpoint,
       videoId: selectedResult?.id ?? "",
       sameSceneOn: selectedResult.alsoOn,
+      reviewed: reviewedForImport(selectedResult as SavedMatch, (state?.results ?? []) as SavedMatch[]),
       replacesLinks: selectedResult.replacesLinks,
       setCoverImage: getVideoImageReplace(video, selectedResult, state, taggerConfig),
       // When the user explicitly chose Replace, overwrite even an explicitly set cover.
@@ -2471,7 +2860,7 @@ function TaggerVideoRow({
   });
 
   return (
-    <div className={`px-3 py-2.5 ${selected ? "bg-accent/5" : ""}`}>
+    <div data-video-row={video.id} className={`scroll-mt-32 px-3 py-2.5 ${selected ? "bg-accent/5" : ""}`}>
       {/* Wraps: thumbnail + title, the query beside them when there is room, and every result full width. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {onSelect && (
@@ -2515,6 +2904,26 @@ function TaggerVideoRow({
             </span>
           </div>
         </a>
+
+        {wasApplied && (
+          <AppliedResearchLine
+            result={savedResult}
+            match={applied}
+            videoTitle={video.title}
+            remoteUrl={(applied && remoteMatchUrl(applied)) ?? undefined}
+            serverName={applied && (applied.serverName || metadataServerLabel(applied.endpoint, metadataServers ?? []))}
+            open={state?.opened?.applied ?? false}
+            onOpenChange={(open) => onUpdateState({ opened: { ...state?.opened, applied: open } })}
+          />
+        )}
+
+        {savedResult && !state?.saved && (
+          <SavedResearchStatus
+            result={savedResult}
+            matches={(state?.results ?? []) as SavedMatch[]}
+            selected={selectedResult as SavedMatch | undefined}
+          />
+        )}
 
         {/* Search + Results: laid out by the row's own flex so the query can sit beside the title */}
         <div className="contents">
@@ -2568,7 +2977,10 @@ function TaggerVideoRow({
               </div>
             )}
             {/* Search input — inline and compact */}
-            <div className="flex min-w-0 flex-[1_1_100%] gap-1.5 md:flex-[1_1_22rem]">
+            <div
+              hidden={!showSearch}
+              className={`${showSearch ? "flex" : "hidden"} min-w-0 flex-[1_1_100%] gap-1.5 md:flex-[1_1_22rem]`}
+            >
               {isFragmentInput ? (
                 <textarea
                   value={query}
@@ -2729,13 +3141,49 @@ function TaggerVideoRow({
             </p>
           )}
 
+          {savedResult && !state?.saved && (
+            <SavedResearchNotes
+              result={savedResult}
+              matches={(state?.results ?? []) as SavedMatch[]}
+              selected={selectedResult as SavedMatch | undefined}
+            />
+          )}
+          {savedResult && !state?.saved && matchContext && (state?.results?.length ?? 0) > 0 && (
+            <SavedMatchActions
+              matches={state!.results as SavedMatch[]}
+              ruledOut={state?.ruledOut}
+              locked={applyLocked || importMut.isPending}
+              onSetRejected={(matches, rejected) => matchContext.setRejected(video.id, matches, rejected)}
+              onRuledOutChange={(ruledOut) => onUpdateState({ ruledOut })}
+              onSearchAgain={
+                showSearch ? undefined : () => onUpdateState({ opened: { ...state?.opened, search: true } })
+              }
+            />
+          )}
+          {savedMode && !savedResult && !state?.results && !state?.loading && (
+            <p className="w-full text-xs text-muted">No stored result. Start Research to look for a match.</p>
+          )}
+
+          {wasApplied && state?.opened?.applied && (
+            <AppliedMatchDetails
+              result={savedResult}
+              match={applied}
+              matches={(state.results ?? []) as SavedMatch[]}
+              loadFailed={applied != null && state.failedRecords?.[matchKey(applied)] != null}
+              loading={applied != null && (state.loadingRecords?.includes(matchKey(applied)) ?? false)}
+              onLoad={() => {
+                if (applied) void onLoadSaved?.(applied).catch(() => undefined);
+              }}
+            />
+          )}
+
           {/* No results */}
-          {state?.results && state.results.length === 0 && (
+          {state?.results && state.results.length === 0 && savedResult?.outcome !== "Failed" && !wasApplied && (
             <p className="w-full text-xs text-muted">No matches found.</p>
           )}
 
           {/* Results */}
-          {state?.results && state.results.length > 0 && (
+          {state?.results && state.results.length > 0 && !wasApplied && (
             <TaggerResults
               video={video}
               results={enrichedResults ?? state.results}
@@ -2749,6 +3197,7 @@ function TaggerVideoRow({
                     ? { selectedIndex: i }
                     : {
                         selectedIndex: i,
+                        picked: true,
                         fieldStrategies: undefined,
                         collectionModes: undefined,
                         excludedPerformers: undefined,
@@ -2763,7 +3212,18 @@ function TaggerVideoRow({
                       },
                 )
               }
-              onSave={() => importMut.mutate()}
+              // Only a new search can tell which of a questioned video's links the match replaces.
+              onSave={
+                savedResult && (savedResult.outcome === "LinkQuestioned" || selectedResult?.rejected)
+                  ? undefined
+                  : () => importMut.mutate()
+              }
+              // A failure is on the match already.
+              onLoadSaved={(match) => void onLoadSaved?.(match).catch(() => undefined)}
+              loadingRecords={state.loadingRecords}
+              failedRecords={state.failedRecords}
+              opened={state.opened ?? {}}
+              onOpenedChange={(opened) => onUpdateState({ opened })}
               saving={importMut.isPending}
               saved={state.saved}
               localDuration={file?.duration}
@@ -2904,7 +3364,7 @@ function TaggerVideoRow({
             </div>
           )}
           {/* Saved indicator */}
-          {state?.saved && (
+          {state?.saved && savedResult?.outcome !== "Applied" && (
             <div className="flex w-full items-center gap-1 text-xs text-green-400">
               <Check className="w-3.5 h-3.5" />
               Saved successfully
@@ -2933,7 +3393,13 @@ interface TaggerResultsProps {
   studioMatchInfo?: Record<string, string>;
   selectedIndex: number;
   onSelect: (index: number) => void;
-  onSave: () => void;
+  onSave?: () => void;
+  onLoadSaved?: (match: UnifiedVideoMatch) => void;
+  loadingRecords?: string[];
+  failedRecords?: Record<string, string>;
+  /** The folded matches open with one click each; for a stored result that also fetches their records. */
+  opened: OpenedMatches;
+  onOpenedChange: (opened: OpenedMatches) => void;
   saving?: boolean;
   saved?: boolean;
   localDuration?: number;
@@ -2973,6 +3439,11 @@ function TaggerResults({
   selectedIndex,
   onSelect,
   onSave,
+  onLoadSaved,
+  loadingRecords,
+  failedRecords,
+  opened,
+  onOpenedChange,
   saving,
   saved,
   localDuration,
@@ -3003,7 +3474,17 @@ function TaggerResults({
   locked = false,
 }: TaggerResultsProps) {
   const current = results[selectedIndex] ? selectedIndex : 0;
-  const [showUnlikely, setShowUnlikely] = useState(false);
+  const showUnlikely = opened.unlikely ?? false;
+  // A match chosen from the full cards below becomes the review at the top of the row, which may be off
+  // screen by then, so the page follows it.
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const followChoice = useRef(false);
+  useEffect(() => {
+    if (!followChoice.current) return;
+    followChoice.current = false;
+    const review = reviewRef.current;
+    if (review && review.getBoundingClientRect().top < 0) review.scrollIntoView({ block: "start" });
+  }, [current]);
   const unlikelyCount = results.filter(isUnlikelyMatch).length;
   const shown = (result: UnifiedVideoMatch) => showUnlikely || !isUnlikelyMatch(result);
   const row = (result: UnifiedVideoMatch, i: number) => (
@@ -3016,9 +3497,14 @@ function TaggerResults({
       isSelected={i === current}
       showSelector={results.length > 1}
       onClick={() => {
-        if (!locked) onSelect(i);
+        if (locked) return;
+        followChoice.current = i !== current;
+        onSelect(i);
       }}
       onSave={i === current ? onSave : undefined}
+      onLoadSaved={onLoadSaved && !(i === current && saved) ? () => onLoadSaved(result) : undefined}
+      loadingSaved={loadingRecords?.includes(matchKey(result))}
+      loadFailure={failedRecords?.[matchKey(result)]}
       saving={i === current ? saving : false}
       locked={locked}
       saved={saved}
@@ -3050,23 +3536,35 @@ function TaggerResults({
     />
   );
   const others = results.map((result, i) => ({ result, i })).filter(({ result, i }) => i !== current && shown(result));
+  const likelyOthers = others.filter(({ result }) => !isUnlikelyMatch(result));
+  const unlikelyOthers = others.filter(({ result }) => isUnlikelyMatch(result));
   // The chosen match is the review; the alternatives stay one click away instead of stacking below it.
   return (
     <div className="flex w-full flex-col gap-1.5">
-      {results[current] && shown(results[current]) ? row(results[current], current) : null}
-      {others.length > 0 && (
-        <details className="group/others">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 px-1 text-xs text-accent hover:underline [&::-webkit-details-marker]:hidden">
-            {others.length} other {others.length === 1 ? "match" : "matches"}
-            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open/others:rotate-180" />
-          </summary>
-          <div className="mt-1.5 flex flex-col gap-1.5">{others.map(({ result, i }) => row(result, i))}</div>
-        </details>
+      {results[current] && shown(results[current]) ? (
+        <div ref={reviewRef} className="scroll-mt-32">
+          {row(results[current], current)}
+        </div>
+      ) : null}
+      {likelyOthers.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={opened.others ?? false}
+            onClick={() => onOpenedChange({ ...opened, others: !opened.others })}
+            className="inline-flex items-center gap-1 self-start px-1 text-xs text-accent hover:underline"
+          >
+            {likelyOthers.length} other {likelyOthers.length === 1 ? "match" : "matches"}
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${opened.others ? "rotate-180" : ""}`} />
+          </button>
+          {opened.others ? likelyOthers.map(({ result, i }) => row(result, i)) : null}
+        </>
       )}
       {unlikelyCount > 0 && (
         <button
           type="button"
-          onClick={() => setShowUnlikely((value) => !value)}
+          aria-expanded={showUnlikely}
+          onClick={() => onOpenedChange({ ...opened, unlikely: !showUnlikely })}
           className="self-start px-1 text-xs text-muted hover:text-foreground hover:underline"
         >
           {showUnlikely
@@ -3074,6 +3572,7 @@ function TaggerResults({
             : `${unlikelyCount} unlikely ${unlikelyCount === 1 ? "match" : "matches"} hidden (under ${UNLIKELY_MATCH_PERCENT}% sure). Show`}
         </button>
       )}
+      {unlikelyOthers.map(({ result, i }) => row(result, i))}
     </div>
   );
 }
@@ -3082,16 +3581,38 @@ function TaggerResults({
  * How sure Cove is that a candidate is the video, the evidence behind that, and the way to say it is
  * not the video at all.
  */
-function MatchConfidence({ videoId, result }: { videoId: number; result: MetadataServerVideoMatch }) {
+function MatchConfidence({
+  videoId,
+  result,
+  locked,
+}: {
+  videoId: number;
+  result: MetadataServerVideoMatch;
+  locked: boolean;
+}) {
   const context = useContext(MatchConfidenceContext);
   return (
     <ConfidenceBadge
       result={result}
       subject="video"
       minConfidence={context?.minConfidence}
-      onSetRejected={context ? (rejected) => context.setRejected(videoId, result, rejected) : undefined}
+      locked={locked}
+      onSetRejected={context ? (rejected) => context.setRejected(videoId, [result], rejected) : undefined}
     />
   );
+}
+
+function durationDifference(seconds: number) {
+  const gap = Math.abs(seconds);
+  if (gap < 1) return "exact";
+  const rounded = Math.round(gap);
+  const amount =
+    rounded < 60
+      ? `${rounded}s`
+      : rounded < 600
+        ? `${Math.floor(rounded / 60)} min ${rounded % 60}s`
+        : `${Math.round(gap / 60)} min`;
+  return `${amount} ${seconds > 0 ? "longer" : "shorter"} than your file`;
 }
 
 function TaggerResultRow({
@@ -3103,6 +3624,9 @@ function TaggerResultRow({
   showSelector,
   onClick,
   onSave,
+  onLoadSaved,
+  loadingSaved = false,
+  loadFailure,
   saving,
   locked = false,
   saved,
@@ -3140,6 +3664,10 @@ function TaggerResultRow({
   showSelector: boolean;
   onClick: () => void;
   onSave?: () => void;
+  onLoadSaved?: () => void;
+  loadingSaved?: boolean;
+  /** Why the stored match's record could not be fetched. */
+  loadFailure?: string;
   saving?: boolean;
   locked?: boolean;
   saved?: boolean;
@@ -3183,8 +3711,7 @@ function TaggerResultRow({
     focusApply.current = false;
     applyButtonRef.current?.focus();
   });
-  const durationDiff =
-    localDuration != null && result.duration != null ? Math.abs(localDuration - result.duration) : undefined;
+  const durationDiff = localDuration != null && result.duration != null ? result.duration - localDuration : undefined;
   const currentTagNames = getVideoTagNames(video);
   const performerChoices = getPerformerChoices(result);
   const performerChoiceKeys = performerChoices.map((choice) => choice.key);
@@ -3212,12 +3739,16 @@ function TaggerResultRow({
     !taggerConfig.onlyExistingPerformers,
   );
   const lookupNote = lookupWaitingNote(relationLookup);
+  // A stored match knows its title, studio and date; the rest is filled in from its server.
+  const savedOnly = result.saved != null && !result.saved.loaded;
+  // An alternative with its record is shown in full, in a quieter card than the review.
+  const showRecord = !isSelected && !savedOnly;
   // Which current tags only an extension applied (and so cannot be removed here) is detail data that
   // list entries leave out, so the row being reviewed reads its video's detail.
   const { data: detailVideo } = useQuery({
     queryKey: ["video", video.id],
     queryFn: () => videos.get(video.id),
-    enabled: isSelected,
+    enabled: isSelected && !savedOnly,
   });
   const sourceName =
     result.serverName ||
@@ -3271,7 +3802,7 @@ function TaggerResultRow({
     tagEdits,
     performerEdits,
   };
-  const review = isSelected && detailVideo ? buildTaggerReview(reviewInput) : null;
+  const review = isSelected && detailVideo && !savedOnly ? buildTaggerReview(reviewInput) : null;
   const summary = review ? summarizeDiff(review.fields, review.source, review.target, review.selection) : null;
   const handleSelectionChange = (next: DiffSelection) => {
     if (!review) return;
@@ -3284,8 +3815,12 @@ function TaggerResultRow({
     });
   };
   const matchedAlgorithms = [...new Set(result.fingerprintAlgorithms.map((algorithm) => algorithm.toUpperCase()))];
-  const fingerprintNote =
-    result.fingerprints.length === 0
+  // The run saw which fingerprints matched; the record alone, fetched by its id, does not say.
+  const savedFingerprints = result.saved ? savedFingerprintNote(result) : undefined;
+  const fingerprintsMatch = result.matchCount > 0 || savedFingerprints != null;
+  const fingerprintNote = savedFingerprints
+    ? savedFingerprints
+    : result.fingerprints.length === 0
       ? null
       : result.matchCount > 0
         ? `${result.matchCount} fingerprint ${result.matchCount === 1 ? "match" : "matches"}${
@@ -3308,16 +3843,18 @@ function TaggerResultRow({
       <span key="duration">
         {formatDuration(result.duration)}
         {/* A fact, not a verdict: what the duration says about the match is part of the confidence. */}
-        {durationDiff != null && (
-          <span className="text-muted"> {durationDiff < 1 ? "exact" : `${Math.round(durationDiff)}s off`}</span>
-        )}
+        {durationDiff != null && <span className="text-muted"> {durationDifference(durationDiff)}</span>}
       </span>
     ) : null,
     fingerprintNote ? (
       <span
         key="fingerprints"
-        title={`Remote fingerprints: ${[...new Set(result.fingerprints.map((fp) => fp.algorithm.toUpperCase()))].join(", ")}`}
-        className={`inline-flex items-center gap-1 ${result.matchCount > 0 ? "text-green-400" : "text-muted"}`}
+        title={
+          result.fingerprints.length > 0
+            ? `Remote fingerprints: ${[...new Set(result.fingerprints.map((fp) => fp.algorithm.toUpperCase()))].join(", ")}`
+            : undefined
+        }
+        className={`inline-flex items-center gap-1 ${fingerprintsMatch ? "text-green-400" : "text-muted"}`}
       >
         <Fingerprint className="h-3 w-3" />
         {fingerprintNote}
@@ -3326,7 +3863,14 @@ function TaggerResultRow({
     result.alsoOn && result.alsoOn.length > 0
       ? `Also on ${[...new Set(result.alsoOn.map((other) => other.serverName))].join(", ")}`
       : null,
-    !isSelected && performerChoices.length > 0 ? performerChoices.map((choice) => choice.label).join(", ") : null,
+    result.saved?.foundAt ? (
+      <span key="found" title="Later runs did not ask this server, or got no answer from it.">
+        Found earlier, on {formatDate(result.saved.foundAt)}
+      </span>
+    ) : null,
+    !isSelected && !showRecord && performerChoices.length > 0
+      ? performerChoices.map((choice) => choice.label).join(", ")
+      : null,
   ].filter(Boolean);
 
   return (
@@ -3338,7 +3882,7 @@ function TaggerResultRow({
           : locked
             ? "border-border bg-surface"
             : "cursor-pointer border-border bg-surface hover:border-accent/50"
-      }`}
+      } ${showRecord ? "border-dashed" : ""}`}
     >
       {/* Header: what matched, in one line of facts */}
       <div className="flex flex-wrap items-center gap-2.5 px-3 py-2">
@@ -3361,7 +3905,12 @@ function TaggerResultRow({
             />
           ))}
         {!isSelected && result.imageUrl && (
-          <LoadedImage src={result.imageUrl} alt="" className="h-9 w-16 shrink-0 rounded object-cover" loading="lazy" />
+          <LoadedImage
+            src={result.imageUrl}
+            alt=""
+            className={`shrink-0 rounded object-cover ${showRecord ? "h-24 w-[10.5rem] self-start" : "h-9 w-16"}`}
+            loading="lazy"
+          />
         )}
         {isSelected && review ? (
           <CoverPanel
@@ -3410,9 +3959,51 @@ function TaggerResultRow({
               </span>
             ))}
           </div>
-          {result.confidence != null ? <MatchConfidence videoId={video.id} result={result} /> : null}
+          {result.confidence != null ? (
+            <MatchConfidence videoId={video.id} result={result} locked={Boolean(locked || saving)} />
+          ) : null}
         </div>
       </div>
+
+      {showRecord && (
+        <div className="border-t border-border">
+          <MatchRecord match={result} />
+          {!saved && !result.rejected && (
+            <div className="flex justify-end border-t border-border px-3 py-2">
+              {/* The click bubbles to the card, which chooses the match. */}
+              <button
+                type="button"
+                disabled={locked}
+                className="rounded border border-border bg-input px-3 py-1.5 text-xs font-medium text-foreground hover:border-accent/50 disabled:opacity-60"
+              >
+                Review this match instead
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {savedOnly && onLoadSaved && (
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border bg-surface/60 px-3 py-2">
+          {loadFailure && !loadingSaved ? (
+            <p role="alert" className="mr-auto text-xs text-red-400">
+              {loadFailure}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onLoadSaved();
+            }}
+            disabled={loadingSaved || locked}
+            className="flex items-center gap-1.5 rounded bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+          >
+            {loadingSaved && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {loadingSaved ? "Loading details…" : "Load details"}
+          </button>
+        </div>
+      )}
 
       {/* Expanded review — only for the selected result */}
       {review && !saved && (

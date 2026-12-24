@@ -20,6 +20,7 @@ import { useSettledListKey } from "../hooks/useSettledListKey";
 import { useVisualSimilarityApi } from "../hooks/useVisualSimilarityApi";
 import { RELEVANCE_SORT_VALUE } from "../utils/relevanceSort";
 import { VideoTagger } from "../components/VideoTagger";
+import { ResearchPanel } from "../components/ResearchPanel";
 import {
   toggleOptionsFromEvent,
   useMultiSelect,
@@ -83,6 +84,9 @@ import { listKey, vrOnlyFilter, type VrListSource } from "../vr/vrListRegistry";
 import { LoadedImage } from "../components/LoadedImage";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
+const IdentifyDialog = lazy(() =>
+  import("../components/IdentifyDialog").then((module) => ({ default: module.IdentifyDialog })),
+);
 const VideoDownloadDialog = lazy(() =>
   import("../components/VideoDownloadDialog").then((module) => ({ default: module.VideoDownloadDialog })),
 );
@@ -157,7 +161,7 @@ export function VideosPage({ onNavigate }: Props) {
       objectFilter: savedFilter?.objectFilter ?? {},
       displayMode: resolveSavedDisplayMode(
         savedFilter?.uiOptions,
-        ["grid", "list", "wall", "tagger", "feed", "vertical"] as const,
+        ["grid", "list", "wall", "research", "tagger", "feed", "vertical"] as const,
         "grid",
       ) as DisplayMode,
       listColumns: resolveVideoListColumns(savedFilter?.uiOptions),
@@ -188,7 +192,7 @@ export function VideosPage({ onNavigate }: Props) {
       defaultFilter: defaultState.filter,
       defaultObjectFilter: defaultState.objectFilter,
       defaultDisplayMode: defaultState.displayMode,
-      allowedDisplayModes: ["grid", "list", "wall", "tagger", "feed", "vertical"] as const,
+      allowedDisplayModes: ["grid", "list", "wall", "research", "tagger", "feed", "vertical"] as const,
       defaultSearchMode: "text",
       allowedSearchModes: visualSimilarityAvailable ? ["text", "visual"] : ["text"],
       allowInfinitePageSize: true,
@@ -469,6 +473,12 @@ export function VideosPage({ onNavigate }: Props) {
         Object.keys(objectFilter).length === 0
       ) {
         setObjectFilter({ [VERTICAL_PORTRAIT_FILTER_KEY]: { value: "portrait" } });
+      }
+
+      // Research works through its bins a page at a time.
+      if (mode === "research" && filter.perPage === 0) {
+        setFilter({ ...filter, page: 1, perPage: lastPagedFilterRef.current.perPage || 40 });
+        return;
       }
 
       if (requiresInfinite && filter.perPage !== 0) {
@@ -773,6 +783,8 @@ export function VideosPage({ onNavigate }: Props) {
         ? unifiedIsPlaceholder
         : pageIsPlaceholder,
   );
+  // The list as Research counts and researches it: its filters and search, whatever page is open.
+  const researchList = { findFilter: { q: filter.q }, objectFilter: backendObjectFilter, filterExpression };
   const selecting = selectedIds.size > 0;
   const selectedIdList = useMemo(() => [...selectedIds].map(Number).sort((left, right) => left - right), [selectedIds]);
   const { data: selectedAggregate, isLoading: selectedAggregateLoading } = useQuery({
@@ -908,7 +920,7 @@ export function VideosPage({ onNavigate }: Props) {
         multiSortKeys={searchMode === "text" && !includeCompilationGroups ? VIDEO_MULTI_SORT_KEYS : undefined}
         displayMode={displayMode}
         onDisplayModeChange={handleDisplayModeChange}
-        availableDisplayModes={["grid", "list", "wall", "tagger", "feed", "vertical"]}
+        availableDisplayModes={["grid", "list", "wall", "research", "tagger", "feed", "vertical"]}
         allowInfinitePageSize
         infinitePageSizeOnly={infiniteOnlyDisplayMode}
         criteriaDefinitions={VIDEO_FILTER_CRITERIA}
@@ -1258,6 +1270,56 @@ export function VideosPage({ onNavigate }: Props) {
             )}
           />
         )}
+        {displayMode === "research" && (
+          <ResearchPanel
+            noun={["video", "videos"]}
+            jobType="identify"
+            items={items}
+            totalCount={totalCount ?? 0}
+            page={filter.page ?? 1}
+            pageSize={filter.perPage ?? 0}
+            onPageChange={(page) => setFilter({ ...filter, page })}
+            listKey={taggerResetKey}
+            ready={videoLoadState.status === "success" || videoLoadState.status === "empty"}
+            objectFilter={objectFilter}
+            onObjectFilterChange={(next) => {
+              setObjectFilter(next);
+              setFilter({ ...filter, page: 1 });
+            }}
+            bins={
+              visualSearchActive
+                ? undefined
+                : {
+                    key: [filter.q, backendObjectFilter, filterExpression],
+                    load: () => videos.matchResultBins(researchList),
+                  }
+            }
+            results={{ key: "match-results", load: videos.getMatchResults, itemId: (result) => result.videoId }}
+            canStart={canWriteVideo && hasPermission("library.identify")}
+            renderDialog={(dialog) => (
+              <Suspense fallback={null}>
+                <IdentifyDialog
+                  open
+                  videoIds={selectedIdList}
+                  list={visualSearchActive ? undefined : researchList}
+                  {...dialog}
+                />
+              </Suspense>
+            )}
+          >
+            {(shownVideos, savedResults) => (
+              <VideoTagger
+                videos={shownVideos}
+                savedResults={savedResults}
+                onNavigate={navigateToVideo}
+                selectedIds={selectedIds}
+                selecting={selecting}
+                onSelect={toggle}
+                resetKey={taggerResetKey}
+              />
+            )}
+          </ResearchPanel>
+        )}
         {displayMode === "tagger" && (
           <VideoTagger
             videos={items}
@@ -1268,7 +1330,7 @@ export function VideosPage({ onNavigate }: Props) {
             resetKey={taggerResetKey}
           />
         )}
-        {listEntries.length === 0 && (
+        {listEntries.length === 0 && displayMode !== "research" && (
           <div className="text-center py-20">
             <Film className="w-16 h-16 mx-auto mb-4 text-muted opacity-50" />
             <p className="text-secondary text-lg">No videos found</p>

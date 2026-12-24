@@ -40,6 +40,7 @@ export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
   { id: "list.view.grid", group: "List Pages", label: "Grid view", defaultBindings: ["v g"] },
   { id: "list.view.list", group: "List Pages", label: "List view", defaultBindings: ["v l"] },
   { id: "list.view.wall", group: "List Pages", label: "Wall view", defaultBindings: ["v w"] },
+  { id: "list.view.research", group: "List Pages", label: "Research view", defaultBindings: ["v r"] },
   { id: "list.view.tagger", group: "List Pages", label: "Tagger view", defaultBindings: ["v t"] },
   { id: "list.view.graph", group: "List Pages", label: "Graph view", defaultBindings: ["v h"] },
   { id: "list.view.group", group: "List Pages", label: "Group view", defaultBindings: ["v b"] },

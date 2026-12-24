@@ -112,45 +112,248 @@ public sealed class MatchEvidenceService(CoveContext db)
         return MatchScorer.Score(local, candidates);
     }
 
-    /// <summary>Replaces the video's stored result with this run's. Saves on its own.</summary>
+    /// <summary>
+    /// Stores what a run found for the video, together with the earlier matches the run did not check again.
+    /// Saves on its own.
+    /// </summary>
+    /// <param name="keepsEarlier">Whether an earlier match was left unchecked and stays, by its server and whether the video is linked to it.</param>
     public async Task SaveResultAsync(
         int videoId,
         string runId,
         string outcome,
         double threshold,
         IReadOnlyList<ScoredMatch> scored,
+        IReadOnlyList<MatchServerRecordDto>? records,
         string? appliedSource,
         string? appliedRemoteId,
         string? error,
+        Func<string, bool, bool> keepsEarlier,
         CancellationToken ct)
     {
+        var earlier = await GetResultAsync(videoId, ct);
+        var linkedKeys = await LinkedKeysAsync(videoId, ct);
+        var merged = StoredResultMerge.Merge(
+            earlier,
+            Found(videoId, runId, outcome, threshold, scored, records) with
+            {
+                AppliedSource = appliedSource,
+                AppliedRemoteId = appliedRemoteId,
+                Error = error,
+            },
+            KeysOf(scored),
+            keepsEarlier,
+            linkedKeys);
+
+        // A run offers no match that was ruled out, but one the video is still linked to says what the link is.
+        // Without it, a later run that cannot check the link would not know it.
+        var ruledOutLinks = scored
+            .Where(candidate => candidate.Rejected)
+            .Select(candidate => ToStoredCandidate(candidate) with { Rejected = true })
+            .Where(candidate => linkedKeys.Contains(KeyOf(candidate)))
+            .ToList();
+        if (merged != null && ruledOutLinks.Count > 0)
+            merged = merged with { Candidates = [.. merged.Candidates, .. ruledOutLinks] };
+
         var result = await db.VideoMatchResults.FirstOrDefaultAsync(existing => existing.VideoId == videoId, ct);
         if (result == null)
         {
             result = new VideoMatchResult { VideoId = videoId };
             db.VideoMatchResults.Add(result);
         }
-
-        var best = scored.FirstOrDefault(candidate => !candidate.Rejected);
-        result.RunId = runId;
-        result.EvaluatedAt = DateTime.UtcNow;
-        result.Outcome = outcome;
-        result.Threshold = threshold;
-        result.BestConfidence = best?.Confidence;
-        result.CandidatesJson = JsonSerializer.Serialize(
-            scored.Where(candidate => !candidate.Rejected).Take(StoredCandidateLimit).Select(ToStoredCandidate).ToList(),
-            JsonOptions);
-        result.AppliedSource = appliedSource;
-        result.AppliedRemoteId = appliedRemoteId;
-        result.Error = error;
+        if (merged != null)
+            Fill(result, merged, linkedKeys);
+        // A result that stands and is a failure itself keeps its reason.
+        if (merged != null || error != null || result.Outcome != VideoMatchOutcomes.Failed)
+            result.Error = error;
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<VideoMatchResultDto?> GetResultAsync(int videoId, CancellationToken ct)
+    /// <summary>
+    /// Whether a match that is sure enough still waits for a person: a match from an earlier run, which this run
+    /// did not check again, or the one that is on the video, points at another scene.
+    /// </summary>
+    public async Task<bool> WaitsForAPersonAsync(
+        int videoId,
+        double threshold,
+        IReadOnlyList<ScoredMatch> scored,
+        IReadOnlyList<MatchServerRecordDto>? records,
+        Func<string, bool, bool> keepsEarlier,
+        CancellationToken ct)
+        => StoredResultMerge.Merge(
+            await GetResultAsync(videoId, ct),
+            Found(videoId, "", VideoMatchOutcomes.WouldApply, threshold, scored, records),
+            KeysOf(scored),
+            keepsEarlier,
+            await LinkedKeysAsync(videoId, ct))?.Outcome == VideoMatchOutcomes.BelowThreshold;
+
+    private static VideoMatchResultDto Found(
+        int videoId, string runId, string outcome, double threshold, IReadOnlyList<ScoredMatch> scored, IReadOnlyList<MatchServerRecordDto>? records)
+        => new()
+        {
+            VideoId = videoId,
+            RunId = runId,
+            EvaluatedAt = DateTime.UtcNow,
+            Outcome = outcome,
+            Threshold = threshold,
+            Candidates = scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
+            Records = records is { Count: > 0 } ? [.. records] : null,
+        };
+
+    private static HashSet<string> KeysOf(IReadOnlyList<ScoredMatch> scored)
+        => scored.Select(candidate => MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)).ToHashSet();
+
+    /// <summary>
+    /// Whether an earlier run questioned a link of the video and this one did not check both sides of it, so
+    /// that nothing may be applied over the link.
+    /// </summary>
+    public async Task<bool> LinkStaysQuestionedAsync(int videoId, IReadOnlyList<ScoredMatch> scored, Func<string, bool, bool> keepsEarlier, CancellationToken ct)
+        => StoredResultMerge.LinkStaysQuestioned(
+            await GetResultAsync(videoId, ct),
+            scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
+            KeysOf(scored),
+            keepsEarlier,
+            await LinkedKeysAsync(videoId, ct));
+
+    private async Task<HashSet<string>> LinkedKeysAsync(int videoId, CancellationToken ct)
+        => (await db.Set<VideoRemoteId>().AsNoTracking()
+                .Where(link => link.VideoId == videoId)
+                .Select(link => new { link.Endpoint, link.RemoteId })
+                .ToListAsync(ct))
+            .Select(link => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId))
+            .ToHashSet();
+
+    private static void Fill(VideoMatchResult result, VideoMatchResultDto merged, HashSet<string> linkedKeys)
     {
-        var result = await db.VideoMatchResults.AsNoTracking().FirstOrDefaultAsync(existing => existing.VideoId == videoId, ct);
-        return result == null ? null : ToDto(result);
+        // The best match's own records, and those on the video, come first in line for the places, so each
+        // can be shown with its evidence.
+        var firstKeys = (merged.Records ?? []).Select(record => MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)).ToHashSet();
+        firstKeys.UnionWith(linkedKeys);
+        var stored = merged.Candidates
+            .OrderBy(candidate => firstKeys.Contains(KeyOf(candidate)) ? 0 : 1)
+            .ThenByDescending(candidate => candidate.Confidence)
+            .Take(StoredCandidateLimit)
+            .OrderByDescending(candidate => candidate.Confidence)
+            .Select(candidate => candidate with { Rejected = false, Linked = false })
+            .ToList();
+        result.RunId = merged.RunId;
+        result.EvaluatedAt = merged.EvaluatedAt;
+        result.Outcome = merged.Outcome;
+        result.Threshold = merged.Threshold;
+        // A scraper's record has no confidence, and the matches kept beside it are not what was applied.
+        var fromScraper = merged.AppliedSource?.StartsWith("scraper:", StringComparison.OrdinalIgnoreCase) == true;
+        result.BestConfidence = fromScraper || merged.Outcome == VideoMatchOutcomes.NoCandidates ? null
+            : merged.Candidates.Where(candidate => !candidate.Rejected).Max(candidate => (double?)candidate.Confidence);
+        result.CandidatesJson = JsonSerializer.Serialize(stored, JsonOptions);
+        result.RecordsJson = merged.Records != null ? JsonSerializer.Serialize(merged.Records, JsonOptions) : null;
+        result.RunOutcome = null;
+        result.AppliedSource = merged.AppliedSource;
+        result.AppliedRemoteId = merged.AppliedRemoteId;
     }
+
+    public async Task<VideoMatchResultDto?> GetResultAsync(int videoId, CancellationToken ct)
+        => (await GetResultsAsync([videoId], ct)).FirstOrDefault();
+
+    /// <summary>
+    /// The stored results of the videos that have one, each candidate marked with what has become of it since:
+    /// whether a person ruled it out and whether the video is linked to it.
+    /// </summary>
+    public async Task<IReadOnlyList<VideoMatchResultDto>> GetResultsAsync(IReadOnlyCollection<int> videoIds, CancellationToken ct)
+    {
+        var results = await db.VideoMatchResults.AsNoTracking().Where(result => videoIds.Contains(result.VideoId)).ToListAsync(ct);
+        if (results.Count == 0)
+            return [];
+
+        var rejected = (await db.VideoMatchRejections.AsNoTracking()
+                .Where(rejection => videoIds.Contains(rejection.VideoId))
+                .Select(rejection => new { rejection.VideoId, rejection.Endpoint, rejection.RemoteId })
+                .ToListAsync(ct))
+            .Select(rejection => (rejection.VideoId, MatchScorer.CandidateKey(rejection.Endpoint, rejection.RemoteId)))
+            .ToHashSet();
+        var linked = (await db.Set<VideoRemoteId>().AsNoTracking()
+                .Where(link => videoIds.Contains(link.VideoId))
+                .Select(link => new { link.VideoId, link.Endpoint, link.RemoteId })
+                .ToListAsync(ct))
+            .Select(link => (link.VideoId, MatchScorer.CandidateKey(link.Endpoint, link.RemoteId)))
+            .ToHashSet();
+
+        return results
+            .Select(ToDto)
+            .Select(result => result with
+            {
+                Candidates = result.Candidates
+                    .Select(candidate => candidate with
+                    {
+                        Rejected = rejected.Contains((result.VideoId, KeyOf(candidate))),
+                        Linked = linked.Contains((result.VideoId, KeyOf(candidate))),
+                    })
+                    .ToList(),
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Moves the video's stored result to where it belongs once a person has marked a candidate as not a
+    /// match, or taken that back: a match a run would have applied waits for a person when one of its records
+    /// is ruled out, and a result with no candidate left has none to offer. One with nothing left but what is on
+    /// the video is done. An applied or failed result says what happened and stays. Saves on its own.
+    /// </summary>
+    public async Task UpdateForRejectionsAsync(int videoId, CancellationToken ct)
+    {
+        var stored = await db.VideoMatchResults.FirstOrDefaultAsync(result => result.VideoId == videoId, ct);
+        if (stored == null || (stored.RunOutcome == null && stored.Outcome is VideoMatchOutcomes.Applied or VideoMatchOutcomes.Failed))
+            return;
+
+        var result = (await GetResultsAsync([videoId], ct)).Single();
+        if (result.Candidates.Count == 0)
+            return;
+        var left = result.Candidates.Where(candidate => !candidate.Rejected).ToList();
+        var rejected = result.Candidates.Where(candidate => candidate.Rejected).Select(KeyOf).ToHashSet();
+        var decided = stored.RunOutcome ?? stored.Outcome;
+        var chosenRejected = result.Records is { Count: > 0 } records
+            ? records.Any(record => rejected.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)))
+            : (result.AppliedSource != null && result.AppliedRemoteId != null
+                && rejected.Contains(MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId)));
+        stored.Outcome = decided switch
+        {
+            _ when left.Count == 0 => VideoMatchOutcomes.NoCandidates,
+            VideoMatchOutcomes.BelowThreshold or VideoMatchOutcomes.LinkQuestioned when rejected.Count > 0 && StoredResultMerge.IsSettled(left, candidate => candidate.Linked)
+                => left.Any(candidate => result.AppliedSource != null && result.AppliedRemoteId != null
+                    && KeyOf(candidate) == MatchScorer.CandidateKey(result.AppliedSource, result.AppliedRemoteId))
+                    ? VideoMatchOutcomes.Applied
+                    : VideoMatchOutcomes.NoCandidates,
+            VideoMatchOutcomes.WouldApply when chosenRejected => VideoMatchOutcomes.BelowThreshold,
+            // The rival of the linked scene is ruled out, so nothing questions the link any more.
+            VideoMatchOutcomes.LinkQuestioned when !left.Any(candidate => !candidate.Linked && candidate.Confidence >= StoredResultMerge.RivalConfidence) => VideoMatchOutcomes.BelowThreshold,
+            _ => decided,
+        };
+        stored.RunOutcome = stored.Outcome == decided ? null : decided;
+        stored.BestConfidence = stored.Outcome == VideoMatchOutcomes.NoCandidates ? null : left.Max(candidate => candidate.Confidence);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Why the stored result a person reviewed can no longer be applied as they saw it; null when it can.
+    /// </summary>
+    public async Task<string?> FindReviewProblemAsync(int videoId, ReviewedResearchDto reviewed, CancellationToken ct)
+    {
+        var result = await GetResultAsync(videoId, ct);
+        if (result == null || !string.Equals(result.RunId, reviewed.RunId, StringComparison.Ordinal))
+            return "A newer Research run has replaced this result. Review the new one before applying it.";
+        if (result.Outcome == VideoMatchOutcomes.Applied)
+            return "A match has already been applied to this video. Reload the list to see it.";
+
+        var rejections = (await db.VideoMatchRejections.AsNoTracking()
+                .Where(rejection => rejection.VideoId == videoId)
+                .Select(rejection => new { rejection.Endpoint, rejection.RemoteId })
+                .ToListAsync(ct))
+            .Select(rejection => MatchScorer.CandidateKey(rejection.Endpoint, rejection.RemoteId))
+            .ToHashSet();
+        return reviewed.Records.Any(record => rejections.Contains(MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)))
+            ? "This match has been marked as not a match."
+            : null;
+    }
+
+    private static string KeyOf(VideoMatchResultCandidateDto candidate) => MatchScorer.CandidateKey(candidate.Endpoint, candidate.Id);
 
     public static VideoMatchResultDto ToDto(VideoMatchResult result) => new()
     {
@@ -164,6 +367,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         AppliedSource = result.AppliedSource,
         AppliedRemoteId = result.AppliedRemoteId,
         Error = result.Error,
+        Records = result.RecordsJson == null ? null : JsonSerializer.Deserialize<List<MatchServerRecordDto>>(result.RecordsJson, JsonOptions),
     };
 
     private static VideoMatchResultCandidateDto ToStoredCandidate(ScoredMatch scored) => new()

@@ -3399,13 +3399,44 @@ export type VideoMatchOutcome =
 
 export interface VideoMatchResultCandidate {
   endpoint: string;
-  serverName: string;
-  remoteId: string;
+  sourceName: string;
+  id: string;
   title?: string;
   studioName?: string;
   date?: string;
   confidence: number;
   signals: MatchSignal[];
+  /** When it was last checked, if the result's own run did not check it again. */
+  foundAt?: string;
+  /** Marked as not a match since the run. */
+  rejected?: boolean;
+  /** The video is linked to this record now. */
+  linked?: boolean;
+}
+
+/** How many of a list's videos have a stored Research result of one kind. */
+export interface ResearchBin {
+  outcome: string;
+  /** How sure the best match is: the lowest whole percent of the range. Absent without a confidence. */
+  fromPercent?: number;
+  count: number;
+}
+
+export interface VideoResearchScopeRequest extends VideoFilteredQueryRequest {
+  endpoints: string[];
+  withoutResult: boolean;
+}
+
+export interface VideoResearchScope {
+  /** Linked to none of the servers asked. */
+  videoIds: number[];
+  linkedVideoIds: number[];
+}
+
+/** The stored result an import was reviewed from; the server refuses the import when it is out of date. */
+export interface ReviewedResearch {
+  runId: string;
+  records: { endpoint: string; remoteId: string; title?: string; studioName?: string; date?: string }[];
 }
 
 /** What the last Research run found for one video. */
@@ -3418,8 +3449,14 @@ export interface VideoMatchResult {
   threshold: number;
   appliedSource?: string;
   appliedRemoteId?: string;
+  /** What went wrong in the latest run, also when an earlier outcome stands because of it. */
   error?: string;
   candidates: VideoMatchResultCandidate[];
+  /**
+   * The best match's records in the run's order of preference: the first that reaches a threshold is the
+   * one to apply there. Absent when the run left no such choice.
+   */
+  records?: MatchServerRecord[];
 }
 
 /**
@@ -3473,6 +3510,8 @@ export interface MetadataServerVideoImportRequest {
   removedTagIds?: number[];
   addedPerformerIds?: number[];
   removedPerformerIds?: number[];
+  /** Set for a stored Research result: the import is refused when the result or its record has changed. */
+  reviewed?: ReviewedResearch;
 }
 
 // ===== Filter Criteria =====
@@ -3635,6 +3674,10 @@ export interface VideoFilterCriteria {
   duplicatedTitleCriterion?: BoolCriterion;
   duplicatedRemoteIdCriterion?: BoolCriterion;
   researchOutcomeCriterion?: StringCriterion;
+  /** Whole percent, as shown beside the best candidate. */
+  researchConfidenceCriterion?: IntCriterion;
+  /** Whether the last Research run left a match for a person to decide on. */
+  researchWaitingCriterion?: BoolCriterion;
   urlCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
   productionDateCriterion?: DateCriterion;

@@ -185,12 +185,14 @@ export function TaggerToolbar({
   selectedSource,
   onSourceChange,
   sourceExtras,
+  showSource = true,
   showToggle,
   batchSearching,
   onCancelBatch,
   onRunAll,
   runAllOptions,
   runAllLabel = "Search all",
+  cancelLabel = "Cancel",
   showRunAll = true,
   countLabel,
   dismissed,
@@ -204,6 +206,8 @@ export function TaggerToolbar({
   onSourceChange: (value: string) => void;
   /** Shown beside the source: what the chosen source itself lets the user set. */
   sourceExtras?: ReactNode;
+  /** Off where the rows show stored results, which no source was chosen for. */
+  showSource?: boolean;
   showToggle?: {
     value: boolean;
     onChange: (value: boolean) => void;
@@ -215,6 +219,7 @@ export function TaggerToolbar({
   onRunAll: (option?: string) => void;
   runAllOptions?: TaggerRunAllOption[];
   runAllLabel?: string;
+  cancelLabel?: string;
   showRunAll?: boolean;
   countLabel: string;
   /** What a row is, in the singular, for the wording of the bulk controls. */
@@ -229,8 +234,14 @@ export function TaggerToolbar({
     onApply: () => void;
     onCancel: () => void;
     busy: boolean;
+    /** How far a running Apply all has got, where the list says so. */
+    progress?: { done: number; total: number };
     /** How many rows would be applied; the button is disabled at zero. */
     count: number;
+    /** The button's text, where "Apply all" could be taken for more than the page. */
+    label?: string;
+    /** Which rows are left out, and why. */
+    leftOut?: string;
     /** Present when the matches carry a confidence: only rows at or above it (percent) are applied. */
     minConfidence?: {
       value: number;
@@ -249,7 +260,7 @@ export function TaggerToolbar({
     // Raised above the rows that follow, so the menus it opens are not painted over by them: a themed
     // surface makes the toolbar its own layer, which a menu's z-index cannot leave.
     <div className="relative z-30 flex flex-wrap items-center gap-2 bg-surface border-b border-border px-4 py-2">
-      <div className="flex items-center gap-2">
+      <div className={showSource ? "flex items-center gap-2" : "hidden"}>
         <label className="text-xs text-muted whitespace-nowrap">Source:</label>
         <select
           value={selectedSource}
@@ -299,7 +310,7 @@ export function TaggerToolbar({
             className="flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium bg-red-600 text-white hover:bg-red-500"
           >
             <X className="w-3.5 h-3.5" />
-            Cancel
+            {cancelLabel}
           </button>
         ) : (
           <div className="flex items-stretch">
@@ -352,6 +363,7 @@ export function TaggerToolbar({
           >
             <X className="w-3.5 h-3.5" />
             Cancel
+            {applyAll.progress ? ` (${applyAll.progress.done} of ${applyAll.progress.total})` : ""}
           </button>
         ) : (
           <>
@@ -403,8 +415,9 @@ export function TaggerToolbar({
               className="flex items-center gap-1.5 rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500 disabled:opacity-50 disabled:hover:bg-green-600"
             >
               <Check className="w-3.5 h-3.5" />
-              Apply all{applyAll.count > 0 ? ` (${applyAll.count})` : ""}
+              {applyAll.label ?? `Apply all${applyAll.count > 0 ? ` (${applyAll.count})` : ""}`}
             </button>
+            {applyAll.leftOut ? <span className="text-xs text-muted">{applyAll.leftOut}</span> : null}
           </>
         ))}
 

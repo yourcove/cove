@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ResearchIcon } from "./ResearchIcon";
 import { captureActionStatusSession } from "../state/actionStatus";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
@@ -542,7 +543,7 @@ export function BulkSelectionActions({
           onClick={() => setShowIdentify(true)}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
         >
-          <Search className="w-3 h-3" />
+          <ResearchIcon className="w-3.5 h-3.5" />
           Research
         </button>
       )}

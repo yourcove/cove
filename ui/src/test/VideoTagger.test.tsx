@@ -1318,6 +1318,12 @@ describe("VideoTagger", () => {
     expect(screen.queryByText("Stray scene 321")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Hide the unlikely match" }));
     expect(screen.queryByText("Stray scene 322")).not.toBeInTheDocument();
+
+    // Beside a likely match, the same single click shows it in full below the review.
+    await userEvent.click(reveal[0]);
+    expect(screen.getByText("Stray scene 321")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review this match instead" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /40% sure/ })).toBeInTheDocument();
   });
 
   it("narrows the batch summary to the failures still outstanding after a partial retry", async () => {
@@ -1712,6 +1718,78 @@ describe("VideoTagger", () => {
     rerender(renderTagger(secondPage, "page-2"));
     expect(screen.getByRole("button", { name: "Hide Unmatched" })).toBeInTheDocument();
     expect(screen.getByText("Second page video")).toBeInTheDocument();
+  });
+
+  it("hides unmatched videos by what their rows show, and keeps them out of Apply all", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const local = (id: number, title: string) => ({
+      id,
+      title,
+      files: [],
+      performers: [],
+      tags: [],
+      urls: [],
+      remoteIds: [],
+    });
+    const videos = [
+      local(1, "Only unlikely matches"),
+      local(2, "Match at exactly one percent"),
+      local(3, "Rejected match"),
+      local(4, "Match without a score"),
+      local(5, "Nothing found"),
+      local(6, "Unlikely and likely matches"),
+    ] as any;
+    const answers: Record<number, object[]> = {
+      1: [
+        { ...matchFor(1), confidence: 0.0099 },
+        { ...matchFor(1), id: "other-for-1", confidence: 0 },
+      ],
+      2: [{ ...matchFor(2), confidence: 0.01 }],
+      3: [{ ...matchFor(3), confidence: 0.001, rejected: true }],
+      4: [matchFor(4)],
+      5: [],
+      6: [
+        { ...matchFor(6), confidence: 0.6 },
+        { ...matchFor(6), id: "other-for-6", confidence: 0.001 },
+      ],
+    };
+    mocks.searchMetadataServer.mockImplementation((videoId: number) => Promise.resolve(answers[videoId]));
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={videos} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Search all" }));
+    const threshold = await screen.findByLabelText("Minimum confidence for Apply all (percent)");
+    fireEvent.change(threshold, { target: { value: "0" } });
+    // Everything with a result is offered while every row is on the list.
+    expect(await screen.findByRole("button", { name: "Apply all (5)" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Hide Unmatched" }));
+
+    expect(screen.queryByText("Only unlikely matches")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing found")).not.toBeInTheDocument();
+    for (const title of [
+      "Match at exactly one percent",
+      "Rejected match",
+      "Match without a score",
+      "Unlikely and likely matches",
+    ])
+      expect(screen.getByText(title)).toBeInTheDocument();
+
+    // A hidden row is neither counted nor saved, even when any confidence will do.
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (4)" }));
+    await waitFor(() => expect(screen.getAllByText("Saved successfully")).toHaveLength(4));
+    expect(mocks.importFromMetadataServer.mock.calls.map(([videoId]) => videoId).sort()).toEqual([2, 3, 4, 6]);
+
+    // A video saved from an unlikely match has its match, so it stays with its confirmation.
+    await userEvent.click(screen.getByRole("button", { name: "Show Unmatched" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (1)" }));
+    await waitFor(() => expect(screen.getAllByText("Saved successfully")).toHaveLength(5));
+    await userEvent.click(screen.getByRole("button", { name: "Hide Unmatched" }));
+    expect(screen.getByText("Only unlikely matches")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing found")).not.toBeInTheDocument();
   });
 
   it("disables Apply all until something matches", async () => {
@@ -2273,7 +2351,7 @@ describe("VideoTagger", () => {
       </QueryClientProvider>,
     );
     const choose = async (name: string) => {
-      const more = screen.queryByRole("button", { name: /other match/i });
+      const more = screen.queryByRole("button", { name: /other match/i, expanded: false });
       if (more) await userEvent.click(more);
       await userEvent.click(await screen.findByRole("button", { name }));
       await waitFor(() => expect(screen.getByRole("button", { name: /^Apply/ })).toBeEnabled());

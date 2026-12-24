@@ -17,11 +17,17 @@ public static class VideoMatchOutcomes
     public const string LinkQuestioned = "LinkQuestioned";
     /// <summary>A source could not be queried, so the video was neither matched nor ruled out.</summary>
     public const string Failed = "Failed";
+    /// <summary>
+    /// Not an outcome a run stores: the filter value for an item no run has stored a result for. It may still
+    /// have been researched, because a run stores nothing for one it skipped.
+    /// </summary>
+    public const string NoStoredResult = "NoStoredResult";
 }
 
 /// <summary>
-/// What the latest research run found for one video: the outcome and the best candidates with their
-/// confidence and the evidence behind it. One row per video; a later run replaces it.
+/// What research has found for one video so far: the outcome and the best candidates with their confidence
+/// and the evidence behind it. One row per video. A later run replaces what it checked again; candidates
+/// from servers it did not ask, or that did not answer, stay.
 /// </summary>
 public class VideoMatchResult
 {
@@ -40,7 +46,21 @@ public class VideoMatchResult
     /// <summary>The metadata server endpoint or "scraper:&lt;id&gt;" whose record was applied.</summary>
     public string? AppliedSource { get; set; }
     public string? AppliedRemoteId { get; set; }
+    /// <summary>What went wrong in the latest run, also when an earlier outcome stands because of it.</summary>
     public string? Error { get; set; }
+    /// <summary>
+    /// The best match's records, one per server that holds the scene, in the run's order of preference, as a
+    /// JSON array of MatchServerRecordDto. The first that reaches a threshold is the one a run at that
+    /// threshold takes the fields from. Null when the run left no such choice: nothing was found, the link is
+    /// in question, or the result is older than this column. Empty when matches of several runs, or what is on
+    /// the video, point at different scenes, so a person has to choose.
+    /// </summary>
+    public string? RecordsJson { get; set; }
+    /// <summary>
+    /// What the run itself decided, kept while "not a match" has moved <see cref="Outcome"/> away from it, so
+    /// that taking the rejection back restores it. Null while the two are the same.
+    /// </summary>
+    public string? RunOutcome { get; set; }
 
     public Video? Video { get; set; }
 }

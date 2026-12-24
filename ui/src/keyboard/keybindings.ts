@@ -30,6 +30,7 @@ export const KEYBINDING_DEFAULTS: KeybindingDefinition[] = [
   { id: "list.view.grid", group: "List Pages", label: "Grid view", keys: "v g" },
   { id: "list.view.list", group: "List Pages", label: "List view", keys: "v l" },
   { id: "list.view.wall", group: "List Pages", label: "Wall view", keys: "v w" },
+  { id: "list.view.research", group: "List Pages", label: "Research view", keys: "v r" },
   { id: "list.view.tagger", group: "List Pages", label: "Tagger view", keys: "v t" },
   { id: "list.view.graph", group: "List Pages", label: "Graph view", keys: "v h" },
   { id: "list.view.group", group: "List Pages", label: "Group view", keys: "v b" },
