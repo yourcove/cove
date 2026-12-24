@@ -194,7 +194,7 @@
         },
         {
           "type": "paragraph",
-          "text": "The buttons at the top show how many videos have each result. A confidence button shows all results in that range. While the Waiting for Research Review filter is on, it shows only the matches that wait for you. To see a match that you saved, select Applied."
+          "text": "The buttons at the top show how many videos have each result. Select a confidence and a result together to see, for example, the applied matches under 50%. The counts of each group follow what you select in the other. While the Waiting for Research Review filter is on, the confidence buttons show only the matches that wait for you. To see a match that you saved, select Applied."
         },
         {
           "type": "table",

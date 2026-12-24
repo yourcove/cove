@@ -24,6 +24,11 @@ export const RESEARCH_RANGES: ResearchRange[] = [
 
 export const RESEARCH_OUTCOMES: ResearchOutcome[] = [
   { label: "Would apply", title: "A run that applied nothing would have applied these", outcome: "WouldApply" },
+  {
+    label: "Below confidence",
+    title: "Research found matches, but none was sure enough to apply",
+    outcome: "BelowThreshold",
+  },
   { label: "Link in question", title: "Research doubts a link these already have", outcome: "LinkQuestioned" },
   {
     label: "No candidates",
@@ -36,7 +41,7 @@ export const RESEARCH_OUTCOMES: ResearchOutcome[] = [
 ];
 
 /** What a person has to decide on; the same outcomes as the server's waiting filter. */
-const WAITING_OUTCOMES = ["WouldApply", "BelowThreshold"];
+export const WAITING_OUTCOMES = ["WouldApply", "BelowThreshold"];
 
 export interface ResearchFilter {
   waiting: boolean;
@@ -82,22 +87,22 @@ export function readResearchFilter(objectFilter: ObjectFilter): ResearchFilter {
   };
 }
 
-/** The page's filter with its research criteria replaced by these. Every other criterion stays. */
-export function withResearchFilter(objectFilter: ObjectFilter, next: Partial<ResearchFilter>): ObjectFilter {
-  const {
-    researchOutcomeCriterion: _outcome,
-    researchConfidenceCriterion: _confidence,
-    researchWaitingCriterion: _waiting,
-    ...rest
-  } = objectFilter;
-  return {
-    ...rest,
-    ...(next.waiting ? { researchWaitingCriterion: { value: true } } : {}),
-    ...(next.range
-      ? { researchConfidenceCriterion: { value: next.range.from, value2: next.range.to, modifier: "BETWEEN" } }
-      : {}),
-    ...(next.outcome ? { researchOutcomeCriterion: { value: next.outcome.outcome, modifier: "EQUALS" } } : {}),
+/** The page's filter with the research criteria named in `changes` set, or taken off. Every other one stays. */
+export function withResearchFilter(objectFilter: ObjectFilter, changes: Partial<ResearchFilter>): ObjectFilter {
+  const next = { ...objectFilter };
+  const set = (key: string, criterion: object | undefined) => {
+    if (criterion) next[key] = criterion;
+    else delete next[key];
   };
+  if ("waiting" in changes) set("researchWaitingCriterion", changes.waiting ? { value: true } : undefined);
+  if ("range" in changes)
+    set(
+      "researchConfidenceCriterion",
+      changes.range && { value: changes.range.from, value2: changes.range.to, modifier: "BETWEEN" },
+    );
+  if ("outcome" in changes)
+    set("researchOutcomeCriterion", changes.outcome && { value: changes.outcome.outcome, modifier: "EQUALS" });
+  return next;
 }
 
 /** The range to review next: the surest with waiting matches, other than the one just worked through. */

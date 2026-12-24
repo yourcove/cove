@@ -7,6 +7,7 @@ import { ResearchIcon } from "./ResearchIcon";
 import {
   RESEARCH_OUTCOMES,
   RESEARCH_RANGES,
+  WAITING_OUTCOMES,
   nextReviewRange,
   readResearchFilter,
   researchCount,
@@ -162,7 +163,7 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
           : next && active.waiting && active.range
             ? {
                 label: `Review ${next.label} (${researchCount(binCounts, { waiting: true, range: next }).toLocaleString()})`,
-                run: () => setFilter({ waiting: true, range: next }),
+                run: () => setFilter({ range: next }),
               }
             : undefined;
 
@@ -175,7 +176,11 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
             Research
           </h2>
           {waiting > 0 && next && !active.waiting && (
-            <button type="button" onClick={() => setFilter({ waiting: true, range: next })} className={primaryClass}>
+            <button
+              type="button"
+              onClick={() => setFilter({ waiting: true, range: next, outcome: undefined })}
+              className={primaryClass}
+            >
               Review waiting matches ({waiting.toLocaleString()})
             </button>
           )}
@@ -214,20 +219,25 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
               Latest result of each {singular} in this list, from all runs
             </p>
             <div role="group" aria-labelledby="research-bins-label" className="flex flex-wrap gap-x-6 gap-y-2">
-              <BinGroup label={active.waiting ? "Confidence, waiting only" : "Confidence, any result"}>
+              <BinGroup label={active.waiting ? "Confidence, waiting only" : "Confidence"}>
                 {RESEARCH_RANGES.map((range) =>
-                  binButton(
-                    range,
-                    researchCount(binCounts, { waiting: active.waiting, range }),
-                    active.range === range,
-                    () => setFilter({ waiting: active.waiting, range: active.range === range ? undefined : range }),
+                  binButton(range, researchCount(binCounts, { ...active, range }), active.range === range, () =>
+                    setFilter({ range: active.range === range ? undefined : range }),
                   ),
                 )}
               </BinGroup>
               <BinGroup label="Result">
                 {RESEARCH_OUTCOMES.map((outcome) =>
-                  binButton(outcome, researchCount(binCounts, { outcome }), active.outcome === outcome, () =>
-                    setFilter(active.outcome === outcome ? {} : { outcome }),
+                  binButton(
+                    outcome,
+                    researchCount(binCounts, { range: active.range, outcome }),
+                    active.outcome === outcome,
+                    () =>
+                      setFilter({
+                        outcome: active.outcome === outcome ? undefined : outcome,
+                        // Nothing can wait for review and have this result.
+                        ...(WAITING_OUTCOMES.includes(outcome.outcome) ? {} : { waiting: false }),
+                      }),
                   ),
                 )}
               </BinGroup>

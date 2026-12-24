@@ -99,12 +99,31 @@ describe("ResearchPanel", () => {
 
     await userEvent.click(bin);
     expect(filterChanges).toHaveBeenLastCalledWith({ organized: true, ...waiting });
+    // Nothing applied still waits, so that filter goes.
     await userEvent.click(screen.getByRole("button", { name: "Applied 6" }));
-    expect(filterChanges).toHaveBeenLastCalledWith({
-      organized: true,
-      researchOutcomeCriterion: { value: "Applied", modifier: "EQUALS" },
-    });
+    const applied = { researchOutcomeCriterion: { value: "Applied", modifier: "EQUALS" } };
+    expect(filterChanges).toHaveBeenLastCalledWith({ organized: true, ...applied });
     expect(screen.getByRole("button", { name: "Review waiting matches (9)" })).toBeInTheDocument();
+  });
+
+  it("combines a confidence with a result, and counts each group within the other's choice", async () => {
+    render(wrap(<List ids={[1]} />));
+    const range = { researchConfidenceCriterion: { value: 80, value2: 94, modifier: "BETWEEN" } };
+    const applied = { researchOutcomeCriterion: { value: "Applied", modifier: "EQUALS" } };
+    await userEvent.click(await screen.findByRole("button", { name: "80–94% 9" }));
+    await userEvent.click(screen.getByRole("button", { name: "Applied 5" }));
+    expect(filterChanges).toHaveBeenLastCalledWith({ ...range, ...applied });
+    const both = [screen.getByRole("button", { name: "80–94% 5" }), screen.getByRole("button", { name: "Applied 5" })];
+    for (const button of both) expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Below confidence 4" })).toBeInTheDocument();
+
+    await userEvent.click(both[0]);
+    expect(filterChanges).toHaveBeenLastCalledWith(applied);
+    await userEvent.click(screen.getByRole("button", { name: "Review waiting matches (9)" }));
+    expect(filterChanges).toHaveBeenLastCalledWith({
+      researchWaitingCriterion: { value: true },
+      researchConfidenceCriterion: { value: 95, value2: 100, modifier: "BETWEEN" },
+    });
   });
 
   it("reads every choice back from the filter it sets", () => {
@@ -160,7 +179,7 @@ describe("ResearchPanel", () => {
   });
 
   it("explains an empty Link in question bin", async () => {
-    render(wrap(<List ids={[]} filter={withResearchFilter({}, { outcome: RESEARCH_OUTCOMES[1] })} />));
+    render(wrap(<List ids={[]} filter={withResearchFilter({}, { outcome: RESEARCH_OUTCOMES[2] })} />));
     expect(await screen.findByText(/only for videos that already have a link/)).toBeInTheDocument();
     expect(api.load).not.toHaveBeenCalled();
   });
