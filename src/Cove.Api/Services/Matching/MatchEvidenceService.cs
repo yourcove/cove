@@ -239,6 +239,8 @@ public sealed class MatchEvidenceService(CoveContext db)
         var result = await GetResultAsync(videoId, ct);
         if (result == null || !string.Equals(result.RunId, reviewed.RunId, StringComparison.Ordinal))
             return "A newer Research run has replaced this result. Review the new one before applying it.";
+        if (result.Outcome == VideoMatchOutcomes.Applied)
+            return "A match has already been applied to this video. Reload the list to see it.";
 
         var rejections = (await db.VideoMatchRejections.AsNoTracking()
                 .Where(rejection => rejection.VideoId == videoId)

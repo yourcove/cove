@@ -85,8 +85,11 @@ export function ConfidenceBadge({
   subject,
   minConfidence,
   onSetRejected,
+  locked = false,
 }: {
   result: Pick<ScoredMatch, "confidence" | "rejected" | "signals">;
+  /** The row is being applied, so its candidates stay as they are until it is done. */
+  locked?: boolean;
   /** What is being matched, in the singular: "video", "performer", "studio", "tag". */
   subject: string;
   /** 0 to 1: the confidence at which Apply all applies a row. Absent where nothing can be applied in bulk. */
@@ -135,7 +138,7 @@ export function ConfidenceBadge({
           <button
             type="button"
             onClick={() => void toggleRejected()}
-            disabled={busy}
+            disabled={busy || locked}
             title={
               result.rejected
                 ? `Let this candidate be matched to the ${subject} again`

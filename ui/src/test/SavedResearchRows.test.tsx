@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Video, VideoMatchResult, VideoMatchResultCandidate } from "../api/types";
@@ -203,6 +203,75 @@ describe("Tagger rows from stored Research results", () => {
     expect(await screen.findByText(/Saved 2 videos .* No rows are left here/)).toBeInTheDocument();
     rect.mockRestore();
     delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("does not let another match take the place of one ruled out while Apply all is running", async () => {
+    const answers: (() => void)[] = [];
+    api.importRecord.mockImplementation(() => new Promise((resolve) => answers.push(() => resolve({}))));
+    let rejected = () => {};
+    api.rejectMatch.mockImplementation(() => new Promise<void>((resolve) => (rejected = resolve)));
+    renderRows([
+      ...[1, 2, 3, 4, 5].map((id) => result(id)),
+      result(7, { candidates: [candidate(FIRST, "a7", 0.97), candidate(SECOND, "b7", 0.12)] }),
+    ]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toHaveLength(6));
+    // Ruled out just before the click, and answered while the row waits its turn.
+    await userEvent.click(screen.getAllByRole("button", { name: "Not a match" })[5]);
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (6)" }));
+    await waitFor(() => expect(answers).toHaveLength(5));
+    for (const button of screen.getAllByRole("button", { name: "Not a match" })) expect(button).toBeDisabled();
+    await act(async () => rejected());
+    // The row shows the next candidate by now, but Apply all was not asked to apply that one.
+    expect(await screen.findByText("Record b7")).toBeInTheDocument();
+    await act(async () => answers.forEach((answer) => answer()));
+    expect(await screen.findByText(/Applied 5, skipped 1/)).toBeInTheDocument();
+    expect(api.importRecord.mock.calls.map(([id]) => id)).not.toContain(7);
+  });
+
+  it("sends nothing for a row that is gone when its record arrives", async () => {
+    const answers: (() => void)[] = [];
+    api.findByIds.mockImplementation(
+      ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+        new Promise((resolve) => answers.push(() => resolve(ids.map((id) => serverRecord(endpoint, id))))),
+    );
+    renderRows([result(1)]);
+    await userEvent.click(screen.getByRole("button", { name: "Apply all (1)" }));
+    await waitFor(() => expect(answers).not.toHaveLength(0));
+    cleanup();
+    await act(async () => answers.forEach((answer) => answer()));
+    expect(api.importRecord).not.toHaveBeenCalled();
+  });
+
+  it("leaves a folded unlikely match out of Apply all until it has been opened", async () => {
+    renderRows([
+      result(1, { candidates: [candidate(FIRST, "a1", 0.002)], records: [record(FIRST, "a1", 0.002)] }),
+      result(2),
+    ]);
+    setThreshold(0);
+    expect(screen.getByRole("button", { name: "Apply all (1)" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /1 unlikely match hidden/ }));
+    expect(screen.getByRole("button", { name: "Apply all (2)" })).toBeInTheDocument();
+  });
+
+  it("searches the metadata servers whatever the Tagger last used, and keeps what the search found", async () => {
+    localStorage.setItem("cove-tagger-config", JSON.stringify({ selectedEndpoint: "scraper:site" }));
+    let answer = () => {};
+    api.findByIds.mockImplementation(
+      ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+        new Promise((resolve) => (answer = () => resolve(ids.map((id) => serverRecord(endpoint, id))))),
+    );
+    api.research.mockResolvedValue({
+      candidates: [{ ...serverRecord(FIRST, "a1"), confidence: 0.5, signals: [] }],
+      sourceErrors: [],
+    });
+    renderRows([result(1, { outcome: "LinkQuestioned", records: undefined })]);
+    await waitFor(() => expect(api.findByIds).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText(/50% sure/)).toBeInTheDocument();
+    expect(api.research).toHaveBeenCalledTimes(1);
+    // The stored match's record, asked for before the search, has nothing to say about the new result.
+    await act(async () => answer());
+    expect(screen.getByText(/50% sure/)).toBeInTheDocument();
   });
 
   it("folds a match that was already applied into one line and opens it on request", async () => {

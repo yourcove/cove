@@ -1017,6 +1017,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 if (stored != null)
                 {
                     stored.Outcome = VideoMatchOutcomes.Applied;
+                    stored.RunOutcome = null;
                     stored.AppliedSource = dto.Endpoint;
                     stored.AppliedRemoteId = dto.VideoId;
                     await db.SaveChangesAsync(ct);
