@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -192,6 +192,26 @@ describe("ResearchPanel", () => {
     await client.invalidateQueries({ queryKey: ["videos"] });
     expect(await screen.findByText(/may be out of date/)).toBeInTheDocument();
     expect(screen.getByText("rows 1 runs one")).toBeInTheDocument();
+
+    api.load.mockResolvedValue([]);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument());
+    expect(screen.getByText("rows 1 runs one")).toBeInTheDocument();
+  });
+
+  it("asks again for a list that another view marked as out of date", async () => {
+    const loadList = vi.fn().mockResolvedValue([1]);
+    function Page({ research }: { research: boolean }) {
+      useQuery({ queryKey: ["videos", "list"], queryFn: loadList, staleTime: Infinity });
+      return research ? <List ids={[1]} /> : null;
+    }
+    const { rerender } = render(wrap(<Page research={false} />));
+    await waitFor(() => expect(loadList).toHaveBeenCalledTimes(1));
+    await client.invalidateQueries({ queryKey: ["videos"], refetchType: "none" });
+    expect(loadList).toHaveBeenCalledTimes(1);
+    rerender(wrap(<Page research />));
+    await screen.findByText("rows 1 runs one");
+    expect(loadList).toHaveBeenCalledTimes(2);
   });
 
   it("takes off a confidence set by hand, which the counts leave out", async () => {

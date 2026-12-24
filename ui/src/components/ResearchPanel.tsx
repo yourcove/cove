@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Loader2, RefreshCw } from "lucide-react";
 import { jobs } from "../api/client";
 import type { ResearchBin } from "../api/types";
@@ -96,6 +96,15 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
     enabled: bins != null,
     placeholderData: (previous) => previous,
   });
+  // A match ruled out in another view only marks the list as out of date, and the page stays open between
+  // the views. From a list that is too long, "Next page" would pass over videos.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    void queryClient.refetchQueries(
+      { queryKey: ["videos"], type: "active", predicate: (query) => query.state.isInvalidated },
+      { cancelRefetch: false },
+    );
+  }, [queryClient]);
   const active = readResearchFilter(objectFilter);
   const waiting = researchCount(binCounts, { waiting: true });
   const surest = nextReviewRange(binCounts);
@@ -156,20 +165,22 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
   const unseen = rows ? items.filter((item) => !shownIds.has(item.id)).length : 0;
   const liveItems = new Map(items.map((item) => [item.id, item]));
 
-  const nextStep = !rows
-    ? undefined
-    : unseen > 0
-      ? { label: `Show the next ${named(unseen)}`, run: () => show(items) }
-      : pageSize > 0 && totalCount > page * pageSize
-        ? { label: "Next page", run: () => onPageChange(page + 1) }
-        : totalCount > 0 && items.length === 0 && page > 1
-          ? { label: `Show the ${named(totalCount)} left`, run: () => onPageChange(1) }
-          : next
-            ? {
-                label: `Review ${next.label} (${researchCount(binCounts, { ...active, range: next }).toLocaleString()})`,
-                run: () => setFilter({ range: next }),
-              }
-            : undefined;
+  const nextStep = stored.isError
+    ? { label: "Try again", run: () => void stored.refetch() }
+    : !rows
+      ? undefined
+      : unseen > 0
+        ? { label: `Show the next ${named(unseen)}`, run: () => show(items) }
+        : pageSize > 0 && totalCount > page * pageSize
+          ? { label: "Next page", run: () => onPageChange(page + 1) }
+          : totalCount > 0 && items.length === 0 && page > 1
+            ? { label: `Show the ${named(totalCount)} left`, run: () => onPageChange(1) }
+            : next
+              ? {
+                  label: `Review ${next.label} (${researchCount(binCounts, { ...active, range: next }).toLocaleString()})`,
+                  run: () => setFilter({ range: next }),
+                }
+              : undefined;
 
   return (
     <div>
@@ -280,10 +291,10 @@ export function ResearchPanel<TItem extends { id: number }, TResult extends Stor
         </p>
       ) : rows.items.length === 0 ? (
         <p className="px-4 py-12 text-center text-sm text-secondary">
-          {active.outcome?.outcome === "LinkQuestioned"
-            ? `No links are in question. This is only for ${plural} that already have a link: a run lists one here when the evidence points to another record.`
-            : totalCount > 0
-              ? `No ${plural} are left on this page.`
+          {totalCount > 0
+            ? `No ${plural} are left on this page.`
+            : active.outcome?.outcome === "LinkQuestioned"
+              ? `No links are in question. This is only for ${plural} that already have a link: a run lists one here when the evidence points to another record.`
               : active.waiting || active.range || active.outcome
                 ? `No ${plural} in this list have this result.`
                 : `No ${plural} match the filters.`}
