@@ -269,6 +269,63 @@ public sealed class StoredResultMergeTests
         Assert.Equal(VideoMatchOutcomes.BelowThreshold, failed.Outcome);
     }
 
+    [Theory]
+    [InlineData("a")]
+    [InlineData("chosen by hand")]
+    public void AnotherScene_IsNeverOfferedInBulkOverAnAppliedMatch(string appliedId)
+    {
+        // Applied by hand: hardly sure, or not among the stored matches at all.
+        var earlier = Result(VideoMatchOutcomes.Applied, [Match(Other, "a", 0.06)], chosen: (Other, "a")) with { AppliedRemoteId = appliedId };
+
+        var merged = Merge(earlier, Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b")), linked: [(Other, appliedId)])!;
+
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, merged.Outcome);
+        Assert.Null(merged.Records);
+    }
+
+    [Fact]
+    public void RulingOutTheLinkedRecord_DoesNotSettleTheQuestion()
+    {
+        var merged = Merge(
+            Result(VideoMatchOutcomes.LinkQuestioned, [Match(Asked, "b", 0.97), Match(Other, "a", 0.004) with { Rejected = true }]),
+            Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "b", 0.97)], chosen: (Asked, "b")),
+            linked: [(Other, "a")])!;
+
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, merged.Outcome);
+    }
+
+    [Fact]
+    public void AWeakMatch_DoesNotKeepALinkInQuestion()
+    {
+        var merged = Merge(
+            Result(VideoMatchOutcomes.LinkQuestioned, [Match(Other, "b", 0.97) with { Rejected = true }, Match(Other, "c", 0.02), Match(Asked, "a", 0.1)]),
+            Result(VideoMatchOutcomes.WouldApply, [Match(Asked, "a", 0.99)], chosen: (Asked, "a")),
+            linked: [(Asked, "a")])!;
+
+        Assert.Equal(VideoMatchOutcomes.WouldApply, merged.Outcome);
+    }
+
+    [Theory]
+    [InlineData(0.02, VideoMatchOutcomes.Applied)]
+    [InlineData(0.5, VideoMatchOutcomes.BelowThreshold)]
+    public void WhatAScraperApplied_IsReopenedOnlyByAMatchWorthALook(double confidence, string outcome)
+    {
+        var scraped = Result(VideoMatchOutcomes.Applied, []) with { AppliedSource = "scraper:site" };
+
+        Assert.Equal(outcome, Merge(scraped, Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "b", confidence)], chosen: (Asked, "b")))!.Outcome);
+    }
+
+    [Fact]
+    public void AnEarlierChoiceThatStands_KeepsItsThreshold()
+    {
+        var merged = Merge(
+            Result(VideoMatchOutcomes.WouldApply, [Match(Other, "a", 0.85)], chosen: (Other, "a")) with { Threshold = 0.8 },
+            Result(VideoMatchOutcomes.BelowThreshold, [Match(Asked, "b", 0.02)], chosen: (Asked, "b")))!;
+
+        Assert.Equal(VideoMatchOutcomes.WouldApply, merged.Outcome);
+        Assert.Equal(0.8, merged.Threshold);
+    }
+
     private static VideoMatchResultDto? Merge(VideoMatchResultDto? earlier, VideoMatchResultDto found, (string Endpoint, string Id)[]? linked = null)
         => StoredResultMerge.Merge(
             earlier == null ? null : earlier with { RunId = "monday", EvaluatedAt = Monday },

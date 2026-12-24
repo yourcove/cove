@@ -279,7 +279,7 @@ public sealed class MatchEvidenceService(CoveContext db)
             _ when left.Count == 0 => VideoMatchOutcomes.NoCandidates,
             VideoMatchOutcomes.WouldApply when chosenRejected => VideoMatchOutcomes.BelowThreshold,
             // The rival of the linked scene is ruled out, so nothing questions the link any more.
-            VideoMatchOutcomes.LinkQuestioned when left.All(candidate => candidate.Linked) => VideoMatchOutcomes.BelowThreshold,
+            VideoMatchOutcomes.LinkQuestioned when !left.Any(candidate => !candidate.Linked && candidate.Confidence >= StoredResultMerge.RivalConfidence) => VideoMatchOutcomes.BelowThreshold,
             _ => decided,
         };
         stored.RunOutcome = stored.Outcome == decided ? null : decided;
