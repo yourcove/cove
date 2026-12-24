@@ -149,6 +149,42 @@ public sealed class IdentifyJobTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task ARunWhoseServerFails_KeepsTheEarlierMatchesOfThatServerOnly()
+    {
+        static string Candidates(params string[] endpoints) => System.Text.Json.JsonSerializer.Serialize(
+            endpoints.Select(endpoint => new VideoMatchResultCandidateDto { Endpoint = endpoint, Id = "earlier", Title = "Earlier", Confidence = 0.9 }),
+            System.Text.Json.JsonSerializerOptions.Web);
+        static async Task<VideoMatchResult> RerunAsync(List<string> sources, string candidates)
+        {
+            await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+            await using var run = await RunIdentifyAsync(database, sources,
+                configure: options => options with { DryRun = true },
+                stored: new VideoMatchResult { RunId = "before", Outcome = VideoMatchOutcomes.BelowThreshold, BestConfidence = 0.9, CandidatesJson = candidates });
+            return await run.LoadResultAsync();
+        }
+
+        // Nothing could be checked: the result stands, with what went wrong.
+        var failed = await RerunAsync(["Broken Box"], Candidates(BrokenEndpoint));
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, failed.Outcome);
+        Assert.Equal("before", failed.RunId);
+        Assert.Contains("Broken Box", failed.Error);
+
+        // One server answered and no longer has its match; the other one's stays beside the new one.
+        var partly = await RerunAsync(["Good Box", "Broken Box"], Candidates(GoodEndpoint, BrokenEndpoint));
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, partly.Outcome);
+        Assert.Equal(2, partly.CandidatesJson.Split("\"endpoint\"").Length - 1);
+        Assert.Contains("remote-video-1", partly.CandidatesJson);
+        Assert.Contains(BrokenEndpoint, partly.CandidatesJson);
+        Assert.Contains("Broken Box", partly.Error);
+
+        // A server that was not asked keeps its match too.
+        var other = await RerunAsync(["Good Box"], Candidates(BrokenEndpoint));
+        Assert.Contains(BrokenEndpoint, other.CandidatesJson);
+        Assert.Null(other.Error);
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task ACandidateBelowTheRunsThreshold_IsStoredAndNotApplied()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
@@ -242,7 +278,8 @@ public sealed class IdentifyJobTests
         Func<IdentifyOptionsDto, IdentifyOptionsDto>? configure = null,
         Action<Video, VideoFile>? arrange = null,
         Func<string, string>? respond = null,
-        DatabaseOutage? outage = null)
+        DatabaseOutage? outage = null,
+        VideoMatchResult? stored = null)
     {
         var config = new CoveConfiguration
         {
@@ -290,6 +327,12 @@ public sealed class IdentifyJobTests
             db.Videos.Add(video);
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
             videoId = video.Id;
+            if (stored != null)
+            {
+                stored.VideoId = videoId;
+                db.VideoMatchResults.Add(stored);
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
         }
 
         var jobs = new CapturingJobService

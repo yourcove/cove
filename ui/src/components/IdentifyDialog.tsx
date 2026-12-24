@@ -335,7 +335,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
               {dryRun
                 ? `Matches at ${shownMinConfidence}% or higher are marked "Would apply". URL scrapers are not asked.`
                 : "Less certain matches are kept for you to review."}{" "}
-              The run replaces the results stored for these videos by earlier runs.
+              Matches that earlier runs found stay, unless this run checks them again.
             </p>
           </fieldset>
 

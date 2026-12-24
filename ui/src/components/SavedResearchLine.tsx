@@ -41,7 +41,9 @@ export function SavedResearchNotes({
 }) {
   const reason = savedReviewReason(result, matches);
   const noneLeft = matches.length > 0 && matches.every((match) => match.rejected);
-  if (!noneLeft && !reason && !selected?.saved?.changes) return null;
+  // A failed video says so itself; here an earlier result stands although the latest run had trouble.
+  const trouble = result.outcome === "Failed" ? undefined : result.error;
+  if (!noneLeft && !reason && !trouble && !selected?.saved?.changes) return null;
   return (
     <div className="w-full space-y-1 text-xs">
       {noneLeft ? (
@@ -52,6 +54,7 @@ export function SavedResearchNotes({
       ) : reason ? (
         <p className="text-secondary">{reason}</p>
       ) : null}
+      {trouble ? <p className="text-secondary">The latest run could not check every server. {trouble}</p> : null}
       {selected?.saved?.changes ? (
         <p role="status" className="text-amber-300">
           The record has changed on the server since Research found it: {selected.saved.changes}. Changes to other

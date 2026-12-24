@@ -3406,6 +3406,8 @@ export interface VideoMatchResultCandidate {
   date?: string;
   confidence: number;
   signals: MatchSignal[];
+  /** When it was last checked, if the result's own run did not check it again. */
+  foundAt?: string;
   /** Marked as not a match since the run. */
   rejected?: boolean;
   /** The video is linked to this record now. */
@@ -3447,6 +3449,7 @@ export interface VideoMatchResult {
   threshold: number;
   appliedSource?: string;
   appliedRemoteId?: string;
+  /** What went wrong in the latest run, also when an earlier outcome stands because of it. */
   error?: string;
   candidates: VideoMatchResultCandidate[];
   /**

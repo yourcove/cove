@@ -1177,9 +1177,11 @@ query Me {
     );
 
     /// <summary>The candidates Research considers for a video, and the servers that could not be asked.</summary>
+    /// <param name="AnsweredEndpoints">The servers that answered everything they were asked.</param>
     public sealed record ResearchCandidates(
         IReadOnlyList<MetadataServerVideoMatchDto> Candidates,
-        IReadOnlyList<MatchSourceErrorDto> SourceErrors);
+        IReadOnlyList<MatchSourceErrorDto> SourceErrors,
+        IReadOnlyList<string> AnsweredEndpoints);
 
     /// <summary>The configured servers' endpoints, in their configured order.</summary>
     public IReadOnlyList<string> ConfiguredEndpoints => _config.Scraping.MetadataServers
@@ -1216,8 +1218,10 @@ query Me {
         var asked = (endpoints is { Count: > 0 } ? endpoints : ConfiguredEndpoints)
             .Select(endpoint => (Endpoint: endpoint, Fetch: FetchAsync(endpoint)))
             .ToList();
+        var answered = new List<string>();
         foreach (var (endpoint, fetch) in asked)
         {
+            var failed = false;
             try
             {
                 candidates.AddRange(await SearchVideosCoreAsync(video, manual ? term : null, endpoint, strategy, textTerms, ct, Failed, fetch));
@@ -1226,9 +1230,12 @@ query Me {
             {
                 Failed(ex);
             }
+            if (!failed)
+                answered.Add(endpoint);
 
             void Failed(Exception ex)
             {
+                failed = true;
                 _logger.LogWarning(ex, "Research query to {Endpoint} failed for video {VideoId}", endpoint, video.Id);
                 var name = _config.Scraping.MetadataServers.FirstOrDefault(server => EndpointsMatch(server.Endpoint, endpoint))?.Name;
                 errors.Add(new MatchSourceErrorDto { Source = string.IsNullOrWhiteSpace(name) ? endpoint : name, Message = ex.Message });
@@ -1242,7 +1249,7 @@ query Me {
             return await FetchRemoteVideosAsync(video, ResolveBox(endpoint), strategy, searchTerms, textTerms != null, keepEarlierTextResults: true, ct);
         }
 
-        return new ResearchCandidates(candidates, errors);
+        return new ResearchCandidates(candidates, errors, answered);
     }
 
     /// <summary>Adds the same scene's records on other servers after the first record was applied and saved.</summary>

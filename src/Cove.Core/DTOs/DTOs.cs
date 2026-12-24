@@ -2440,6 +2440,11 @@ public record VideoMatchResultCandidateDto
     public string? Date { get; init; }
     public double Confidence { get; init; }
     public List<MatchSignalDto> Signals { get; init; } = [];
+    /// <summary>
+    /// When the candidate was last checked, if that was before the result's own run: that run did not ask its
+    /// server, or got no answer. Null when the run checked it.
+    /// </summary>
+    public DateTime? FoundAt { get; init; }
     /// <summary>A person marked the candidate as not a match since the run. Not stored with it.</summary>
     public bool Rejected { get; init; }
     /// <summary>The video is linked to this record now. Not stored with it.</summary>

@@ -16,6 +16,8 @@ export interface SavedCandidate {
   /** The server's full record has been fetched, so there is something to review and apply. */
   loaded: boolean;
   linked: boolean;
+  /** When it was last checked, if a later run did not check it again. */
+  foundAt?: string;
   /** What the person is reviewing, which is what the import checks the server's record against. */
   reviewed: ReviewedResearch["records"][number];
   /** How the server's record differs from the stored result, once it has been fetched. */
@@ -140,6 +142,7 @@ export function savedRowState(result: VideoMatchResult, minPercent: number) {
         runId: result.runId,
         loaded: false,
         linked: candidate.linked ?? false,
+        foundAt: candidate.foundAt,
         reviewed: reviewedRecord(candidate),
       },
     })),

@@ -160,7 +160,7 @@
         },
         {
           "type": "paragraph",
-          "text": "When you agree with the results, start a run with Apply matches at 95% or higher. A run replaces the results that earlier runs stored for the same videos."
+          "text": "When you agree with the results, start a run with Apply matches at 95% or higher. You can research the same videos again later. A run updates the matches from each server that it asks. Matches from other servers, or from a server that does not answer, stay."
         },
         {
           "type": "paragraph",

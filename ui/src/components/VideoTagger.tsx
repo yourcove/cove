@@ -57,6 +57,7 @@ import {
 import { invalidateVideoMetadataQueries } from "./videoMetadataQueryInvalidation";
 import { MetadataDiff, scalarStatus, summarizeDiff, type DiffSelection } from "./MetadataDiff";
 import { ChangeSummaryLine, MetadataDiffSummary } from "./MetadataDiffSummary";
+import { formatDate } from "../utils/dateFormat";
 import { AppliedMatchDetails } from "./AppliedMatchDetails";
 import { AppliedResearchLine } from "./AppliedResearchLine";
 import { ReviewCoverPanel } from "./ReviewCoverPanel";
@@ -3793,6 +3794,11 @@ function TaggerResultRow({
     result.alsoOn && result.alsoOn.length > 0
       ? `Also on ${[...new Set(result.alsoOn.map((other) => other.serverName))].join(", ")}`
       : null,
+    result.saved?.foundAt ? (
+      <span key="found" title="Later runs did not ask this server, or got no answer from it.">
+        Found earlier, on {formatDate(result.saved.foundAt)}
+      </span>
+    ) : null,
     !isSelected && !showRecord && performerChoices.length > 0
       ? performerChoices.map((choice) => choice.label).join(", ")
       : null,

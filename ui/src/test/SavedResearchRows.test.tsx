@@ -309,6 +309,19 @@ describe("Tagger rows from stored Research results", () => {
     expect(screen.queryByRole("region", { name: "Applied match" })).not.toBeInTheDocument();
   });
 
+  it("says that a match is from an earlier run, and that the latest run had trouble", async () => {
+    renderRows([
+      result(1, {
+        error: "Second: no answer",
+        candidates: [candidate(FIRST, "a1", 0.97, { foundAt: "2025-12-01T10:00:00Z" })],
+      }),
+    ]);
+    expect(screen.getByText(/could not check every server. Second: no answer/)).toBeInTheDocument();
+    expect(screen.getByText("Found earlier, on 2025-12-01")).toBeInTheDocument();
+    // The record has arrived too, so nothing changes after the test.
+    expect(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ })).toBeInTheDocument();
+  });
+
   it("lets the record of an applied match be asked for again", async () => {
     api.findByIds.mockRejectedValueOnce(new Error("offline"));
     renderRows([result(1, { outcome: "Applied", appliedSource: FIRST, appliedRemoteId: "a1" })]);

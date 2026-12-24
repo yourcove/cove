@@ -25,8 +25,9 @@ public static class VideoMatchOutcomes
 }
 
 /// <summary>
-/// What the latest research run found for one video: the outcome and the best candidates with their
-/// confidence and the evidence behind it. One row per video; a later run replaces it.
+/// What research has found for one video so far: the outcome and the best candidates with their confidence
+/// and the evidence behind it. One row per video. A later run replaces what it checked again; candidates
+/// from servers it did not ask, or that did not answer, stay.
 /// </summary>
 public class VideoMatchResult
 {
@@ -45,6 +46,7 @@ public class VideoMatchResult
     /// <summary>The metadata server endpoint or "scraper:&lt;id&gt;" whose record was applied.</summary>
     public string? AppliedSource { get; set; }
     public string? AppliedRemoteId { get; set; }
+    /// <summary>What went wrong in the latest run, also when an earlier outcome stands because of it.</summary>
     public string? Error { get; set; }
     /// <summary>
     /// The best match's records, one per server that holds the scene, in the run's order of preference, as a

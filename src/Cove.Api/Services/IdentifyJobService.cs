@@ -65,7 +65,7 @@ public sealed class IdentifyJobService(
                     .Where(endpoint => !string.IsNullOrWhiteSpace(endpoint))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
-            // It leaves the scrapers out, so it would only replace every stored result with "no candidates".
+            // It leaves the scrapers out, so it would ask nobody and store "no candidates" for every new video.
             if (dryRun && endpoints.Count == 0)
                 throw new InvalidOperationException("A run that applies nothing asks only metadata servers, and none is selected.");
             var sourceOrder = endpoints
@@ -109,6 +109,11 @@ public sealed class IdentifyJobService(
                     messages.Add(message);
             }
 
+            static bool SameEndpoint(string first, string second)
+                => string.Equals(first.Trim().TrimEnd('/'), second.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+            // A match from a server that is no longer set up cannot be applied, so it does not stay.
+            bool IsConfigured(string endpoint) => config.Scraping.MetadataServers.Any(server => SameEndpoint(server.Endpoint, endpoint));
+
             Task<Video> LoadVideoAsync(int videoId) => dbCtx.Videos
                 .Include(entity => entity.Files).ThenInclude(file => file.Fingerprints)
                 .Include(entity => entity.VideoTags)
@@ -141,6 +146,8 @@ public sealed class IdentifyJobService(
                     string? appliedSource = null;
                     string? appliedRemoteId = null;
                     string? mergeSource = null;
+                    // Which servers were checked in full: only their earlier matches are replaced.
+                    IReadOnlyList<string> answered = [];
                     // The best match's record on each server, so that applying it later chooses as this run would.
                     IReadOnlyList<MatchServerRecordDto>? records = null;
 
@@ -155,6 +162,7 @@ public sealed class IdentifyJobService(
                         try
                         {
                             scored = await evidence.ScoreAsync(video, candidates, ct);
+                            answered = gathered.AnsweredEndpoints;
                             foreach (var candidate in scored)
                             {
                                 logger.LogTrace(
@@ -282,7 +290,8 @@ public sealed class IdentifyJobService(
                     dbCtx.ChangeTracker.Clear();
                     await evidence.SaveResultAsync(
                         video.Id, runId, outcome, threshold, scored, records, appliedSource, appliedRemoteId,
-                        videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null, ct);
+                        videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null,
+                        endpoint => IsConfigured(endpoint) && !answered.Any(other => SameEndpoint(other, endpoint)), ct);
 
                     switch (outcome)
                     {

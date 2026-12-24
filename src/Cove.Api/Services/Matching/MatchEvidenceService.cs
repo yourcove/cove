@@ -112,7 +112,11 @@ public sealed class MatchEvidenceService(CoveContext db)
         return MatchScorer.Score(local, candidates);
     }
 
-    /// <summary>Replaces the video's stored result with this run's. Saves on its own.</summary>
+    /// <summary>
+    /// Stores what a run found for the video, together with the earlier matches the run did not check again.
+    /// Saves on its own.
+    /// </summary>
+    /// <param name="keepsEarlier">Whether the earlier matches of a server, by endpoint, were left unchecked and stay.</param>
     public async Task SaveResultAsync(
         int videoId,
         string runId,
@@ -123,37 +127,71 @@ public sealed class MatchEvidenceService(CoveContext db)
         string? appliedSource,
         string? appliedRemoteId,
         string? error,
+        Func<string, bool> keepsEarlier,
         CancellationToken ct)
     {
+        var earlier = await GetResultAsync(videoId, ct);
+        var linkedKeys = (await db.Set<VideoRemoteId>().AsNoTracking()
+                .Where(link => link.VideoId == videoId)
+                .Select(link => new { link.Endpoint, link.RemoteId })
+                .ToListAsync(ct))
+            .Select(link => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId))
+            .ToHashSet();
+        var merged = StoredResultMerge.Merge(
+            earlier,
+            new VideoMatchResultDto
+            {
+                VideoId = videoId,
+                RunId = runId,
+                EvaluatedAt = DateTime.UtcNow,
+                Outcome = outcome,
+                Threshold = threshold,
+                Candidates = scored.Where(candidate => !candidate.Rejected).Select(ToStoredCandidate).ToList(),
+                Records = records is { Count: > 0 } ? [.. records] : null,
+                AppliedSource = appliedSource,
+                AppliedRemoteId = appliedRemoteId,
+                Error = error,
+            },
+            scored.Select(candidate => MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)).ToHashSet(),
+            keepsEarlier,
+            linkedKeys);
+
         var result = await db.VideoMatchResults.FirstOrDefaultAsync(existing => existing.VideoId == videoId, ct);
         if (result == null)
         {
             result = new VideoMatchResult { VideoId = videoId };
             db.VideoMatchResults.Add(result);
         }
+        result.Error = error;
+        if (merged != null)
+            Fill(result, merged);
+        await db.SaveChangesAsync(ct);
+    }
 
-        var kept = scored.Where(candidate => !candidate.Rejected).ToList();
-        var best = kept.FirstOrDefault();
-        // The best match's own records come first in line for the places, so each can be shown with its
-        // evidence when it is the one applied.
-        var recordKeys = (records ?? []).Select(record => MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)).ToHashSet();
-        var stored = kept
-            .OrderBy(candidate => recordKeys.Contains(MatchScorer.CandidateKey(candidate.Match.Endpoint, candidate.Match.Id)) ? 0 : 1)
+    private static void Fill(VideoMatchResult result, VideoMatchResultDto merged)
+    {
+        // The best match's own records, and the one on the video, come first in line for the places, so each
+        // can be shown with its evidence.
+        var firstKeys = (merged.Records ?? []).Select(record => MatchScorer.CandidateKey(record.Endpoint, record.RemoteId)).ToHashSet();
+        if (merged.AppliedSource != null && merged.AppliedRemoteId != null)
+            firstKeys.Add(MatchScorer.CandidateKey(merged.AppliedSource, merged.AppliedRemoteId));
+        var stored = merged.Candidates
+            .OrderBy(candidate => firstKeys.Contains(KeyOf(candidate)) ? 0 : 1)
             .ThenByDescending(candidate => candidate.Confidence)
             .Take(StoredCandidateLimit)
-            .OrderByDescending(candidate => candidate.Confidence);
-        result.RunId = runId;
-        result.EvaluatedAt = DateTime.UtcNow;
-        result.Outcome = outcome;
-        result.Threshold = threshold;
-        result.BestConfidence = best?.Confidence;
-        result.CandidatesJson = JsonSerializer.Serialize(stored.Select(ToStoredCandidate).ToList(), JsonOptions);
-        result.RecordsJson = records is { Count: > 0 } ? JsonSerializer.Serialize(records, JsonOptions) : null;
+            .OrderByDescending(candidate => candidate.Confidence)
+            .Select(candidate => candidate with { Rejected = false, Linked = false })
+            .ToList();
+        result.RunId = merged.RunId;
+        result.EvaluatedAt = merged.EvaluatedAt;
+        result.Outcome = merged.Outcome;
+        result.Threshold = merged.Threshold;
+        result.BestConfidence = merged.Candidates.Count == 0 ? null : merged.Candidates.Max(candidate => candidate.Confidence);
+        result.CandidatesJson = JsonSerializer.Serialize(stored, JsonOptions);
+        result.RecordsJson = merged.Records is { Count: > 0 } ? JsonSerializer.Serialize(merged.Records, JsonOptions) : null;
         result.RunOutcome = null;
-        result.AppliedSource = appliedSource;
-        result.AppliedRemoteId = appliedRemoteId;
-        result.Error = error;
-        await db.SaveChangesAsync(ct);
+        result.AppliedSource = merged.AppliedSource;
+        result.AppliedRemoteId = merged.AppliedRemoteId;
     }
 
     public async Task<VideoMatchResultDto?> GetResultAsync(int videoId, CancellationToken ct)
