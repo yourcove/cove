@@ -2026,6 +2026,52 @@ public sealed class FileHealthTests : IAsyncLifetime
         Assert.Equal("0x617C6062", layout!.Boxes[^1].Type);
     }
 
+    [Theory]
+    [InlineData("<x:xmpmeta keyword=\"123456\"></x:xmpmeta>")]
+    [InlineData("<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta></x:xmpmeta><?xpacket end=\"w\"?>")]
+    public async Task TheDiagnosticLayoutCallsXmpTextAfterACompleteMovieHarmless(string tail)
+    {
+        var path = Path.Combine(root, "library", "xmp.mp4");
+        var xmp = System.Text.Encoding.ASCII.GetBytes(tail);
+        byte[] ftyp = Box("ftyp", 16, 16, "isom"u8.ToArray()), moov = Box("moov", 24, 24), mdat = Box("mdat", 40, 40);
+
+        foreach (var movie in new byte[][] { [.. ftyp, .. moov, .. mdat], [.. ftyp, .. mdat, .. moov] })
+        {
+            await File.WriteAllBytesAsync(path, [.. movie, .. xmp]);
+            var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+            Assert.StartsWith("The movie is complete", layout!.Summary);
+            Assert.Contains("XMP", layout.Summary);
+            Assert.Contains("which Cove accepts", layout.Summary);
+            Assert.Equal(3, layout.Boxes.Count);
+            Assert.Equal(xmp.Length, layout.TrailingBytes);
+        }
+
+        // The scan rejects the same text when the movie is incomplete or fragmented, so it is not called harmless there.
+        foreach (var movie in new byte[][] { [.. ftyp, .. mdat], [.. ftyp, .. moov], [.. ftyp, .. moov, .. Box("moof", 8, 8), .. mdat] })
+        {
+            await File.WriteAllBytesAsync(path, [.. movie, .. xmp]);
+            var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+            Assert.DoesNotContain("which Cove accepts", layout!.Summary);
+            Assert.True(layout.Boxes[^1].MissingBytes > 0);
+        }
+    }
+
+    [Theory]
+    [InlineData("udta")]
+    [InlineData("mdat")]
+    // Printable, so the scan reads it as a box, although the report shows the type as hex.
+    [InlineData("a|`b")]
+    public async Task TheDiagnosticLayoutReportsACutBoxAfterACompleteMovieAsTheScanDoes(string type)
+    {
+        var path = Path.Combine(root, "library", "cut-tail.mp4");
+        await File.WriteAllBytesAsync(path, [.. Box("ftyp", 16, 16, "isom"u8.ToArray()), .. Box("mdat", 40, 40), .. Box("moov", 24, 24), .. Box(type, 64, 20)]);
+
+        Assert.NotNull(await ScanFileValidator.ValidateDeclaredContainerLengthAsync(path, CancellationToken.None));
+        var layout = await FileHealthDiagnostics.ReadIsoBmffLayoutAsync(path, CancellationToken.None);
+        Assert.Equal(44, layout!.Boxes[^1].MissingBytes);
+        Assert.Contains("44 bytes are missing", layout.Summary);
+    }
+
     [Fact]
     public async Task TheDiagnosticReportRedactsTheRecordedPathAndStillReportsAFileItCannotRead()
     {
