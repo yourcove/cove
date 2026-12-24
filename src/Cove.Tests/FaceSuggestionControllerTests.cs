@@ -7,6 +7,7 @@ using Cove.Core.Entities.Auth;
 using Cove.Core.Events;
 using Cove.Core.Interfaces;
 using Cove.Data;
+using Cove.Data.Repositories;
 using Cove.Data.Services;
 using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
@@ -1120,6 +1121,36 @@ public sealed class FaceSuggestionControllerTests
         string[] everyFace = ["Linked first", "Linked second", "Suggests an external performer", "Suggests first", "Suggests second"];
         Assert.Equal(everyFace, await ListLabelsAsync(topSuggestionPerformersModifier: "EXCLUDES"));
         Assert.Equal(everyFace, await ListLabelsAsync(performersModifier: "INCLUDES"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SuggestionConfidenceSortGroupsByShownPercentThenPerformerAndFaceId(bool filtered)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        static Face Suggested(int id, string name, int performerId, float confidence) => new()
+        {
+            Id = id,
+            TopSuggestionPerformerId = performerId,
+            TopSuggestionPerformerName = name,
+            TopSuggestionConfidence = confidence,
+            UpdatedAt = DateTime.UtcNow.AddMinutes(id),
+        };
+        context.Faces.AddRange(
+            Suggested(1, "Beth", 1, 99.4f),
+            Suggested(2, "Alice", 2, 98.5f),
+            Suggested(3, "Alice", 3, 99f),
+            Suggested(4, "Alice", 2, 99f),
+            Suggested(5, "Alice", 2, 99f),
+            Suggested(6, "Alice", 2, 98.4f));
+        await context.SaveChangesAsync(ct);
+
+        var filter = filtered ? new FaceFilter { MinSuggestionConfidence = 90 } : null;
+        var (items, _) = await new FaceRepository(context).FindAsync(filter, new FindFilter { Sort = "suggestion_confidence" }, ct);
+        Assert.Equal([2, 4, 5, 3, 1, 6], items.Select(face => face.Id));
     }
 
     [Fact]

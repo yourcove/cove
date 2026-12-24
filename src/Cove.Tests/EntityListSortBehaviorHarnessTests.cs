@@ -1360,7 +1360,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
         return sortKey switch
         {
             // Composite review ordering: direction-agnostic (ignores the toggle).
-            "suggestion_confidence" => faces.OrderByDescending(face => face.UpdatedAt).ThenBy(face => face.Id).Select(face => face.Id).ToArray(),
+            "suggestion_confidence" => faces.OrderBy(face => face.Id).Select(face => face.Id).ToArray(),
             "created" => OrderWithDirectionalIdTieBreaker(faces, face => face.CreatedAt, descending),
             "updated" => OrderWithDirectionalIdTieBreaker(faces, face => face.UpdatedAt, descending),
             "label" => OrderWithDirectionalIdTieBreaker(faces, FaceLabel, descending),
