@@ -74,8 +74,9 @@ export function parseDateFilterValue(value: string | undefined, reference: Date,
  * period, as on the server, and any other value covers one day.
  */
 export function parseDateFilterPeriod(value: string | undefined, reference: Date): { start: number; end: number } {
-  const start = parseDateFilterValue(value, reference, true);
-  const partial = /^(\d{4})(?:-(\d{2}))?$/.exec(value?.trim() ?? "");
+  const trimmed = value?.trim();
+  const start = parseDateFilterValue(trimmed, reference, true);
+  const partial = /^(\d{4})(?:-(\d{2}))?$/.exec(trimmed ?? "");
   if (!partial || !Number.isFinite(start)) return { start, end: start };
 
   const end = new Date(start);

@@ -45,8 +45,8 @@ public readonly record struct PartialDate(DateOnly? Value, DatePrecision Precisi
     }
 
     /// <summary>
-    /// Also reads other spellings of a date, such as 2015/03/02, 2015-3, or March 2015, and keeps the precision
-    /// of those that name no day.
+    /// Also reads other spellings of a date, such as 2015/03/02. The usual spellings of a month, such as 2015-3
+    /// or March 2015, keep month precision; anything else that .NET can read counts as a full date.
     /// </summary>
     public static bool TryParseAnySpelling(string? input, out PartialDate result)
     {

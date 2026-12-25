@@ -201,6 +201,7 @@ describe("partial date filters on group items", () => {
   const dates = [undefined, "2014-12-31", "2015", "2015-03-15", "2015-12-31", "2016-01-01"];
   it.each<[DateCriterion["modifier"], string, string | undefined, number[]]>([
     ["EQUALS", "2015", undefined, [2, 3, 4]],
+    ["EQUALS", " 2015-03 ", undefined, [3]],
     ["EQUALS", "2015-03", undefined, [3]],
     ["EQUALS", "2015-03-15", undefined, [3]],
     ["NOT_EQUALS", "2015", undefined, [0, 1, 5]],
