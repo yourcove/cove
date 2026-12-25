@@ -203,6 +203,7 @@ public class ConfigService
                         ApiKey = box.ApiKey,
                         Name = box.Name,
                         MaxRequestsPerMinute = box.MaxRequestsPerMinute,
+                        UserAgent = box.UserAgent,
                     })
                     .ToList(),
                 ScraperPreferences = cfg.Scraping.ScraperPreferences
@@ -655,6 +656,7 @@ public class ConfigService
                 ApiKey = box.ApiKey?.Trim() ?? string.Empty,
                 Name = box.Name?.Trim() ?? string.Empty,
                 MaxRequestsPerMinute = box.MaxRequestsPerMinute > 0 ? box.MaxRequestsPerMinute : 240,
+                UserAgent = box.UserAgent?.Trim() ?? string.Empty,
             })
             .DistinctBy(box => box.Endpoint, StringComparer.OrdinalIgnoreCase)
             .ToList();

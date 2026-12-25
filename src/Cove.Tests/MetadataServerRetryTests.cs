@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Cove.Api.Services;
+using Cove.Core.Common;
 using Cove.Core.DTOs;
 using Cove.Core.Interfaces;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -101,9 +102,49 @@ public class MetadataServerRetryTests
         Assert.Equal(1, run.Requests);
     }
 
-    private sealed record Run(MetadataServerValidationResultDto Result, int Requests, List<TimeSpan> Waits);
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task WithoutAConfiguredUserAgent_RequestsNameCove(string configured)
+    {
+        var run = await ValidateAsync(configured, Json(Ok));
 
-    private static async Task<Run> ValidateAsync(params HttpResponseMessage[] responses)
+        Assert.Equal([$"Cove/{CoveVersion.Numeric} (+https://github.com/yourcove/cove)"], run.UserAgents);
+    }
+
+    [Fact]
+    public async Task AConfiguredUserAgent_IsSentOnEveryTry()
+    {
+        const string browser = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+
+        var run = await ValidateAsync($" {browser} ", Status(HttpStatusCode.ServiceUnavailable), Json(Ok));
+
+        Assert.Equal([browser, browser], run.UserAgents);
+    }
+
+    [Fact]
+    public async Task AFirewallsBlockPage_IsReportedAsBlockedRatherThanAsAnInvalidEndpoint()
+    {
+        var blocked = new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("<!DOCTYPE html><html><title>Sorry, you have been blocked</title></html>", Encoding.UTF8, "text/html"),
+        };
+
+        var run = await ValidateAsync(blocked, Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(1, run.Requests);
+        Assert.StartsWith("Request blocked: https://retry.example/graphql", run.Result.Status);
+        Assert.Contains("HTTP 403", run.Result.Status);
+        Assert.Contains("User agent", run.Result.Status);
+    }
+
+    private sealed record Run(MetadataServerValidationResultDto Result, int Requests, List<TimeSpan> Waits, List<string> UserAgents);
+
+    private static Task<Run> ValidateAsync(params HttpResponseMessage[] responses)
+        => ValidateAsync(string.Empty, responses);
+
+    private static async Task<Run> ValidateAsync(string userAgent, params HttpResponseMessage[] responses)
     {
         var handler = new QueueHandler(responses);
         var waits = new List<TimeSpan>();
@@ -118,9 +159,9 @@ public class MetadataServerRetryTests
         };
 
         var result = await service.ValidateAsync(
-            new MetadataServerDto { Endpoint = "https://retry.example/graphql", ApiKey = "key", Name = "Retry Box" },
+            new MetadataServerDto { Endpoint = "https://retry.example/graphql", ApiKey = "key", Name = "Retry Box", UserAgent = userAgent },
             TestContext.Current.CancellationToken);
-        return new Run(result, handler.Requests, waits);
+        return new Run(result, handler.Requests, waits, handler.UserAgents);
     }
 
     private static HttpResponseMessage Json(string body)
@@ -133,7 +174,12 @@ public class MetadataServerRetryTests
     {
         public int Requests { get; private set; }
 
+        public List<string> UserAgents { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(responses[Requests++]);
+        {
+            UserAgents.Add(request.Headers.UserAgent.ToString());
+            return Task.FromResult(responses[Requests++]);
+        }
     }
 }

@@ -970,6 +970,44 @@ blobs_path: /root/.stash/blobs
     }
 
     [Fact]
+    public void MergeStashConfigIntoCoveConfig_KeepsTheUserAgentOfAConfiguredServer()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"stash-config-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var configPath = Path.Combine(tempDir, "config.yml");
+
+        try
+        {
+            File.WriteAllText(configPath, """
+stash_boxes:
+  - endpoint: https://stash-box.example/graphql
+    api_key: new-key
+    name: Example Box
+""");
+
+            var stashConfig = InvokePrivateStatic(typeof(StashMigrationService), "ParseStashConfig", configPath);
+            var dto = new CoveConfigDto();
+            dto.Scraping.MetadataServers.Add(new MetadataServerDto
+            {
+                Endpoint = "https://stash-box.example/graphql",
+                ApiKey = "old-key",
+                Name = "Example Box",
+                UserAgent = "Custom/1.0",
+            });
+
+            InvokePrivateStatic(typeof(StashMigrationService), "MergeStashConfigIntoCoveConfig", dto, stashConfig!);
+
+            var server = Assert.Single(dto.Scraping.MetadataServers);
+            Assert.Equal("new-key", server.ApiKey);
+            Assert.Equal("Custom/1.0", server.UserAgent);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    [Fact]
     public void MergeStashConfigIntoCoveConfig_ImportsMetadataServers()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"stash-config-{Guid.NewGuid():N}");

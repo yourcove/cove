@@ -2684,6 +2684,8 @@ export interface MetadataServer {
   apiKey: string;
   name: string;
   maxRequestsPerMinute: number;
+  /** The User-Agent sent to this server; empty sends Cove's own. */
+  userAgent?: string;
 }
 
 export interface IdentifyDefaultsConfig {

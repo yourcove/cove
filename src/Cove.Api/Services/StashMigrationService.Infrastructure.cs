@@ -499,6 +499,8 @@ WHERE files.zip_file_id IS NOT NULL";
 
             if (metadataServerIndexes.TryGetValue(endpoint, out var existingIndex))
             {
+                // Stash has no such setting, so the one made in Cove stays.
+                normalizedServer = normalizedServer with { UserAgent = metadataServers[existingIndex].UserAgent };
                 if (string.IsNullOrWhiteSpace(normalizedServer.ApiKey) && !string.IsNullOrWhiteSpace(metadataServers[existingIndex].ApiKey))
                 {
                     normalizedServer = normalizedServer with { ApiKey = metadataServers[existingIndex].ApiKey };

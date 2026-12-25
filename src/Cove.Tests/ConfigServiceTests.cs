@@ -91,6 +91,38 @@ public sealed class ConfigServiceTests
     }
 
     [Fact]
+    public async Task ConfigUpdate_PersistsAMetadataServersUserAgent()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempRoot, "cove-config.json");
+        var configuration = new CoveConfiguration();
+        var service = new ConfigService(
+            configuration,
+            NullLogger<ConfigService>.Instance,
+            configPath);
+
+        try
+        {
+            var dto = service.GetConfig();
+            dto.Scraping.MetadataServers.Add(new MetadataServerDto { Endpoint = "https://metadata.example/graphql", UserAgent = " Custom/1.0 " });
+            await service.SaveConfigAsync(dto);
+
+            var persisted = JsonSerializer.Deserialize<CoveConfigDto>(
+                await File.ReadAllTextAsync(configPath, TestContext.Current.CancellationToken),
+                JsonOptions);
+            Assert.Equal("Custom/1.0", Assert.Single(configuration.Scraping.MetadataServers).UserAgent);
+            Assert.NotNull(persisted);
+            Assert.Equal("Custom/1.0", Assert.Single(persisted.Scraping.MetadataServers).UserAgent);
+            Assert.Equal("Custom/1.0", Assert.Single(service.GetConfig().Scraping.MetadataServers).UserAgent);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UiUpdate_PersistsSfwMode()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");

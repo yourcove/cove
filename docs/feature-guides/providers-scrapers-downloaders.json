@@ -102,6 +102,10 @@
         },
         {
           "type": "paragraph",
+          "text": "Leave User agent empty unless the server blocks Cove. If Validate reports Request blocked, select Use this browser's, then select Validate again."
+        },
+        {
+          "type": "paragraph",
           "text": "Servers call a video record a scene. In Cove it is still a video."
         }
       ]

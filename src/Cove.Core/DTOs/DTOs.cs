@@ -2047,6 +2047,7 @@ public record MetadataServerDto
     public string ApiKey { get; init; } = "";
     public string Name { get; init; } = "";
     public int MaxRequestsPerMinute { get; init; } = 240;
+    public string UserAgent { get; init; } = "";
 }
 
 public record MetadataServerValidationResultDto(bool Valid, string Status, string? Username);
