@@ -837,8 +837,8 @@ export function DateEditor({
           </div>
           {allowRelative && (
             <p className="text-sm text-muted-foreground">
-              Use an exact date or an offset such as -7d, -1y3m, or +2w. Combine y, m, w, and d from largest to
-              smallest; use 0d for today.
+              Use a date, a year such as 2015, a month such as 2015-03, or an offset such as -7d, -1y3m, or +2w. Combine
+              y, m, w, and d from largest to smallest; use 0d for today.
             </p>
           )}
         </div>
