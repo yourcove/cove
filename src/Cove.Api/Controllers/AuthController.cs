@@ -510,11 +510,19 @@ public class AuthController : ControllerBase
         var p = _principalAccessor.Current;
         if (p?.UserId is not int userId)
             return Unauthorized(new { code = "UNAUTHORIZED" });
+        // The lockout refuses the password here too, or a stolen session, which keeps working during
+        // the lockout, could go on guessing it. The password is not checked, so the answer says nothing about it.
+        if ((await _users.GetAsync(userId, ct))?.IsLocked == true)
+        {
+            await _audit.LogAsync(AuditActions.PasswordChange, AuditOutcomes.Fail, p,
+                "user", userId.ToString(CultureInfo.InvariantCulture), new { reason = "locked" }, ct);
+            return BadRequest(new { code = "ACCOUNT_LOCKED", message = "Too many incorrect passwords. Wait 15 minutes, then try again." });
+        }
         var ok = await _users.VerifyPasswordAsync(userId, req.CurrentPassword, ct);
         if (!ok)
         {
             // Count it like a failed sign-in, so a stolen session cannot be used to guess the password
-            // without limit: the lockout also suspends the session. As in Login, an account without a password is not counted.
+            // without limit. As in Login, an account without a password is not counted.
             var hasPassword = (await _users.GetAsync(userId, ct))?.HasPassword == true;
             if (hasPassword)
                 await _users.RecordLoginFailureAsync(userId, ct);

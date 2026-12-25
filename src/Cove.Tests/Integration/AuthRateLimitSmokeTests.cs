@@ -80,6 +80,30 @@ public sealed class AuthRateLimitSmokeTests
     }
 
     [Fact]
+    public async Task A_locked_account_cannot_change_its_password_even_with_the_right_current_password()
+    {
+        using var factory = await StartAsync();
+        var hash = PasswordHasher.HashPassword("right password");
+        await SetPasswordHashAsync(factory, hash);
+        await factory.WithDbContextAsync(async db =>
+        {
+            await db.Users.Where(user => user.Id == CoveWebApplicationFactory.TestUserId).ExecuteUpdateAsync(setters => setters
+                .SetProperty(user => user.IsLocked, true)
+                .SetProperty(user => user.FailedLoginCount, UserService.MaxFailedLogins)
+                .SetProperty(user => user.LockedUntil, DateTime.UtcNow.AddMinutes(10)));
+        });
+        using var client = factory.CreateAuthenticatedClient();
+
+        Assert.Equal(HttpStatusCode.BadRequest, await ChangePasswordAsync(client, "right password", "203.0.113.1"));
+
+        var user = await factory.WithDbContextAsync(db =>
+            db.Users.AsNoTracking().SingleAsync(user => user.Id == CoveWebApplicationFactory.TestUserId));
+        Assert.Equal(hash, user.PasswordHash);
+        Assert.True(user.IsLocked);
+        Assert.Equal(UserService.MaxFailedLogins, user.FailedLoginCount);
+    }
+
+    [Fact]
     public async Task Changing_the_password_clears_earlier_wrong_current_passwords()
     {
         using var factory = await StartAsync();
