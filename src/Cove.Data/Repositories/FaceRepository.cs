@@ -71,7 +71,7 @@ public class FaceRepository : IFaceRepository
 
         query = FilterHelpers.ApplyString(query, filter.LabelCriterion, face => face.Label);
         query = FilterHelpers.ApplyString(query, filter.PrimarySourceKeyCriterion, face => face.PrimarySourceKey);
-        query = FaceQueryHelpers.ApplyAppearancePathCriterion(_db, query, filter.PathCriterion);
+        query = await FaceQueryHelpers.ApplyAppearancePathCriterionAsync(_db, query, filter.PathCriterion, ct);
         query = FilterHelpers.ApplyInt(query, filter.DetectionCountCriterion, face => face.DetectionCount);
         query = FilterHelpers.ApplyInt(query, filter.AppearanceCountCriterion, face => face.AppearanceCount);
         query = FilterHelpers.ApplyInt(query, filter.FrameSampleCountCriterion, face => face.FrameSampleCount);

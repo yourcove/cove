@@ -235,6 +235,79 @@ public class AiCoreControllerTests
         Assert.Equal(["melissa"], await ListFaceLabelsAsync(controller, "D:/Videos/Melissa/", null, ct));
         // "Not under" means never seen in that folder, so the face also seen in Jane-Other is still excluded.
         Assert.Equal(["melissa", "sibling"], await ListFaceLabelsAsync(controller, @"D:\Videos\Jane", "NOT_UNDER_PATH", ct));
+        Assert.Equal(["jane", "sibling"], await ListFaceLabelsAsync(controller, @"D:\Videos\Melissa", "NOT_UNDER_PATH", ct));
+        // A drive covers videos and images alike, and the full path of one file counts as being under itself.
+        Assert.Equal(["jane", "melissa", "sibling"], await ListFaceLabelsAsync(controller, @"D:\", "UNDER_PATH", ct));
+        Assert.Empty(await ListFaceLabelsAsync(controller, @"D:\", "NOT_UNDER_PATH", ct));
+        Assert.Equal(["melissa"], await ListFaceLabelsAsync(controller, "D:/Videos/Melissa/still.jpg", "UNDER_PATH", ct));
+        Assert.Equal(["jane", "sibling"], await ListFaceLabelsAsync(controller, "D:/Videos/Jane-Other/scene.mp4", "UNDER_PATH", ct));
+        Assert.Empty(await ListFaceLabelsAsync(controller, "D:/Videos/Nobody", "UNDER_PATH", ct));
+    }
+
+    [Fact]
+    public async Task FacesController_List_FiltersByFoldersInsideAZipArchive()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var archive = new Folder { Path = @"D:\Comics\book.zip#virtual", ModTime = DateTime.UtcNow };
+        Image Page(string name)
+        {
+            var image = new Image { Title = name };
+            // The name of an image in an archive keeps the folders it has there.
+            image.Files.Add(new ImageFile { Basename = name, ParentFolder = archive, Size = 1024, ModTime = DateTime.UtcNow });
+            return image;
+        }
+        var pages = new[] { Page("chapter1/01.jpg"), Page("chapter10/01.jpg"), Page("cover.jpg") };
+        var faces = new[] { "one", "ten", "cover" }.Select(label => new Face { Label = label }).ToArray();
+        context.Images.AddRange(pages);
+        context.Faces.AddRange(faces);
+        await context.SaveChangesAsync(ct);
+        context.FaceAppearances.AddRange(faces.Zip(pages, (face, page) =>
+            new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Image, HostId = page.Id, SourceKey = "ext:ai.faces" }));
+        await context.SaveChangesAsync(ct);
+        var controller = CreateFacesController(context);
+
+        Assert.Equal(["one"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter1", "UNDER_PATH", ct));
+        Assert.Equal(["cover", "ten"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter1", "NOT_UNDER_PATH", ct));
+        Assert.Equal(["ten"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter10/01.jpg", "UNDER_PATH", ct));
+        Assert.Equal(["cover", "one", "ten"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual", "UNDER_PATH", ct));
+    }
+
+    [Fact]
+    public async Task FacesController_List_PathFilterIgnoresVideosTheReaderCannotOpen()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var ct = TestContext.Current.CancellationToken;
+        await using (var seed = database.CreateContext())
+        {
+            var video = CreateVideo("clip", @"D:\Library\Videos", "clip.mp4");
+            var image = CreateImage("still", @"D:\Library\Images", "still.jpg");
+            var inVideo = new Face { Label = "in video" };
+            var inImage = new Face { Label = "in image" };
+            seed.AddRange(video, image, inVideo, inImage);
+            await seed.SaveChangesAsync(ct);
+            seed.FaceAppearances.AddRange(
+                new FaceAppearance { FaceId = inVideo.Id, HostType = FaceAppearanceHostType.Video, HostId = video.Id, SourceKey = "ext:ai.faces" },
+                new FaceAppearance { FaceId = inImage.Id, HostType = FaceAppearanceHostType.Image, HostId = image.Id, SourceKey = "ext:ai.faces" });
+            await seed.SaveChangesAsync(ct);
+        }
+        var reader = new CurrentPrincipalAccessor();
+        reader.Set(new CovePrincipal
+        {
+            UserId = 1,
+            Username = "images-only",
+            Kind = PrincipalKind.User,
+            Permissions = new HashSet<string> { Permissions.FacesRead, Permissions.FilesRead, Permissions.ImagesRead },
+            Roles = new HashSet<string>(),
+        });
+        await using var context = new CoveContext(database.CreateOptions(), reader);
+        var controller = CreateFacesController(context, reader);
+
+        // The filter must not tell the reader where a video they cannot open is stored.
+        Assert.Equal(["in image"], await ListFaceLabelsAsync(controller, "D:/Library", "UNDER_PATH", ct));
+        Assert.Equal(["in video"], await ListFaceLabelsAsync(controller, "D:/Library", "NOT_UNDER_PATH", ct));
     }
 
     [Fact]

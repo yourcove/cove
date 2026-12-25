@@ -69,7 +69,7 @@ public partial class FacesController
         var decisions = db.FaceSuggestionDecisions.Where(d => d.UserId == userId);
         var rejected = decisions.Where(d => d.PerformerId == performerId && d.Decision == FaceSuggestionDecisionValues.Reject);
         var query = db.Faces.AsNoTracking().Where(f => !f.Ignored && f.MergedIntoFaceId == null && f.PerformerId == null);
-        query = FaceQueryHelpers.ApplyAppearancePathCriterion(db, query, pathCriterion);
+        query = await FaceQueryHelpers.ApplyAppearancePathCriterionAsync(db, query, pathCriterion, cancellationToken);
         if (!string.IsNullOrWhiteSpace(q))
         {
             var term = q.Trim().ToLowerInvariant();

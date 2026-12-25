@@ -98,6 +98,10 @@ public static class FilterExpressionQuery
         return ids == null ? input : input.Where(entity => ids.Any(id => id == entity.Id));
     }
 
+    /// <summary>Whether <see cref="MatchingAny"/> can read <paramref name="branch"/> together with the other branches that test only the row.</summary>
+    internal static bool TestsOnlyTheRow<TEntity>(IQueryable<TEntity> branch, IQueryable<TEntity> root)
+        => TryGetRowConditions(branch.Expression, root.Expression, Expression.Parameter(typeof(TEntity), "entity"), out _);
+
     /// <summary>
     /// The conditions of <paramref name="branch"/> as one expression over <paramref name="row"/>, when the branch
     /// is only <c>Where</c> calls on <paramref name="root"/> and each of them tests the row's own columns.

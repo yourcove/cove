@@ -2277,7 +2277,7 @@ public partial class FacesController(
             similarFaceQuery = otherPerformer.Value
                 ? similarFaceQuery.Where(f => f.PerformerId != null && f.PerformerId != sourceFace.PerformerId)
                 : similarFaceQuery.Where(f => f.PerformerId == null || f.PerformerId == sourceFace.PerformerId);
-        similarFaceQuery = FaceQueryHelpers.ApplyAppearancePathCriterion(db, similarFaceQuery, pathCriterion);
+        similarFaceQuery = await FaceQueryHelpers.ApplyAppearancePathCriterionAsync(db, similarFaceQuery, pathCriterion, cancellationToken);
 
         List<FaceProfileSearch.Match> matches;
         if (otherPerformer == true)
