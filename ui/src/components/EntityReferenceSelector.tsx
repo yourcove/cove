@@ -961,11 +961,17 @@ async function getEntityReference(entityType: EntityReferenceType, id: number): 
 
 function toFaceOption(face: Face): EntityReferenceOption {
   const label = face.label?.trim() || face.performerName?.trim() || "Unidentified face";
+  // Search also finds a face by its suggested performer, so name that performer or the match looks unrelated.
+  const suggestedName = face.performerId ? undefined : face.topSuggestion?.performerName;
   return {
     id: face.id,
     label,
     secondaryLabel:
-      face.performerName && face.performerName !== label ? face.performerName : face.primarySourceKey || undefined,
+      face.performerName && face.performerName !== label
+        ? face.performerName
+        : suggestedName && suggestedName !== label
+          ? `Suggested: ${suggestedName}`
+          : face.primarySourceKey || undefined,
   };
 }
 
