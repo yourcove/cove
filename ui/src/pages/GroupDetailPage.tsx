@@ -1370,7 +1370,7 @@ function GroupItemsPanel({
             <div
               className={`relative h-full rounded-lg ${isDragging ? "opacity-50" : ""} ${isOver ? "outline outline-2 outline-accent" : ""}`}
             >
-              {/* The handle is handed to the card, which shows it in its own row of hover buttons. */}
+              {/* The handle is handed to the card, which shows it in its own row of controls. */}
               <CardCornerActionContext.Provider
                 value={
                   <button

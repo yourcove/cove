@@ -64,7 +64,7 @@ export function RouteCardLinkOverlay({
 }
 
 /**
- * One more button for a card's top-left hover row, supplied by the list the card is shown in (a
+ * One more button for a card's top-left control row, supplied by the list the card is shown in (a
  * reorder handle, say). It is rendered inside the card, beside the selection toggle, so it moves,
  * scales and is themed with the card's own buttons.
  */

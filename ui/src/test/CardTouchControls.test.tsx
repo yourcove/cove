@@ -48,7 +48,8 @@ function expectHiddenOnlyForMouse(control: HTMLElement) {
   expect(control).toHaveClass(
     "md:pointer-fine:opacity-0",
     "md:pointer-fine:group-hover:opacity-100",
-    "md:pointer-fine:focus:opacity-100",
+    "md:pointer-fine:focus-visible:opacity-100",
+    "[@media(hover:none)]:opacity-100",
   );
 }
 
@@ -103,6 +104,17 @@ describe("card controls on touch screens", () => {
     renderCard(cards.video(), auth);
     expect(screen.queryByRole("button", { name: "Save for Later" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Select / })).toBeInTheDocument();
+  });
+
+  it("does not offer Save for Later to a user who cannot read that type", () => {
+    const auth = {
+      user: { id: "3", kind: "user" },
+      hasPermission: (permission: string) => !permission.startsWith("performers"),
+    } as unknown as AuthContextValue;
+    renderCard(cards.performer(), auth);
+    expect(screen.queryByRole("button", { name: "Save for Later" })).not.toBeInTheDocument();
+    renderCard(cards.video(), auth);
+    expect(screen.getByRole("button", { name: "Save for Later" })).toBeInTheDocument();
   });
 
   it("puts the rating below the controls where they stay visible", () => {
