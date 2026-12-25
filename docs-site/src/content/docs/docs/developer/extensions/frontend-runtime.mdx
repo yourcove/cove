@@ -171,6 +171,8 @@ known, the paginator corrects an out-of-range `filter.page` through `onFilterCha
 reset a deep page while the count is zero or still loading. The pager inside `DetailListToolbar`
 uses `Pagination above results` by default and can be renamed with `paginationAriaLabel`.
 
+When your data source limits the page size, set `maxPageSize` on `ListPage`. The page size menu then lists the standard sizes below the limit and the limit itself, without **Custom…**. With `maxPageSize={100}` it offers 20, 40, 60 and 100.
+
 These primitives provide Cove's current UI behavior, but the extension still owns its data query, empty and error states, and permission handling. Prefer host CSS variables and shared components over copying internal markup or Tailwind classes that are not part of this barrel.
 
 ### Preference-aware narrative text

@@ -12,7 +12,7 @@ interface PageSizeSelectProps {
   infinitePageSize: boolean;
   /** When true the control is locked to infinite and disabled. */
   infinitePageSizeOnly?: boolean;
-  /** Largest finite custom/preset page size to offer. */
+  /** Largest finite page size to offer. The picker then lists fixed sizes up to it and leaves out "Custom…". */
   maxPageSize?: number;
   /** Called with the chosen page size (`0` for infinite). */
   onChange: (perPage: number) => void;
@@ -21,7 +21,8 @@ interface PageSizeSelectProps {
 /**
  * Page-size picker shared by the list and detail toolbars. Offers the preset
  * sizes plus optional "Infinite", and a "Custom…" entry that swaps in a number
- * input so the user can pick any size that isn't one of the presets.
+ * input so the user can pick any size that isn't one of the presets. A list with
+ * a `maxPageSize` offers that size as its last choice instead of "Custom…".
  */
 export function PageSizeSelect({
   perPage,
@@ -38,7 +39,9 @@ export function PageSizeSelect({
     if (infinitePageSizeOnly) return [];
     // Surface a previously-applied custom size as its own option so it stays selected.
     const presets =
-      maxPageSize == null ? LIST_PER_PAGE_OPTIONS : LIST_PER_PAGE_OPTIONS.filter((value) => value <= maxPageSize);
+      maxPageSize == null
+        ? LIST_PER_PAGE_OPTIONS
+        : [...LIST_PER_PAGE_OPTIONS.filter((value) => value < maxPageSize), maxPageSize];
     if (infinitePageSize || presets.includes(perPage)) return presets;
     return [...presets, perPage]
       .filter((value) => maxPageSize == null || value <= maxPageSize)
@@ -52,7 +55,7 @@ export function PageSizeSelect({
 
   const applyCustom = () => {
     const parsed = Number(customText);
-    if (Number.isInteger(parsed) && parsed > 0 && (maxPageSize == null || parsed <= maxPageSize)) {
+    if (Number.isInteger(parsed) && parsed > 0) {
       onChange(parsed);
     }
     closeCustom();
@@ -63,7 +66,6 @@ export function PageSizeSelect({
       <input
         type="number"
         min={1}
-        max={maxPageSize}
         step={1}
         autoFocus
         value={customText}
@@ -108,7 +110,7 @@ export function PageSizeSelect({
           {n}
         </option>
       ))}
-      {!infinitePageSizeOnly ? <option value={CUSTOM_VALUE}>Custom…</option> : null}
+      {!infinitePageSizeOnly && maxPageSize == null ? <option value={CUSTOM_VALUE}>Custom…</option> : null}
     </select>
   );
 }

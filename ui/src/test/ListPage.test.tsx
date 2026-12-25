@@ -1752,6 +1752,36 @@ describe("ListPage active filter chips", () => {
     ]);
   });
 
+  it("offers fixed page sizes up to the maximum and no custom size when a list sets a maximum", async () => {
+    const onFilterChange = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouteRegistryProvider>
+          <ListPage
+            title="Videos"
+            filter={{ page: 3, perPage: 40 }}
+            onFilterChange={onFilterChange}
+            totalCount={250}
+            maxPageSize={100}
+          >
+            <div>content</div>
+          </ListPage>
+        </RouteRegistryProvider>
+      </QueryClientProvider>,
+    );
+
+    const select = screen.getByTitle("Items per page");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["20", "40", "60", "100"]);
+
+    await userEvent.setup().selectOptions(select, "100");
+
+    expect(onFilterChange).toHaveBeenLastCalledWith({ page: 1, perPage: 100 });
+  });
+
   it("restores saved per-page and zoom preferences for a page key", async () => {
     localStorage.setItem("cove-list-prefs-videos", JSON.stringify({ perPage: 120, zoomLevel: 2 }));
     const queryClient = new QueryClient({
