@@ -6,6 +6,7 @@ import { getApiValidationFailureDetail } from "../utils/requestFailure";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { VideoAlignmentDialog } from "./VideoAlignmentDialog";
 import { ATTACH_FILES, VideoMergeReview } from "./VideoMergeReview";
+import type { TaggerFieldEdits } from "./TaggerFieldEdits";
 
 /**
  * Makes a merged copy's file the kept video's primary once the merge is through, the way the video's
@@ -60,8 +61,9 @@ export function VideoMergeEditor({
   // Covers the review and the primary-file step after it, so the page behind never scrolls.
   useBodyScrollLock();
   const [swapped, setSwapped] = useState(false);
-  // Kept here so a swap, which remounts the review, does not forget the files decision.
+  // Kept here so a swap, which remounts the review, does not forget the files decision or what was typed.
   const [fileHandling, setFileHandling] = useState(initialFileHandling);
+  const [edits, setEdits] = useState<TaggerFieldEdits>();
   // The merged copy's file still to be made primary through the alignment dialog, after the merge.
   const [aligning, setAligning] = useState<{ videoId: number; fileId: number }>();
   const canSwap = sourceIds.length === 1;
@@ -117,6 +119,8 @@ export function VideoMergeEditor({
             removed={removedIds.map((id) => data.data![id])}
             fileHandling={fileHandling}
             onFileHandlingChange={setFileHandling}
+            initialEdits={edits}
+            onEditsChange={setEdits}
             canDeleteFiles={canDeleteFiles}
             onSwap={canSwap ? () => setSwapped((current) => !current) : undefined}
             onClose={onClose}

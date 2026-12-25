@@ -225,6 +225,18 @@ export function isHandEdited(video: Video, fieldKey: string) {
 const provenanceLabel = (sourceKey: string, servers: Pick<MetadataServer, "endpoint" | "name">[]) =>
   HAND_EDITED_SOURCES.has(sourceKey.trim().toLowerCase()) ? "Edited by you" : metadataServerLabel(sourceKey, servers);
 
+/** Where the video's values came from, as the review names it. */
+export const provenanceLabels = (video: Video, servers: Pick<MetadataServer, "endpoint" | "name">[]) =>
+  Object.fromEntries(
+    (video.fieldProvenance ?? [])
+      // The record of an edit outlives the value: one a source has since replaced is not the person's.
+      .filter(
+        (entry) =>
+          !HAND_EDITED_SOURCES.has(entry.sourceKey.trim().toLowerCase()) || isHandEdited(video, entry.fieldKey),
+      )
+      .map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
+  );
+
 const normalize = (value?: string | null) => (value ?? "").trim();
 const byLabel = <T extends { label: string }>(items: T[]) =>
   [...items].sort((left, right) => left.label.localeCompare(right.label, undefined, { sensitivity: "base" }));
@@ -825,15 +837,7 @@ export function buildTaggerReview(input: TaggerReviewInput) {
   const sourceValues: Record<string, unknown> = {};
   const targetValues: Record<string, unknown> = {};
   const selection: DiffSelection = {};
-  const provenance = Object.fromEntries(
-    (video.fieldProvenance ?? [])
-      // The record of an edit outlives the value: one a source has since replaced is not the person's.
-      .filter(
-        (entry) =>
-          !HAND_EDITED_SOURCES.has(entry.sourceKey.trim().toLowerCase()) || isHandEdited(video, entry.fieldKey),
-      )
-      .map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
-  );
+  const provenance = provenanceLabels(video, servers);
 
   const { editing } = input;
   // A field the source says nothing about has a row while the person edits it.
