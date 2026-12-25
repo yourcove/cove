@@ -1023,7 +1023,7 @@ export function VideosPage({ onNavigate }: Props) {
                   setVerticalFullscreenDismissed(false);
                 }
               }}
-              className={`fixed ${verticalFullscreen ? "left-3" : "right-3"} z-[95] rounded-full border border-white/15 bg-black/55 p-2 text-white shadow-lg backdrop-blur transition-colors hover:bg-black/75`}
+              className={`fixed ${verticalFullscreen ? "left-3 max-md:mt-10" : "right-3"} z-[95] rounded-full border border-white/15 bg-black/55 p-2 text-white shadow-lg backdrop-blur transition-colors hover:bg-black/75`}
               style={{ top: verticalOverlayTop }}
               aria-label={verticalFullscreen ? "Exit full screen" : "Enter full screen"}
               title={verticalFullscreen ? "Exit full screen" : "Enter full screen"}
