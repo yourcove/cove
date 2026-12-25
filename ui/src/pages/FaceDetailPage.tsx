@@ -1381,13 +1381,13 @@ function FaceDetailPage({ id, onNavigate }: Props) {
               type="text"
               value={mergeSearch}
               onChange={(event) => setMergeSearch(event.target.value)}
-              placeholder="Search by face label or linked performer"
+              placeholder="Search by face label or performer"
               className="w-full rounded-lg border border-border bg-input py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
             />
           </div>
           {mergeSearchTerm.length < 2 ? (
             <p className="text-sm text-secondary">
-              Type at least two characters to search merge targets by face label or linked performer name.
+              Type at least two characters to search merge targets by face label or performer name.
             </p>
           ) : mergeSearchState === "error" ? (
             <ListLoadError

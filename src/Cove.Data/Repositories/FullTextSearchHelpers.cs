@@ -134,7 +134,7 @@ public static class FullTextSearchHelpers
             Expression.OrElse(Replace(On(name, predicate), param), BuildAnyMatch(aliases, param, On(alias, predicate))), param);
     }
 
-    private static Expression<Func<string, bool>> NameMatches(SearchQuery search)
+    internal static Expression<Func<string, bool>> NameMatches(SearchQuery search)
         => AllOf(search.UnquotedRuns.Select(run =>
         {
             var lower = run.ToLowerInvariant();
@@ -283,16 +283,25 @@ public static class FullTextSearchHelpers
     public static bool IsRelevanceSort(string? sort)
         => string.Equals(sort, "relevance", StringComparison.OrdinalIgnoreCase);
 
-    public static IQueryable<T> OrderByRelevance<T>(CoveContext db, IQueryable<T> query, string? search)
+    /// <param name="tiePriority">Optionally puts the matching entities first among those with the same relevance.</param>
+    public static IQueryable<T> OrderByRelevance<T>(
+        CoveContext db,
+        IQueryable<T> query,
+        string? search,
+        Expression<Func<T, bool>>? tiePriority = null)
         where T : BaseEntity
     {
         var textQuery = BuildTextQuery(SearchQuery.Parse(search));
         if (textQuery is null)
             return query;
 
-        return query
+        var ordered = query
             .OrderByDescending(entity => EF.Property<NpgsqlTsVector>(entity, SearchVectorProperty)
-                .Rank(EF.Functions.ToTsQuery(SearchConfig, textQuery)))
+                .Rank(EF.Functions.ToTsQuery(SearchConfig, textQuery)));
+        if (tiePriority is not null)
+            ordered = ordered.ThenByDescending(tiePriority);
+
+        return ordered
             .ThenByDescending(entity => entity.UpdatedAt)
             .ThenBy(entity => entity.Id);
     }

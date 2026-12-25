@@ -14,7 +14,7 @@ import type {
 } from "../api/types";
 import { faces } from "../api/client";
 import type { Face, FaceBatchOperationResult } from "../api/types";
-import { faceDisplayName } from "../utils/faceDisplay";
+import { faceDisplayName, faceStoredName } from "../utils/faceDisplay";
 import { describeBatchLinkOutcome } from "../utils/faceBatchLink";
 import {
   FACE_NUMBER_MODIFIERS,
@@ -27,7 +27,7 @@ import {
   readFacePerformerCriterion,
   type FacePerformerCriterion,
 } from "../utils/facePerformerCriterion";
-import { Fingerprint, Link2, Trash2 } from "lucide-react";
+import { Fingerprint, Link2, Trash2, X } from "lucide-react";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
@@ -625,14 +625,23 @@ export function FacesPage({ onNavigate }: Props) {
       }),
     onSuccess: (updatedFace, variables) => {
       queryClient.setQueryData(["face", variables.faceId], updatedFace);
-      if (variables.decision === "accept") {
-        const keepFace = faceMatchesPatchedQuery(updatedFace, {
+      // Show the decision at once: the list reload can take a while when several faces are decided in a row.
+      // Rejecting another candidate in the Compare dialog leaves the face's top suggestion as it is.
+      const listedFace = items.find((face) => face.id === variables.faceId);
+      const patchedFace =
+        variables.decision === "accept"
+          ? updatedFace
+          : variables.decision === "reject" && listedFace?.topSuggestion?.performerId === variables.performerId
+            ? { ...listedFace, topSuggestion: undefined }
+            : undefined;
+      if (patchedFace) {
+        const keepFace = faceMatchesPatchedQuery(patchedFace, {
           linked: query.linked,
           performers: linkedPerformersCriterion,
           topSuggestionPerformers: topSuggestionPerformersCriterion,
         });
         queryClient.setQueriesData({ queryKey: ["faces", query] }, (data) =>
-          patchFaceListCache(data, updatedFace, keepFace),
+          patchFaceListCache(data, patchedFace, keepFace),
         );
       }
       invalidateFace(variables.faceId);
@@ -730,6 +739,16 @@ export function FacesPage({ onNavigate }: Props) {
       });
       setComparison(null);
     },
+    [suggestionDecisionMutation],
+  );
+
+  const handleRejectSuggestion = useCallback(
+    (face: Face, suggestion: FaceTopSuggestion) =>
+      suggestionDecisionMutation.mutate({
+        faceId: face.id,
+        performerId: suggestion.performerId,
+        decision: "reject",
+      }),
     [suggestionDecisionMutation],
   );
 
@@ -896,6 +915,7 @@ export function FacesPage({ onNavigate }: Props) {
                 selected={selectedIds.has(face.id)}
                 onSelect={(toggleOptions) => toggle(face.id, toggleOptions)}
                 selecting={selecting}
+                hideName
               >
                 {face.performerId ? (
                   <LinkedPerformerSummary face={face} onNavigate={onNavigate} canReadPerformers={canReadPerformers} />
@@ -908,6 +928,7 @@ export function FacesPage({ onNavigate }: Props) {
                     canWriteFaces={canWriteFaces}
                     onOpenCompare={(suggestion) => setComparison({ face, suggestion })}
                     onLinkSuggestion={(suggestion) => handleConfirmSuggestion(face, suggestion)}
+                    onRejectSuggestion={(suggestion) => handleRejectSuggestion(face, suggestion)}
                     actionDisabled={pendingDecisionFaces.has(face.id)}
                   />
                 )}
@@ -922,6 +943,7 @@ export function FacesPage({ onNavigate }: Props) {
             canWriteFaces={canWriteFaces}
             onOpenCompare={(face, suggestion) => setComparison({ face, suggestion })}
             onLinkSuggestion={(face, suggestion) => handleConfirmSuggestion(face, suggestion)}
+            onRejectSuggestion={handleRejectSuggestion}
             busyFaceIds={pendingDecisionFaces}
             selectedIds={selectedIds}
             onToggle={toggle}
@@ -1124,6 +1146,7 @@ function FaceListTable({
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
+  onRejectSuggestion,
   busyFaceIds,
   selectedIds,
   onToggle,
@@ -1135,6 +1158,7 @@ function FaceListTable({
   canWriteFaces: boolean;
   onOpenCompare: (face: Face, suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
+  onRejectSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
   busyFaceIds: Set<number>;
   selectedIds: Set<number>;
   onToggle: MultiSelectToggleHandler;
@@ -1161,6 +1185,7 @@ function FaceListTable({
             canWriteFaces={canWriteFaces}
             onOpenCompare={(suggestion) => onOpenCompare(face, suggestion)}
             onLinkSuggestion={(suggestion) => onLinkSuggestion(face, suggestion)}
+            onRejectSuggestion={(suggestion) => onRejectSuggestion(face, suggestion)}
             actionDisabled={busyFaceIds.has(face.id)}
             selected={selectedIds.has(face.id)}
             onToggle={(toggleOptions) => onToggle(face.id, toggleOptions)}
@@ -1207,6 +1232,7 @@ function FaceListRow({
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
+  onRejectSuggestion,
   actionDisabled,
   selected,
   onToggle,
@@ -1219,6 +1245,7 @@ function FaceListRow({
   canWriteFaces: boolean;
   onOpenCompare: (suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (suggestion: FaceTopSuggestion) => void;
+  onRejectSuggestion: (suggestion: FaceTopSuggestion) => void;
   actionDisabled?: boolean;
   selected: boolean;
   onToggle: BoundMultiSelectToggleHandler;
@@ -1295,6 +1322,7 @@ function FaceListRow({
               canWriteFaces={canWriteFaces}
               onOpenCompare={onOpenCompare}
               onLinkSuggestion={onLinkSuggestion}
+              onRejectSuggestion={onRejectSuggestion}
               actionDisabled={actionDisabled}
               compact
             />
@@ -1312,13 +1340,15 @@ function FaceListRow({
   );
 }
 
-function TopSuggestionFooter({
+export function TopSuggestionFooter({
+  face,
   suggestion,
   onNavigate,
   canReadPerformers,
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
+  onRejectSuggestion,
   actionDisabled,
   compact = false,
 }: {
@@ -1329,11 +1359,23 @@ function TopSuggestionFooter({
   canWriteFaces: boolean;
   onOpenCompare: (suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (suggestion: FaceTopSuggestion) => void;
+  onRejectSuggestion: (suggestion: FaceTopSuggestion) => void;
   actionDisabled?: boolean;
   compact?: boolean;
 }) {
   if (!suggestion) {
-    return <div className="text-xs text-secondary">No top suggestion yet.</div>;
+    // The list row already shows the name in its own column; the card has nowhere else for it.
+    const name = compact ? undefined : faceStoredName(face);
+    return (
+      <div className="space-y-1">
+        {name ? (
+          <div className="truncate text-sm font-medium text-foreground" title={name}>
+            {name}
+          </div>
+        ) : null}
+        <div className="text-xs text-secondary">No top suggestion yet.</div>
+      </div>
+    );
   }
 
   const localPerformerId =
@@ -1386,7 +1428,7 @@ function TopSuggestionFooter({
             {suggestion.performerName}
           </div>
         )}
-        <div className={canWriteFaces ? "pr-20 text-xs text-secondary" : "text-xs text-secondary"}>
+        <div className={canWriteFaces ? "truncate pr-24 text-xs text-secondary" : "text-xs text-secondary"}>
           {formatPercent(suggestion.confidence)}% confidence
         </div>
       </div>
@@ -1400,7 +1442,7 @@ function TopSuggestionFooter({
               onLinkSuggestion(suggestion);
             }}
             disabled={actionDisabled}
-            title="Link"
+            title={`Link to top suggestion: ${suggestion.performerName}`}
             aria-label="Link top suggestion"
             className="inline-flex items-center gap-1 rounded-lg border border-accent bg-accent/10 px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -1421,6 +1463,21 @@ function TopSuggestionFooter({
           >
             <Fingerprint className="h-3.5 w-3.5" />
             <span className="sr-only">Compare</span>
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onRejectSuggestion(suggestion);
+            }}
+            disabled={actionDisabled}
+            title={`Reject: not ${suggestion.performerName}`}
+            aria-label="Reject top suggestion"
+            className="inline-flex items-center gap-1 rounded-lg border border-border px-1.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-red-400 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span className="sr-only">Reject</span>
           </button>
         </div>
       ) : null}
@@ -1452,7 +1509,10 @@ function LinkedPerformerSummary({
 
   return (
     <div className={`relative z-10 ${compact ? "text-xs" : "space-y-1"}`}>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Linked performer</div>
+      <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <Link2 className="h-3 w-3 shrink-0 text-emerald-500" aria-hidden="true" />
+        Linked performer
+      </div>
       {performerLinkProps ? (
         <a
           {...performerLinkProps}

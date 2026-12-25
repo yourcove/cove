@@ -31,16 +31,24 @@ public class FaceRepository : IFaceRepository
 
         var query = FullTextSearchHelpers.Apply(_db, baseQuery, search);
 
-        // Postgres full-text matches only the face's own SearchVector, which does not include a *linked*
-        // performer's name — so a search by performer name wouldn't surface that performer's faces (and
-        // the merge dialog, which searches faces the same way, couldn't find a face by who it's linked
-        // to). Union linked performer name/alias matches, mirroring how video search includes performers.
+        // Postgres full-text matches only the face's own SearchVector, which holds neither the linked nor the
+        // suggested performer's name. Union the faces that show a matching performer: linked, or suggested. The
+        // suggestion also matches on its stored name, because a reference match may have no local performer.
         if (SearchQuery.Parse(search) is { } parsed)
         {
-            query = query.Concat(baseQuery
+            var performerMatches = FullTextSearchHelpers.PerformerMatches(parsed);
+            var matchingPerformerIds = _db.Performers.Where(performerMatches).Select(performer => (int?)performer.Id);
+            var suggested = WithShownTopSuggestion(baseQuery);
+            query = FullTextSearchHelpers.UnionMatchesById(
+                baseQuery,
+                query,
+                baseQuery
                     .Where(face => face.Performer != null)
-                    .Where(FullTextSearchHelpers.On((Face face) => face.Performer!, FullTextSearchHelpers.PerformerMatches(parsed))))
-                .Distinct();
+                    .Where(FullTextSearchHelpers.On((Face face) => face.Performer!, performerMatches)),
+                suggested.Where(face => matchingPerformerIds.Contains(face.TopSuggestionLocalPerformerId)),
+                suggested
+                    .Where(face => face.TopSuggestionPerformerName != null)
+                    .Where(FullTextSearchHelpers.On((Face face) => face.TopSuggestionPerformerName!, FullTextSearchHelpers.NameMatches(parsed))));
         }
 
         if (filter.PrimarySourceKeys != null && filter.PrimarySourceKeys.Count > 0)
@@ -91,18 +99,7 @@ public class FaceRepository : IFaceRepository
             // no matter how many unlinked faces exist. (This branch previously loaded every matching
             // face and computed suggestions for all of them on the request thread — the O(N) cost.)
 
-            // Only unlinked faces carry a materialized suggestion.
-            var suggestionQuery = query.Where(face => face.PerformerId == null && face.TopSuggestionPerformerId != null);
-
-            // The materialized columns hold the *global* top suggestion, so a face whose cached top this
-            // user has already decided on (rejected/accepted) no longer shows that performer — see
-            // FacesController.ResolveDecidedTopSuggestionsAsync. Filtering and sorting those faces on the
-            // stored value would contradict the suggestion the row actually renders, so keep them out.
-            if (_db.CurrentPrincipalForReadOptimization?.UserId is int decisionUserId)
-                suggestionQuery = suggestionQuery.Where(face => !_db.FaceSuggestionDecisions.Any(decision =>
-                    decision.FaceId == face.Id
-                    && decision.UserId == decisionUserId
-                    && decision.PerformerId == face.TopSuggestionPerformerId));
+            var suggestionQuery = WithShownTopSuggestion(query);
 
             suggestionQuery = FilterHelpers.ApplyStudioCriterion(suggestionQuery, filter.TopSuggestionPerformersCriterion, face => face.TopSuggestionLocalPerformerId);
 
@@ -123,10 +120,31 @@ public class FaceRepository : IFaceRepository
         // the page is paginated in SQL and the top suggestion is read straight off the materialized
         // columns — no per-request suggestion compute.
         var sortedQuery = FullTextSearchHelpers.ShouldOrderByRelevance(_db, search, sort)
-            ? FullTextSearchHelpers.OrderByRelevance(_db, query, search)
+            // A performer's name is not in the search vector, so faces matched by it all rank the same. Put the linked
+            // ones first, or newer suggestions push them out of a short result such as the merge dialog's.
+            ? FullTextSearchHelpers.OrderByRelevance(_db, query, search, face => face.PerformerId != null)
             : ApplyFaceSort(_db, query, sort, descending, findFilter?.Seed);
 
         return await PageAsync(sortedQuery, findFilter, ct);
+    }
+
+    /// <summary>The faces whose stored top suggestion is the one the current user sees on them.</summary>
+    private IQueryable<Face> WithShownTopSuggestion(IQueryable<Face> query)
+    {
+        // Only unlinked faces carry a materialized suggestion.
+        query = query.Where(face => face.PerformerId == null && face.TopSuggestionPerformerId != null);
+
+        // The materialized columns hold the *global* top suggestion, so a face whose cached top this
+        // user has already decided on (rejected/accepted) no longer shows that performer — see
+        // FacesController.ResolveDecidedTopSuggestionsAsync. Matching those faces on the stored value
+        // would contradict the suggestion the row actually renders, so keep them out.
+        if (_db.CurrentPrincipalForReadOptimization?.UserId is int decisionUserId)
+            query = query.Where(face => !_db.FaceSuggestionDecisions.Any(decision =>
+                decision.FaceId == face.Id
+                && decision.UserId == decisionUserId
+                && decision.PerformerId == face.TopSuggestionPerformerId));
+
+        return query;
     }
 
     private static async Task<(IReadOnlyList<Face> Items, int TotalCount)> PageAsync(IQueryable<Face> sortedQuery, FindFilter? findFilter, CancellationToken ct)

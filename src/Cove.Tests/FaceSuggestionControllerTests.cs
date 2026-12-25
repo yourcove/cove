@@ -1123,6 +1123,86 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(everyFace, await ListLabelsAsync(performersModifier: "INCLUDES"));
     }
 
+    [Fact]
+    public async Task SearchFindsUnlinkedFacesByTheirTopSuggestion()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Sample Person", Aliases = [new PerformerAlias { Alias = "Other Alias" }] };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        Face Suggested(string label, int performerId, int? localPerformerId, string name) => new()
+        {
+            Label = label,
+            TopSuggestionPerformerId = performerId,
+            TopSuggestionLocalPerformerId = localPerformerId,
+            TopSuggestionPerformerName = name,
+            TopSuggestionConfidence = 90,
+            TopSuggestionComputedAt = DateTime.UtcNow,
+        };
+        var suggested = Suggested("face-1", performer.Id, performer.Id, performer.Name);
+        var rejected = Suggested("face-2", performer.Id, performer.Id, performer.Name);
+        var external = Suggested("face-3", -5, null, "External Person");
+        var linked = new Face { Label = "face-4", PerformerId = performer.Id };
+        var unrelated = new Face { Label = "Unrelated" };
+        context.Faces.AddRange(suggested, rejected, external, linked, unrelated);
+        await context.SaveChangesAsync(ct);
+        context.FaceSuggestionDecisions.Add(new FaceSuggestionDecision
+        {
+            FaceId = rejected.Id,
+            PerformerId = performer.Id,
+            UserId = 7,
+            Decision = FaceSuggestionDecisionValues.Reject,
+        });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+
+        async Task<string[]> SearchAsync(string search)
+        {
+            var (items, total) = await new FaceRepository(context).FindAsync(null, new FindFilter { Q = search, Sort = "label" }, ct);
+            Assert.Equal(items.Count, total);
+            return items.Select(face => face.Label!).ToArray();
+        }
+
+        Assert.Equal(["face-1", "face-4"], await SearchAsync("sample person"));
+        Assert.Equal(["face-1", "face-4"], await SearchAsync("other alias"));
+        Assert.Equal(["face-3"], await SearchAsync("external"));
+        Assert.Equal(["face-1", "face-3", "face-4"], await SearchAsync("person"));
+        Assert.Equal(["Unrelated"], await SearchAsync("unrelated"));
+    }
+
+    [Fact]
+    public async Task SearchByRelevancePutsLinkedFacesBeforeNewerSuggestedOnes()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Sample Person" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        context.Faces.Add(new Face { Label = "Linked", PerformerId = performer.Id });
+        await context.SaveChangesAsync(ct);
+        context.Faces.AddRange(Enumerable.Range(1, 7).Select(index => new Face
+        {
+            Label = $"Suggested {index}",
+            TopSuggestionPerformerId = performer.Id,
+            TopSuggestionLocalPerformerId = performer.Id,
+            TopSuggestionPerformerName = performer.Name,
+            TopSuggestionConfidence = 90,
+            TopSuggestionComputedAt = DateTime.UtcNow,
+        }));
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+
+        var (items, total) = await new FaceRepository(context).FindAsync(null, new FindFilter { Q = "sample person", PerPage = 6 }, ct);
+
+        Assert.Equal(8, total);
+        Assert.Equal("Linked", items[0].Label);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

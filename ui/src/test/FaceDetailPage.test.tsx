@@ -323,7 +323,7 @@ describe("FaceDetailPage", () => {
 
       fireEvent.click(screen.getByTitle("More actions"));
       fireEvent.click(screen.getByRole("button", { name: "Merge" }));
-      fireEvent.change(screen.getByPlaceholderText("Search by face label or linked performer"), {
+      fireEvent.change(screen.getByPlaceholderText("Search by face label or performer"), {
         target: { value: "Main" },
       });
       fireEvent.click(await screen.findByText("Main face"));
@@ -352,7 +352,7 @@ describe("FaceDetailPage", () => {
       expect(await screen.findByRole("heading", { name: "Jane Doe" })).toBeInTheDocument();
       fireEvent.click(screen.getByTitle("More actions"));
       fireEvent.click(screen.getByRole("button", { name: "Merge" }));
-      fireEvent.change(screen.getByPlaceholderText("Search by face label or linked performer"), {
+      fireEvent.change(screen.getByPlaceholderText("Search by face label or performer"), {
         target: { value: "Main" },
       });
       fireEvent.click(await screen.findByText("Main face"));
@@ -1607,7 +1607,7 @@ describe("FaceDetailPage", () => {
       await screen.findByRole("heading", { name: "Unlinked lead" });
       fireEvent.click(screen.getByTitle("More actions"));
       fireEvent.click(screen.getByRole("button", { name: "Merge" }));
-      const input = screen.getByPlaceholderText("Search by face label or linked performer");
+      const input = screen.getByPlaceholderText("Search by face label or performer");
       fireEvent.change(input, { target: { value: "Target" } });
       const firstResult = await screen.findByRole("button", { name: /Target one/ });
 
@@ -1673,7 +1673,7 @@ describe("FaceDetailPage", () => {
       await screen.findByRole("heading", { name: "Unlinked lead" });
       fireEvent.click(screen.getByTitle("More actions"));
       fireEvent.click(screen.getByRole("button", { name: "Merge" }));
-      fireEvent.change(screen.getByPlaceholderText("Search by face label or linked performer"), {
+      fireEvent.change(screen.getByPlaceholderText("Search by face label or performer"), {
         target: { value: "Target" },
       });
 

@@ -12,6 +12,7 @@ import { createAppQueryClient } from "../queryClient";
 import { resetMutationFailureForTests } from "../state/mutationFailure";
 
 const mocks = vi.hoisted(() => ({
+  facesList: vi.fn(),
   performersFind: vi.fn(),
   performersGet: vi.fn(),
   tagsCreate: vi.fn(),
@@ -19,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../api/client", () => ({
-  faces: {},
+  faces: { list: mocks.facesList },
   galleries: {},
   groups: {},
   images: {},
@@ -44,6 +45,23 @@ afterEach(() => {
 });
 
 describe("EntityReferenceMultiSelector", () => {
+  it("names the suggested performer that a face search matched", async () => {
+    mocks.facesList.mockReset().mockResolvedValue({
+      items: [
+        { id: 1, label: "face-0042", primarySourceKey: "face-0042", topSuggestion: { performerName: "Sample Person" } },
+      ],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EntityReferenceMultiSelector entityType="face" values={[]} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.type(screen.getByRole("combobox"), "Sample");
+
+    expect(await screen.findByRole("option", { name: /face-0042.*Suggested: Sample Person/ })).toBeInTheDocument();
+  });
+
   it("exposes portal-rendered combobox options and selects the active option with clamped keyboard navigation", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
