@@ -174,6 +174,50 @@ public class VideoEngagementControllerTests
     }
 
     [Fact]
+    public async Task GetById_ReturnsTheFileStreamDetails()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var folder = new Folder { Path = "/library" };
+        var video = new Video { Title = "Probed Video" };
+        video.Files.Add(new VideoFile
+        {
+            Basename = "probed.mp4",
+            ParentFolder = folder,
+            Format = "mp4",
+            VideoCodec = "hevc",
+            Width = 7680,
+            Height = 3840,
+            Duration = 60,
+            ProbeMetadata = new VideoFileProbeMetadata
+            {
+                ProbeVersion = 2,
+                VideoCodecTag = "hvc1",
+                VideoProfile = "Main",
+                VideoLevel = 183,
+                BitDepth = 8,
+                IndexAtStart = true,
+                AudioTracks = [new VideoFileAudioTrack { Codec = "aac", Channels = 2, Language = "eng", IsDefault = true }],
+                SubtitleTracks = [],
+            },
+        });
+        context.Videos.Add(video);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.ChangeTracker.Clear();
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+
+        var result = await CreateVideosController(context, scope.PrincipalAccessor).GetById(video.Id, CancellationToken.None);
+
+        var dto = Assert.IsType<VideoDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        var probe = Assert.Single(dto.Files).Probe;
+        Assert.NotNull(probe);
+        Assert.Equal((2, "hvc1", "Main", 183, 8, true), (probe.ProbeVersion, probe.VideoCodecTag, probe.VideoProfile, probe.VideoLevel, probe.BitDepth, probe.IndexAtStart));
+        var track = Assert.Single(probe.AudioTracks!);
+        Assert.Equal(("aac", 2, "eng", true), (track.Codec, track.Channels, track.Language, track.IsDefault));
+        Assert.Empty(probe.SubtitleTracks!);
+    }
+
+    [Fact]
     public async Task History_HidesWatchedRunsShorterThanTwoSecondsButKeepsThemInTotals()
     {
         await using var scope = await CreateContextAsync();

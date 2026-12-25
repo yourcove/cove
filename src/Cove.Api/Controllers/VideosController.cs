@@ -1305,6 +1305,45 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             : null;
     }
 
+    private static VideoFileProbeDto? MapProbe(VideoFileProbeMetadata? metadata, bool includeTracks) => metadata == null ? null : new()
+    {
+        ProbeVersion = metadata.ProbeVersion,
+        VideoCodecTag = metadata.VideoCodecTag,
+        VideoProfile = metadata.VideoProfile,
+        VideoLevel = metadata.VideoLevel,
+        PixelFormat = metadata.PixelFormat,
+        BitDepth = metadata.BitDepth,
+        ColorTransfer = metadata.ColorTransfer,
+        ColorPrimaries = metadata.ColorPrimaries,
+        VideoBitRate = metadata.VideoBitRate,
+        FieldOrder = metadata.FieldOrder,
+        IndexAtStart = metadata.IndexAtStart,
+        AudioTracks = includeTracks
+            ? metadata.AudioTracks?.Select(track => new VideoFileAudioTrackDto
+            {
+                Codec = track.Codec,
+                Profile = track.Profile,
+                Channels = track.Channels,
+                ChannelLayout = track.ChannelLayout,
+                SampleRate = track.SampleRate,
+                BitRate = track.BitRate,
+                Language = track.Language,
+                Title = track.Title,
+                IsDefault = track.IsDefault,
+            }).ToList()
+            : null,
+        SubtitleTracks = includeTracks
+            ? metadata.SubtitleTracks?.Select(track => new VideoFileSubtitleTrackDto
+            {
+                Codec = track.Codec,
+                Language = track.Language,
+                Title = track.Title,
+                IsDefault = track.IsDefault,
+                IsForced = track.IsForced,
+            }).ToList()
+            : null,
+    };
+
     private VideoDto MapToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, UserEngagementSnapshot? engagement = null, bool preferUserSnapshot = false, IReadOnlyDictionary<int, List<TagDto>>? effectiveTagsByVideoId = null, List<TagApplicationDto>? contextTagApplications = null, List<FieldProvenanceDto>? fieldProvenance = null, IReadOnlyDictionary<int, PerformerSummaryCounts>? performerCounts = null) => new(
         s.Id, s.Title, s.Code, s.Details, s.Director,
         PartialDate.Format(s.Date, s.DatePrecision),
@@ -1330,6 +1369,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             f.Captions.Select(c => new CaptionDto(c.Id, c.LanguageCode, c.CaptionType, c.Filename)).ToList())
         {
             SourceUnreadableReason = f.IsSourceKnownUnreadable ? f.SourceUnreadableReason : null,
+            Probe = MapProbe(f.ProbeMetadata, includeTracks: true),
         }).ToList(),
         MapWholeVideoGroups(s),
         s.VideoGalleries.Where(sg => sg.Gallery != null).Select(sg => new GallerySummaryDto(sg.Gallery!.Id, sg.Gallery.Title, PartialDate.Format(sg.Gallery.Date, sg.Gallery.DatePrecision))).ToList(),
@@ -1376,6 +1416,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             [])
         {
             SourceUnreadableReason = f.IsSourceKnownUnreadable ? f.SourceUnreadableReason : null,
+            Probe = MapProbe(f.ProbeMetadata, includeTracks: false),
         }).ToList(),
         MapWholeVideoGroups(s),
         s.VideoGalleries.Where(sg => sg.Gallery != null).Select(sg => new GallerySummaryDto(sg.Gallery!.Id, sg.Gallery.Title, PartialDate.Format(sg.Gallery.Date, sg.Gallery.DatePrecision))).ToList(),

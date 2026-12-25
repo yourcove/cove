@@ -55,10 +55,11 @@ import { useFrozenVideoWatchdog } from "./useFrozenVideoWatchdog";
 import {
   decideInitialPlayback,
   needsCodecProbe,
-  probeVideoCodecDecoding,
+  probeVideoStreamDecoding,
   staticTranscodeReason,
   type CodecDecodeVerdict,
 } from "../utils/directPlayCapability";
+import type { HevcSourceDetails } from "../utils/hevcDirectPlay";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { useKeySequence } from "../hooks/useKeySequence";
 import { useDoubleTapSeek } from "../hooks/useDoubleTapSeek";
@@ -167,6 +168,7 @@ export function VideoPlayer({
   format,
   videoCodec,
   audioCodec,
+  sourceDetails,
   duration,
   resumeTime,
   resumeTimeLoaded = false,
@@ -208,6 +210,8 @@ export function VideoPlayer({
   format: string;
   videoCodec?: string;
   audioCodec?: string;
+  /** Size, rates and stream details of the file, which decide whether WebKit can play its HEVC stream directly. */
+  sourceDetails?: Omit<HevcSourceDetails, "format">;
   duration: number;
   /** Explicit navigation timestamp. Takes precedence over saved resume state. */
   seekTo?: number;
@@ -355,8 +359,7 @@ export function VideoPlayer({
   // so the file is not moved to a transcode up front.
   const directFormatEngine = availableEngines.find((engine) => playsDirectFormat(engine.Component.videoEngine, format));
   const browserNeedsLookup =
-    staticTranscodeReason(format, videoCodec, audioCodec, nativeHlsSupported) !== null ||
-    needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+    staticTranscodeReason(format, audioCodec) !== null || needsCodecProbe(format, videoCodec, audioCodec);
   const compatibilityRequired = browserNeedsLookup && !directFormatEngine;
   const compatibilityIdentity = `${videoId}:${fileId ?? "primary"}:${format?.trim().toLowerCase()}:${videoCodec?.trim().toLowerCase()}:${audioCodec?.trim().toLowerCase()}:${directFormatEngine?.key ?? ""}`;
   const [compatibilityLookup, setCompatibilityLookup] = useState(() => ({
@@ -1596,12 +1599,26 @@ export function VideoPlayer({
     }
   }, [mediaElement, showCaptions]);
 
+  // Rebuilt from primitive values, so a refetched but unchanged file does not restart the lookup below.
+  const { width, height, frameRate, bitRate, probe } = sourceDetails ?? {};
+  const { probeVersion = 0, videoCodecTag, videoProfile, videoLevel, videoBitRate } = probe ?? {};
+  const decodeSource = useMemo<HevcSourceDetails>(
+    () => ({
+      format,
+      width,
+      height,
+      frameRate,
+      bitRate,
+      probe: { probeVersion, videoCodecTag, videoProfile, videoLevel, videoBitRate },
+    }),
+    [bitRate, format, frameRate, height, probeVersion, videoBitRate, videoCodecTag, videoLevel, videoProfile, width],
+  );
   const plannedDirectEngine = directFormatEngine?.key ?? null;
   useEffect(() => {
     // Decided once the extension runtime has loaded (see compatibilityLookupPending).
     if (browserNeedsLookup && !videoEnginesSettled) return;
     let cancelled = false;
-    const probeNeeded = needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+    const probeNeeded = needsCodecProbe(format, videoCodec, audioCodec);
     const settleLookup = () => setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
     // Moves a source the browser cannot play directly onto a transcode. An empty `resolutions`
     // means no ladder rung is known, which selects a transcode at the source resolution. Nothing is
@@ -1641,7 +1658,7 @@ export function VideoPlayer({
     }
 
     const codecVerdict: Promise<CodecDecodeVerdict> = probeNeeded
-      ? probeVideoCodecDecoding(videoCodec).catch(() => "unknown" as const)
+      ? probeVideoStreamDecoding(videoCodec, decodeSource, nativeHlsSupported).catch(() => "unknown" as const)
       : Promise.resolve("unknown");
     void codecVerdict.then(async (videoCodecVerdict) => {
       if (cancelled) return;
@@ -1673,6 +1690,7 @@ export function VideoPlayer({
   }, [
     audioCodec,
     compatibilityIdentity,
+    decodeSource,
     fileId,
     format,
     browserNeedsLookup,

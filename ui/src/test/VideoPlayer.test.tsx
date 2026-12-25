@@ -2848,6 +2848,127 @@ describe("VideoPlayer source lifecycle", () => {
       expect(screen.getByTitle("Video quality")).toHaveTextContent("720p");
     });
 
+    describe("HEVC files with stream details", () => {
+      const decodingInfo = vi.fn();
+
+      beforeEach(() => {
+        decodingInfo.mockReset().mockResolvedValue({ supported: true, smooth: false, powerEfficient: true });
+        Object.defineProperty(navigator, "mediaCapabilities", { configurable: true, value: { decodingInfo } });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        delete (navigator as unknown as Record<string, unknown>).mediaCapabilities;
+      });
+
+      const hevcPlayer = (
+        videoId: number,
+        { tag = "hvc1", format = "mp4", probed = true }: { tag?: string; format?: string; probed?: boolean } = {},
+      ) => (
+        <VideoPlayer
+          streamUrl={`/api/stream/video/${videoId}`}
+          format={format}
+          videoCodec="hevc"
+          audioCodec="aac"
+          sourceDetails={{
+            width: 1920,
+            height: 1080,
+            frameRate: 60,
+            bitRate: 60_000_000,
+            probe: probed
+              ? { probeVersion: 2, videoCodecTag: tag, videoProfile: "Main", videoLevel: 120 }
+              : { probeVersion: 0 },
+          }}
+          duration={120}
+          videoId={videoId}
+          detections={[]}
+          trackingEnabled={false}
+        />
+      );
+
+      it("plays an hvc1 file directly when the device reports it can decode it", async () => {
+        const { container } = render(hevcPlayer(66));
+
+        await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/66"));
+        expect(decodingInfo).toHaveBeenCalledWith({
+          type: "file",
+          video: {
+            contentType: 'video/mp4; codecs="hvc1.1.6.L120.B0"',
+            width: 1920,
+            height: 1080,
+            bitrate: 60_000_000,
+            framerate: 60,
+          },
+        });
+      });
+
+      it("transcodes an hvc1 file the device cannot decode", async () => {
+        decodingInfo.mockResolvedValue({ supported: false, smooth: false, powerEfficient: false });
+        const { container } = render(hevcPlayer(67));
+
+        await waitFor(() =>
+          expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/67/hls/720p.m3u8"),
+        );
+      });
+
+      it.each([
+        ["an hev1 file", { tag: "hev1" }],
+        ["a Matroska file", { format: "mkv" }],
+        ["a file no scan has re-read", { probed: false }],
+      ])("transcodes %s without asking the decoder", async (_name, options) => {
+        const { container } = render(hevcPlayer(68, options));
+
+        await waitFor(() =>
+          expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/68/hls/720p.m3u8"),
+        );
+        expect(decodingInfo).not.toHaveBeenCalled();
+      });
+
+      it("does not ask again when an unchanged file is fetched again", async () => {
+        const { container, rerender } = render(hevcPlayer(69));
+        await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/69"));
+
+        rerender(hevcPlayer(69));
+
+        expect(decodingInfo).toHaveBeenCalledOnce();
+      });
+
+      it("moves a directly played file to the transcode when no picture is decoded", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        const { container } = render(hevcPlayer(70));
+        await waitFor(() => expect(container.querySelector("source")).toHaveAttribute("src", "/api/stream/video/70"));
+        const video = container.querySelector("video") as HTMLVideoElement;
+        let time = 0;
+        Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+        Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+        Object.defineProperty(video, "videoWidth", { configurable: true, get: () => 0 });
+        Object.defineProperty(video, "currentTime", {
+          configurable: true,
+          get: () => time,
+          set: (value: number) => {
+            time = value;
+          },
+        });
+        video.getBoundingClientRect = () => new DOMRect(0, 0, 640, 360);
+        // The source shows up before React runs the effect that starts the watchdog's timer.
+        while (vi.getTimerCount() === 0) await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+        for (let i = 0; i < 8; i++) {
+          time += 0.5;
+          act(() => {
+            vi.advanceTimersByTime(500);
+          });
+        }
+
+        await waitFor(() =>
+          expect(container.querySelector("source")).toHaveAttribute(
+            "src",
+            expect.stringContaining("/api/stream/video/70/hls/720p.m3u8"),
+          ),
+        );
+      });
+    });
+
     it("delivers a compatibility transcode as an HLS playlist", async () => {
       const { container } = render(player(61, "wmv"));
 

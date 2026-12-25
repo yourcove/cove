@@ -738,6 +738,55 @@ public record VideoFileDto(int Id, string Path, string Basename, string Format,
     /// against the current shape (see the Compatibility / ABI section of src/Cove.Sdk/README.md).
     /// </summary>
     public string? SourceUnreadableReason { get; init; }
+
+    /// <summary>
+    /// Stream details the scanner read with ffprobe. List responses leave out the track lists. An init property
+    /// for the same reason as <see cref="SourceUnreadableReason"/>.
+    /// </summary>
+    public VideoFileProbeDto? Probe { get; init; }
+}
+
+/// <summary>
+/// Stream details of a video file. Each value is null when ffprobe did not report it or the file has not been
+/// probed by a scanner that reads it. Init properties, so values can be added without breaking extensions.
+/// </summary>
+public record VideoFileProbeDto
+{
+    public int ProbeVersion { get; init; }
+    public string? VideoCodecTag { get; init; }
+    public string? VideoProfile { get; init; }
+    public int? VideoLevel { get; init; }
+    public string? PixelFormat { get; init; }
+    public int? BitDepth { get; init; }
+    public string? ColorTransfer { get; init; }
+    public string? ColorPrimaries { get; init; }
+    public long? VideoBitRate { get; init; }
+    public string? FieldOrder { get; init; }
+    public bool? IndexAtStart { get; init; }
+    public List<VideoFileAudioTrackDto>? AudioTracks { get; init; }
+    public List<VideoFileSubtitleTrackDto>? SubtitleTracks { get; init; }
+}
+
+public record VideoFileAudioTrackDto
+{
+    public string Codec { get; init; } = string.Empty;
+    public string? Profile { get; init; }
+    public int? Channels { get; init; }
+    public string? ChannelLayout { get; init; }
+    public int? SampleRate { get; init; }
+    public long? BitRate { get; init; }
+    public string? Language { get; init; }
+    public string? Title { get; init; }
+    public bool IsDefault { get; init; }
+}
+
+public record VideoFileSubtitleTrackDto
+{
+    public string Codec { get; init; } = string.Empty;
+    public string? Language { get; init; }
+    public string? Title { get; init; }
+    public bool IsDefault { get; init; }
+    public bool IsForced { get; init; }
 }
 
 public record CaptionDto(int Id, string LanguageCode, string CaptionType, string Filename);
