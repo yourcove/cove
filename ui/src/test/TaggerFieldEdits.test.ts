@@ -42,12 +42,11 @@ describe("custom field edits", () => {
         withCustomFieldEdit(undefined, { ...scores, label: "When", type } as CustomFieldDefinition, { raw }),
       );
 
-    it.each(["", "2024-02-29", "2024-05-01\n2024-05-02"])("accepts the date %j", (raw) =>
+    it.each(["", "2024-02-29", "2024", "2024-05", "2024-05-01\n2024-05\n2024"])("accepts the date %j", (raw) =>
       expect(messages("date", raw)).toEqual([]),
     );
-    it.each(["soon", "2024", "2024-05", "2024-13", "2023-02-29", "05/06/2024", "2024-05-01\nsoon"])(
-      "blocks the date %j instead of letting the server guess a day",
-      (raw) => expect(messages("date", raw)).toEqual(["When: use YYYY-MM-DD."]),
+    it.each(["soon", "2024-13", "2023-02-29", "05/06/2024", "2024-05-01\nsoon"])("blocks the date %j", (raw) =>
+      expect(messages("date", raw)).toEqual(["When: use YYYY, YYYY-MM, or YYYY-MM-DD."]),
     );
     it.each(["", "2024-05-01T10:00", "2024-05-01T10:00:30Z", "2024-05-01T10:00:30.1234567Z", "2024-05-01T10:00+02:00"])(
       "accepts the timestamp %j",
