@@ -35,7 +35,7 @@
             ["Long Text", "Notes, transcripts, or other unbounded multiline text", "Presence filter only. No content filtering or sorting"],
             ["Number", "A score, count, rank, or measurement", "Optional, with numeric comparisons and order"],
             ["Boolean", "A true or false state", "Optional"],
-            ["Date", "A calendar date", "Optional, with date comparisons and order"],
+            ["Date", "A calendar date, or only a year or a year and month", "Optional, with date comparisons and order"],
             ["Timestamp", "A moment in time, kept in UTC and shown and compared to the second", "Optional, with date-and-time comparisons, relative offsets, and order"],
             ["URL", "A web address that should open as a link", "Optional"],
             ["Enum", "One value from a controlled list you define", "Optional"],
@@ -109,7 +109,7 @@
           "items": [
             "Open an item that has the field.",
             "Choose Edit.",
-            "Under Custom Fields, enter or select the value. For example, enter Check sound in Review notes. For JSON, the editor provides Format JSON and Apply JSON.",
+            "Under Custom Fields, enter or select the value. For example, enter Check sound in Review notes. For JSON, the editor provides Format JSON and Apply JSON. For Date, enter 2015 or 2015-03 when you do not know the full date.",
             "Choose Save.",
             "Check the value on Details. Long Text keeps line breaks. URLs appear as links. You can expand a JSON document."
           ]

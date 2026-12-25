@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Cove.Api.Helpers;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
+using Cove.Core.Enums;
+using Cove.Core.Helpers;
 using Cove.Data;
 
 namespace Cove.Api.Services;
@@ -488,6 +490,7 @@ public sealed class CustomFieldService(
             NumberValue = source.NumberValue,
             BoolValue = source.BoolValue,
             DateValue = source.DateValue,
+            DatePrecision = source.DatePrecision,
             TimestampValue = source.TimestampValue,
             IntegerValue = source.IntegerValue,
         };
@@ -504,6 +507,7 @@ public sealed class CustomFieldService(
         && SameNumber(left.NumberValue, right.NumberValue)
         && left.BoolValue == right.BoolValue
         && left.DateValue == right.DateValue
+        && left.DatePrecision == right.DatePrecision
         && SameTimestamp(left.TimestampValue, right.TimestampValue)
         && left.IntegerValue == right.IntegerValue
         && SameJson(left.JsonValue, right.JsonValue);
@@ -703,7 +707,8 @@ public sealed class CustomFieldService(
         {
             if (!TryConvertDate(rawValue, out var dateValue))
                 return null;
-            value.DateValue = dateValue;
+            value.DateValue = dateValue.Value;
+            value.DatePrecision = dateValue.Precision;
             return value;
         }
 
@@ -746,7 +751,7 @@ public sealed class CustomFieldService(
         if (CustomFieldTypes.IsLongText(type)) return value.LongTextValue;
         if (CustomFieldTypes.IsNumberLike(type)) return value.NumberValue;
         if (CustomFieldTypes.IsBoolean(type)) return value.BoolValue;
-        if (CustomFieldTypes.IsDateLike(type)) return value.DateValue?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (CustomFieldTypes.IsDateLike(type)) return PartialDate.Format(value.DateValue, value.DatePrecision);
         if (CustomFieldTypes.IsTimestampLike(type)) return value.TimestampValue?.ToString("o", CultureInfo.InvariantCulture);
         if (CustomFieldTypes.IsReference(type)) return value.IntegerValue;
         return value.TextValue;
@@ -978,15 +983,21 @@ public sealed class CustomFieldService(
         };
     }
 
-    private static bool TryConvertDate(object value, out DateOnly result)
+    private static bool TryConvertDate(object value, out PartialDate result)
     {
         result = default;
         if (value is DateOnly dateOnly)
-            return Set(dateOnly, out result);
+            return Set(new PartialDate(dateOnly, DatePrecision.Day), out result);
         if (value is DateTime dateTime)
-            return Set(DateOnly.FromDateTime(dateTime), out result);
+            return Set(new PartialDate(DateOnly.FromDateTime(dateTime), DatePrecision.Day), out result);
 
-        return DateOnly.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, DateTimeStyles.None, out result);
+        var text = Convert.ToString(value, CultureInfo.InvariantCulture);
+        if (PartialDate.TryParse(text, out result))
+            return result.Value.HasValue;
+
+        // Other full-date spellings, such as 2015/03/02, have always been accepted.
+        return DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            && Set(new PartialDate(date, DatePrecision.Day), out result);
     }
 
     private static bool TryConvertTimestamp(object value, out DateTime result)
