@@ -128,6 +128,61 @@ public class ScrapeAttemptServiceTests
     }
 
     [Fact]
+    public async Task ApplyAttemptAsync_TypedValuesWinOverTheScrape_AndAreHandEdited()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = database.CreateContext();
+        var chosenStudio = new Studio { Name = "Chosen Studio" };
+        var video = new Video { Title = "Current Title", Code = "OLD-1", Date = new DateOnly(2001, 2, 3), TagIds = [], PerformerIds = [] };
+        db.AddRange(chosenStudio, video, new CustomFieldDefinition { Key = "notes", Label = "Notes", Type = CustomFieldTypes.LongText, EntityTypes = [CustomFieldEntityTypes.Video] });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var attempt = new ScrapeAttempt
+        {
+            ScraperId = "tests.fake-scraper/video",
+            EntityType = EntityKinds.Video,
+            EntityId = video.Id,
+            InputKind = "url",
+            InputJson = JsonSerializer.Serialize(new { url = "https://example.com/scene" }),
+            ResultJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["Title"] = "Scraped Title",
+                ["Details"] = "Scraped details",
+                ["Code"] = "NEW-1",
+                ["Date"] = "2024-01-02",
+                ["Studio"] = new { Name = "Scraped Studio" },
+            }),
+        };
+        db.ScrapeAttempts.Add(attempt);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var service = new ScrapeAttemptService(db, null!, null!, null!, new NoOpTagProvenanceService(), null!, new EventBus(), NullLogger<ScrapeAttemptService>.Instance, new FieldProvenanceService(db));
+
+        await service.ApplyAttemptAsync(
+            attempt.Id,
+            new ApplyVideoScrapeAttemptDto(
+                ReplaceFields: ["title", "details", "code", "date"],
+                CollectionModes: new Dictionary<string, string> { ["studio"] = "replace" },
+                CreateMissingStudio: true)
+            {
+                Edits = new VideoReviewEditsDto { Details = "My own note", Code = "", StudioId = chosenStudio.Id, ClearFields = ["date"], CustomFields = new() { ["notes"] = "Watch again" } },
+            },
+            TestContext.Current.CancellationToken);
+
+        db.ChangeTracker.Clear();
+        var saved = await db.Videos.SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("Scraped Title", saved.Title);
+        Assert.Equal("My own note", saved.Details);
+        Assert.Null(saved.Code);
+        Assert.Null(saved.Date);
+        Assert.Equal(chosenStudio.Id, saved.StudioId);
+        Assert.Equal("Watch again", (await new CustomFieldService(db).GetValuesAsync(CustomFieldEntityTypes.Video, saved.Id, TestContext.Current.CancellationToken))["notes"].ToString());
+        Assert.False(await db.Studios.AnyAsync(studio => studio.Name == "Scraped Studio", TestContext.Current.CancellationToken));
+        var sources = await db.FieldProvenance.ToDictionaryAsync(entry => entry.FieldKey, entry => entry.SourceKey, TestContext.Current.CancellationToken);
+        Assert.Equal("user", sources["details"]);
+        Assert.Equal("user", sources["studio"]);
+        Assert.NotEqual("user", sources["title"]);
+    }
+
+    [Fact]
     public async Task ApplyAttemptAsync_HydratesNewNamedVideoPerformer()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

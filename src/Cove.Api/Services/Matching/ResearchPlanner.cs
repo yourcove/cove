@@ -258,6 +258,7 @@ public static partial class ResearchPlanner
             RemovedTagIds = null,
             AddedPerformerIds = null,
             RemovedPerformerIds = null,
+            Edits = null,
             SameSceneOn = null,
         };
     }

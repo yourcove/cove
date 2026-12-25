@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoTagger } from "../components/VideoTagger";
+import { loadFieldsToBringIn, saveFieldsToBringIn } from "../components/fieldsToBringIn";
 
 // The reviewed row reads its video's detail; here the detail is the video the test handed the tagger.
 const renderedVideos = vi.hoisted(() => new Map<number, unknown>());
@@ -33,12 +34,14 @@ const mocks = vi.hoisted(() => ({
   researchPreview: vi.fn(),
   restoreRejectedMatch: vi.fn(),
   videoObjectFit: "cover" as "cover" | "contain",
+  customFieldDefinitions: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
   entityImages: { videoCoverUrl: vi.fn(() => "/video-cover.jpg") },
   system: { listScrapers: mocks.listScrapers },
   studios: { addAlias: mocks.addStudioAlias },
+  customFields: { list: async () => mocks.customFieldDefinitions() ?? [] },
   scrapeAttempts: {
     create: mocks.createScrapeAttempt,
     resolveRelations: mocks.resolveRelations,
@@ -71,12 +74,17 @@ vi.mock("../components/EntityReferenceSelector", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/EntityReferenceSelector")>()),
   EntityReferenceSelector: ({
     onChange,
+    inputAriaLabel,
   }: {
     onChange: (id: number, option: { id: number; label: string }) => void;
+    inputAriaLabel?: string;
   }) => (
-    <button type="button" onClick={() => onChange(77, { id: 77, label: "Library Studio" })}>
-      Pick Library Studio
-    </button>
+    <>
+      <button type="button" onClick={() => onChange(77, { id: 77, label: "Library Studio" })}>
+        Pick Library Studio
+      </button>
+      <input aria-label={inputAriaLabel} />
+    </>
   ),
 }));
 
@@ -961,6 +969,297 @@ describe("VideoTagger", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Apply all (1)" }));
     await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
     expect(mocks.importFromMetadataServer.mock.calls[0][1].performerGenders).toBeUndefined();
+  });
+
+  it("keeps a list video's hand-edited fields by default, the studio included", async () => {
+    mocks.findMetadataServerByIds.mockResolvedValue([
+      {
+        ...matchFor(123),
+        id: "first-video-id",
+        title: "Provider title",
+        details: "Provider details",
+        studioName: "Remote Studio",
+        studioCandidate: { remoteId: "remote-studio", name: "Remote Studio", existsLocally: true, localId: 4 },
+      },
+    ]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const video = {
+      id: 123,
+      title: "Scraped before",
+      details: "My own note",
+      studioName: "My Studio",
+      // A list entry names the hand-edited fields but does not carry their provenance.
+      handEditedFields: ["details", "studio"],
+      files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
+      performers: [],
+      tags: [],
+      urls: [],
+      remoteIds: [{ endpoint: "https://first.example/graphql", remoteId: "first-video-id" }],
+    } as any;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={[video]} mode="detail" />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));
+
+    await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+    const request = mocks.importFromMetadataServer.mock.calls[0][1];
+    expect(request.fieldStrategies).toMatchObject({ title: "overwrite", details: "ignore", studio: "ignore" });
+    expect(request.setStudio).toBe(false);
+  });
+
+  describe("typing a value in the review", () => {
+    async function review(match: Record<string, unknown> = {}, handEditedFields: string[] = []) {
+      mocks.findMetadataServerByIds.mockResolvedValue([
+        { ...matchFor(123), id: "first-video-id", title: "Provider title", details: "Provider details", ...match },
+      ]);
+      const video = {
+        id: 123,
+        title: "Current title",
+        details: "Current details",
+        date: "2001-02-03",
+        studioId: 5,
+        studioName: "Current Studio",
+        customFields: { notes: "First note", score: 3 },
+        handEditedFields,
+        files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
+        performers: [],
+        tags: [],
+        urls: [],
+        remoteIds: [{ endpoint: "https://first.example/graphql", remoteId: "first-video-id" }],
+      } as any;
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <VideoTagger videos={[video]} mode="detail" />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+      await screen.findByRole("button", { name: /^Apply/ });
+    }
+    const editAnother = async (field: string) => {
+      await userEvent.click(screen.getByText("Edit another field"));
+      await userEvent.click(await screen.findByRole("button", { name: field }));
+    };
+    const apply = async () => {
+      await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
+      await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+      return mocks.importFromMetadataServer.mock.calls[0][1];
+    };
+
+    it("starts from the selected value, keeps both originals in view and sends what was typed", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("button", { name: "Edit Details" }));
+      const input = screen.getByRole("textbox", { name: "Edit Details" });
+      expect(input).toHaveValue("Provider details");
+      await userEvent.type(input, " and my note");
+
+      expect(screen.getByText("Current details")).toBeInTheDocument();
+      expect(screen.getByText("Provider details", { selector: "span" })).toBeInTheDocument();
+      expect(screen.getByText("edited by you")).toBeInTheDocument();
+      expect(screen.getByText(/Details edited/)).toBeInTheDocument();
+      expect((await apply()).edits).toEqual({ details: "Provider details and my note" });
+    });
+
+    it("goes back to the tick when the edit is reset", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Title" }));
+      await userEvent.click(screen.getByRole("button", { name: "Edit Title" }));
+      expect(screen.getByRole("textbox", { name: "Edit Title" })).toHaveValue("Current title");
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Title" }), "!");
+      await userEvent.click(screen.getByRole("button", { name: "Reset Title edit" }));
+
+      expect(screen.getByRole("checkbox", { name: "Bring in Title" })).not.toBeChecked();
+      const request = await apply();
+      expect(request.edits).toBeUndefined();
+      expect(request.fieldStrategies.title).toBe("ignore");
+    });
+
+    it("edits a field the source says nothing about, and clears a date and the studio", async () => {
+      await review();
+      await editAnother("Director");
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Director" }), "Someone");
+      await editAnother("Date");
+      await userEvent.clear(screen.getByRole("textbox", { name: "Edit Date" }));
+      await editAnother("Studio");
+      // Not on a chosen studio's own button, where Enter would take the studio off.
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "Edit Studio" })).toHaveFocus());
+      await userEvent.click(screen.getByRole("button", { name: "Pick Library Studio" }));
+      expect(screen.queryByRole("button", { name: "Director" })).not.toBeInTheDocument();
+
+      expect((await apply()).edits).toEqual({ director: "Someone", studioId: 77, clearFields: ["date"] });
+    });
+
+    it("returns focus to the menu when the edit's row goes with it", async () => {
+      await review();
+      await editAnother("Director");
+      await userEvent.click(screen.getByRole("button", { name: "Cancel Director edit" }));
+      await waitFor(() => expect(screen.getByText("Edit another field")).toHaveFocus());
+    });
+
+    it("starts the next match from the settings after an apply, so what was typed is kept", async () => {
+      await review({}, ["details"]);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Title" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Details" }));
+      await apply();
+      await screen.findByText("Saved successfully");
+      await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+
+      expect(await screen.findByRole("checkbox", { name: "Bring in Title" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Bring in Details" })).not.toBeChecked();
+    });
+
+    it("lets the other fields follow the settings after one tick is changed", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Title" }));
+      await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Details" }));
+      expect(screen.getByRole("checkbox", { name: "Bring in Details" })).not.toBeChecked();
+    });
+
+    it("keeps what was typed when the servers to ask are changed", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("button", { name: "Edit Details" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Details" }), " and my note");
+      await userEvent.click(screen.getByText(/2 of 2 servers/));
+      await userEvent.click(screen.getByRole("checkbox", { name: /Second provider/ }));
+      expect(screen.queryByRole("textbox", { name: "Edit Details" })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+      expect(await screen.findByRole("textbox", { name: "Edit Details" })).toHaveValue("Provider details and my note");
+    });
+
+    describe("custom fields", () => {
+      const definition = (key: string, label: string, type: string) => ({ key, label, type, options: [] });
+      beforeEach(() =>
+        mocks.customFieldDefinitions.mockReturnValue([
+          definition("notes", "Notes", "longText"),
+          definition("score", "Score", "number"),
+          definition("raw", "Raw data", "json"),
+          definition("seen", "Seen", "boolean"),
+        ]),
+      );
+      afterEach(() => mocks.customFieldDefinitions.mockReset());
+
+      it("shows none by default, and opens one from the menu", async () => {
+        await review();
+        expect(screen.queryByText("Notes", { selector: "span" })).not.toBeInTheDocument();
+        expect(await screen.findByRole("button", { name: "Notes" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Raw data" })).not.toBeInTheDocument();
+
+        await editAnother("Notes");
+        await userEvent.type(screen.getByRole("textbox", { name: "Edit Notes" }), " and more");
+        expect((await apply()).edits).toEqual({ customFields: { notes: "First note and more" } });
+      });
+
+      it("refuses a number the browser cannot read instead of clearing the field", async () => {
+        await review();
+        await screen.findByRole("button", { name: "Score" });
+        await editAnother("Score");
+        const input = screen.getByLabelText<HTMLInputElement>("Edit Score");
+        const validity = vi.spyOn(input, "validity", "get").mockReturnValue({ badInput: true } as ValidityState);
+        fireEvent.input(input, { target: { value: "" } });
+        expect(screen.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+        expect(screen.getByRole("button", { name: /^Apply/ })).toHaveAttribute("title", "Score: enter a number.");
+
+        validity.mockRestore();
+        await userEvent.type(input, "5");
+        expect((await apply()).edits).toEqual({ customFields: { score: 5 } });
+      });
+
+      it("has a checkbox for a boolean, which tells no value from false", async () => {
+        await review();
+        await screen.findByRole("button", { name: "Seen" });
+        await editAnother("Seen");
+        const checkbox = () => screen.getByRole("checkbox", { name: "Edit Seen" });
+        expect(checkbox()).toBePartiallyChecked();
+        expect(screen.queryByRole("button", { name: "Clear Seen" })).not.toBeInTheDocument();
+        await userEvent.click(checkbox());
+        expect(checkbox()).toBeChecked();
+        await userEvent.click(screen.getByRole("button", { name: "Clear Seen" }));
+        expect(checkbox()).toBePartiallyChecked();
+        expect(checkbox()).toHaveFocus();
+
+        await userEvent.click(checkbox());
+        await userEvent.click(checkbox());
+        expect(checkbox()).not.toBeChecked();
+        expect(checkbox()).not.toBePartiallyChecked();
+        expect((await apply()).edits).toEqual({ customFields: { seen: false } });
+      });
+
+      it("has an input on every match for one chosen in the settings, saved only once typed in", async () => {
+        await review();
+        await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
+        await userEvent.click(await screen.findByRole("checkbox", { name: "Score" }));
+        const input = screen.getByLabelText("Edit Score");
+        expect(input).toHaveValue(3);
+        expect(screen.queryByRole("button", { name: /Score edit/ })).not.toBeInTheDocument();
+        await userEvent.clear(input);
+        await userEvent.click(screen.getByRole("button", { name: "Reset Score edit" }));
+        expect(screen.getByLabelText("Edit Score")).toHaveValue(3);
+
+        await userEvent.clear(screen.getByLabelText("Edit Score"));
+        expect((await apply()).edits).toEqual({ customFields: { score: null } });
+        expect(JSON.parse(localStorage.getItem("cove-tagger-config")!).customFields).toEqual(["score"]);
+      });
+    });
+
+    it("does not apply a date that is not one", async () => {
+      await review();
+      await editAnother("Date");
+      const input = screen.getByRole("textbox", { name: "Edit Date" });
+      await userEvent.clear(input);
+      await userEvent.type(input, "2024-13");
+      expect(screen.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+      await userEvent.type(input, "{Backspace}2");
+      expect(screen.getByRole("button", { name: /^Apply/ })).toBeEnabled();
+      expect((await apply()).edits).toEqual({ date: "2024-12" });
+    });
+
+    it("keeps the edit in the side-by-side rows, where choosing a side drops it", async () => {
+      await review();
+      await userEvent.click(screen.getByRole("button", { name: "Edit Title" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Title" }), "!");
+      await userEvent.click(screen.getByRole("button", { name: "Adjust…" }));
+      expect(screen.getByRole("textbox", { name: "Edit Title" })).toHaveValue("Provider title!");
+      expect(screen.getByRole("radio", { name: "Title from source" })).not.toBeChecked();
+
+      await userEvent.click(screen.getByRole("radio", { name: "Title from target" }));
+      expect(screen.queryByRole("textbox", { name: "Edit Title" })).not.toBeInTheDocument();
+      const request = await apply();
+      expect(request.edits).toBeUndefined();
+      expect(request.fieldStrategies.title).toBe("ignore");
+    });
+  });
+
+  it("tells the server to leave an unticked field alone even when this source has no value for it", async () => {
+    saveFieldsToBringIn({ ...loadFieldsToBringIn(), director: false });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const video = {
+      id: 123,
+      title: "",
+      files: [{ duration: 60, basename: "video.mp4", path: "/library/video.mp4" }],
+      performers: [],
+      tags: [],
+      urls: [],
+      remoteIds: [{ endpoint: "https://first.example/graphql", remoteId: "first-video-id" }],
+    } as any;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VideoTagger videos={[video]} mode="detail" />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh from First provider" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));
+
+    // Another server's record of the same scene would otherwise fill it.
+    await waitFor(() => expect(mocks.importFromMetadataServer).toHaveBeenCalledOnce());
+    const { fieldStrategies } = mocks.importFromMetadataServer.mock.calls[0][1];
+    expect(fieldStrategies).toMatchObject({ title: "overwrite", director: "ignore" });
+    expect(fieldStrategies).not.toHaveProperty("code");
   });
 
   it("applies all only to the videos that have a match", async () => {
@@ -2665,20 +2964,34 @@ describe("VideoTagger", () => {
       Performers: [{ Name: "Scraped Performer" }],
     };
 
-    it("leaves tags alone once Set tags is unchecked, whatever was chosen in the row before", async () => {
+    it("starts a field unticked once it is unticked in the settings, and still lets one match bring it in", async () => {
       await scrape(fullResult);
-      await userEvent.click(await screen.findByRole("button", { name: "Adjust…" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Use source Tags" }));
+      await screen.findByRole("checkbox", { name: "Bring in Tags" });
       await userEvent.click(screen.getByRole("button", { name: "Tagger settings" }));
-      await userEvent.click(screen.getByRole("checkbox", { name: "Set tags" }));
-      expect(screen.queryByRole("group", { name: "Tags" })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Title" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Tags" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Performers" }));
+
+      // The rows stay, so what the source has is still in view.
+      expect(screen.getByRole("checkbox", { name: "Bring in Title" })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Bring in Tags" })).not.toBeChecked();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in Performers" }));
 
       await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
       await waitFor(() => expect(mocks.applyScrapeAttempt).toHaveBeenCalledOnce());
       const request = mocks.applyScrapeAttempt.mock.calls[0][1];
-      expect(request.collectionModes.tags).toBe("skip");
-      expect(request.addedTagIds).toBeUndefined();
-      expect(request.removedTagIds).toBeUndefined();
+      expect(request.replaceFields).not.toContain("title");
+      expect(request.collectionModes).toMatchObject({ tags: "skip", performers: "merge" });
+      expect(loadFieldsToBringIn()).toMatchObject({ title: false, tags: false, performers: false, studio: true });
+    });
+
+    it("sends a typed studio instead of the scraped one", async () => {
+      await scrape(fullResult);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit Studio" }));
+      await userEvent.click(screen.getByRole("button", { name: "Pick Library Studio" }));
+      await userEvent.click(screen.getByRole("button", { name: /^Apply/ }));
+      await waitFor(() => expect(mocks.applyScrapeAttempt).toHaveBeenCalledOnce());
+      expect(mocks.applyScrapeAttempt.mock.calls[0][1].edits).toEqual({ studioId: 77 });
     });
 
     it("holds the tags, performers, studio and Apply until it answers, and leaves the other fields usable", async () => {
@@ -2692,7 +3005,7 @@ describe("VideoTagger", () => {
       }
       // Nothing is called new on a guess before the library has said.
       expect(screen.queryByText(/not in your library/)).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Title: keep empty instead" })).toBeEnabled();
+      expect(screen.getByRole("checkbox", { name: "Bring in Title" })).toBeEnabled();
 
       lookup.answer({ ...noMatches, tags: [{ input: "Countdown", matchedName: "Countdown" }] });
       await userEvent.click(await screen.findByRole("button", { name: /^Apply/ }));

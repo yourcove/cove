@@ -125,6 +125,7 @@ export function VideoDownloadDialog({ open, onClose, onNavigate, video }: Props)
       if (!videoId) {
         const createdVideo = await videos.create({
           title: deriveVideoTitle(normalizedUrl, selectedMatch.label),
+          generatedFields: ["title"],
           organized: false,
           urls: [normalizedUrl],
         });

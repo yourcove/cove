@@ -164,7 +164,9 @@ export function DismissibleMenu({ className, children }: { className?: string; c
       if (element.open && !element.contains(event.target as Node)) close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && element.open) close();
+      if (event.key !== "Escape" || !element.open) return;
+      if (element.contains(document.activeElement)) element.querySelector("summary")?.focus();
+      close();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);

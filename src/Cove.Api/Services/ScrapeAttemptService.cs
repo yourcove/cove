@@ -186,6 +186,10 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         };
     }
 
+    /// <summary>Why the review's typed values cannot be saved, or null.</summary>
+    public Task<string?> ValidateEditsAsync(VideoReviewEditsDto? edits, CancellationToken ct = default)
+        => VideoReviewEdits.ValidateAsync(db, edits, ct);
+
     private async Task<ScrapeAttemptDto?> ApplyVideoAttemptInternalAsync(ScrapeAttempt attempt, ApplyVideoScrapeAttemptDto dto, string resultJson, CancellationToken ct)
     {
         if (!string.Equals(attempt.EntityType, EntityKinds.Video, StringComparison.OrdinalIgnoreCase) || attempt.EntityId == null)
@@ -209,6 +213,11 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
         var collectionModes = new Dictionary<string, string>(dto.CollectionModes ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
         var tagSelections = BuildSelectionLookup(dto.TagSelections);
         var performerSelections = BuildSelectionLookup(dto.PerformerSelections);
+        // What the person typed takes the scraped value's place, so that value is neither applied nor recorded.
+        var editedFields = VideoReviewEdits.FieldsOf(dto.Edits);
+        replaceFields.ExceptWith(editedFields);
+        if (editedFields.Contains("studio"))
+            collectionModes["studio"] = "skip";
 
         var availableFields = GetAvailableVideoFields(root);
 
@@ -249,6 +258,9 @@ public class ScrapeAttemptService(CoveContext db, ScraperService scraperService,
                 video.DatePrecision = DatePrecision.Day;
             }
         }
+
+        // Creating a missing tag or performer below saves the video too, so the typed values are in place first.
+        await VideoReviewEdits.ApplyAsync(db, video, dto.Edits, ct);
 
         if (replaceFields.Contains("image"))
         {

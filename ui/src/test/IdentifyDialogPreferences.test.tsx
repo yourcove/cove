@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScraperSummary } from "../api/types";
+import { loadFieldsToBringIn } from "../components/fieldsToBringIn";
 import { IdentifyDialog } from "../components/IdentifyDialog";
 import {
   DEFAULT_IDENTIFY_PREFERENCES,
@@ -108,7 +109,7 @@ describe("IdentifyDialog remembered choices", () => {
 
   afterEach(() => {
     cleanup();
-    localStorage.removeItem(IDENTIFY_PREFERENCES_STORAGE_KEY);
+    localStorage.clear();
     vi.clearAllMocks();
   });
 
@@ -146,6 +147,32 @@ describe("IdentifyDialog remembered choices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Options" }));
     expect(screen.getByRole("spinbutton", { name: "Minimum confidence to apply (percent)" })).toHaveValue(80);
     expect(screen.getByRole("checkbox", { name: "Mark researched videos as organized" })).toBeChecked();
+  });
+
+  it("leaves an unticked field alone for this run, and changes the shared list only when asked", async () => {
+    const first = renderDialog();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Box/ }));
+    expect(screen.queryByRole("button", { name: "Save as default" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: /^Title:/ }), { target: { value: "overwrite" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Details" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Cover" }));
+    expect(screen.queryByRole("combobox", { name: /^Details:/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Research/ }));
+
+    await waitFor(() => expect(first.onClose).toHaveBeenCalled());
+    const request = api.identify.mock.calls[0][0];
+    expect(request.setCoverImage).toBe(false);
+    expect(request.fieldStrategies).toMatchObject({ title: "overwrite", details: "ignore", tags: "merge" });
+    expect(request.fieldStrategies).not.toHaveProperty("image");
+    first.unmount();
+
+    renderDialog();
+    expect(await screen.findByRole("checkbox", { name: "Details" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save as default" }));
+    expect(loadFieldsToBringIn()).toMatchObject({ details: false, image: true });
+    expect(screen.queryByRole("button", { name: "Save as default" })).not.toBeInTheDocument();
   });
 
   it("remembers the source selection without a run", async () => {

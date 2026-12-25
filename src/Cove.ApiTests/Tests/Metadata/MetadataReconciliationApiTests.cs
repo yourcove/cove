@@ -27,7 +27,7 @@ public sealed class MetadataReconciliationApiTests(
                 // fingerprints, is what makes the candidate sure enough to apply.
                 .WithFingerprint("MD5", matchingMd5, duration: 1)
                 .Build());
-        var video = await member.CreateVideoAsync($"Unidentified title {token}", TestContext.Current.CancellationToken);
+        var video = await member.CreateVideoAsync(NewVideoWithGeneratedTitle($"Unidentified title {token}"), TestContext.Current.CancellationToken);
         var control = await member.CreateVideoAsync($"Excluded title {token}", TestContext.Current.CancellationToken);
         foreach (var candidate in new[] { video, control })
         {
@@ -109,7 +109,7 @@ public sealed class MetadataReconciliationApiTests(
                 .WithTitle($"Researched title {token}")
                 .WithFingerprint("MD5", matchingMd5, duration: 1)
                 .Build());
-        var video = await member.CreateVideoAsync($"Unresearched title {token}", ct);
+        var video = await member.CreateVideoAsync(NewVideoWithGeneratedTitle($"Unresearched title {token}"), ct);
         await AsDbUser().AttachVideoFileAsync(video.Id, duration: 1, size: 1, fingerprints: new Dictionary<string, string> { ["md5"] = matchingMd5 }, cancellationToken: ct);
         var options = new IdentifyOptionsDto
         {
@@ -339,4 +339,8 @@ public sealed class MetadataReconciliationApiTests(
 
     private static IReadOnlyDictionary<string, string> ToFingerprintMap(IEnumerable<FingerprintDto> fingerprints)
         => fingerprints.ToDictionary(fingerprint => fingerprint.Type, fingerprint => fingerprint.Value, StringComparer.OrdinalIgnoreCase);
+
+    // A title that a client enters counts as hand-edited, and Research keeps those.
+    private static VideoCreateDto NewVideoWithGeneratedTitle(string title)
+        => new(title, null, null, null, null, null, false, null, null, null, null, null, null, null, null) { GeneratedFields = ["title"] };
 }

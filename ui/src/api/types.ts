@@ -40,6 +40,8 @@ export interface Video {
   updatedAt: string;
   contextTagApplications?: TagApplication[];
   fieldProvenance?: FieldProvenance[];
+  /** The single-value fields that hold what a person entered; a source replaces them only when chosen. */
+  handEditedFields?: string[];
   importWarnings?: string[];
   parentVideoId?: number | null;
   parentVideoTitle?: string | null;
@@ -109,6 +111,8 @@ export interface VideoCreate {
   parentVideoId?: number | null;
   clipStartSec?: number | null;
   clipEndSec?: number | null;
+  /** Fields here that the person did not enter, such as a parsed title; they do not count as hand-edited. */
+  generatedFields?: string[];
 }
 
 export interface FileBackedCreate {
@@ -2965,6 +2969,21 @@ export interface ScrapeCollectionItemSelection {
   action: ScrapeCollectionItemAction;
 }
 
+/** Single values a person typed in a match's review, saved with it. An empty text clears the field. */
+export interface VideoReviewEdits {
+  title?: string;
+  code?: string;
+  details?: string;
+  director?: string;
+  date?: string;
+  productionDate?: string;
+  studioId?: number;
+  /** Clears "date", "productionDate" or "studioId". */
+  clearFields?: string[];
+  /** Custom field values by key; null clears one, and a field that is not listed keeps its value. */
+  customFields?: Record<string, unknown>;
+}
+
 export interface ApplyVideoScrapeAttemptRequest {
   replaceFields?: string[];
   collectionModes?: Record<string, string>;
@@ -2982,6 +3001,7 @@ export interface ApplyVideoScrapeAttemptRequest {
   removedPerformerIds?: number[];
   /** A library studio linked to the scraped one for this video alone, set in its place. */
   linkedStudioId?: number;
+  edits?: VideoReviewEdits;
 }
 
 export type ApplyScrapeAttemptRequest = ApplyVideoScrapeAttemptRequest;
@@ -3512,6 +3532,7 @@ export interface MetadataServerVideoImportRequest {
   removedPerformerIds?: number[];
   /** Set for a stored Research result: the import is refused when the result or its record has changed. */
   reviewed?: ReviewedResearch;
+  edits?: VideoReviewEdits;
 }
 
 // ===== Filter Criteria =====

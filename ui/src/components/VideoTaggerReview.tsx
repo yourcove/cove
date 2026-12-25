@@ -29,6 +29,13 @@ import {
   type WaitingNoteState,
 } from "./MetadataDiff";
 import { LoadedImage } from "./LoadedImage";
+import {
+  customFieldRows,
+  fieldEdit,
+  hasFieldEdit,
+  type EditableFieldKey,
+  type TaggerFieldEditing,
+} from "./TaggerFieldEdits";
 
 /**
  * Adapts the video tagger's decision state (per-field strategies, collection modes, per-item
@@ -72,7 +79,6 @@ export interface TaggerReviewInput {
    * has), each with the note it shows instead; those rows cannot be changed meanwhile.
    */
   relationsWaiting?: Partial<Record<"studio" | TaggerRelationshipKey, WaitingNoteState>>;
-  showStudio: boolean;
   /** The scraped studio is not in the library. False while that is not known yet. */
   studioIsNew?: boolean;
   /** A new studio is created when chosen: the tagger creates missing studios, or the person chose to. */
@@ -88,8 +94,6 @@ export interface TaggerReviewInput {
   onLinkStudio?: (studio: EntityReferenceOption, rememberAlias: boolean) => Promise<void>;
   linkingStudio?: boolean;
   onLinkingStudioChange?: (linking: boolean) => void;
-  showTags: boolean;
-  showPerformers: boolean;
   /**
    * The tagger creates missing tags or performers by default, so a new one that is not chosen was taken
    * out on purpose (left out) rather than only offered. Off when absent, as for a new tagger config.
@@ -106,6 +110,10 @@ export interface TaggerReviewInput {
   performerActions: ScrapeRelationActionMap;
   tagEdits?: TaggerRelationshipEdits;
   performerEdits?: TaggerRelationshipEdits;
+  /** Lets the person type single values of their own. Without it the review only chooses between the two sides. */
+  editing?: TaggerFieldEditing;
+  /** The library studio the incoming side stands for, when known: editing the studio starts from it. */
+  incomingStudioId?: number;
   /**
    * Remembers a scraped tag name as an alias of a library tag, so it matches that tag from now on.
    * Without it the review offers no way to link a scraped tag that matched nothing.
@@ -209,13 +217,9 @@ const libraryIdOf = (selectionId: string) => {
   return Number.isInteger(id) && id > 0 ? id : undefined;
 };
 
-/** True when the person set this field by hand, so a scrape should not silently overwrite it. */
+/** True when the field holds what the person entered, so a scrape should not silently overwrite it. */
 export function isHandEdited(video: Video, fieldKey: string) {
-  return (video.fieldProvenance ?? []).some(
-    (entry) =>
-      entry.fieldKey.toLowerCase() === fieldKey.toLowerCase() &&
-      HAND_EDITED_SOURCES.has(entry.sourceKey.trim().toLowerCase()),
-  );
+  return (video.handEditedFields ?? []).some((key) => key.toLowerCase() === fieldKey.toLowerCase());
 }
 
 const provenanceLabel = (sourceKey: string, servers: Pick<MetadataServer, "endpoint" | "name">[]) =>
@@ -822,15 +826,37 @@ export function buildTaggerReview(input: TaggerReviewInput) {
   const targetValues: Record<string, unknown> = {};
   const selection: DiffSelection = {};
   const provenance = Object.fromEntries(
-    (video.fieldProvenance ?? []).map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
+    (video.fieldProvenance ?? [])
+      // The record of an edit outlives the value: one a source has since replaced is not the person's.
+      .filter(
+        (entry) =>
+          !HAND_EDITED_SOURCES.has(entry.sourceKey.trim().toLowerCase()) || isHandEdited(video, entry.fieldKey),
+      )
+      .map((entry) => [entry.fieldKey, provenanceLabel(entry.sourceKey, servers)]),
   );
 
+  const { editing } = input;
+  // A field the source says nothing about has a row while the person edits it.
+  const isEditing = (key: EditableFieldKey) =>
+    editing != null && (editing.open.has(key) || hasFieldEdit(editing.edits, key));
+
   for (const key of SCALAR_KEYS) {
-    if (!normalize(result[key])) continue;
-    fields.push({ key, label: SCALAR_LABELS[key] });
-    sourceValues[key] = result[key];
+    const hasIncoming = Boolean(normalize(result[key]));
+    if (!hasIncoming && !isEditing(key)) continue;
+    sourceValues[key] = hasIncoming ? result[key] : null;
     targetValues[key] = video[key] ?? null;
-    selection[key] = input.fieldStrategies[key] === "overwrite" ? "source" : "target";
+    selection[key] = hasIncoming && input.fieldStrategies[key] === "overwrite" ? "source" : "target";
+    fields.push({
+      key,
+      label: SCALAR_LABELS[key],
+      // Nothing comes in, so there is no side to choose.
+      readOnly: !hasIncoming,
+      edit:
+        editing &&
+        fieldEdit(video, editing, key, SCALAR_LABELS[key], {
+          text: (selection[key] === "source" ? result[key] : video[key]) ?? "",
+        }),
+    });
   }
   if (result.imageUrl) {
     // Two covers only ever differ by URL here, so the URLs cannot say whether they are the same
@@ -854,14 +880,20 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     targetValues.image = video.imagePath || videos.screenshotUrl(video.id, video.updatedAt);
     selection.image = input.imageReplace ? "source" : "target";
   }
-  if (result.studioName && input.showStudio) {
+  if (result.studioName) {
     const scrapedStudio = result.studioName;
     const matchName = input.studioMatchName;
     // A new studio that will not be created is not set by the server, so the row cannot say it is.
     const awaitsCreate = Boolean(input.studioIsNew && !input.createStudio);
+    selection.studio = input.collectionModes.studio === "replace" && !awaitsCreate ? "source" : "target";
     fields.push({
       key: "studio",
       label: "Studio",
+      edit:
+        editing &&
+        fieldEdit(video, editing, "studio", "Studio", {
+          studioId: selection.studio === "source" ? input.incomingStudioId : video.studioId,
+        }),
       waiting: input.relationsWaiting?.studio,
       sourceIsNew: input.studioIsNew,
       onCreateSource: awaitsCreate ? input.onCreateStudio : undefined,
@@ -905,7 +937,16 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     });
     sourceValues.studio = matchName ?? scrapedStudio;
     targetValues.studio = video.studioName ?? null;
-    selection.studio = input.collectionModes.studio === "replace" && !awaitsCreate ? "source" : "target";
+  } else if (editing && isEditing("studio")) {
+    fields.push({
+      key: "studio",
+      label: "Studio",
+      readOnly: true,
+      edit: fieldEdit(video, editing, "studio", "Studio", { studioId: video.studioId }),
+    });
+    sourceValues.studio = null;
+    targetValues.studio = video.studioName ?? null;
+    selection.studio = "target";
   }
   // With a collection switched off, its chips are not the way back in: the presets are.
   const listField = (key: string, label: string, mode: CollectionMode, modesOnly = false): DiffField => ({
@@ -985,25 +1026,27 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     targetValues[key] = current;
     selection[key] = relationshipSelection(mode, current, included, edits);
   };
-  // Always present when the collection is on, as in the edit form: there is something to add even
-  // when neither side has an item yet.
-  if (input.showPerformers) {
-    const performers = performerItems(input);
-    relationship(
-      "performers",
-      "Performers",
-      "performer",
-      "Search performers...",
-      performers.current,
-      performers.incoming,
-      performers.included,
-      input.performerEdits,
-      performers.choiceKeys,
-    );
-  }
-  if (input.showTags) {
-    const tags = tagItems(input);
-    relationship("tags", "Tags", "tag", "Search tags...", tags.current, tags.incoming, tags.included, input.tagEdits);
+  // Always present, as in the edit form: there is something to add even when neither side has an item yet.
+  const performers = performerItems(input);
+  relationship(
+    "performers",
+    "Performers",
+    "performer",
+    "Search performers...",
+    performers.current,
+    performers.incoming,
+    performers.included,
+    input.performerEdits,
+    performers.choiceKeys,
+  );
+  const tags = tagItems(input);
+  relationship("tags", "Tags", "tag", "Search tags...", tags.current, tags.incoming, tags.included, input.tagEdits);
+
+  for (const { field, current } of editing ? customFieldRows(video, editing) : []) {
+    fields.push(field);
+    sourceValues[field.key] = null;
+    targetValues[field.key] = current;
+    selection[field.key] = "target";
   }
 
   const source: DiffRecord = {

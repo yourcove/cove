@@ -104,7 +104,7 @@
             "On the Videos page, switch to Tagger with the view buttons in the toolbar. Each video on the page becomes a row.",
             "Select Search all. Candidates appear under each row, each with a % sure button.",
             "Select a % sure button to read the evidence. Lines marked + count for the match, lines marked − against.",
-            "Right scene: select it, then the green Apply button on the row.",
+            "Right scene: select it. Clear the tick of each field that you do not want, then select the green Apply button on the row.",
             "Wrong scene: select Not a match. Research will never apply it to this video.",
             "Nothing fits: type your own words into the row's search box and search again."
           ]
@@ -114,6 +114,18 @@
           "src": "assets/research-tagger-evidence.webp",
           "alt": "Tagger view with a candidate at 98% sure and its evidence lines listed under the button",
           "caption": "The evidence opens under the % sure button."
+        },
+        {
+          "type": "paragraph",
+          "text": "To always leave a field out, for example Director, open Tagger settings in the toolbar and clear its tick under Fields to bring in. The field then starts unticked on every match, and you can still tick it for one video. Research uses the same list."
+        },
+        {
+          "type": "paragraph",
+          "text": "To write something yourself, for example a note at the end of the details, select the pencil on that field and type. If the field has no row on the match, choose it from Edit another field. Your text is saved when you apply the match, and later matches do not replace it unless you choose the source's value."
+        },
+        {
+          "type": "paragraph",
+          "text": "To keep notes in a custom field instead, open Tagger settings and tick the field under Custom fields to edit. Every match then has an input for it. Edit another field also lists your other custom fields."
         }
       ]
     },
@@ -149,6 +161,7 @@
             "Read how many videos the run includes and how many it skips.",
             "Keep Don't apply anything, only show what would be applied for your first run. It saves nothing to your videos.",
             "Check Sources. When two servers have the same scene, fields come from the one higher in the list.",
+            "Check Fields to bring in. A tick that you change here applies to this run only, unless you select Save as default. Research remembers the Overwrite choices for the next run.",
             "Select Preview. The button shows the number of videos. The Research view shows how far the run is."
           ]
         },
@@ -168,7 +181,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Research fills empty fields and adds to lists. It does not replace a value you already have unless you change that field to Overwrite under Options."
+          "text": "Research fills empty fields and adds to lists. It does not replace a value you already have unless you change that field to Overwrite under Fields to bring in. Even then, it keeps a title, code, details, director, date, production date or studio that you entered yourself."
         }
       ]
     },

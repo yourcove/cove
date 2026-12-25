@@ -331,6 +331,8 @@ export function VideoFilenameParserPage(_props: Props) {
         return videos.update(r.videoId, {
           ...(title !== undefined ? { title } : {}),
           ...(date !== undefined ? { date } : {}),
+          // Only what the person corrected here is theirs.
+          generatedFields: [...(isTitleEdited(r) ? [] : ["title"]), ...(isDateEdited(r) ? [] : ["date"])],
         });
       });
       await Promise.all(updates);
