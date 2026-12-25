@@ -68,7 +68,7 @@ public record FaceAppearanceGroupDto(
     IReadOnlyList<FaceAppearanceGroupItemDto> Items);
 
 /// <summary>A performer of a video, gallery or image.</summary>
-public record FaceAppearanceGroupPerformerDto(int Id, string Name);
+public record FaceAppearanceGroupPerformerDto(int Id, string Name, string? ImagePath);
 
 /// <param name="Crops">The separate appearances of the face in an image. Empty for a video.</param>
 /// <param name="OtherGalleryCount">How many more galleries the image is in, besides the one it is listed under.</param>

@@ -173,7 +173,9 @@ public sealed class FaceAppearanceGroupsTests
         var loose = scope.AddImage("Loose");
         var video = scope.AddVideo("Video", null);
         Performer Named(string name) { var performer = new Performer { Name = name }; scope.Context.Add(performer); return performer; }
+        // Only a performer who has a picture gets a link to one.
         var (ann, bea, cat, dee) = (Named("Ann"), Named("Bea"), Named("Cat"), Named("Dee"));
+        ann.ImageBlobId = "portrait";
         await scope.SaveAsync();
         scope.Context.AddRange(
             new VideoPerformer { VideoId = video.Id, PerformerId = bea.Id },
@@ -186,11 +188,15 @@ public sealed class FaceAppearanceGroupsTests
         scope.AddAppearance(face, FaceAppearanceHostType.Video, video.Id, "k");
         await scope.SaveAsync();
 
-        var byKind = (await scope.GroupsAsync(face.Id)).Items.ToDictionary(item => item.Kind, item => item.Performers.Select(performer => performer.Name).ToArray());
+        var items = (await scope.GroupsAsync(face.Id)).Items;
+        var byKind = items.ToDictionary(item => item.Kind, item => item.Performers.Select(performer => performer.Name).ToArray());
 
         Assert.Equal(["Ann", "Bea"], byKind["video"]);
         Assert.Equal(["Cat"], byKind["gallery"]);
         Assert.Equal(["Dee"], byKind["image"]);
+        var onVideo = items.Single(item => item.Kind == "video").Performers;
+        Assert.StartsWith($"/api/performers/{ann.Id}/image", onVideo[0].ImagePath);
+        Assert.Null(onVideo[1].ImagePath);
     }
 
     [Fact]

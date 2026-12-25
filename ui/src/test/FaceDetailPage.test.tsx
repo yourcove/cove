@@ -1563,7 +1563,11 @@ describe("FaceDetailPage", () => {
 
     expect(await screen.findByRole("link", { name: "Open Beach set" })).toHaveAttribute("href", "/gallery/5");
     expect(screen.getByRole("link", { name: "Open Loose image" })).toHaveAttribute("href", "/image/5");
-    expect(screen.getByText("34 images")).toBeInTheDocument();
+    expect(screen.getByTitle("Images: 34")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "Gallery" })).not.toHaveLength(0);
+    expect(screen.getAllByRole("link", { name: "Jane Doe" }).map((link) => link.getAttribute("href"))).toContain(
+      "/performer/3",
+    );
     expect(screen.getAllByRole("button", { name: "Separate" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Not present" })).toHaveLength(1);
   });

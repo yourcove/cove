@@ -15,6 +15,7 @@ import type {
 import type { Route } from "../router/location";
 import { createRouteLinkProps } from "./cardNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FaceAppearanceKindIcon, PerformerBadgeRow } from "./EntityCards";
 import { compareFaceSampleDetections } from "./faceComparisonImages";
 import { formatDuration } from "./shared";
 import { ListLoadError } from "./ListLoadError";
@@ -751,10 +752,7 @@ function GallerySection({
     <section className="rounded-xl border border-border bg-card/60 p-3" aria-label={group.title}>
       <GroupHeader
         group={group}
-        details={[
-          `${group.hostCount} image${group.hostCount === 1 ? "" : "s"}`,
-          formatSampleCount(group.frameSampleCount),
-        ]}
+        details={[`${group.hostCount} image${group.hostCount === 1 ? "" : "s"}`]}
         onNavigate={onNavigate}
       >
         {canMove ? (
@@ -860,59 +858,37 @@ function GroupHeader({
   onNavigate: (r: any) => void;
   children?: ReactNode;
 }) {
-  const [showAllPerformers, setShowAllPerformers] = useState(false);
   const route = { page: group.kind, id: group.id };
-  const performersShown = showAllPerformers ? group.performers : group.performers.slice(0, COLLAPSED_PERFORMER_LIMIT);
-  const hiddenPerformerCount = group.performers.length - performersShown.length;
+  const linkProps = () => createRouteLinkProps<HTMLAnchorElement>(route as Route, () => onNavigate(route));
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <div className="h-12 w-20 shrink-0 overflow-hidden rounded bg-surface">
+      <a
+        {...linkProps()}
+        // The title is the same link, so the picture is left out for the keyboard and screen readers.
+        tabIndex={-1}
+        aria-hidden="true"
+        className="block aspect-video w-32 shrink-0 overflow-hidden rounded-lg border border-border bg-surface"
+      >
         {group.thumbnailUrl ? (
           <LoadedImage src={group.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
         ) : null}
-      </div>
-      <div className="mr-auto min-w-0">
-        <a
-          {...createRouteLinkProps<HTMLAnchorElement>(route as Route, () => onNavigate(route))}
-          className="block truncate text-sm font-medium text-accent hover:underline"
-          title={group.title}
-        >
-          {group.title}
-        </a>
-        <p className="mt-0.5 text-xs text-muted">
-          {[group.kind, group.date ? formatDate(group.date) : null, ...details].filter(Boolean).join(" · ")}
+      </a>
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <FaceAppearanceKindIcon kind={group.kind} />
+          <a
+            {...linkProps()}
+            className="card-title min-w-0 truncate font-semibold text-foreground transition-colors hover:text-accent"
+            title={group.title}
+          >
+            {group.title}
+          </a>
+        </div>
+        <p className="text-xs text-muted">
+          {[group.date ? formatDate(group.date) : null, ...details].filter(Boolean).join(" · ")}
         </p>
-        {group.performers.length > 0 ? (
-          <ul className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" aria-label="Performers">
-            {performersShown.map((performer) => {
-              const performerRoute = { page: "performer", id: performer.id };
-              return (
-                <li key={performer.id}>
-                  <a
-                    {...createRouteLinkProps<HTMLAnchorElement>(performerRoute as Route, () =>
-                      onNavigate(performerRoute),
-                    )}
-                    className="text-secondary hover:text-accent hover:underline"
-                  >
-                    {performer.name}
-                  </a>
-                </li>
-              );
-            })}
-            {hiddenPerformerCount > 0 ? (
-              <li>
-                <button
-                  type="button"
-                  className="text-muted hover:text-accent"
-                  aria-label={`Show ${hiddenPerformerCount} more performers`}
-                  onClick={() => setShowAllPerformers(true)}
-                >
-                  +{hiddenPerformerCount} more
-                </button>
-              </li>
-            ) : null}
-          </ul>
-        ) : null}
+        {/* All of them: who else is here is what a mixed-up face is checked against. */}
+        <PerformerBadgeRow performers={group.performers} onNavigate={onNavigate} max={group.performers.length} />
       </div>
       {children}
     </div>
@@ -1028,9 +1004,6 @@ const formatSampleCount = (count: number) => `${count} sample${count === 1 ? "" 
 
 /** How many results of a move are listed before the rest are asked for. */
 const COLLAPSED_OUTCOME_LIMIT = 10;
-
-/** How many performers an entry names before the rest are asked for. */
-const COLLAPSED_PERFORMER_LIMIT = 6;
 
 /** How many appearances a video or image shows before the rest are asked for. */
 const COLLAPSED_APPEARANCE_LIMIT = 12;

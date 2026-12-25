@@ -108,7 +108,7 @@ public sealed class FaceEvidenceApiTests(
         groups.Items.Select(item => $"{item.Kind} {item.Id}").Should().Equal($"gallery {gallery.Id}", $"video {video.Id}");
         groups.Items[0].Date.Should().Be("2024-05");
         groups.Items[0].HostCount.Should().Be(2);
-        groups.Items[0].Performers.Should().Equal(new FaceAppearanceGroupPerformerDto(performer.Id, performer.Name));
+        groups.Items[0].Performers.Should().Equal(new FaceAppearanceGroupPerformerDto(performer.Id, performer.Name, null));
         galleryImages.Select(item => item.Appearance.HostId).Should().Equal(images.Select(image => image.Id));
     }
 

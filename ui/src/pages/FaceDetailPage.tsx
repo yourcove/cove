@@ -1658,6 +1658,7 @@ function FaceAppearancesGrid({
         <FaceAppearanceTile
           group={{ ...group, id: group.groupId }}
           onClick={() => onNavigate({ page: group.kind, id: group.groupId })}
+          onNavigate={onNavigate}
         >
           {/* A correction is about one video or image. Those in a gallery are picked out in the list view. */}
           {group.kind !== "gallery" && (onSplit || onMarkNotPresent) ? (

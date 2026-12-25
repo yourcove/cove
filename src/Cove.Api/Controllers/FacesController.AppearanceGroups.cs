@@ -407,15 +407,25 @@ public partial class FacesController
 
         var performerIds = links.Select(link => link.PerformerId).Distinct().ToArray();
         // Leaves out the performers this user cannot see.
-        var names = await db.Performers.AsNoTracking().Where(performer => performerIds.Contains(performer.Id))
-            .Select(performer => new { performer.Id, performer.Name }).ToDictionaryAsync(performer => performer.Id, performer => performer.Name, cancellationToken);
+        var performers = (await db.Performers.AsNoTracking().Where(performer => performerIds.Contains(performer.Id))
+                .Select(performer => new Performer
+                {
+                    Id = performer.Id,
+                    Name = performer.Name,
+                    ImageBlobId = performer.ImageBlobId,
+                    ImageOverrideBlobId = performer.ImageOverrideBlobId,
+                    UpdatedAt = performer.UpdatedAt,
+                }).ToListAsync(cancellationToken))
+            .ToDictionary(
+                performer => performer.Id,
+                performer => new FaceAppearanceGroupPerformerDto(performer.Id, performer.Name, EntityImageUrls.PerformerOrNull(ControllerContext.HttpContext, performer)));
         return links
-            .Where(link => names.ContainsKey(link.PerformerId))
+            .Where(link => performers.ContainsKey(link.PerformerId))
             .GroupBy(link => (link.Kind, link.Id))
             .ToDictionary(
                 group => group.Key,
                 group => (IReadOnlyList<FaceAppearanceGroupPerformerDto>)group
-                    .Select(link => new FaceAppearanceGroupPerformerDto(link.PerformerId, names[link.PerformerId]))
+                    .Select(link => performers[link.PerformerId])
                     .OrderBy(performer => performer.Name, NaturalStringComparer.Instance)
                     .ThenBy(performer => performer.Id)
                     .ToList());

@@ -530,7 +530,8 @@ describe("FaceAppearanceBreakdown", () => {
     });
 
     const section = await screen.findByRole("region", { name: "Beach set" });
-    expect(within(section).getByText("gallery · 2030-05-01 · 3 images · 4 samples")).toBeInTheDocument();
+    expect(within(section).getByRole("img", { name: "Gallery" })).toBeInTheDocument();
+    expect(within(section).getByText("2030-05-01 · 3 images")).toBeInTheDocument();
     expect(within(section).getAllByRole("listitem")).toHaveLength(3);
     expect(within(section).getByText("Also in 1 other gallery")).toBeInTheDocument();
     fireEvent.click(within(section).getByRole("link", { name: "Beach set" }));
@@ -609,16 +610,15 @@ describe("FaceAppearanceBreakdown", () => {
     expect(screen.queryByRole("region", { name: "Selected appearances" })).not.toBeInTheDocument();
   });
 
-  it("names the performers of a video, and folds away a long list", async () => {
-    const performers = Array.from({ length: 9 }, (_, index) => ({ id: index + 1, name: `Performer ${index + 1}` }));
+  it("shows a video with its icon and all of its performers as badges", async () => {
+    const performers = Array.from({ length: 14 }, (_, index) => ({ id: index + 1, name: `Performer ${index + 1}` }));
     const { onNavigate } = renderBreakdown({ groups: [{ ...videoGroups[0], performers }] });
 
-    const list = await screen.findByRole("list", { name: "Performers" });
-    expect(within(list).getAllByRole("link")).toHaveLength(6);
-    fireEvent.click(within(list).getByRole("link", { name: "Performer 2" }));
+    const section = await screen.findByRole("region", { name: "First video" });
+    expect(within(section).getByRole("img", { name: "Video" })).toBeInTheDocument();
+    expect(within(section).getAllByRole("link", { name: /^Performer / })).toHaveLength(14);
+    fireEvent.click(within(section).getByRole("link", { name: "Performer 2" }));
     expect(onNavigate).toHaveBeenLastCalledWith({ page: "performer", id: 2 });
-    fireEvent.click(within(list).getByRole("button", { name: "Show 3 more performers" }));
-    expect(within(list).getAllByRole("link")).toHaveLength(9);
   });
 
   it("folds away a long list of results, with what failed first", () => {

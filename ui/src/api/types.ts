@@ -1779,7 +1779,7 @@ export interface FaceAppearanceGroup {
   firstSeenAtSec?: number | null;
   lastSeenAtSec?: number | null;
   topConfidence?: number | null;
-  performers: { id: number; name: string }[];
+  performers: { id: number; name: string; imagePath?: string | null }[];
   /** A gallery's first images, or the one video or image itself. */
   items: FaceAppearanceGroupItem[];
 }
