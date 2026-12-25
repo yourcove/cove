@@ -95,10 +95,8 @@ export function PerformersPage({ onNavigate }: Props) {
     "performer",
     items.map((item) => item.id),
   );
-  usePrefetchBookmarkStates(
-    "performer",
-    items.map((item) => item.id),
-  );
+  // Only the grid's cards have a Save for Later button.
+  usePrefetchBookmarkStates("performer", displayMode === "grid" ? items.map((item) => item.id) : []);
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: listData.infiniteFilterKey, objectFilter }),
     [listData.infiniteFilterKey, objectFilter],
@@ -290,7 +288,7 @@ function EntityWallCard({
       imageSrc={imageSrc}
       aspectRatio="2 / 3"
       onClick={(event) => onClick(toggleOptionsFromEvent(event))}
-      className={selected ? "ring-2 ring-accent" : ""}
+      className={`group ${selected ? "ring-2 ring-accent" : ""}`.trim()}
       fallback={<User className="h-12 w-12 text-muted" />}
     >
       <RouteCardLinkOverlay

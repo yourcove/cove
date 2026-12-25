@@ -111,10 +111,8 @@ export function TagsPage({ onNavigate }: Props) {
     "tag",
     items.map((item) => item.id),
   );
-  usePrefetchBookmarkStates(
-    "tag",
-    items.map((item) => item.id),
-  );
+  // Only the grid's cards have a Save for Later button.
+  usePrefetchBookmarkStates("tag", displayMode === "grid" ? items.map((item) => item.id) : []);
   const selectionItems: Array<Pick<Tag, "id" | "name" | "imagePath">> =
     displayMode === "graph" ? (graphData?.items ?? []) : items;
   const selectionResetKey = useMemo(

@@ -74,10 +74,8 @@ export function StudiosPage({ onNavigate }: Props) {
     "studio",
     items.map((item) => item.id),
   );
-  usePrefetchBookmarkStates(
-    "studio",
-    items.map((item) => item.id),
-  );
+  // Only the grid's cards have a Save for Later button.
+  usePrefetchBookmarkStates("studio", displayMode === "grid" ? items.map((item) => item.id) : []);
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: listData.infiniteFilterKey, objectFilter }),
     [listData.infiniteFilterKey, objectFilter],
