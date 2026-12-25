@@ -38,6 +38,9 @@ public sealed record ScanFileValidationResult(
     /// </summary>
     public bool ContentConfirmed { get; init; }
 
+    /// <summary>Whether the rejection comes from a probe that finished but reported errors in the file.</summary>
+    public bool ProbeCompletedWithErrors { get; init; }
+
     public static ScanFileValidationResult Ready(string? probeJson = null, IReadOnlyList<ZipEntryInfo>? galleryEntries = null)
         => new(ScanFileValidationStatus.Ready, null, probeJson, galleryEntries);
     public static ScanFileValidationResult Deferred(string reason)
@@ -228,7 +231,11 @@ public sealed class ScanFileValidator(
         switch (probe.Status)
         {
             case MediaProbeStatus.Invalid:
-                return ScanFileValidationResult.Invalid(probe.Reason ?? "FFprobe rejected the file") with { ContentConfirmed = probe.ContentFailure };
+                return ScanFileValidationResult.Invalid(probe.Reason ?? "FFprobe rejected the file") with
+                {
+                    ContentConfirmed = probe.ContentFailure,
+                    ProbeCompletedWithErrors = probe.CompletedWithErrors,
+                };
             case MediaProbeStatus.Unavailable:
             case MediaProbeStatus.TimedOut:
             case MediaProbeStatus.Failed:

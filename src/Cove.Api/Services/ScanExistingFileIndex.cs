@@ -207,18 +207,34 @@ internal static class ScanExistingFileIndex
         var rows = await db.VideoFiles
             .AsNoTracking()
             .Where(file => storedPaths.Contains(file.Path))
-            .Select(file => new ExistingFileScanInfo(
+            .Select(file => new
+            {
                 file.Path,
                 file.Id,
-                ExistingFileKind.Video,
                 file.Size,
                 file.ModTime,
-                file.Width <= 0 || file.Height <= 0 || file.Duration <= 0,
-                file.VideoId))
+                file.Width,
+                file.Height,
+                file.Duration,
+                // Null only for a row written by a release that predates the column after its migration ran.
+                ProbeVersion = (int?)file.ProbeMetadata.ProbeVersion ?? 0,
+                file.VideoId,
+            })
             .ToListAsync(ct);
 
         foreach (var row in rows)
-            index[row.StoredPath] = row;
+        {
+            index[row.Path] = new ExistingFileScanInfo(
+                row.Path,
+                row.Id,
+                ExistingFileKind.Video,
+                row.Size,
+                row.ModTime,
+                ScanVideoProcessor.NeedsMetadataProbe(row.Width, row.Height, row.Duration, row.ProbeVersion),
+                row.VideoId,
+                ScanVideoProcessor.HasCoreMetadata(row.Width, row.Height, row.Duration)
+                    && row.ProbeVersion < ScanVideoProcessor.CurrentProbeVersion);
+        }
     }
 
     private static async Task AddExistingImageFilesAsync(CoveContext db, Dictionary<string, ExistingFileScanInfo> index, string[] storedPaths, CancellationToken ct)
@@ -295,6 +311,7 @@ internal sealed record ExistingFileScanInfo(
     long Size,
     DateTime ModTime,
     bool NeedsMetadataProbe,
-    int? MediaEntityId = null);
+    int? MediaEntityId = null,
+    bool OnlyProbeVersionOutdated = false);
 
 internal enum ScanFileChangeReason { Unchanged, RescanForced, MetadataProbe, SizeChanged, ModTimeChanged }

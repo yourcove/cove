@@ -131,7 +131,15 @@ import { saveButtonTone } from "../components/EditModal";
 import { applyFormFields, untouchedFieldUpdates, type FormFieldSetters } from "../utils/rebaseEditForm";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { PlaybackSessionCard } from "../components/PlaybackSessionCard";
+import { HevcDirectPlayStatus } from "../components/HevcDirectPlayStatus";
 import type { CutRange } from "../utils/videoCut";
+import {
+  describeAudioTrack,
+  describeColor,
+  describeSubtitleTrack,
+  describeVideoCodec,
+  isInterlaced,
+} from "../utils/videoStreamDetails";
 
 function directorVideosRoute(director: string) {
   return {
@@ -1229,6 +1237,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               duration={file.duration}
               videoCodec={file.videoCodec}
               audioCodec={file.audioCodec}
+              sourceDetails={file}
               resumeTime={alternateFileId == null ? effectiveVideoResumeTime : undefined}
               resumeTimeLoaded={videoEngagementLoaded}
               seekTo={alternateFileId == null ? initialSeekTo : undefined}
@@ -2081,16 +2090,66 @@ export function FileInfoTab({
               </dd>
 
               <dt className="text-muted">Frame Rate</dt>
-              <dd className="text-foreground">{file.frameRate.toFixed(2)} fps</dd>
+              <dd className="text-foreground">
+                {file.frameRate > 0 ? `${file.frameRate.toFixed(2)} fps` : "Unknown"}
+                {isInterlaced(file.probe) ? " · interlaced" : ""}
+              </dd>
 
               <dt className="text-muted">Bitrate</dt>
-              <dd className="text-foreground">{Math.round(file.bitRate / 1000)} kbps</dd>
+              <dd className="text-foreground">
+                {Math.round(file.bitRate / 1000)} kbps
+                {file.probe?.videoBitRate ? ` (video ${Math.round(file.probe.videoBitRate / 1000)} kbps)` : ""}
+              </dd>
 
               <dt className="text-muted">Video Codec</dt>
-              <dd className="text-foreground">{file.videoCodec}</dd>
+              <dd className="text-foreground">{describeVideoCodec(file.videoCodec, file.probe)}</dd>
 
-              <dt className="text-muted">Audio Codec</dt>
-              <dd className="text-foreground">{file.audioCodec}</dd>
+              <HevcDirectPlayStatus file={file} />
+
+              {describeColor(file.probe) ? (
+                <>
+                  <dt className="text-muted">Color</dt>
+                  <dd className="text-foreground">{describeColor(file.probe)}</dd>
+                </>
+              ) : null}
+
+              {file.probe?.indexAtStart != null ? (
+                <>
+                  <dt className="text-muted">Index</dt>
+                  <dd className="text-foreground">
+                    {file.probe.indexAtStart ? "At start" : "At end (playback reads the end of the file first)"}
+                  </dd>
+                </>
+              ) : null}
+
+              {file.probe?.audioTracks && file.probe.audioTracks.length > 0 ? (
+                <>
+                  <dt className="text-muted">{file.probe.audioTracks.length > 1 ? "Audio Tracks" : "Audio"}</dt>
+                  <dd className="text-foreground">
+                    {file.probe.audioTracks.map((track, trackIndex) => (
+                      <div key={trackIndex}>{describeAudioTrack(track)}</div>
+                    ))}
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dt className="text-muted">Audio Codec</dt>
+                  <dd className="text-foreground">
+                    {file.audioCodec || (file.probe?.audioTracks?.length === 0 ? "None" : "")}
+                  </dd>
+                </>
+              )}
+
+              {file.probe?.subtitleTracks && file.probe.subtitleTracks.length > 0 ? (
+                <>
+                  <dt className="text-muted">Subtitles</dt>
+                  <dd className="text-foreground">
+                    {file.probe.subtitleTracks.map((track, trackIndex) => (
+                      <div key={trackIndex}>{describeSubtitleTrack(track)}</div>
+                    ))}
+                  </dd>
+                </>
+              ) : null}
             </dl>
 
             {file.fingerprints && file.fingerprints.length > 0 && (

@@ -6,6 +6,8 @@
 // the player asks the browser whether it can decode the file's video codec, and the frozen-video
 // watchdog (frozenVideoWatchdog.ts) catches what that answer misses.
 
+import { assessHevcDirectPlay, type HevcSourceDetails } from "./hevcDirectPlay";
+
 /** The browser's answer about decoding a codec. `unknown` keeps Direct, guarded by the watchdog. */
 export type CodecDecodeVerdict = "supported" | "unsupported" | "unknown";
 
@@ -31,9 +33,9 @@ const INCOMPATIBLE_AUDIO_CODECS = new Set(["ac3", "eac3", "ec-3", "dts", "dts-hd
 const TRANSCODE_PREFERRED_VIDEO_FORMATS = new Set(["wmv", "asf", "avi"]);
 
 // Safari/WebKit decodes HEVC tagged `hvc1` but not `hev1`, and answers "supported" for HEVC either way.
-// The library stores only the codec name, not the sample-entry tag, so on native-HLS (WebKit) browsers
-// HEVC keeps defaulting to the transcode; Direct stays available in the quality menu.
-const NATIVE_HLS_TRANSCODE_PREFERRED_VIDEO_CODECS = new Set(["hevc", "h265"]);
+// So on native-HLS (WebKit) browsers a question about the codec alone is not enough: the stream details
+// the scanner recorded decide, and HEVC starts on Direct only when they earn a definite yes.
+const HEVC_VIDEO_CODECS = new Set(["hevc", "h265"]);
 
 /** A container and RFC 6381 codecs string that ask a browser about one video codec. */
 export interface CodecProbe {
@@ -89,9 +91,10 @@ export function prefersTranscodedVideoFormat(format: string | undefined) {
   return normalized ? TRANSCODE_PREFERRED_VIDEO_FORMATS.has(normalized) : false;
 }
 
-export function prefersTranscodedVideoCodec(videoCodec: string | undefined, nativeHls: boolean) {
+/** Whether the file is HEVC on a WebKit browser, where only its own stream details can allow Direct. */
+export function needsHevcStreamCheck(videoCodec: string | undefined, nativeHls: boolean) {
   const normalized = normalize(videoCodec);
-  return nativeHls && normalized ? NATIVE_HLS_TRANSCODE_PREFERRED_VIDEO_CODECS.has(normalized) : false;
+  return nativeHls && normalized ? HEVC_VIDEO_CODECS.has(normalized) : false;
 }
 
 export function isBrowserCompatibleAudio(audioCodec: string | undefined) {
@@ -103,12 +106,9 @@ export function isBrowserCompatibleAudio(audioCodec: string | undefined) {
 /** Whether the file's own metadata forces the transcode, before the browser is asked anything. */
 export function staticTranscodeReason(
   format: string | undefined,
-  videoCodec: string | undefined,
   audioCodec: string | undefined,
-  nativeHls: boolean,
 ): TranscodeReason | null {
   if (prefersTranscodedVideoFormat(format)) return "video format";
-  if (prefersTranscodedVideoCodec(videoCodec, nativeHls)) return "video codec";
   if (!isBrowserCompatibleAudio(audioCodec)) return "audio codec";
   return null;
 }
@@ -118,17 +118,15 @@ export function needsCodecProbe(
   format: string | undefined,
   videoCodec: string | undefined,
   audioCodec: string | undefined,
-  nativeHls: boolean,
 ) {
-  return (
-    staticTranscodeReason(format, videoCodec, audioCodec, nativeHls) === null && videoCodecProbe(videoCodec) != null
-  );
+  return staticTranscodeReason(format, audioCodec) === null && videoCodecProbe(videoCodec) != null;
 }
 
 /**
  * Picks the source a file starts on. `videoCodecVerdict` is the browser's answer for the video codec;
  * leave it `unknown` when there was none. Only a definite `unsupported` moves a file off Direct, so
- * H.264, VP9 and AV1 files that play today are never pushed onto a transcode by a vague answer.
+ * H.264, VP9 and AV1 files that play today are never pushed onto a transcode by a vague answer. HEVC on
+ * WebKit is the exception: only a definite `supported` starts it on Direct.
  */
 export function decideInitialPlayback({
   format,
@@ -143,11 +141,12 @@ export function decideInitialPlayback({
   nativeHls: boolean;
   videoCodecVerdict: CodecDecodeVerdict;
 }): InitialPlaybackDecision {
-  const staticReason = staticTranscodeReason(format, videoCodec, audioCodec, nativeHls);
+  const staticReason = staticTranscodeReason(format, audioCodec);
   if (staticReason) {
     return { start: "transcode", reason: staticReason, failsSilently: staticReason === "audio codec" };
   }
-  if (videoCodecVerdict === "unsupported") {
+  const needsDefiniteYes = needsHevcStreamCheck(videoCodec, nativeHls);
+  if (videoCodecVerdict === "unsupported" || (needsDefiniteYes && videoCodecVerdict !== "supported")) {
     return { start: "transcode", reason: "video codec", failsSilently: true };
   }
   // Without a known video stream there is no picture to watch for (an audio file, or old metadata).
@@ -216,4 +215,17 @@ export async function probeVideoCodecDecoding(
     }
   }
   return canPlayTypeVerdict(probe, environment.canPlayType);
+}
+
+/**
+ * Asks the browser whether it can decode this file's video stream. HEVC on WebKit is judged by the file's
+ * codec tag, profile, level and container (see hevcDirectPlay.ts); every other case by the codec alone.
+ */
+export async function probeVideoStreamDecoding(
+  videoCodec: string | undefined,
+  source: HevcSourceDetails,
+  nativeHls: boolean,
+): Promise<CodecDecodeVerdict> {
+  if (!needsHevcStreamCheck(videoCodec, nativeHls)) return probeVideoCodecDecoding(videoCodec);
+  return (await assessHevcDirectPlay(source)).playable ? "supported" : "unsupported";
 }

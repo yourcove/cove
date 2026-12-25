@@ -1320,6 +1320,61 @@ export interface VideoFile {
    * still advertises the full duration. Undefined when the file is fine.
    */
   sourceUnreadableReason?: string | null;
+  /** Stream details read by the scanner. List responses leave out the track lists. */
+  probe?: VideoFileProbe | null;
+}
+
+/**
+ * Stream details of a video file. Each value is null when ffprobe did not report it or the file has not been
+ * probed by a scanner that reads it.
+ */
+export interface VideoFileProbe {
+  probeVersion: number;
+  /** Four-character codec tag, such as `hvc1`, `hev1` or `avc1`. */
+  videoCodecTag?: string | null;
+  videoProfile?: string | null;
+  /** As ffprobe reports it: 41 for H.264 4.1, 30 × the level for HEVC (153 is 5.1), AV1's seq_level_idx. */
+  videoLevel?: number | null;
+  pixelFormat?: string | null;
+  bitDepth?: number | null;
+  colorTransfer?: string | null;
+  colorPrimaries?: string | null;
+  videoBitRate?: number | null;
+  fieldOrder?: string | null;
+  /** For MP4 and QuickTime files, whether the index precedes the media data. */
+  indexAtStart?: boolean | null;
+  audioTracks?: VideoFileAudioTrack[] | null;
+  subtitleTracks?: VideoFileSubtitleTrack[] | null;
+}
+
+export interface VideoFileAudioTrack {
+  codec: string;
+  profile?: string | null;
+  channels?: number | null;
+  channelLayout?: string | null;
+  sampleRate?: number | null;
+  bitRate?: number | null;
+  language?: string | null;
+  title?: string | null;
+  isDefault: boolean;
+  isCommentary?: boolean;
+  isDub?: boolean;
+  isOriginal?: boolean;
+  isHearingImpaired?: boolean;
+  isVisualImpaired?: boolean;
+}
+
+export interface VideoFileSubtitleTrack {
+  codec: string;
+  language?: string | null;
+  title?: string | null;
+  isDefault: boolean;
+  isForced: boolean;
+  isCommentary?: boolean;
+  isDub?: boolean;
+  isOriginal?: boolean;
+  isHearingImpaired?: boolean;
+  isVisualImpaired?: boolean;
 }
 
 export interface Caption {

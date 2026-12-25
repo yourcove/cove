@@ -1332,6 +1332,13 @@ public class VideoFileConfiguration : IEntityTypeConfiguration<VideoFile>
             .HasDatabaseName("IX_files_Id_VideoId_video")
             .IncludeProperties(v => v.VideoId)
             .HasFilter("\"VideoId\" IS NOT NULL");
+        builder.OwnsOne(v => v.ProbeMetadata, metadata =>
+        {
+            metadata.ToJson();
+            metadata.OwnsMany(m => m.AudioTracks);
+            metadata.OwnsMany(m => m.SubtitleTracks);
+        });
+        builder.Navigation(v => v.ProbeMetadata).IsRequired();
     }
 }
 

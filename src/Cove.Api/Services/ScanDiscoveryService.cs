@@ -36,7 +36,7 @@ internal sealed class ScanDiscoveryService(
         var scanTargets = ResolveScanTargets(config, options.Paths);
         var scanStartedAt = DateTime.UtcNow;
         var directorySkippingEnabled = !RequiresFullFileDiscovery(options);
-        var directoryScanSignature = ComputeDirectoryScanSignature(config, scanTargets);
+        var directoryScanSignature = ComputeDirectoryScanSignature(config, scanTargets, ScanVideoProcessor.CurrentProbeVersion);
         var directoryScanStates = new Dictionary<string, DirectoryScanState>(FilesystemPaths.PathComparer);
 
         if (directorySkippingEnabled && scanTargets.Count > 0)
@@ -602,12 +602,16 @@ internal sealed class ScanDiscoveryService(
         return options.Rescan || options.IncludeUnchangedFilesInAssetGeneration;
     }
 
-    private static string ComputeDirectoryScanSignature(
+    internal static string ComputeDirectoryScanSignature(
         CoveConfiguration cfg,
-        IReadOnlyCollection<ScanTarget> scanTargets)
+        IReadOnlyCollection<ScanTarget> scanTargets,
+        int videoProbeVersion)
     {
         var value = new StringBuilder();
         value.Append("version=").Append(DirectoryScanSignatureVersion).Append('\n');
+        // A skipped folder's files are never classified, so a raised probe version must reopen every folder
+        // once for its stale video files to be found and re-probed.
+        value.Append("video-probe=").Append(videoProbeVersion).Append('\n');
         AppendValues("video", cfg.VideoExtensions);
         AppendValues("image", cfg.ImageExtensions);
         AppendValues("gallery", cfg.GalleryExtensions);
