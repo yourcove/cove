@@ -1173,6 +1173,53 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(["Unrelated"], await SearchAsync("unrelated"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectingALocalPerformerKeepsTheStoredSuggestionForOtherUsers(bool batch)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Sample Person" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        var face = SuggestedFace("Suggested", performer);
+        context.Faces.Add(face);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor, suggestionMaintenance: new FaceTopSuggestionService(context, []));
+
+        if (batch)
+            await controller.BatchLink(new FaceBatchLinkDto(performer.Id, [], [face.Id]), ct);
+        else
+            await controller.RecordSuggestionDecision(face.Id, new FaceSuggestionDecisionDto(performer.Id, FaceSuggestionDecisionValues.Reject), ct);
+
+        Assert.Equal(1, await context.FaceSuggestionDecisions.CountAsync(ct));
+        Assert.Null(await ReadTopSuggestionNameAsync(controller, face.Id));
+        SetCurrentUser(scope.PrincipalAccessor, 11, "other");
+        Assert.Equal("Sample Person", await ReadTopSuggestionNameAsync(controller, face.Id));
+    }
+
+    private static Face SuggestedFace(string label, Performer performer) => new()
+    {
+        Label = label,
+        TopSuggestionPerformerId = performer.Id,
+        TopSuggestionLocalPerformerId = performer.Id,
+        TopSuggestionPerformerName = performer.Name,
+        TopSuggestionConfidence = 90,
+        TopSuggestionComputedAt = DateTime.UtcNow,
+    };
+
+    private static async Task<string?> ReadTopSuggestionNameAsync(FacesController controller, int faceId)
+    {
+        var result = await controller.GetById(faceId, TestContext.Current.CancellationToken);
+        return Assert.IsType<FaceDto>(Assert.IsType<OkObjectResult>(result.Result).Value).TopSuggestion?.PerformerName;
+    }
+
     [Fact]
     public async Task SearchByRelevancePutsLinkedFacesBeforeNewerSuggestedOnes()
     {

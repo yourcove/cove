@@ -1269,21 +1269,9 @@ public partial class FacesController(
             }
         }
 
+        // The stored suggestions stay: reads leave out a performer this user rejected, and other users still see them.
         if (rejected.Count > 0)
-        {
             await db.SaveChangesAsync(cancellationToken);
-            // The stored top suggestions of the skipped faces are recomputed from now on, even if the link part
-            // fails afterwards. Reads already hide a performer the user rejected, so this only keeps the stored
-            // projection from lagging; it is best effort and must not stop the links.
-            try
-            {
-                await InvalidateSuggestionAsync(rejected, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogWarning(ex, "Could not invalidate the stored suggestions of {Count} skipped faces", rejected.Count);
-            }
-        }
 
         // The user's "not this performer" marks are read here, inside the request and after the skips are saved,
         // so a client showing a list from before a reject was saved cannot link that face without saying so.
@@ -1741,8 +1729,9 @@ public partial class FacesController(
             // server's remote id on the performer (and scrape it when enabled).
             await RecordReferencePerformerLinkAsync(dto.PerformerId, dto.ReferenceEndpoint, dto.ReferenceExternalId, dto.ReferenceUpdateMetadata, cancellationToken);
         }
-        else
-            await InvalidateSuggestionAsync(new[] { id }, CancellationToken.None);
+
+        // A rejection needs no invalidation: it is this user's own, reads leave the rejected performer out for them,
+        // and the stored suggestion belongs to every user.
         return Ok(await LoadFaceDtoAsync(id, cancellationToken));
     }
 
