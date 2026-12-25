@@ -608,6 +608,8 @@ public class ImageConfiguration : IEntityTypeConfiguration<Image>
         builder.HasIndex(i => i.MaxResolution);
         builder.HasIndex(i => i.MaxFileSize);
         builder.HasIndex(i => i.MaxFileModTime);
+        // Lets an Index Only Scan read a list's totals, as IX_videos_Id_totals does for videos.
+        builder.HasIndex(i => i.Id, "IX_images_Id_totals").IncludeProperties(i => i.MaxFileSize);
         builder.HasIndex(i => i.MinPath);
         builder.HasIndex(i => i.MaxPath);
         builder.HasIndex(i => i.HasDimensionData);
