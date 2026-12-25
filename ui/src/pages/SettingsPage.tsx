@@ -983,7 +983,7 @@ function emptyDownloaderSiteCredential(): DownloaderSiteCredentialConfig {
 }
 
 function emptyMetadataServer(): MetadataServer {
-  return { name: "", endpoint: "", apiKey: "", maxRequestsPerMinute: 240 };
+  return { name: "", endpoint: "", apiKey: "", maxRequestsPerMinute: 240, userAgent: "" };
 }
 
 function defaultIdentifyDefaults(): IdentifyDefaultsConfig {
@@ -1355,6 +1355,7 @@ function normalizeConfig(config: CoveConfig): CoveConfig {
           endpoint: box.endpoint.trim(),
           apiKey: box.apiKey.trim(),
           maxRequestsPerMinute: box.maxRequestsPerMinute,
+          userAgent: box.userAgent?.trim() ?? "",
         }))
         .filter((box) => box.endpoint !== ""),
       scraperPreferences: (config.scraping.scraperPreferences ?? [])
@@ -1636,6 +1637,18 @@ export function SettingsPage() {
       ),
     [availableDownloaders],
   );
+
+  const setMetadataServerUserAgent = (index: number, userAgent: string) => {
+    updateDraft((current) => ({
+      ...current,
+      scraping: {
+        ...current.scraping,
+        metadataServers: current.scraping.metadataServers.map((item, itemIndex) =>
+          itemIndex === index ? { ...item, userAgent } : item,
+        ),
+      },
+    }));
+  };
 
   const updateScraperPreference = (entityType: string, site: string, scraperId: string) => {
     updateDraft((current) => ({
@@ -4461,6 +4474,23 @@ export function SettingsPage() {
                               <Trash2 className="h-3.5 w-3.5" /> Remove
                             </button>
                           </div>
+                        </div>
+                        <div className="mt-3 flex flex-col gap-3 md:flex-row md:items-end">
+                          <div className="min-w-0 flex-1">
+                            <TextField
+                              label="User agent"
+                              value={metadataServer.userAgent ?? ""}
+                              onChange={(value) => setMetadataServerUserAgent(index, value)}
+                              placeholder="Leave empty to identify as Cove"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setMetadataServerUserAgent(index, navigator.userAgent)}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-3 py-2 text-sm text-foreground hover:border-accent hover:text-accent"
+                          >
+                            Use this browser's
+                          </button>
                         </div>
                         {validation && (
                           <p className={`mt-3 text-sm ${validation.valid ? "text-emerald-300" : "text-red-300"}`}>

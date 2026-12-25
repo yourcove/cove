@@ -77,6 +77,7 @@ const fieldDescriptionFallbacks: Record<string, string> = {
   Name: "Friendly display name for this entry.",
   Endpoint: "Base URL used when Cove connects to this service.",
   "Max req/min": "Per-minute request cap used to avoid overwhelming this metadata server.",
+  "User agent": "The User-Agent header sent to this metadata server. Leave it empty to send Cove's own.",
   "Existing linked entities": "Controls whether batch metadata operations keep or overwrite existing linked entities.",
   "Allow Research to create new performers": "Lets Research create performer records when applying metadata.",
   "Allow Research to create new studios": "Lets Research create studio records when applying metadata.",
