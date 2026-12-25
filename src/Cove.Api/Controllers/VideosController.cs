@@ -1984,7 +1984,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         switch (result.Outcome)
         {
             case VideoMergeOutcome.InvalidMetadata:
-                return BadRequest(result.Error);
+                // As an object, because the UI shows only a message it can tell from a raw response body.
+                return BadRequest(new { message = result.Error });
             case VideoMergeOutcome.KeptVideoNotFound:
                 return NotFound("Target video not found");
             case VideoMergeOutcome.InvalidHierarchy:

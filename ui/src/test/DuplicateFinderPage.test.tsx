@@ -534,6 +534,31 @@ describe("DuplicateFinderPage", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
+  it("sends a typed value with the group, and does not lose it to an Escape meant for a control", async () => {
+    window.history.replaceState({}, "", "/duplicates?search=saved-search");
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Merge & remove 1/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge videos" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Edit Title" }));
+    const input = within(dialog).getByRole("textbox", { name: "Edit Title" });
+    fireEvent.change(input, { target: { value: "Typed title" } });
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    const menu = within(dialog).getByText("Edit another field").closest("details")!;
+    menu.open = true;
+    fireEvent.keyDown(within(menu).getByText("Edit another field"), { key: "Escape" });
+    expect(menu.open).toBe(false);
+    expect(within(dialog).getByRole("textbox", { name: "Edit Title" })).toHaveValue("Typed title");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Merge & remove 1 copy/ }));
+    await waitFor(() =>
+      expect(mocks.resolveDuplicateGroups).toHaveBeenCalledWith(
+        "saved-search",
+        expect.objectContaining({ metadata: expect.objectContaining({ edits: { title: "Typed title" } }) }),
+      ),
+    );
+  });
+
   it("shows a failed reviewed merge in the review and leaves the group reviewable", async () => {
     window.history.replaceState({}, "", "/duplicates?search=saved-search");
     mocks.resolveDuplicateGroups.mockRejectedValue(new Error("The video to keep no longer exists."));

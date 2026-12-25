@@ -634,7 +634,7 @@ public partial class VideosController
         if (request.Metadata is not null)
         {
             try { DuplicateResolutionService.SerializeMergeMetadata(request.Metadata); }
-            catch (ArgumentException ex) { return BadRequest(ex.Message); }
+            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
         }
 
         var search = await GetMutableDuplicateSearchAsync(searchId, ct);

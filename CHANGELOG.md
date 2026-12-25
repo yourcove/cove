@@ -10,6 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- Added: type your own values while you merge videos, as you can in the video Tagger. Before, you could only choose between the values the videos already had. In the merge review, also when you open it from the Duplicate Finder, select the pencil on a title, code, details, director, date, production date, studio or custom field to edit it, starting from the side that is selected. JSON custom fields are not included. Use **Edit another field** for one that the videos do not differ in. Your text replaces both sides, and **Reset** goes back to them. For API authors: the merge choices in `metadata` accept `edits`, as a reviewed match in the Tagger does, and refused choices are returned as an object with a `message` instead of as plain text.
 - Security: the **Faces** list, the page of a face and the face review lists no longer show a suggested performer to a user who is not allowed to see that performer. Search, the suggestion filters, the sort by suggested match and linking of selected suggestions on **Faces** leave the performer out too.
 - Fixed: rejecting a performer from your library as the suggestion for a face no longer removes the suggestion for other users until Cove calculates it again. The rejection applies only to you.
 - Fixed: a search for a number after a hyphen, such as `face-12345` or the date `2031-05-17`, now finds the item. Before, the search left it out even when you entered the exact name or title.

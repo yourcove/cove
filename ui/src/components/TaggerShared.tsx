@@ -167,6 +167,8 @@ export function DismissibleMenu({ className, children }: { className?: string; c
       if (event.key !== "Escape" || !element.open) return;
       if (element.contains(document.activeElement)) element.querySelector("summary")?.focus();
       close();
+      // Tells a dialog around the menu that this Escape was for the menu.
+      event.preventDefault();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);

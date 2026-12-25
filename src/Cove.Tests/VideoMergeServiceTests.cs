@@ -86,6 +86,88 @@ public sealed class VideoMergeServiceTests
         Assert.DoesNotContain("details", provenance.Keys);
     }
 
+    [Fact]
+    [RequiresPostgres]
+    public async Task TypedValuesWinOverBothSidesAndCountAsEnteredByAPerson()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (kept, removed) = await harness.SeedPairAsync(keptDuration: 60, removedDuration: 60);
+        int studioId;
+        await using (var db = harness.CreateContext())
+        {
+            var studio = new Studio { Name = "Typed studio" };
+            db.Studios.Add(studio);
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            studioId = studio.Id;
+        }
+
+        var result = await harness.MergeAsync(new VideoMergePlan(kept.Id, [removed.Id], Metadata: new VideoMergeMetadataDto(
+            Fields: new() { ["title"] = "source", ["director"] = "source" })
+        {
+            Edits = new VideoReviewEditsDto { Title = "My own title", Director = "", Date = "2020-05", StudioId = studioId },
+        }));
+
+        Assert.Equal(VideoMergeOutcome.Merged, result.Outcome);
+        await using var verify = harness.CreateContext();
+        var video = await verify.Videos.SingleAsync(item => item.Id == kept.Id, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("My own title", video.Title);
+        // Emptied by hand, so the copy's director must not fill it again.
+        Assert.Null(video.Director);
+        Assert.Equal((new DateOnly(2020, 5, 1), DatePrecision.Month), (video.Date!.Value, video.DatePrecision));
+        Assert.Equal(studioId, video.StudioId);
+        // A field nobody typed in still follows the default policy.
+        Assert.Equal("Details only the removed copy had", video.Details);
+        var sources = (await verify.FieldProvenance.Where(item => item.HostId == kept.Id).ToListAsync(TestContext.Current.CancellationToken))
+            .ToLookup(item => item.FieldKey, item => item.SourceKey);
+        Assert.Equal(["user"], sources["title"]);
+        Assert.Equal([VideoMergeService.DefaultPolicySourceKey], sources["details"]);
+        Assert.Equal(["title", "date", "studio"], (await VideoHandEdits.LoadAsync(verify, [video], TestContext.Current.CancellationToken))[video.Id]);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ADateAndStudioClearedInTheReviewAreNotFilledFromACopy()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (kept, removed) = await harness.SeedPairAsync(keptDuration: 60, removedDuration: 60);
+        await using (var db = harness.CreateContext())
+        {
+            var copy = await db.Videos.SingleAsync(item => item.Id == removed.Id, TestContext.Current.CancellationToken);
+            copy.Date = new DateOnly(2020, 5, 1);
+            copy.Studio = new Studio { Name = "Copy studio" };
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var result = await harness.MergeAsync(new VideoMergePlan(kept.Id, [removed.Id], Metadata: new VideoMergeMetadataDto
+        {
+            Edits = new VideoReviewEditsDto { ClearFields = ["date", "studioId"] },
+        }));
+
+        Assert.Equal(VideoMergeOutcome.Merged, result.Outcome);
+        await using var verify = harness.CreateContext();
+        var video = await verify.Videos.SingleAsync(item => item.Id == kept.Id, TestContext.Current.CancellationToken);
+        Assert.Null(video.Date);
+        Assert.Null(video.StudioId);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AnInvalidTypedValueStopsTheMergeBeforeAnythingChanges()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (kept, removed) = await harness.SeedPairAsync(keptDuration: 60, removedDuration: 60);
+
+        foreach (var edits in new VideoReviewEditsDto[] { new() { Title = "New", StudioId = int.MaxValue }, new() { Title = "New", CustomFields = new() { ["unknown"] = "x" } } })
+        {
+            var result = await harness.MergeAsync(new VideoMergePlan(kept.Id, [removed.Id], Metadata: new VideoMergeMetadataDto { Edits = edits }));
+            Assert.Equal(VideoMergeOutcome.InvalidMetadata, result.Outcome);
+        }
+
+        await using var verify = harness.CreateContext();
+        Assert.Equal(2, await verify.Videos.CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Kept title", (await verify.Videos.SingleAsync(item => item.Id == kept.Id, TestContext.Current.CancellationToken)).Title);
+    }
+
     [Theory]
     [InlineData(false, null)]
     [InlineData(true, "source")]

@@ -155,15 +155,18 @@ export interface TaggerFieldEditing {
   /** The video custom fields that can be edited here, and the keys of those that always have a row. */
   customFields?: CustomFieldDefinition[];
   pinnedCustomFields?: string[];
+  /** Keeps the inputs' ids apart from another review of the same video on the page. */
+  idPrefix?: string;
   onEditCustomField?: (definition: CustomFieldDefinition, change?: { raw: unknown; problem?: string }) => void;
 }
 
 const inputClass =
   "w-full rounded border border-border bg-input px-2 py-1 text-[13px] text-foreground focus:border-accent focus:outline-none";
 
-const editorId = (video: Video, key: string) => `tagger-edit-${video.id}-${key}`;
+const editorId = (video: Video, { idPrefix = "tagger" }: TaggerFieldEditing, key: string) =>
+  `${idPrefix}-edit-${video.id}-${key}`;
 
-const menuId = (video: Video) => `tagger-edit-${video.id}-another`;
+const menuId = (video: Video, editing: TaggerFieldEditing) => editorId(video, editing, "another");
 
 /**
  * Focus follows the person into the input they opened, and back to the button that opened it, or to the
@@ -181,7 +184,7 @@ const focusWithin = (...ids: string[]) =>
 /** Opens a field's input and moves there. */
 export function startFieldEdit(video: Video, editing: TaggerFieldEditing, key: string) {
   editing.onOpenChange(key, true);
-  focusWithin(editorId(video, key));
+  focusWithin(editorId(video, editing, key));
 }
 
 /**
@@ -196,7 +199,7 @@ export function fieldEdit(
   selected: { text?: string | null; studioId?: number },
 ): DiffFieldEdit {
   const edited = hasFieldEdit(editing.edits, key);
-  const id = editorId(video, key);
+  const id = editorId(video, editing, key);
   const name = `Edit ${label}`;
   let editor: DiffFieldEdit["editor"];
   if (edited || editing.open.has(key)) {
@@ -256,7 +259,7 @@ export function fieldEdit(
     onReset: (moveFocus = true) => {
       editing.onOpenChange(key, false);
       if (edited) editing.onEdit(key, undefined);
-      if (moveFocus) focusWithin(`${id}-start`, menuId(video));
+      if (moveFocus) focusWithin(`${id}-start`, menuId(video, editing));
     },
   };
 }
@@ -311,65 +314,98 @@ function BooleanFieldInput({
   );
 }
 
+const isPinned = (editing: TaggerFieldEditing, definition: CustomFieldDefinition) =>
+  editing.pinnedCustomFields?.includes(definition.key) ?? false;
+
+const isCustomFieldOpen = (editing: TaggerFieldEditing, definition: CustomFieldDefinition) =>
+  isPinned(editing, definition) ||
+  editing.edits?.customFields?.[definition.key] != null ||
+  editing.open.has(customFieldKey(definition));
+
+/** A custom field's counterpart to `fieldEdit`; `ownOnly` when neither side of the review has a value to choose. */
+export function customFieldEdit(
+  video: Video,
+  editing: TaggerFieldEditing,
+  definition: CustomFieldDefinition,
+  selected: unknown,
+  ownOnly = false,
+): DiffFieldEdit {
+  const key = customFieldKey(definition);
+  const typed = editing.edits?.customFields?.[definition.key];
+  const pinned = isPinned(editing, definition);
+  const open = isCustomFieldOpen(editing, definition);
+  const label = definition.label || definition.key;
+  const id = editorId(video, editing, key);
+  // A number input that holds something else reports an empty value, which must not clear the field.
+  let problem: string | undefined;
+  const noteProblem = (input: EventTarget) => {
+    problem = input instanceof HTMLInputElement && input.validity.badInput ? `${label}: enter a number.` : undefined;
+    // An emptied input that was unreadable before reports no change of its own.
+    if (problem || typed?.problem)
+      editing.onEditCustomField?.(definition, { raw: (input as HTMLInputElement).value ?? "", problem });
+  };
+  return {
+    id,
+    edited: typed != null,
+    ownOnly,
+    pinned,
+    editor: !open
+      ? undefined
+      : (disabled) => (
+          <fieldset
+            disabled={disabled}
+            className="min-w-0" // Not the capture phase: React would draw the row again before the input's own handler runs, which
+            // would then not see the problem.
+            onInput={(event) => noteProblem(event.target)}
+          >
+            {definition.type === "boolean" && !definition.isMultiValue ? (
+              <BooleanFieldInput
+                label={label}
+                value={typed ? typed.raw : selected}
+                onChange={(raw) => editing.onEditCustomField?.(definition, { raw })}
+              />
+            ) : (
+              <ConfiguredFieldInput
+                definition={definition}
+                value={typed ? typed.raw : selected}
+                onChange={(raw) => editing.onEditCustomField?.(definition, { raw, problem })}
+                onJsonValidityChange={() => {}}
+                ariaLabel={`Edit ${label}`}
+                longTextRows={3}
+              />
+            )}
+          </fieldset>
+        ),
+    onStart: () => startFieldEdit(video, editing, key),
+    onReset: (moveFocus = true) => {
+      editing.onOpenChange(key, false);
+      if (typed) editing.onEditCustomField?.(definition);
+      if (moveFocus) focusWithin(...(pinned ? [id] : ownOnly ? [] : [`${id}-start`]), menuId(video, editing));
+    },
+  };
+}
+
+/** A custom field's value as its type reads. */
+export const customFieldRender = (definition: CustomFieldDefinition) => (value: unknown) =>
+  isEmptyValue(value) ? renderDiffValue(value) : <CustomFieldDisplayValue definition={definition} value={value} />;
+
 /** The rows of the custom fields that are chosen in the settings, opened, or edited. No source fills them. */
 export function customFieldRows(video: Video, editing: TaggerFieldEditing): { field: DiffField; current: unknown }[] {
-  return (editing.customFields ?? []).flatMap((definition) => {
-    const key = customFieldKey(definition);
-    const typed = editing.edits?.customFields?.[definition.key];
-    const pinned = editing.pinnedCustomFields?.includes(definition.key) ?? false;
-    if (!pinned && !typed && !editing.open.has(key)) return [];
-    const current = video.customFields?.[definition.key] ?? null;
-    const label = definition.label || definition.key;
-    const id = editorId(video, key);
-    // A number input that holds something else reports an empty value, which must not clear the field.
-    let problem: string | undefined;
-    const noteProblem = (input: EventTarget) => {
-      problem = input instanceof HTMLInputElement && input.validity.badInput ? `${label}: enter a number.` : undefined;
-      // An emptied input that was unreadable before reports no change of its own.
-      if (problem || typed?.problem)
-        editing.onEditCustomField?.(definition, { raw: (input as HTMLInputElement).value ?? "", problem });
-    };
-    const edit: DiffFieldEdit = {
-      id,
-      edited: typed != null,
-      ownOnly: true,
-      pinned,
-      editor: (disabled) => (
-        <fieldset
-          disabled={disabled}
-          className="min-w-0" // Not the capture phase: React would draw the row again before the input's own handler runs, which
-          // would then not see the problem.
-          onInput={(event) => noteProblem(event.target)}
-        >
-          {definition.type === "boolean" && !definition.isMultiValue ? (
-            <BooleanFieldInput
-              label={label}
-              value={typed ? typed.raw : current}
-              onChange={(raw) => editing.onEditCustomField?.(definition, { raw })}
-            />
-          ) : (
-            <ConfiguredFieldInput
-              definition={definition}
-              value={typed ? typed.raw : current}
-              onChange={(raw) => editing.onEditCustomField?.(definition, { raw, problem })}
-              onJsonValidityChange={() => {}}
-              ariaLabel={`Edit ${label}`}
-              longTextRows={3}
-            />
-          )}
-        </fieldset>
-      ),
-      onStart: () => startFieldEdit(video, editing, key),
-      onReset: () => {
-        editing.onOpenChange(key, false);
-        if (typed) editing.onEditCustomField?.(definition);
-        focusWithin(...(pinned ? [id] : []), menuId(video));
-      },
-    };
-    const render = (value: unknown) =>
-      isEmptyValue(value) ? renderDiffValue(value) : <CustomFieldDisplayValue definition={definition} value={value} />;
-    return [{ field: { key, label, readOnly: true, render, edit }, current }];
-  });
+  return (editing.customFields ?? [])
+    .filter((definition) => isCustomFieldOpen(editing, definition))
+    .map((definition) => {
+      const current = video.customFields?.[definition.key] ?? null;
+      return {
+        field: {
+          key: customFieldKey(definition),
+          label: definition.label || definition.key,
+          readOnly: true,
+          render: customFieldRender(definition),
+          edit: customFieldEdit(video, editing, definition, current, true),
+        },
+        current,
+      };
+    });
 }
 
 /** Offers the fields the review has no row for: neither side differs there, or the source has nothing. */
@@ -412,7 +448,7 @@ export function EditAnotherField({
   return (
     <DismissibleMenu className={`relative ${disabled ? "pointer-events-none opacity-60" : ""}`}>
       <summary
-        id={menuId(video)}
+        id={menuId(video, editing)}
         role="button"
         aria-disabled={disabled || undefined}
         tabIndex={disabled ? -1 : undefined}
