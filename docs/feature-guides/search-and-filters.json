@@ -117,6 +117,15 @@
         {
           "type": "heading",
           "level": 3,
+          "text": "Year and month date filters"
+        },
+        {
+          "type": "paragraph",
+          "text": "In a date filter, you can enter a year or a year and month. For example, set Date to Equals and enter 2015 to find all items dated in 2015. Enter 2015-03 to find items dated in March 2015. Later Than 2015 starts on 2016-01-01, and Earlier Than 2015 ends on 2014-12-31. Between includes the whole first and last period. When an item's own date is only a year or a year and month, Cove compares it as the first day of that period. Timestamps, such as Created At, need a full date."
+        },
+        {
+          "type": "heading",
+          "level": 3,
           "text": "Relative date filters"
         },
         {

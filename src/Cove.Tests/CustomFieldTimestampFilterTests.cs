@@ -105,6 +105,32 @@ public class CustomFieldTimestampFilterTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task PartialDateFiltersCoverTheirWholePeriodInDateCustomFields()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var definition = Definition(CustomFieldTypes.Date);
+        var dates = new DateOnly[] { new(2014, 12, 31), new(2015, 1, 1), new(2015, 3, 15), new(2015, 12, 31), new(2016, 1, 1) };
+        for (var index = 0; index < dates.Length; index++)
+        {
+            var date = dates[index];
+            context.Videos.Add(new Video { Id = index + 1, Title = "Video" });
+            context.CustomFieldValues.Add(Value(definition, index + 1, value => value.DateValue = date));
+        }
+        context.Videos.Add(new Video { Id = 6, Title = "No date" });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal([2, 3, 4], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.Equals, "2015"));
+        Assert.Equal([3], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.Equals, "2015-03"));
+        Assert.Equal([1, 5, 6], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.NotEquals, "2015"));
+        Assert.Equal([5], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.GreaterThan, "2015"));
+        Assert.Equal([1, 2], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.LessThan, "2015-03"));
+        Assert.Equal([3, 4, 5], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.Between, "2015-03", "2016"));
+        Assert.Equal([1, 4, 5, 6], await FilterAsync(context, CustomFieldTypes.Date, CriterionModifier.NotBetween, "2015", "2015-03"));
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task TimestampCustomFieldsSortChronologically()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

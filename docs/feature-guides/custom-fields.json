@@ -176,7 +176,7 @@
         },
         {
           "type": "paragraph",
-          "text": "The available operators follow the field or JSON-path type. Date and Timestamp fields also accept relative offsets such as -7d or -1h30min. Timestamp comparisons work to the whole second, and values without an offset are read as UTC."
+          "text": "The available operators follow the field or JSON-path type. Date and Timestamp fields also accept relative offsets such as -7d or -1h30min. In a Date filter, 2015 means the whole year and 2015-03 means the whole month. Timestamp comparisons work to the whole second, and values without an offset are read as UTC."
         },
         {
           "type": "heading",

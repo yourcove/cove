@@ -22,6 +22,43 @@ public class RelativeDateFilterTests
         Assert.Empty(FilterHelpers.ApplyDate(rows, criterion, row => row.Date));
     }
 
+    // Rows: none, 2014-12-31, 2015-01-01, 2015-03-15, 2015-12-31, 2016-01-01.
+    [Theory]
+    [InlineData(CriterionModifier.Equals, "2015", null, new[] { 2, 3, 4 })]
+    [InlineData(CriterionModifier.Equals, "2015-03", null, new[] { 3 })]
+    [InlineData(CriterionModifier.Equals, "2015-03-15", null, new[] { 3 })]
+    [InlineData(CriterionModifier.NotEquals, "2015", null, new[] { 0, 1, 5 })]
+    [InlineData(CriterionModifier.GreaterThan, "2015", null, new[] { 5 })]
+    [InlineData(CriterionModifier.GreaterThan, "2015-03", null, new[] { 4, 5 })]
+    [InlineData(CriterionModifier.LessThan, "2015", null, new[] { 1 })]
+    [InlineData(CriterionModifier.LessThan, "2015-03", null, new[] { 1, 2 })]
+    [InlineData(CriterionModifier.Between, "2015", "2016", new[] { 2, 3, 4, 5 })]
+    [InlineData(CriterionModifier.Between, "2016", "2015-03", new[] { 3, 4, 5 })]
+    [InlineData(CriterionModifier.Between, "2015", null, new[] { 2, 3, 4 })]
+    [InlineData(CriterionModifier.NotBetween, "2015", "2015-03", new[] { 1, 4, 5 })]
+    public void PartialDatesCoverTheirWholePeriod(CriterionModifier modifier, string value, string? value2, int[] expected)
+    {
+        var dates = new DateOnly?[]
+        {
+            null, new(2014, 12, 31), new(2015, 1, 1), new(2015, 3, 15), new(2015, 12, 31), new(2016, 1, 1),
+        };
+        var rows = dates.Select(date => new Row { Date = date }).AsQueryable();
+        var criterion = new DateCriterion { Modifier = modifier, Value = value, Value2 = value2 };
+
+        Assert.Equal(expected.Select(index => dates[index]), FilterHelpers.ApplyDate(rows, criterion, row => row.Date).Select(row => row.Date));
+    }
+
+    [Theory]
+    [InlineData("9999", 1)]
+    [InlineData("9999-12", 1)]
+    [InlineData("9999-12-31", 1)]
+    [InlineData("0001", 0)]
+    public void PartialDatesAtTheSupportedLimitsCanBeCompared(string value, int expected)
+    {
+        var rows = new[] { new Row { Date = new DateOnly(9999, 12, 31) } }.AsQueryable();
+        Assert.Equal(expected, FilterHelpers.ApplyDate(rows, new DateCriterion { Modifier = CriterionModifier.Equals, Value = value }, row => row.Date).Count());
+    }
+
     private sealed class Row
     {
         public DateOnly? Date { get; init; }
