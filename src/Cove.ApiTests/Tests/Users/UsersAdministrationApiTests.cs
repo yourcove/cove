@@ -164,6 +164,63 @@ public sealed class UsersAdministrationApiTests(
         (await owner.GetUserAsync(user.Id, TestContext.Current.CancellationToken)).Roles.Should().Equal(BuiltinRoles.Member);
     }
 
+    [Theory]
+    [InlineData(Permissions.UsersWrite, "/api/users")]
+    [InlineData(Permissions.UsersInvite, "/api/users/invite")]
+    public async Task GivenUserManagerWithoutRoleWrite_WhenAccountIsRequestedWithRole_ThenOnlyAccountsWithoutRolesAreAllowed(
+        string permission,
+        string endpoint)
+    {
+        var owner = AsUser();
+        using var manager = await CreateManagerSessionAsync(owner, permission);
+        var username = $"granted-{Guid.NewGuid():N}";
+        const string password = "Granted password 123!";
+        object Request(params string[] roles) => endpoint == "/api/users"
+            ? new CreateUserRequest(username, password, Roles: roles)
+            : new CreateInviteRequest(username, Roles: roles);
+
+        using (var client = manager.Client.CreateHttpClient())
+        using (var refused = await client.PostAsJsonAsync(
+            endpoint, Request(BuiltinRoles.Owner), ApiJson.Options, TestContext.Current.CancellationToken))
+        {
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            var body = await refused.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+            body.GetProperty("missing").EnumerateArray().Select(item => item.GetString()).Should().Equal(Permissions.RolesWrite);
+        }
+
+        // The same username is still free, so the refused request left nothing behind.
+        (await manager.Client.SendStatusAsync(HttpMethod.Post, endpoint, Request(), TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GivenUserManagerWithRoleWrite_WhenAccountsAreRequestedWithRole_ThenTheyAreAllowed()
+    {
+        var owner = AsUser();
+        using var manager = await CreateManagerSessionAsync(
+            owner, Permissions.UsersWrite, Permissions.UsersInvite, Permissions.RolesWrite);
+
+        var created = await manager.Client.CreateUserAsync(new CreateUserRequest(
+            $"granted-{Guid.NewGuid():N}",
+            "Granted password 123!",
+            Roles: [BuiltinRoles.Member]), TestContext.Current.CancellationToken);
+        await manager.Client.CreatePendingUserInviteAsync(
+            new CreateInviteRequest(Roles: [BuiltinRoles.Member]), TestContext.Current.CancellationToken);
+
+        created.Roles.Should().Equal(BuiltinRoles.Member);
+    }
+
+    private static async Task<CoveAuthSession> CreateManagerSessionAsync(CoveClient owner, params string[] permissions)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        const string password = "User manager password 123!";
+        var role = await owner.CreateRoleAsync(
+            new CreateRoleRequest($"User manager {suffix}", "Manages users.", permissions), TestContext.Current.CancellationToken);
+        var user = await owner.CreateUserAsync(
+            new CreateUserRequest($"user-manager-{suffix}", password, Roles: [role.Name]), TestContext.Current.CancellationToken);
+        return await owner.CreateAuthSessionAsync(user.Username, password, TestContext.Current.CancellationToken);
+    }
+
     private static async Task AssertUnknownRoleAsync(CoveClient client, string endpoint, object request, string unknownRole)
     {
         using var http = client.CreateHttpClient();
