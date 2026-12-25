@@ -23,6 +23,7 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     detectionCropUrl: (id: number) => "/crop/" + id,
     keepAssignment: vi.fn(),
     appearances: vi.fn(),
+    appearanceGroups: vi.fn(),
     detections: vi.fn(),
     imageSources: async () => ({ cover: { hasStoredCover: false, sourceOnFace: false }, sources: [] }),
     deleteImpact: vi.fn(),
@@ -138,6 +139,7 @@ describe("FaceDetailPage", () => {
     mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
     mockFaces.detections.mockResolvedValue([]);
     mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
     mockEntityEngagement.get.mockResolvedValue(null);
 
     renderPage();
@@ -154,6 +156,7 @@ describe("FaceDetailPage", () => {
     mockFaces.get.mockRejectedValue(new Error("API Error 404: Not Found"));
     mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
     mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
     mockEntityEngagement.get.mockResolvedValue(null);
 
     renderPage();
@@ -197,6 +200,7 @@ describe("FaceDetailPage", () => {
       mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
       mockFaces.detections.mockResolvedValue([]);
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
       mockEntityEngagement.get.mockResolvedValue(null);
       mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: false, canSuggest: false });
       mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
@@ -444,6 +448,7 @@ describe("FaceDetailPage", () => {
     });
     mockFaces.detections.mockResolvedValue([]);
     mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
     mockEntityEngagement.get.mockResolvedValue(null);
 
     const { onNavigate } = renderPage();
@@ -497,6 +502,7 @@ describe("FaceDetailPage", () => {
     mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
     mockFaces.detections.mockResolvedValue([]);
     mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
     mockEntityEngagement.get.mockResolvedValue(null);
 
     renderPage();
@@ -515,6 +521,7 @@ describe("FaceDetailPage", () => {
     mockFaces.review.mockResolvedValue({ items, totalCount: items.length, page: 1, perPage: 18 });
     mockFaces.detections.mockResolvedValue([]);
     mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
     mockEntityEngagement.get.mockResolvedValue(null);
   }
 
@@ -1434,6 +1441,7 @@ describe("FaceDetailPage", () => {
     });
     mockFaces.detections.mockResolvedValue([]);
     mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
     mockEntityEngagement.get.mockResolvedValue(null);
 
     renderPage();
@@ -1452,17 +1460,32 @@ describe("FaceDetailPage", () => {
     mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
     mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
     mockFaces.detections.mockResolvedValue([]);
-    mockFaces.appearances.mockResolvedValue({
+    mockFaces.appearanceGroups.mockResolvedValue({
       items: [
         {
-          appearanceId: 91,
-          hostType: "video",
-          hostId: 5,
+          kind: "video",
+          id: 5,
           title: "Wrong person video",
           thumbnailUrl: "/thumb/5.jpg",
+          hostCount: 1,
           frameSampleCount: 4,
-          retainedSpatialSampleCount: 2,
-          segmentCount: 1,
+          performers: [],
+          items: [
+            {
+              appearance: {
+                appearanceId: 91,
+                hostType: "video",
+                hostId: 5,
+                title: "Wrong person video",
+                thumbnailUrl: "/thumb/5.jpg",
+                frameSampleCount: 4,
+                retainedSpatialSampleCount: 2,
+                segmentCount: 1,
+              },
+              crops: [],
+              otherGalleryCount: 0,
+            },
+          ],
         },
       ],
       totalCount: 1,
@@ -1494,6 +1517,61 @@ describe("FaceDetailPage", () => {
     expect(await screen.findByText(/moved to a/)).toBeInTheDocument();
   });
 
+  it("shows a gallery as one card, with corrections only on the videos and images outside galleries", async () => {
+    mockAuth.canWrite = true;
+    mockFaces.get.mockResolvedValue(linkedFace);
+    mockFaces.capabilities.mockResolvedValue({ canEditOccurrences: true, canSuggest: false });
+    mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
+    mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
+    mockFaces.detections.mockResolvedValue([]);
+    mockEntityEngagement.get.mockResolvedValue(null);
+    const group = (kind: "gallery" | "image", id: number, title: string, hostCount: number) => ({
+      kind,
+      id,
+      title,
+      thumbnailUrl: "",
+      date: "2030-05-01",
+      hostCount,
+      frameSampleCount: hostCount,
+      performers: [{ id: 3, name: "Jane Doe" }],
+      items: [
+        {
+          appearance: {
+            appearanceId: id,
+            hostType: "image",
+            hostId: id,
+            title,
+            thumbnailUrl: "",
+            frameSampleCount: 1,
+            retainedSpatialSampleCount: 1,
+            segmentCount: 0,
+          },
+          crops: [],
+          otherGalleryCount: 0,
+        },
+      ],
+    });
+    mockFaces.appearanceGroups.mockResolvedValue({
+      items: [group("gallery", 5, "Beach set", 34), group("image", 5, "Loose image", 1)],
+      totalCount: 2,
+      page: 1,
+      perPage: 24,
+    });
+    window.history.replaceState(null, "", "/face/7?tab=appearances&view=grid");
+
+    renderPage();
+
+    expect(await screen.findByRole("link", { name: "Open Beach set" })).toHaveAttribute("href", "/gallery/5");
+    expect(screen.getByRole("link", { name: "Open Loose image" })).toHaveAttribute("href", "/image/5");
+    expect(screen.getByTitle("Images: 34")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "Gallery" })).not.toHaveLength(0);
+    expect(screen.getAllByRole("link", { name: "Jane Doe" }).map((link) => link.getAttribute("href"))).toContain(
+      "/performer/3",
+    );
+    expect(screen.getAllByRole("button", { name: "Separate" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Not present" })).toHaveLength(1);
+  });
+
   describe("searches keep their results in place while the next keystroke loads", () => {
     function mockUnlinkedFace() {
       mockAuth.canWrite = true;
@@ -1509,6 +1587,7 @@ describe("FaceDetailPage", () => {
       mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
       mockFaces.detections.mockResolvedValue([]);
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
       mockEntityEngagement.get.mockResolvedValue(null);
     }
 
@@ -1698,6 +1777,7 @@ describe("FaceDetailPage", () => {
       });
       mockFaces.detections.mockResolvedValue([]);
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
       mockEntityEngagement.get.mockResolvedValue(null);
     }
     const urlParam = (key: string) => new URLSearchParams(window.location.search).get(key);
@@ -1780,9 +1860,13 @@ describe("FaceDetailPage", () => {
       await waitFor(() => expect(urlParam("tab")).toBe("appearances"));
       expect(urlParam("page")).toBeNull();
       expect(urlParam("q")).toBeNull();
-      // The face reports its appearance count, so the only appearances request is the list's own.
-      await waitFor(() => expect(mockFaces.appearances).toHaveBeenCalledTimes(1));
-      expect(mockFaces.appearances).toHaveBeenCalledWith(7, expect.objectContaining({ page: 1, q: undefined }));
+      // The face reports its appearance count, so the only request is the list's own.
+      await waitFor(() => expect(mockFaces.appearanceGroups).toHaveBeenCalledTimes(1));
+      expect(mockFaces.appearanceGroups).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ page: 1, q: undefined, sort: "date", direction: "desc" }),
+      );
+      expect(mockFaces.appearances).not.toHaveBeenCalled();
     });
 
     it("keeps the review category and discovery pagination independent", async () => {
@@ -1811,6 +1895,7 @@ describe("FaceDetailPage", () => {
       mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
       mockFaces.detections.mockResolvedValue([]);
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
       mockEntityEngagement.get.mockResolvedValue(null);
     }
     const page = (items: Record<string, unknown>[]) => ({
@@ -1984,6 +2069,7 @@ describe("FaceDetailPage", () => {
       mockReviewableFace();
       mockFaces.similar.mockResolvedValue(page([]));
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 5, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 5, page: 1, perPage: 24 });
 
       const { unmount } = renderPage();
       await screen.findByRole("heading", { name: "Jane Doe" });
@@ -2002,10 +2088,13 @@ describe("FaceDetailPage", () => {
       mockReviewableFace();
       mockFaces.similar.mockResolvedValue(page([]));
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 60, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 60, page: 1, perPage: 24 });
       window.history.replaceState(null, "", "/face/7?tab=appearances&page=2");
 
       const { showFace } = renderPage();
-      await waitFor(() => expect(mockFaces.appearances).toHaveBeenCalledWith(7, expect.objectContaining({ page: 2 })));
+      await waitFor(() =>
+        expect(mockFaces.appearanceGroups).toHaveBeenCalledWith(7, expect.objectContaining({ page: 2 })),
+      );
       // Leaving the tab keeps its settings for this face only.
       fireEvent.click(screen.getByRole("tab", { name: /Overview/i }));
 
@@ -2016,9 +2105,9 @@ describe("FaceDetailPage", () => {
       await screen.findAllByRole("tab", { name: /Appears In/i });
       fireEvent.click(screen.getByRole("tab", { name: /Appears In/i }));
 
-      await waitFor(() => expect(mockFaces.appearances).toHaveBeenCalledWith(8, expect.anything()));
+      await waitFor(() => expect(mockFaces.appearanceGroups).toHaveBeenCalledWith(8, expect.anything()));
       expect(
-        mockFaces.appearances.mock.calls.filter(([faceId]) => faceId === 8).map(([, options]) => options.page),
+        mockFaces.appearanceGroups.mock.calls.filter(([faceId]) => faceId === 8).map(([, options]) => options.page),
       ).toEqual([1]);
     });
 
@@ -2045,12 +2134,13 @@ describe("FaceDetailPage", () => {
       mockReviewableFace();
       mockFaces.similar.mockResolvedValue(page([]));
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 60, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 60, page: 1, perPage: 24 });
       window.history.replaceState(null, "", "/face/7?tab=appearances&perPage=infinite");
 
       renderPage();
 
       await waitFor(() =>
-        expect(mockFaces.appearances).toHaveBeenCalledWith(7, expect.objectContaining({ perPage: 24 })),
+        expect(mockFaces.appearanceGroups).toHaveBeenCalledWith(7, expect.objectContaining({ perPage: 24 })),
       );
       expect(await screen.findAllByRole("button", { name: "Page 2" })).not.toHaveLength(0);
       expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
@@ -2068,6 +2158,7 @@ describe("FaceDetailPage", () => {
       });
       mockFaces.detections.mockResolvedValue([]);
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
       mockEntityEngagement.get.mockResolvedValue(null);
     }
 
@@ -2137,6 +2228,7 @@ describe("FaceDetailPage", () => {
       mockFaces.deleteImpact.mockResolvedValue(noDeleteImpact);
       mockFaces.detections.mockResolvedValue([]);
       mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
       mockFaces.similar.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 18 });
       mockEntityEngagement.get.mockResolvedValue(null);
     }

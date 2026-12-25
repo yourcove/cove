@@ -231,6 +231,8 @@ All paths below start with `/api/faces`. Use the source face ID for undo and the
 | `GET /review/performer/{performerId}/consolidation` | Get the current provider status. |
 | `GET /review/performer/{performerId}/held` | Check previously excluded links and get the current evidence for each pair. |
 | `POST /{id}/review/performer/{performerId}/merge-held/{mainFaceId}` | Recheck and merge one confirmed pair. |
+| `GET /{id}/appearance-groups` | List the videos, galleries and images the face is in, with their dates and performers. An image in several galleries is listed once, under the gallery with the most images of the face. |
+| `GET /{id}/appearance-groups/gallery/{galleryId}` | Get every image of the face in one gallery entry. |
 | `GET /{id}/host-tracks` | Get the tracks on one host. |
 | `POST /{id}/split` | Separate selected tracks. |
 | `POST /{id}/not-present` | Correct the assignment on a host. |

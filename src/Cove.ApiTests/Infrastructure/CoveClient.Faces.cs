@@ -143,6 +143,25 @@ public sealed partial class CoveClient
             payload: null,
             cancellationToken);
 
+    public Task<PaginatedResponse<FaceAppearanceGroupDto>> GetFaceAppearanceGroupsAsync(
+        int faceId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<PaginatedResponse<FaceAppearanceGroupDto>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/faces/{faceId}/appearance-groups"),
+            payload: null,
+            cancellationToken);
+
+    public Task<IReadOnlyList<FaceAppearanceGroupItemDto>> GetFaceAppearanceGroupImagesAsync(
+        int faceId,
+        int galleryId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<IReadOnlyList<FaceAppearanceGroupItemDto>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/faces/{faceId}/appearance-groups/gallery/{galleryId}"),
+            payload: null,
+            cancellationToken);
+
     public Task<IReadOnlyList<DetectionDto>> GetFaceDetectionsAsync(
         int faceId,
         CancellationToken cancellationToken = default)

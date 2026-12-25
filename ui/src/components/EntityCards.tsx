@@ -28,7 +28,7 @@ import type {
   AudioFilterCriteria,
   EntityEngagement,
   Face,
-  FaceAppearance,
+  FaceAppearanceGroup,
   FieldProvenance,
   Gallery,
   Group,
@@ -58,6 +58,7 @@ import {
   User,
   Film,
   Box,
+  Image as ImageIcon,
   Images as ImagesIcon,
   Heart,
   AlertTriangle,
@@ -567,7 +568,7 @@ function MediaCardPerformerBadges({
   performerItems,
   onNavigate,
 }: {
-  performerItems: PerformerSummary[];
+  performerItems: Pick<PerformerSummary, "id" | "name" | "imagePath">[];
   onNavigate?: (route: any) => void;
 }) {
   if (performerItems.length === 0) return null;
@@ -3563,32 +3564,51 @@ function FaceAppearancesPopoverContent({ faceId, hostType }: { faceId: number; h
   );
 }
 
+/** Tells a video, a gallery and an image apart next to its title. */
+export function FaceAppearanceKindIcon({
+  kind,
+  className = "h-4 w-4 shrink-0 text-muted",
+}: {
+  kind: FaceAppearanceGroup["kind"];
+  className?: string;
+}) {
+  const Icon = kind === "video" ? Film : kind === "gallery" ? ImagesIcon : ImageIcon;
+  const label = kind === "video" ? "Video" : kind === "gallery" ? "Gallery" : "Image";
+  return (
+    <span role="img" aria-label={label} title={label} className="inline-flex shrink-0">
+      <Icon className={className} />
+    </span>
+  );
+}
+
 export function FaceAppearanceTile({
-  appearance,
+  group,
   onClick,
+  onNavigate,
   children,
 }: {
-  appearance: FaceAppearance;
+  group: FaceAppearanceGroup;
   onClick: () => void;
+  onNavigate?: (route: any) => void;
   /** Optional actions rendered below the card, e.g. correcting a face that is not really in this host. */
   children?: React.ReactNode;
 }) {
-  const hostLabel = appearance.title || `${appearance.hostType === "image" ? "Image" : "Video"} #${appearance.hostId}`;
-  const Icon = appearance.hostType === "image" ? ImagesIcon : Film;
+  const hostLabel = group.title;
+  const single = group.kind === "gallery" ? undefined : group.items[0]?.appearance;
 
   return (
     <EntityTileFrame
-      route={{ page: appearance.hostType, id: appearance.hostId }}
+      route={{ page: group.kind, id: group.id }}
       label={`Open ${hostLabel}`}
       onClick={onClick}
-      mediaClassName={appearance.hostType === "image" ? "aspect-square bg-surface/80" : "aspect-video bg-surface/80"}
+      mediaClassName={group.kind === "video" ? "aspect-video bg-surface/80" : "aspect-square bg-surface/80"}
       media={
         <>
           <div className="absolute inset-0 flex items-center justify-center text-muted">
-            <Icon className="h-10 w-10" />
+            <FaceAppearanceKindIcon kind={group.kind} className="h-10 w-10" />
           </div>
           <LoadedImage
-            src={appearance.thumbnailUrl}
+            src={group.thumbnailUrl}
             alt={hostLabel}
             className="relative h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
             loading="lazy"
@@ -3600,37 +3620,46 @@ export function FaceAppearanceTile({
       }
       body={
         <>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
-            <span className="inline-flex items-center gap-1 rounded border border-border bg-surface/70 px-1.5 py-0.5">
-              <Icon className="h-3 w-3" />
-              {appearance.hostType}
-            </span>
-            {appearance.hostType === "video" ? (
-              <span>{formatFaceAppearanceTimeRange(appearance)}</span>
-            ) : (
-              <span>Image appearance</span>
-            )}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FaceAppearanceKindIcon kind={group.kind} />
+            <h3
+              className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+              title={hostLabel}
+            >
+              {hostLabel}
+            </h3>
           </div>
-          <h3
-            className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
-            title={hostLabel}
-          >
-            {hostLabel}
-          </h3>
-          {appearance.topConfidence != null ? (
-            <div className="text-xs text-secondary">{Math.round(appearance.topConfidence * 100)}% confidence</div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            {group.date ? <span>{formatDate(group.date)}</span> : null}
+            {group.kind === "video" ? <span>{formatFaceAppearanceTimeRange(group)}</span> : null}
+          </div>
+          <MediaCardPerformerBadges
+            performerItems={group.performers.map((performer) => ({
+              ...performer,
+              imagePath: performer.imagePath ?? undefined,
+            }))}
+            onNavigate={onNavigate}
+          />
+          {group.topConfidence != null ? (
+            <div className="text-xs text-secondary">{Math.round(group.topConfidence * 100)}% confidence</div>
           ) : null}
         </>
       }
       footer={
         <>
-          <CountPill icon={<Film className="w-3.5 h-3.5" />} count={appearance.frameSampleCount} title="Frames" />
-          <CountPill
-            icon={<Eye className="w-3.5 h-3.5" />}
-            count={appearance.retainedSpatialSampleCount}
-            title="Samples"
-          />
-          <CountPill icon={<Layers className="w-3.5 h-3.5" />} count={appearance.segmentCount} title="Segments" />
+          {single ? (
+            <>
+              <CountPill icon={<Film className="w-3.5 h-3.5" />} count={group.frameSampleCount} title="Frames" />
+              <CountPill
+                icon={<Eye className="w-3.5 h-3.5" />}
+                count={single.retainedSpatialSampleCount}
+                title="Samples"
+              />
+              <CountPill icon={<Layers className="w-3.5 h-3.5" />} count={single.segmentCount} title="Segments" />
+            </>
+          ) : (
+            <CountPill icon={<ImagesIcon className="w-3.5 h-3.5" />} count={group.hostCount} title="Images" />
+          )}
         </>
       }
     >
@@ -3639,7 +3668,7 @@ export function FaceAppearanceTile({
   );
 }
 
-function formatFaceAppearanceTimeRange(appearance: FaceAppearance) {
+function formatFaceAppearanceTimeRange(appearance: Pick<FaceAppearanceGroup, "firstSeenAtSec" | "lastSeenAtSec">) {
   const start = appearance.firstSeenAtSec == null ? null : formatFaceAppearanceTime(appearance.firstSeenAtSec);
   const end = appearance.lastSeenAtSec == null ? null : formatFaceAppearanceTime(appearance.lastSeenAtSec);
   return start && end && start !== end ? `${start} - ${end}` : (start ?? end ?? "Video appearance");

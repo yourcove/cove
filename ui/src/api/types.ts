@@ -1766,6 +1766,32 @@ export interface FaceAppearance {
   topConfidence?: number;
 }
 
+/** What a face appears in: a video, a gallery with the face's images in it, or an image in no gallery. */
+export interface FaceAppearanceGroup {
+  kind: "video" | "gallery" | "image";
+  id: number;
+  title: string;
+  thumbnailUrl: string;
+  date?: string | null;
+  /** The face's videos or images in this entry: 1 except for a gallery. */
+  hostCount: number;
+  frameSampleCount: number;
+  firstSeenAtSec?: number | null;
+  lastSeenAtSec?: number | null;
+  topConfidence?: number | null;
+  performers: { id: number; name: string; imagePath?: string | null }[];
+  /** A gallery's first images, or the one video or image itself. */
+  items: FaceAppearanceGroupItem[];
+}
+
+export interface FaceAppearanceGroupItem {
+  appearance: FaceAppearance;
+  /** The separate appearances of the face in an image. Empty for a video. */
+  crops: { groupKey?: string | null; detectionId?: number | null }[];
+  /** How many more galleries the image is in, besides the one it is listed under. */
+  otherGalleryCount: number;
+}
+
 export interface FaceAppearancesResponse {
   items: FaceAppearance[];
   totalVideos: number;
