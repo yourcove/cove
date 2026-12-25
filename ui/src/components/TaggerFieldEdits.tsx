@@ -86,8 +86,8 @@ const TIMESTAMP =
   /^(\d{4}-\d{2}-\d{2})[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,7})?)?(Z|[+-](0\d|1[0-4]):[0-5]\d)?$/i;
 
 /**
- * What is wrong with a typed date or timestamp. The server would guess at some of these: it stores a custom
- * date as a whole day, so a year and month alone would become the first of that month.
+ * What is wrong with a typed date or timestamp. A date can be a year or a year and month alone; a timestamp
+ * needs a whole date and a time.
  */
 function customDateProblem(raw: unknown, { type }: CustomFieldDefinition) {
   if ((type !== "date" && type !== "timestamp") || typeof raw !== "string") return undefined;
@@ -96,7 +96,7 @@ function customDateProblem(raw: unknown, { type }: CustomFieldDefinition) {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  if (type === "date") return entries.every(isWholeDate) ? undefined : "use YYYY-MM-DD.";
+  if (type === "date") return entries.every(isValidPartialIsoDate) ? undefined : "use YYYY, YYYY-MM, or YYYY-MM-DD.";
   return entries.every((entry) => isWholeDate(TIMESTAMP.exec(entry)?.[1] ?? ""))
     ? undefined
     : "use YYYY-MM-DDTHH:mm or YYYY-MM-DDTHH:mm:ss, optionally followed by Z or an offset such as +02:00.";
