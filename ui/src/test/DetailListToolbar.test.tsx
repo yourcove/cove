@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DetailListPagination, DetailListToolbar } from "../components/DetailListToolbar";
 import type { FindFilter } from "../api/types";
 import { VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import { customFieldDefinitionsQueryKey } from "../hooks/useCustomFieldDefinitions";
 import { useRegisterKeyboardActionHandler } from "../hooks/useRegisterKeyboardActionHandler";
+import { RouteRegistryProvider, useRouteRegistry } from "../router/RouteRegistry";
 
 const appConfigMock = vi.hoisted(() => ({ optional: null as unknown }));
 
@@ -1064,6 +1066,51 @@ describe("DetailListToolbar", () => {
       expect(
         within(screen.getByRole("combobox", { name: "Primary sort" })).queryByRole("option", { name: "Relevance" }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("extension slots", () => {
+    function RegisteredSlot({ slot }: { slot: string }) {
+      const { registerSlot } = useRouteRegistry();
+      useLayoutEffect(
+        () =>
+          registerSlot({
+            id: slot,
+            slot,
+            render: ({ listKey, totalCount }) => <span>{`${slot}: ${listKey}, ${totalCount}`}</span>,
+          }),
+        [registerSlot, slot],
+      );
+      return null;
+    }
+
+    function renderWithSlots(filterMode?: string) {
+      renderWithQueryClient(
+        <RouteRegistryProvider>
+          <RegisteredSlot slot="videos-detail-list-toolbar-end" />
+          <RegisteredSlot slot="videos-detail-list-row" />
+          <DetailListToolbar
+            filter={{ page: 1, perPage: 24 }}
+            onFilterChange={vi.fn()}
+            totalCount={7}
+            sortOptions={[{ value: "title", label: "Title" }]}
+            filterMode={filterMode}
+          />
+        </RouteRegistryProvider>,
+      );
+    }
+
+    it("renders the slots of the list it holds with that list's context", () => {
+      renderWithSlots("videos");
+
+      expect(screen.getByText("videos-detail-list-toolbar-end: videos, 7")).toBeInTheDocument();
+      expect(screen.getByText("videos-detail-list-row: videos, 7")).toBeInTheDocument();
+    });
+
+    it.each(["images", undefined])("renders no slot of another list for the list key %s", (filterMode) => {
+      renderWithSlots(filterMode);
+
+      expect(screen.queryByText(/detail-list/)).not.toBeInTheDocument();
     });
   });
 });

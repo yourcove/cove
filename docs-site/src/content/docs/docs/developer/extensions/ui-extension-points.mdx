@@ -124,10 +124,14 @@ The context contains `entityType`, `entityId`, `coverKey` (`primary`, `front`, o
 | `list-page-toolbar-end` | End of every shared list-page toolbar. |
 | `<page-key>-list-toolbar-end` | End of a specific list page's toolbar. |
 | `<page-key>-list-row` | Shared list-page row or grid extension region. |
+| `<list-key>-detail-list-toolbar-end` | End of the toolbar of a list inside a detail page, such as the videos of a studio. |
+| `<list-key>-detail-list-row` | Full-width row below the toolbar of a list inside a detail page. |
 | `tag-card-footer` | Footer of a tag card. |
 | `performer-card-footer` | Footer of a performer card. |
 | `studio-card-footer` | Footer of a studio card. |
 | `video-card-content` | Bounded extension region within a video card. |
+
+The list key of a list inside a detail page is its saved-filter mode: `videos`, `images`, `galleries`, `audios`, `texts`, `performers`, `studios`, `groups`, `rawsegments`, or `groupitems` for the items of a group. The key does not depend on the page, so `videos-detail-list-toolbar-end` covers the video lists of studios, performers, tags, and galleries. The context contains `listKey`, `filter`, `onFilterChange`, and `totalCount`. It does not identify the studio, performer, or other entity whose page holds the list.
 
 Use only a slot key Cove publishes. An arbitrary name remains in the manifest but never renders.
 
