@@ -2617,7 +2617,7 @@ public record MetadataServerVideoImportRequestDto
 }
 
 /// <summary>
-/// Single values that a person typed in the review of a match, saved together with it. A field left out is
+/// Single values that a person typed in the review of a match or a merge, saved together with it. A field left out is
 /// not edited; an empty text clears it.
 /// </summary>
 public record VideoReviewEditsDto
@@ -3144,7 +3144,12 @@ public record VideoMergeMetadataDto(
     List<int>? GalleryIds = null,
     List<string>? Urls = null,
     List<VideoRemoteIdDto>? RemoteIds = null,
-    Dictionary<string, string>? CustomFields = null);
+    Dictionary<string, string>? CustomFields = null)
+{
+    // Not a positional parameter, for the reason given on VideoMergeDto.
+    /// <summary>What a person typed in the review. It wins over the choice of a side for the same field.</summary>
+    public VideoReviewEditsDto? Edits { get; init; }
+}
 public record PerformerMergeDto(int TargetId, List<int> SourceIds);
 public record TagMergeDto(int TargetId, List<int> SourceIds);
 public record StudioMergeDto(int TargetId, List<int> SourceIds);

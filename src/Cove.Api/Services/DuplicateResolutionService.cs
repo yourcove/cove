@@ -660,14 +660,20 @@ public sealed class DuplicateResolutionService(
             ? "The removed copy's markers were not carried over, because its file is not equivalent to the kept video's, and were removed with it."
             : $"{count.ToString(CultureInfo.InvariantCulture)} removed copies' markers were not carried over, because their files are not equivalent to the kept video's, and were removed with them.";
 
-    private static readonly JsonSerializerOptions MergeMetadataJsonOptions = new(JsonSerializerDefaults.Web);
+    // The JSON only goes to the database. The default encoder would store each non-ASCII letter that a person
+    // typed as six characters, which fills the column with a text of a few paragraphs.
+    private static readonly JsonSerializerOptions MergeMetadataJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     /// <summary>Serializes the review's choices for the group row; throws when they exceed the column.</summary>
     internal static string SerializeMergeMetadata(VideoMergeMetadataDto metadata)
     {
         var json = JsonSerializer.Serialize(metadata, MergeMetadataJsonOptions);
         if (json.Length > DuplicateSearchGroup.MergeMetadataJsonMaxLength)
-            throw new ArgumentException("The merge choices are too large to store with the group.", nameof(metadata));
+            // Shown to the person, so without a parameter name, which would be added to the message.
+            throw new ArgumentException("The merge choices are too long to store with the group. Shorten the text you typed, or merge these videos from the Videos page.");
         return json;
     }
 

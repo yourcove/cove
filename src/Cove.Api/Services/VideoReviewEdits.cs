@@ -9,8 +9,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Cove.Api.Services;
 
 /// <summary>
-/// The single values and custom fields a person typed in the Tagger's review beside a match, as the video's
-/// edit form would save them. They win over the source, and are saved and recorded as hand-edited together with the match.
+/// The single values and custom fields a person typed in the review of a match or a merge, as the video's edit form
+/// would save them. They win over the source, and are saved and recorded as hand-edited together with it.
 /// </summary>
 public static class VideoReviewEdits
 {

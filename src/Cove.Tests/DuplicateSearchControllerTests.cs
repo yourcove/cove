@@ -204,8 +204,10 @@ public sealed class DuplicateSearchControllerTests
         Assert.IsType<BadRequestObjectResult>((await controller.ResolveDuplicateGroups(search.Id,
             new DuplicateResolveRequest(null, "merge") { Metadata = metadata }, CancellationToken.None)).Result);
         var oversized = new Cove.Core.DTOs.VideoMergeMetadataDto(Urls: Enumerable.Range(0, 2_000).Select(index => $"https://example.test/{index}").ToList());
-        Assert.IsType<BadRequestObjectResult>((await controller.ResolveDuplicateGroups(search.Id,
+        var refused = Assert.IsType<BadRequestObjectResult>((await controller.ResolveDuplicateGroups(search.Id,
             new DuplicateResolveRequest([groups[0].Id], "merge") { Metadata = oversized }, CancellationToken.None)).Result);
+        // The property the UI reads the reason from.
+        Assert.EndsWith("from the Videos page.", (string?)refused.Value!.GetType().GetProperty("message")!.GetValue(refused.Value));
         Assert.Equal(0, jobs.EnqueueCount);
 
         // A group removing several copies takes choices too; the merge reads the source side across them.

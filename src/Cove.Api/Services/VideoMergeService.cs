@@ -66,7 +66,8 @@ public sealed record VideoMergeResult(VideoMergeOutcome Outcome, string? Error =
 /// affinities, bookmarks and play history are carried over; segments, detections and group items move,
 /// except that with <see cref="VideoMergeFileHandling.Remove"/> anything bound to a timeline moves only
 /// when the two primary files are equivalent; child clips are re-parented; provenance is recorded for
-/// every field that changed. Explicit metadata choices override the default for the fields they name.
+/// every field that changed. Explicit metadata choices override the default for the fields they name, and
+/// values a person typed in the review override both.
 /// </remarks>
 public sealed class VideoMergeService(
     CoveContext db,
@@ -139,6 +140,14 @@ public sealed class VideoMergeService(
                 var visibleGalleries = plan.Metadata == null ? [] : await db.Galleries.Select(item => item.Id).ToArrayAsync(ct);
                 var readableStudioNames = await LoadReadableStudioNamesAsync(plan.KeptVideoId, removedIds, plan.Metadata, ct);
 
+                // Before the filters are lifted, so a studio the caller may not read is not accepted.
+                error = await ValidateEditsAsync(plan.Metadata?.Edits, ct);
+                if (error != null)
+                {
+                    outcome = VideoMergeOutcome.InvalidMetadata;
+                    return;
+                }
+
                 using var authorizationFilterSuppression = db.SuppressAuthorizationFilters();
                 var videos = await db.Videos
                     .Include(video => video.Files)
@@ -198,7 +207,9 @@ public sealed class VideoMergeService(
                     outcome = VideoMergeOutcome.InvalidMetadata;
                     return;
                 }
-                await ApplyCustomFieldsAsync(target, sources, plan.Metadata?.CustomFields, ct);
+                await ApplyCustomFieldsAsync(target, sources, plan.Metadata, ct);
+                // After the custom fields are stored, because the edits replace the stored rows.
+                await VideoReviewEdits.ApplyAsync(db, target, plan.Metadata?.Edits, ct);
 
                 timelineKeptIds.Clear();
                 var wholeVideoGroups = target.GroupItems
@@ -371,6 +382,16 @@ public sealed class VideoMergeService(
         return null;
     }
 
+    private async Task<string?> ValidateEditsAsync(VideoReviewEditsDto? edits, CancellationToken ct)
+    {
+        const string studioUnavailable = "The chosen studio is no longer in the library.";
+        if (edits?.StudioId is { } studioId && authorizationService != null && principalAccessor?.Current != null
+            && !(await authorizationService.AuthorizeAsync(principalAccessor.Current, Permissions.StudiosRead,
+                EntityRef.Of(EntityKinds.Studio, studioId), ct)).Allowed)
+            return studioUnavailable;
+        return await VideoReviewEdits.ValidateAsync(db, edits, ct);
+    }
+
     private static bool ValidSelection<T>(IEnumerable<T>? selected, IEnumerable<T> available, IEqualityComparer<T>? comparer = null)
         => selected == null || !selected.Except(available, comparer).Any();
 
@@ -422,8 +443,12 @@ public sealed class VideoMergeService(
     {
         var chosen = new Dictionary<string, object?>();
         var filled = new Dictionary<string, object?>();
+        var edited = VideoReviewEdits.FieldsOf(choices?.Edits);
         foreach (var key in MergeScalarFields)
         {
+            // A typed value is applied and recorded on its own; copying a side first would record that side.
+            if (edited.Contains(key == "studioId" ? "studio" : key))
+                continue;
             var side = choices?.Fields?.GetValueOrDefault(key);
             if (side == "target")
                 continue;
@@ -516,15 +541,17 @@ public sealed class VideoMergeService(
         return null;
     }
 
-    private async Task ApplyCustomFieldsAsync(Video target, Video[] sources, Dictionary<string, string>? choices, CancellationToken ct)
+    private async Task ApplyCustomFieldsAsync(Video target, Video[] sources, VideoMergeMetadataDto? metadata, CancellationToken ct)
     {
+        var choices = metadata?.CustomFields;
+        bool IsEdited(string key) => metadata?.Edits?.CustomFields?.Keys.Contains(key, StringComparer.OrdinalIgnoreCase) == true;
         var ids = sources.Select(source => source.Id).Append(target.Id).ToArray();
         var values = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, ids, ct);
         var result = new Dictionary<string, object>(values.GetValueOrDefault(target.Id) ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
         var changed = false;
         foreach (var (key, side) in choices ?? [])
         {
-            if (side != "source") continue;
+            if (side != "source" || IsEdited(key)) continue;
             var incoming = sources.Select(source => values.GetValueOrDefault(source.Id)).FirstOrDefault(item => item?.ContainsKey(key) == true);
             if (incoming != null) result[key] = incoming[key];
             else result.Remove(key);
@@ -534,7 +561,7 @@ public sealed class VideoMergeService(
         foreach (var source in sources)
             foreach (var (key, value) in values.GetValueOrDefault(source.Id) ?? new Dictionary<string, object>())
             {
-                if (result.ContainsKey(key) || choices?.ContainsKey(key) == true)
+                if (result.ContainsKey(key) || choices?.ContainsKey(key) == true || IsEdited(key))
                     continue;
                 result[key] = value;
                 changed = true;
