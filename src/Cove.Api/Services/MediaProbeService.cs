@@ -20,6 +20,12 @@ public sealed record MediaProbeResult(MediaProbeStatus Status, string? Json, str
     /// </summary>
     public bool ContentFailure { get; init; }
 
+    /// <summary>
+    /// True when FFprobe finished and described the file but also reported errors in it, such as a recording that starts
+    /// in the middle of a picture group. Probing the same file again gives the same result.
+    /// </summary>
+    public bool CompletedWithErrors { get; init; }
+
     public static MediaProbeResult Succeeded(string json) => new(MediaProbeStatus.Success, json, null);
     public static MediaProbeResult Rejected(string reason) => new(MediaProbeStatus.Invalid, null, reason);
     public static MediaProbeResult RejectedContent(string reason) => Rejected(reason) with { ContentFailure = true };
@@ -106,7 +112,7 @@ public sealed class FfprobeMediaProbeService : IMediaProbeService
         // FFprobe can report a MOV sample-count mismatch while still returning usable metadata for
         // a playable file. Keep rejecting every other structural or demuxing error.
         if (!string.IsNullOrWhiteSpace(error) && !ContainsOnlyWrongSampleCountDiagnostics(error))
-            return MediaProbeResult.Rejected(CondenseFailure(error));
+            return MediaProbeResult.Rejected(CondenseFailure(error)) with { CompletedWithErrors = true };
 
         return MediaProbeResult.Succeeded(json);
     }

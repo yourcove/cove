@@ -7536,6 +7536,27 @@ namespace Cove.Data.Migrations
                         .HasForeignKey("VideoId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.OwnsOne("Cove.Core.Entities.VideoFileProbeMetadata", "ProbeMetadata", b1 =>
+                        {
+                            b1.Property<int>("VideoFileId");
+
+                            b1.Property<int>("ProbeVersion");
+
+                            b1.HasKey("VideoFileId");
+
+                            b1.ToTable("files");
+
+                            b1
+                                .ToJson("ProbeMetadata")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("VideoFileId");
+                        });
+
+                    b.Navigation("ProbeMetadata")
+                        .IsRequired();
+
                     b.Navigation("Video");
                 });
 

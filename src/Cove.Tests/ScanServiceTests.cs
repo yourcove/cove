@@ -10,6 +10,7 @@ using Cove.Data;
 using Cove.Plugins;
 using Cove.Tests.Postgres;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -78,9 +79,24 @@ public class ScanServiceTests
             Width = 1920,
             Height = 1080,
             Duration = 307.9,
+            ProbeMetadata = new VideoFileProbeMetadata { ProbeVersion = ScanVideoProcessor.CurrentProbeVersion },
         };
 
         Assert.False(ScanService.NeedsVideoMetadataProbe(videoFile));
+    }
+
+    [Fact]
+    public void NeedsVideoMetadataProbe_ReturnsTrueWhenProbedByAnOlderScanner()
+    {
+        var videoFile = new VideoFile
+        {
+            Width = 1920,
+            Height = 1080,
+            Duration = 307.9,
+            ProbeMetadata = new VideoFileProbeMetadata { ProbeVersion = ScanVideoProcessor.CurrentProbeVersion - 1 },
+        };
+
+        Assert.True(ScanService.NeedsVideoMetadataProbe(videoFile));
     }
 
     [Fact]
@@ -3085,6 +3101,362 @@ public class ScanServiceTests
         Assert.Equal(42.5, videoFile.Duration);
         Assert.Equal(1_000_000, videoFile.BitRate);
         Assert.Equal(30, videoFile.FrameRate);
+        Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, videoFile.ProbeMetadata.ProbeVersion);
+    }
+
+    // Nominal and average rates as ffprobe reported them for files in a real library.
+    [Theory]
+    [InlineData("24000/1001", "414036000/17252159", 24000.0 / 1001)] // constant rate keeps its exact nominal value
+    [InlineData("30/1", null, 30.0)]                                  // no average reported
+    [InlineData("16000/1", "1606285717/55926516", 1606285717.0 / 55926516)] // nominal rate is the MP4 timebase
+    [InlineData("12800/1", "115620/4607", 115620.0 / 4607)]           // nominal rate is the MP4 timebase
+    [InlineData("60000/1001", "30000/1001", 30000.0 / 1001)]          // MPEG-1 reports its field rate
+    [InlineData("25/1", "1158575/53952", 1158575.0 / 53952)]          // variable rate below its nominal ceiling
+    [InlineData("90000/1", "0/0", 0.0)]                               // MJPEG timebase and no average: unknown
+    [InlineData("1000/1", "0/0", 0.0)]                                // Matroska millisecond timebase: unknown
+    [InlineData("30/0", "25/1", 25.0)]                                // unusable nominal rate
+    [InlineData("-30/1", null, 0.0)]
+    [InlineData("nan/1", null, 0.0)]
+    public void ApplyFfprobeMetadata_ChoosesAPlausibleFrameRate(string nominal, string? average, double expected)
+    {
+        var videoFile = new VideoFile { FrameRate = 16000 };
+        var averageProperty = average == null ? "" : $", \"avg_frame_rate\": \"{average}\"";
+        var json = $$"""
+        {
+          "format": { "duration": "10", "bit_rate": "1000000" },
+          "streams": [
+            { "codec_type": "video", "codec_name": "h264", "width": 1280, "height": 720, "r_frame_rate": "{{nominal}}"{{averageProperty}} }
+          ]
+        }
+        """;
+
+        ScanService.ApplyFfprobeMetadata(videoFile, json);
+
+        Assert.Equal(expected, videoFile.FrameRate, precision: 9);
+    }
+
+    [Fact]
+    public void ComputeDirectoryScanSignature_ChangesWithTheVideoProbeVersion()
+    {
+        // A verified folder is skipped while its signature matches, so raising the probe version must change
+        // the signature or files in untouched folders would never be re-probed.
+        var config = new CoveConfiguration { CovePaths = [new CovePath { Path = "/library" }] };
+        ScanTarget[] targets = [new("/library", false, false, false, false, false, "/library")];
+
+        Assert.NotEqual(
+            ScanDiscoveryService.ComputeDirectoryScanSignature(config, targets, ScanVideoProcessor.CurrentProbeVersion),
+            ScanDiscoveryService.ComputeDirectoryScanSignature(config, targets, ScanVideoProcessor.CurrentProbeVersion + 1));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ReprobesUnchangedVideoProbedByAnOlderScanner()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+            Assert.Equal(1, probe.CallCount);
+
+            // The state an upgrade finds: a file probed before probe versions existed, with a frame rate read
+            // from the timebase, in a folder verified under the previous release's scan signature.
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.SingleAsync(TestContext.Current.CancellationToken);
+                file.ProbeMetadata = new VideoFileProbeMetadata();
+                file.FrameRate = 16000;
+                foreach (var folder in await db.Folders.ToListAsync(TestContext.Current.CancellationToken))
+                    folder.ScanSignature = "previous-release";
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("1 updated", environment.JobService.LatestSubTask);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(25, file.FrameRate);
+                Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, file.ProbeMetadata.ProbeVersion);
+            }
+
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_KeepsStoredMetadataWhenAnOutdatedVideoIsAnIncompleteDownload()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var videoPath = Path.Combine(tempRoot, "known.mp4");
+            await WriteValidVideoAsync(videoPath);
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+
+            // A truncated download that an older release imported before it checked declared container lengths.
+            var bytes = await File.ReadAllBytesAsync(videoPath, TestContext.Current.CancellationToken);
+            await File.WriteAllBytesAsync(videoPath, bytes[..^10], TestContext.Current.CancellationToken);
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            var truncated = new FileInfo(videoPath);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.SingleAsync(TestContext.Current.CancellationToken);
+                file.Size = truncated.Length;
+                file.ModTime = truncated.LastWriteTimeUtc;
+                file.FrameRate = 23.5;
+                file.ProbeMetadata = new VideoFileProbeMetadata();
+                foreach (var folder in await db.Folders.ToListAsync(TestContext.Current.CancellationToken))
+                    folder.ScanSignature = "previous-release";
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            // Refused once, which File Health reports; from then on the file counts as unchanged.
+            environment.Service.StartScan();
+            Assert.Contains("1 invalid media file skipped", environment.JobService.LatestSubTask);
+            environment.Service.StartScan();
+
+            Assert.Equal(1, probe.CallCount);
+            Assert.Contains("0 invalid media files skipped", environment.JobService.LatestSubTask);
+            Assert.DoesNotContain("previously rejected", environment.JobService.LatestSubTask);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(16, file.Width);
+                Assert.Equal(23.5, file.FrameRate);
+                Assert.Equal(0, file.ProbeMetadata.ProbeVersion);
+                Assert.Equal(Cove.Api.Services.Health.HealthCheckIds.UnreadableMedia, Assert.Single(await db.FileHealthIssues.ToListAsync(TestContext.Current.CancellationToken)).CheckId);
+            }
+
+            // The download finishes: the file validates, so it gets the metadata it was still due.
+            await File.WriteAllBytesAsync(videoPath, bytes, TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(videoPath, DateTime.UtcNow.AddMinutes(-5));
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(25, file.FrameRate);
+                Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, file.ProbeMetadata.ProbeVersion);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_RetriesAnOutdatedVideoWhenFfprobeRejectsIt()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.SingleAsync(TestContext.Current.CancellationToken);
+                file.ProbeMetadata = new VideoFileProbeMetadata();
+                foreach (var folder in await db.Folders.ToListAsync(TestContext.Current.CancellationToken))
+                    folder.ScanSignature = "previous-release";
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            // A rejection can be ffprobe failing rather than the file, so the file must not be stamped as probed.
+            probe.Result = MediaProbeResult.Rejected("ffprobe exited with code 137");
+            environment.Service.StartScan();
+            probe.Result = MediaProbeResult.Succeeded(ValidVideoProbeJson);
+            environment.Service.StartScan();
+
+            Assert.Equal(3, probe.CallCount);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, file.ProbeMetadata.ProbeVersion);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_DoesNotRetryAnOutdatedVideoThatFfprobeReadsWithErrors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                (await db.VideoFiles.SingleAsync(ct)).ProbeMetadata = new VideoFileProbeMetadata();
+                await db.SaveChangesAsync(ct);
+            }
+
+            probe.Result = MediaProbeResult.Rejected("non-existing PPS 0 referenced") with { CompletedWithErrors = true };
+            environment.Service.StartScan();
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+            Assert.Contains("0 invalid media files skipped", environment.JobService.LatestSubTask);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ReportsAnUpdateWhenAVersionOnlyReprobeFindsNewCaptions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                (await db.VideoFiles.SingleAsync(ct)).ProbeMetadata = new VideoFileProbeMetadata();
+                await db.SaveChangesAsync(ct);
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(tempRoot, "known.en.srt"), "1", ct);
+            environment.Service.StartScan();
+
+            Assert.Contains("1 updated", environment.JobService.LatestSubTask);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task ProbeMetadataMigration_ClearsTimebasesStoredAsFrameRates()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        var folder = new Folder { Path = "/library" };
+        Video AddVideo(string name, params double[] rates)
+        {
+            var video = new Video { Title = name };
+            foreach (var (rate, index) in rates.Select((rate, index) => (rate, index)))
+                video.Files.Add(new VideoFile { Basename = $"{name}-{index}.mp4", ParentFolder = folder, FrameRate = rate });
+            db.Videos.Add(video);
+            return video;
+        }
+        var timebase = AddVideo("timebase", 16000);
+        var mixed = AddVideo("mixed", 90000, 25);
+        var normal = AddVideo("normal", 59.94);
+        await db.SaveChangesAsync(ct);
+        // A clip has no files; creating one copies the rate of its parent.
+        var clip = new Video { Title = "clip", ParentVideoId = mixed.Id, MaxFrameRate = 90000 };
+        db.Videos.Add(clip);
+        await db.SaveChangesAsync(ct);
+
+        await migrator.MigrateAsync("20261225043304_AddCustomFieldDatePrecision", ct);
+        await migrator.MigrateAsync("20261225090200_AddVideoFileProbeMetadata", ct);
+
+        db.ChangeTracker.Clear();
+        var rates = await db.Videos.ToDictionaryAsync(video => video.Id, video => video.MaxFrameRate, ct);
+        Assert.Equal((0d, 25d, 25d, 59.94), (rates[timebase.Id], rates[mixed.Id], rates[clip.Id], rates[normal.Id]));
+        Assert.Equal([0, 0, 25, 59.94], (await db.VideoFiles.Select(file => file.FrameRate).ToListAsync(ct)).Order());
+        Assert.All(await db.VideoFiles.AsNoTracking().ToListAsync(ct), file => Assert.Equal(0, file.ProbeMetadata.ProbeVersion));
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ReprobesVideoWrittenWithoutAProbeDocument()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(ValidVideoProbeJson));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+
+            // A row inserted by a release that predates the column, after this release's migration had run.
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                await db.Database.ExecuteSqlRawAsync("UPDATE files SET \"ProbeMetadata\" = NULL", TestContext.Current.CancellationToken);
+                await db.Database.ExecuteSqlRawAsync("UPDATE folders SET \"ScanSignature\" = 'previous-release'", TestContext.Current.CancellationToken);
+            }
+
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+            // Only the probe version changed, which is not an update of the video.
+            Assert.Contains("0 updated", environment.JobService.LatestSubTask);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, file.ProbeMetadata.ProbeVersion);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
     }
 
     [Fact]

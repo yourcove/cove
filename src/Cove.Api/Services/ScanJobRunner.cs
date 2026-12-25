@@ -217,11 +217,18 @@ internal sealed class ScanJobRunner(
                         // not invalidate fingerprints or generated assets.
                         var contentChanged = false;
                         var forceMetadataProbe = false;
+                        var probeVersionRefresh = false;
                         var isKnownFile = existingFiles.TryGetValue(file.StoredPath, out var existingFile);
                         var unchangedRejection = await rejectedFiles.IsUnchangedRejectionAsync(file, ct);
                         if (isKnownFile)
                         {
                             var changeReason = ScanExistingFileIndex.GetChangeReason(existingFile!, file, options.Rescan);
+                            var onlyProbeVersionOutdated = changeReason == ScanFileChangeReason.MetadataProbe && existingFile!.OnlyProbeVersionOutdated;
+                            // A file that is only due for a newer probe, such as an incomplete download, was already refused in this very state. It keeps
+                            // the metadata it was imported with and counts as unchanged. Its probe version stays outdated, so it is still
+                            // re-probed once it changes or its rejection no longer stands.
+                            if (onlyProbeVersionOutdated && unchangedRejection)
+                                changeReason = ScanFileChangeReason.Unchanged;
                             // An imported file that was rejected in another state and is now back as the library knows it, for
                             // example restored from a backup with its original time: nothing says the restored bytes are good, and
                             // skipping it would leave the rejection and its File Health issue standing. Validate it once.
@@ -247,6 +254,7 @@ internal sealed class ScanJobRunner(
                             {
                                 case ScanFileChangeReason.MetadataProbe:
                                     metadataProbeCount++;
+                                    probeVersionRefresh = onlyProbeVersionOutdated;
                                     break;
                                 case ScanFileChangeReason.SizeChanged:
                                     sizeChangedCount++;
@@ -306,7 +314,7 @@ internal sealed class ScanJobRunner(
 
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
                         changedOrNewCount++;
-                        filesToProcess.Add(new ScanWorkItem(file, isKnownFile, contentChanged, forceMetadataProbe));
+                        filesToProcess.Add(new ScanWorkItem(file, isKnownFile, contentChanged, forceMetadataProbe, probeVersionRefresh));
                     }
 
                 }
@@ -400,16 +408,24 @@ internal sealed class ScanJobRunner(
                                     file.ObservedModTime,
                                     ScanExistingFileIndex.ToMediaKind(kind),
                                     ct);
-                                if (!RecordValidationOutcome(file, ScanExistingFileIndex.ToMediaKind(kind), validation, isKnownFile))
+                                if (!RecordValidationOutcome(file, ScanExistingFileIndex.ToMediaKind(kind), validation, isKnownFile, work.ProbeVersionRefresh))
                                     return false;
 
                                 if (videoExts.Contains(file.Extension))
                                 {
-                                    if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
+                                    if (!isKnownFile || contentChanged || work.ForceMetadataProbe
+                                        || (work.ProbeVersionRefresh && options.IncludeUnchangedFilesInAssetGeneration))
                                         processedVideoPaths.TryAdd(file.Path);
                                     var (videoFile, relinked, moved) = await videoProcessor.ProcessAsync(workerDb, file.Path, null, ct, file.Stat, null, syncCaptions: true, knownNew: !isKnownFile, captionFilesByDir: captionFilesByDir, parentFolderId: folderId, contentChanged: contentChanged, forceMetadataProbe: work.ForceMetadataProbe, scanOptions: options, moveIndex: moveIndex, videoProbeJson: validation.ProbeJson);
+                                    // A re-probe that changed nothing but the probe version is not an update of the video. Replacing
+                                    // only the owned probe document leaves the file row itself unchanged.
+                                    var onlyProbeVersionRefreshed = work.ProbeVersionRefresh
+                                        && workerDb.Entry(videoFile).State == EntityState.Unchanged
+                                        && !workerDb.ChangeTracker.Entries<VideoCaption>()
+                                            .Any(caption => caption.State != EntityState.Unchanged && caption.Entity.FileId == videoFile.Id);
                                     events.Add(() =>
                                     {
+                                        if (onlyProbeVersionRefreshed) return;
                                         RecordPersistedFile(isKnownFile || moved);
                                         if (!videoFile.VideoId.HasValue) return;
                                         PublishScanEntityEvent("Video", videoFile.VideoId.Value, isKnownFile || relinked);
@@ -766,7 +782,7 @@ internal sealed class ScanJobRunner(
                     Interlocked.Increment(ref importedCount);
             }
 
-            bool RecordValidationOutcome(DiscoveredFile file, ScanMediaKind mediaKind, ScanFileValidationResult validation, bool isKnownFile = false)
+            bool RecordValidationOutcome(DiscoveredFile file, ScanMediaKind mediaKind, ScanFileValidationResult validation, bool isKnownFile = false, bool probeVersionRefresh = false)
             {
                 switch (validation.Status)
                 {
@@ -794,7 +810,9 @@ internal sealed class ScanJobRunner(
                         return false;
                     case ScanFileValidationStatus.Invalid:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
-                        var remembered = validation.ContentConfirmed;
+                        // An unchanged imported file that is only due for a newer probe would otherwise be probed on every scan
+                        // when ffprobe always reports the same errors in it, where before it was skipped.
+                        var remembered = validation.ContentConfirmed || (probeVersionRefresh && validation.ProbeCompletedWithErrors);
                         if (remembered)
                             rejectedFiles.Reject(file, validation.Reason);
                         else
@@ -913,7 +931,9 @@ internal sealed class ScanJobRunner(
         DiscoveredFile File,
         bool IsKnownFile,
         bool ContentChanged,
-        bool ForceMetadataProbe);
+        bool ForceMetadataProbe,
+        // True when an outdated probe version is the only reason to process the file.
+        bool ProbeVersionRefresh = false);
 
     private sealed class ScopedProgress(Cove.Core.Interfaces.IJobProgress parent, double rangeStart, double rangeEnd) : ExtJobProgress
     {

@@ -62,6 +62,10 @@ public class VideoFile : BaseFileEntity
     public double FrameRate { get; set; }
     public long BitRate { get; set; }
 
+    // Stream details beyond the columns above, kept as one JSON document so new values can be added
+    // without a schema change.
+    public VideoFileProbeMetadata ProbeMetadata { get; set; } = new();
+
     // Set when generation determined the source cannot be read — almost always an incomplete
     // download whose container still advertises the full duration. Generation skips such files
     // instead of spending tens of seconds per asset re-discovering the same failure on every run.
@@ -83,6 +87,19 @@ public class VideoFile : BaseFileEntity
 
     // Navigation
     public ICollection<VideoCaption> Captions { get; set; } = [];
+}
+
+/// <summary>
+/// Stream details read by ffprobe for a <see cref="VideoFile"/>, stored as a JSON document.
+/// </summary>
+public class VideoFileProbeMetadata
+{
+    /// <summary>
+    /// The scanner's probe version when these values were read. A scan re-probes an unchanged file whose
+    /// version is older than the current one, so a release that reads new or corrected values refreshes
+    /// existing files without a forced rescan. 0 means the file was probed before probe versions existed.
+    /// </summary>
+    public int ProbeVersion { get; set; }
 }
 
 public class ImageFile : BaseFileEntity

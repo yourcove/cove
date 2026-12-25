@@ -311,11 +311,29 @@ internal sealed class ScanVideoProcessor(
         }
     }
 
-    internal static bool NeedsMetadataProbe(VideoFile videoFile)
-    {
-        return videoFile.Width <= 0 || videoFile.Height <= 0 || videoFile.Duration <= 0;
-    }
+    /// <summary>
+    /// Version of what <see cref="ApplyFfprobeMetadata"/> reads. Raise it when a release reads a new value or
+    /// corrects how an existing one is read: the next scan then re-probes every unchanged video file whose
+    /// <see cref="VideoFileProbeMetadata.ProbeVersion"/> is older, without refreshing fingerprints or assets.
+    /// Version 1 chooses the frame rate from the average rate instead of trusting the nominal rate.
+    /// </summary>
+    internal const int CurrentProbeVersion = 1;
 
+    // ffprobe's nominal rate is sometimes the container timebase (16000, 12800, 90000) rather than a frame
+    // rate. Nothing a library holds plays this fast; Matroska reports exactly 1000 for its millisecond timebase.
+    private const double MaxPlausibleFrameRate = 1000;
+
+    // A nominal rate within this fraction of the average is the same rate, kept for its exact value.
+    private const double NominalFrameRateTolerance = 0.02;
+
+    internal static bool NeedsMetadataProbe(VideoFile videoFile)
+        => NeedsMetadataProbe(videoFile.Width, videoFile.Height, videoFile.Duration, videoFile.ProbeMetadata.ProbeVersion);
+
+    internal static bool NeedsMetadataProbe(int width, int height, double duration, int probeVersion)
+        => !HasCoreMetadata(width, height, duration) || probeVersion < CurrentProbeVersion;
+
+    internal static bool HasCoreMetadata(int width, int height, double duration)
+        => width > 0 && height > 0 && duration > 0;
 
     private async Task ProbeVideoAsync(VideoFile videoFile, string path, CancellationToken ct)
     {
@@ -363,13 +381,9 @@ internal sealed class ScanVideoProcessor(
                         videoFile.Height = displayHeight;
                     }
                     if (stream.TryGetProperty("codec_name", out var cn)) videoFile.VideoCodec = cn.GetString() ?? "";
-                    if (stream.TryGetProperty("r_frame_rate", out var rfr))
-                    {
-                        var frs = rfr.GetString() ?? "";
-                        var frParts = frs.Split('/');
-                        if (frParts.Length == 2 && double.TryParse(frParts[0], out var num) && double.TryParse(frParts[1], out var den) && den > 0)
-                            videoFile.FrameRate = num / den;
-                    }
+                    videoFile.FrameRate = SelectFrameRate(
+                        ParsePlausibleFrameRate(stream, "r_frame_rate"),
+                        ParsePlausibleFrameRate(stream, "avg_frame_rate"));
                 }
                 else if (codecType == "audio" && !sawAudioStream)
                 {
@@ -378,6 +392,37 @@ internal sealed class ScanVideoProcessor(
                 }
             }
         }
+
+        videoFile.ProbeMetadata = new VideoFileProbeMetadata { ProbeVersion = CurrentProbeVersion };
+    }
+
+    /// <summary>
+    /// Chooses the stored frame rate from ffprobe's nominal (<c>r_frame_rate</c>) and average
+    /// (<c>avg_frame_rate</c>) rates, each already null when missing or implausible. The nominal rate is kept
+    /// when it agrees with the average, so a constant-rate file keeps its exact value (24000/1001, not
+    /// 23.9761…). Otherwise the average wins: the nominal rate is then a field rate (MPEG-1 reports 59.94 for
+    /// 29.97 fps) or a variable-rate file's ceiling. Returns 0, which readers treat as unknown, when neither
+    /// rate is usable, as for an MJPEG stream reporting a 90000 timebase and no average.
+    /// </summary>
+    internal static double SelectFrameRate(double? nominal, double? average)
+    {
+        if (nominal is { } n && average is { } a && Math.Abs(n - a) <= a * NominalFrameRateTolerance)
+            return n;
+        return average ?? nominal ?? 0;
+    }
+
+    private static double? ParsePlausibleFrameRate(System.Text.Json.JsonElement stream, string property)
+    {
+        if (!stream.TryGetProperty(property, out var value) || value.ValueKind != System.Text.Json.JsonValueKind.String)
+            return null;
+        var parts = (value.GetString() ?? "").Split('/');
+        if (parts.Length != 2
+            || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var num)
+            || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var den)
+            || den <= 0)
+            return null;
+        var rate = num / den;
+        return rate > 0 && rate < MaxPlausibleFrameRate ? rate : null;
     }
 
 
