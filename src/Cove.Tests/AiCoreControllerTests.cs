@@ -259,8 +259,8 @@ public class AiCoreControllerTests
             image.Files.Add(new ImageFile { Basename = name, ParentFolder = archive, Size = 1024, ModTime = DateTime.UtcNow });
             return image;
         }
-        var pages = new[] { Page("chapter1/01.jpg"), Page("chapter10/01.jpg"), Page("cover.jpg") };
-        var faces = new[] { "one", "ten", "cover" }.Select(label => new Face { Label = label }).ToArray();
+        var pages = new[] { Page("chapter1/01.jpg"), Page("chapter10/01.jpg"), Page("cover.jpg"), Page(@"chapter2\01.jpg") };
+        var faces = new[] { "one", "ten", "cover", "two" }.Select(label => new Face { Label = label }).ToArray();
         context.Images.AddRange(pages);
         context.Faces.AddRange(faces);
         await context.SaveChangesAsync(ct);
@@ -270,9 +270,10 @@ public class AiCoreControllerTests
         var controller = CreateFacesController(context);
 
         Assert.Equal(["one"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter1", "UNDER_PATH", ct));
-        Assert.Equal(["cover", "ten"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter1", "NOT_UNDER_PATH", ct));
+        Assert.Equal(["cover", "ten", "two"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter1", "NOT_UNDER_PATH", ct));
         Assert.Equal(["ten"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter10/01.jpg", "UNDER_PATH", ct));
-        Assert.Equal(["cover", "one", "ten"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual", "UNDER_PATH", ct));
+        Assert.Equal(["cover", "one", "ten", "two"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual", "UNDER_PATH", ct));
+        Assert.Equal(["two"], await ListFaceLabelsAsync(controller, "D:/Comics/book.zip#virtual/chapter2", "UNDER_PATH", ct));
     }
 
     [Fact]

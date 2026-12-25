@@ -111,6 +111,7 @@ internal sealed class FolderFiles
     }
 
     /// <summary>Ids of the files in a zip archive that are at <paramref name="path"/>, or below it as a folder in the archive.</summary>
+    /// <remarks>Some archives made on Windows separate the folders in a name with backslashes.</remarks>
     private static async Task<int[]> ZipFileIdsUnderAsync(CoveContext db, string path, CancellationToken ct)
     {
         var end = path.LastIndexOf($"{ZipFolderSuffix}/", StringComparison.OrdinalIgnoreCase) + ZipFolderSuffix.Length;
@@ -122,12 +123,12 @@ internal sealed class FolderFiles
             name = name.ToLowerInvariant();
             return await db.Set<BaseFileEntity>()
                 .Where(file => file.ParentFolder!.Path.Replace("\\", "/").ToLower() == archive
-                    && (file.Basename.ToLower() == name || file.Basename.ToLower().StartsWith(name + "/")))
+                    && (file.Basename.Replace("\\", "/").ToLower() == name || file.Basename.Replace("\\", "/").ToLower().StartsWith(name + "/")))
                 .Select(file => file.Id).ToArrayAsync(ct);
         }
         return await db.Set<BaseFileEntity>()
             .Where(file => file.ParentFolder!.Path.Replace("\\", "/") == archive
-                && (file.Basename == name || file.Basename.StartsWith(name + "/")))
+                && (file.Basename.Replace("\\", "/") == name || file.Basename.Replace("\\", "/").StartsWith(name + "/")))
             .Select(file => file.Id).ToArrayAsync(ct);
     }
 }
