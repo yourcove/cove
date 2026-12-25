@@ -113,7 +113,12 @@ export function withCustomFieldEdit(
   if (change) {
     const value = customFieldValue(change.raw, definition);
     const reason =
-      customDateProblem(change.raw, definition) ?? (value === undefined ? "a value cannot be read." : undefined);
+      customDateProblem(change.raw, definition) ??
+      (value === undefined
+        ? "a value cannot be read."
+        : Array.isArray(value) && !definition.isMultiValue
+          ? "use a single line." // A pasted line break reads as a list, which the server refuses here.
+          : undefined);
     const problem = change.problem ?? (reason && `${definition.label || definition.key}: ${reason}`);
     next[definition.key] = { raw: change.raw, value: value ?? null, problem };
   } else delete next[definition.key];

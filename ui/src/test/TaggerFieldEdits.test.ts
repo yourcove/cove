@@ -24,6 +24,18 @@ describe("custom field edits", () => {
       expect(invalidEditMessages(typed(raw))).toEqual(["Scores: a value cannot be read."]);
   });
 
+  it("blocks a line break pasted into a field with a single value, but not in a long text", () => {
+    const messages = (type: string, isMultiValue: boolean) =>
+      invalidEditMessages(
+        withCustomFieldEdit(undefined, { ...scores, label: "Note", type, isMultiValue } as CustomFieldDefinition, {
+          raw: "one\ntwo",
+        }),
+      );
+    expect(messages("text", false)).toEqual(["Note: use a single line."]);
+    expect(messages("text", true)).toEqual([]);
+    expect(messages("longText", false)).toEqual([]);
+  });
+
   describe("dates and timestamps", () => {
     const messages = (type: string, raw: string) =>
       invalidEditMessages(
