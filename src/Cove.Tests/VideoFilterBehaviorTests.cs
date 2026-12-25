@@ -3162,6 +3162,18 @@ public class VideoFilterBehaviorTests
         Assert.All(explainer.Plans, plan => Assert.Contains("Index Only Scan using \"IX_videos_Id_totals\" on videos", plan, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Images_HaveCoveringIndexForListTotals()
+    {
+        using var context = CreateModelContext();
+
+        var entityType = context.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(Image));
+        var index = Assert.Single(entityType!.GetIndexes(), candidate => candidate.GetDatabaseName() == "IX_images_Id_totals");
+
+        Assert.Equal([nameof(Image.Id)], index.Properties.Select(property => property.Name));
+        Assert.Equal([nameof(Image.MaxFileSize)], Assert.IsType<string[]>(index.FindAnnotation("Npgsql:IndexInclude")!.Value));
+    }
+
     // Explains each totals query on its own connection and transaction, with the same parameters, before it runs.
     private sealed class TotalsPlanInterceptor : DbCommandInterceptor
     {

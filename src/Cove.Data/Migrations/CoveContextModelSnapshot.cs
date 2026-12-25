@@ -3081,6 +3081,10 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("UpdatedAt");
 
+                    b.HasIndex(new[] { "Id" }, "IX_images_Id_totals");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_images_Id_totals"), new[] { "MaxFileSize" });
+
                     b.HasIndex(new[] { "MaxPath" }, "IX_images_MaxPath_natural");
 
                     NpgsqlIndexBuilderExtensions.UseCollation(b.HasIndex(new[] { "MaxPath" }, "IX_images_MaxPath_natural"), new[] { "cove_natural" });
