@@ -49,7 +49,8 @@ public interface IExtensionLoginSessionService
 
     /// <summary>
     /// Convert an extension-verified, already-linked identity into a short-lived, browser-bound Cove
-    /// login code. Cove accepts only an existing active, unlocked user.
+    /// login code. Cove accepts only an existing active user. The temporary failed-login lockout does not
+    /// prevent this; a lock without an end time does.
     /// </summary>
     Task<ExtensionLoginCompletion> CompleteAsync(
         HttpContext context,

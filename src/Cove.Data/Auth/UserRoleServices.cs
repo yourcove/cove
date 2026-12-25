@@ -691,6 +691,14 @@ public sealed class UserService : IUserService
             .SetProperty(u => u.LockedUntil, (DateTime?)null), ct);
     }
 
+    public async Task RecordExternalLoginAsync(int userId, string? ip, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        await _db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s
+            .SetProperty(u => u.LastLoginAt, now)
+            .SetProperty(u => u.LastLoginIp, ip is null ? null : (ip.Length > 64 ? ip[..64] : ip)), ct);
+    }
+
     public async Task RecordLoginFailureAsync(int userId, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;

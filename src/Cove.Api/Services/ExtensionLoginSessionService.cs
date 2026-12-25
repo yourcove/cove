@@ -198,7 +198,7 @@ public sealed class ExtensionLoginSessionService(
 
         try
         {
-            await users.RecordLoginSuccessAsync(user.Id, ip, ct);
+            await users.RecordExternalLoginAsync(user.Id, ip, ct);
             var pair = await tokens.IssueForUserAsync(user.Id, ip, userAgent, ct);
             await identities.MarkUsedAsync(ticket.Identity, ct);
             await audit.LogAsync(

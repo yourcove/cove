@@ -108,6 +108,11 @@ public sealed class ExtensionLoginSessionServiceTests
 
         Assert.Equal(ExtensionLoginCompletionFailure.None, completion.Failure);
         Assert.NotNull(await service.RedeemAsync(browser, completion.Code!, TestContext.Current.CancellationToken));
+        // The lockout goes on limiting guesses at the password.
+        var after = await db.Users.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        Assert.True(UserService.IsLockedOut(after, DateTime.UtcNow));
+        Assert.Equal(UserService.MaxFailedLogins, after.FailedLoginCount);
+        Assert.NotNull(after.LastLoginAt);
     }
 
     [Fact]
