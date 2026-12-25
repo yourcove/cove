@@ -89,6 +89,10 @@
         {
           "type": "paragraph",
           "text": "Choose the record to keep. Cove keeps its values and fills empty fields from the other record. It combines tags, performers, groups, ratings and play history. For videos, Cove attaches the other files to the record you keep unless you remove them."
+        },
+        {
+          "type": "paragraph",
+          "text": "To give a video your own value instead of one of the two, select the pencil on a field in the merge review and type it. If the videos have the same value or no value, use Edit another field."
         }
       ]
     },

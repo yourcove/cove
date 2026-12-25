@@ -11,6 +11,10 @@ Saved state can include the entity type, filter tree, search input, sorts, displ
 
 Results are evaluated against current library data. A saved filter can therefore return different records later even though its definition did not change.
 
+## Years and months
+
+Date filters, including Date custom fields, accept a year such as `2015` or a year and month such as `2015-03`. The value covers its whole period: `=` finds every date in the period, `>` finds dates after its last day, and `<` finds dates before its first day. **Between** starts on the first day of the first value and ends on the last day of the second value. An item whose own date is only a year or a year and month is compared as the first day of that period. Timestamp filters need a full date.
+
 ## Relative dates
 
 Date and timestamp filters, including Date and Timestamp custom fields, accept relative values directly in the date input. Start with `-` for a date in the past or `+` for a date in the future, then give a whole number and a unit: `d` for days, `w` for weeks, `m` for months, or `y` for years. Timestamp filters also accept `h` for hours, `min` for minutes, and `s` for seconds; `m` always means months. Combine units from largest to smallest under one sign, so `-1y3m` means one year and three months ago, `-1d6h` means one day and six hours ago, and `-1h30min15s` means one hour, thirty minutes, and fifteen seconds ago. Repeated units, mixed signs, and out-of-order forms are invalid. Use `0d` for the current UTC date in a date filter or the current UTC instant in a timestamp filter, so `-7d` and `0d` form a convenient rolling seven-day range.

@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   findTags: vi.fn(),
   assess: vi.fn(),
   apply: vi.fn(),
+  customFields: vi.fn(),
 }));
 vi.mock("../api/client", () => ({
   videos: {
@@ -24,6 +25,7 @@ vi.mock("../api/client", () => ({
     assessMerge: api.assessMerge,
     screenshotUrl: (id: number) => `/cover/${id}`,
   },
+  customFields: { list: api.customFields },
   tags: { find: api.findTags },
   videoAlignments: { assess: api.assess, apply: api.apply },
 }));
@@ -75,6 +77,7 @@ beforeEach(() => {
   api.get.mockImplementation(async (id: number) => video(id));
   api.merge.mockResolvedValue(video(2));
   api.assessMerge.mockResolvedValue([]);
+  api.customFields.mockResolvedValue([]);
   api.findTags.mockResolvedValue({ items: [{ id: 9, name: "Added tag" }] });
   api.assess.mockResolvedValue({
     sourceFileId: 2,
@@ -184,6 +187,96 @@ describe("VideoMergeEditor", () => {
       expect(api.merge).toHaveBeenCalledWith(2, [1], expect.objectContaining({ tagIds: [] }), attach),
     );
   });
+  describe("typing values", () => {
+    const definition = (key: string, label: string, type: string) => ({ key, label, type, options: [] });
+    const merge = () => screen.getByRole("button", { name: /^Merge & attach/ });
+    const sentEdits = async () => {
+      await userEvent.click(merge());
+      await waitFor(() => expect(api.merge).toHaveBeenCalledOnce());
+      return api.merge.mock.calls[0][2].edits;
+    };
+    const editAnother = async (field: string) => {
+      await userEvent.click(screen.getByText("Edit another field"));
+      await userEvent.click(await screen.findByRole("button", { name: field }));
+    };
+
+    it("starts from the chosen side, shows the text in the result and sends only what was typed", async () => {
+      setup();
+      await userEvent.click(await screen.findByRole("radio", { name: "Title from source" }));
+      await userEvent.click(screen.getByRole("button", { name: "Edit Title" }));
+      const input = screen.getByRole("textbox", { name: "Edit Title" });
+      expect(input).toHaveValue("Title 1");
+      await userEvent.type(input, " and mine");
+      expect(within(screen.getAllByLabelText("Result")[0]).getByText("Title 1 and mine")).toBeInTheDocument();
+      expect(screen.getAllByText("Title edited").length).toBeGreaterThan(0);
+      expect(await sentEdits()).toEqual({ title: "Title 1 and mine" });
+    });
+
+    it("drops the typed text when a side is chosen, and sends no edits then", async () => {
+      setup();
+      await userEvent.click(await screen.findByRole("button", { name: "Edit Details" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Details" }), "!");
+      await userEvent.click(screen.getByRole("radio", { name: "Details from source" }));
+      expect(screen.queryByRole("textbox", { name: "Edit Details" })).not.toBeInTheDocument();
+      expect(await sentEdits()).toBeUndefined();
+    });
+
+    it("opens a field that neither video has, and blocks the merge while a date is not one", async () => {
+      setup();
+      await screen.findByRole("button", { name: "Edit Title" });
+      await editAnother("Date");
+      const input = screen.getByRole("textbox", { name: "Edit Date" });
+      await userEvent.type(input, "2024-13");
+      expect(merge()).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Date: use YYYY, YYYY-MM, or YYYY-MM-DD.");
+      await userEvent.type(input, "{Backspace}2");
+      expect(await sentEdits()).toEqual({ date: "2024-12" });
+    });
+
+    it("edits custom fields that differ, and ones that no video has", async () => {
+      api.customFields.mockResolvedValue([
+        definition("notes", "Notes", "longText"),
+        definition("seen", "Seen", "boolean"),
+        definition("raw", "Raw data", "json"),
+      ]);
+      api.get.mockImplementation(async (id: number) => ({ ...video(id), customFields: { notes: `Note ${id}` } }));
+      setup();
+      await userEvent.click(await screen.findByRole("button", { name: "Edit Notes" }));
+      const notes = screen.getByRole("textbox", { name: "Edit Notes" });
+      expect(notes).toHaveValue("Note 2");
+      await userEvent.type(notes, " and mine");
+      expect(screen.queryByRole("button", { name: "Raw data" })).not.toBeInTheDocument();
+      await editAnother("Seen");
+      await userEvent.click(screen.getByRole("checkbox", { name: "Edit Seen" }));
+      expect(await sentEdits()).toEqual({ customFields: { notes: "Note 2 and mine", seen: true } });
+    });
+
+    it("marks a value that a person entered as the Tagger does", async () => {
+      api.get.mockImplementation(async (id: number) => ({
+        ...video(id),
+        // The record of an edit stays when a source replaces the value, as it did for video 1.
+        fieldProvenance: ["title", "studio"].map((fieldKey) => ({ fieldKey, sourceKey: "user" })),
+        handEditedFields: id === 2 ? ["title", "studio"] : [],
+        studioId: id,
+        studioName: `Studio ${id}`,
+      }));
+      setup();
+      await screen.findByRole("group", { name: "Title" });
+      for (const name of ["Title", "Studio"])
+        expect(within(screen.getByRole("group", { name })).getAllByText("Edited by you")).toHaveLength(1);
+    });
+
+    it("keeps what was typed when the roles are swapped", async () => {
+      setup();
+      await userEvent.click(await screen.findByRole("button", { name: "Edit Title" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Edit Title" }), " kept");
+      await userEvent.click(screen.getByRole("button", { name: "Swap" }));
+      expect(await screen.findByRole("textbox", { name: "Edit Title" })).toHaveValue("Title 2 kept");
+      expect(await sentEdits()).toEqual({ title: "Title 2 kept" });
+      expect(api.merge).toHaveBeenCalledWith(1, [2], expect.anything(), attach);
+    });
+  });
+
   it("keeps the draft after a failed save", async () => {
     api.merge.mockRejectedValue(new Error("Merge failed"));
     setup();
@@ -278,7 +371,7 @@ describe("VideoMergeEditor", () => {
     setup({ sourceIds: [3, 1] });
     await screen.findByText("2 videos combined");
     expect(screen.queryByRole("button", { name: "Swap" })).not.toBeInTheDocument();
-    const details = screen.getByRole("group", { name: "Description" });
+    const details = screen.getByRole("group", { name: "Details" });
     expect(within(details).getByText("From Title 1")).toBeInTheDocument();
     expect(within(details).getByText("Description 1")).toBeInTheDocument();
     expect(screen.getByLabelText("Title from source")).toBeChecked();

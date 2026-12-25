@@ -1181,6 +1181,9 @@ namespace Cove.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("DatePrecision")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly?>("DateValue")
                         .HasColumnType("date");
 

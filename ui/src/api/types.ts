@@ -4888,6 +4888,8 @@ export interface VideoMergeMetadata {
   galleryIds?: number[];
   urls?: string[];
   remoteIds?: VideoRemoteId[];
+  /** What a person typed in the review, in place of either side. */
+  edits?: VideoReviewEdits;
 }
 
 /**
