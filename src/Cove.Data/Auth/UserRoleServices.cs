@@ -39,6 +39,14 @@ public sealed class UserService : IUserService
     public static bool IsLockedOut(User user, DateTime utcNow)
         => user.IsLocked && (user.LockedUntil == null || user.LockedUntil > utcNow);
 
+    /// <summary>
+    /// Whether the lock also refuses access that does not use the password: sessions, API tokens and
+    /// linked external sign-in. The failed-login lockout does not, because anyone who knows a username
+    /// can cause it. Only a lock without an end time does.
+    /// </summary>
+    public static bool IsLockedIndefinitely(User user)
+        => user.IsLocked && user.LockedUntil == null;
+
     /// <summary>The negation of <see cref="IsLockedOut"/> as a query predicate that translates to SQL.</summary>
     public static Expression<Func<User, bool>> IsNotLockedOut(DateTime utcNow)
         => user => !(user.IsLocked && (user.LockedUntil == null || user.LockedUntil > utcNow));
@@ -683,6 +691,14 @@ public sealed class UserService : IUserService
             .SetProperty(u => u.LockedUntil, (DateTime?)null), ct);
     }
 
+    public async Task RecordExternalLoginAsync(int userId, string? ip, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        await _db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s
+            .SetProperty(u => u.LastLoginAt, now)
+            .SetProperty(u => u.LastLoginIp, ip is null ? null : (ip.Length > 64 ? ip[..64] : ip)), ct);
+    }
+
     public async Task RecordLoginFailureAsync(int userId, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -722,7 +738,10 @@ public sealed class UserService : IUserService
         !string.IsNullOrWhiteSpace(u.PasswordHash),
         u.LastLoginAt, u.LastLoginIp, u.CreatedAt,
         u.Roles.Select(r => r.Role!.Name).ToList(),
-        ParseUiPreferences(u.UiPreferencesJson, _log));
+        ParseUiPreferences(u.UiPreferencesJson, _log))
+    {
+        IsLockedIndefinitely = IsLockedIndefinitely(u),
+    };
 
     private async Task<UserInviteToken?> FindLiveTokenAsync(string rawToken, string purpose, CancellationToken ct)
     {

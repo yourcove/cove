@@ -138,7 +138,7 @@ public sealed class AuthSessionApiTests(
     }
 
     [Fact]
-    public async Task GivenUserLockedOutByFailedLogins_WhenTheLockoutExpires_ThenPasswordSessionAndApiTokenWorkAgain()
+    public async Task GivenUserLockedOutByFailedLogins_WhenTheLockoutExpires_ThenPasswordWorksAgainAndSessionAndApiTokenNeverStopped()
     {
         var owner = AsUser();
         var username = $"lockout-{Guid.NewGuid():N}";
@@ -157,8 +157,8 @@ public sealed class AuthSessionApiTests(
 
         (await owner.GetUserAsync(user.Id, TestContext.Current.CancellationToken)).IsLocked.Should().BeTrue();
         (await owner.TryLoginStatusAsync(username, password, TestContext.Current.CancellationToken)).Should().Be(HttpStatusCode.Unauthorized);
-        await sessionIdentity.Should().ThrowAsync<InvalidOperationException>().WithMessage("*returned 401 (Unauthorized)*");
-        await apiTokenIdentity.Should().ThrowAsync<InvalidOperationException>().WithMessage("*returned 401 (Unauthorized)*");
+        await sessionIdentity.Should().NotThrowAsync();
+        await apiTokenIdentity.Should().NotThrowAsync();
 
         await AsDbUser().ExpireLoginLockoutAsync(user.Id, TestContext.Current.CancellationToken);
 
