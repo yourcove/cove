@@ -28,7 +28,7 @@ import type {
   AudioFilterCriteria,
   EntityEngagement,
   Face,
-  FaceAppearance,
+  FaceAppearanceGroup,
   FieldProvenance,
   Gallery,
   Group,
@@ -3564,31 +3564,33 @@ function FaceAppearancesPopoverContent({ faceId, hostType }: { faceId: number; h
 }
 
 export function FaceAppearanceTile({
-  appearance,
+  group,
   onClick,
   children,
 }: {
-  appearance: FaceAppearance;
+  group: FaceAppearanceGroup;
   onClick: () => void;
   /** Optional actions rendered below the card, e.g. correcting a face that is not really in this host. */
   children?: React.ReactNode;
 }) {
-  const hostLabel = appearance.title || `${appearance.hostType === "image" ? "Image" : "Video"} #${appearance.hostId}`;
-  const Icon = appearance.hostType === "image" ? ImagesIcon : Film;
+  const hostLabel = group.title;
+  const Icon = group.kind === "video" ? Film : ImagesIcon;
+  const performerNames = group.performers.map((performer) => performer.name).join(", ");
+  const single = group.kind === "gallery" ? undefined : group.items[0]?.appearance;
 
   return (
     <EntityTileFrame
-      route={{ page: appearance.hostType, id: appearance.hostId }}
+      route={{ page: group.kind, id: group.id }}
       label={`Open ${hostLabel}`}
       onClick={onClick}
-      mediaClassName={appearance.hostType === "image" ? "aspect-square bg-surface/80" : "aspect-video bg-surface/80"}
+      mediaClassName={group.kind === "video" ? "aspect-video bg-surface/80" : "aspect-square bg-surface/80"}
       media={
         <>
           <div className="absolute inset-0 flex items-center justify-center text-muted">
             <Icon className="h-10 w-10" />
           </div>
           <LoadedImage
-            src={appearance.thumbnailUrl}
+            src={group.thumbnailUrl}
             alt={hostLabel}
             className="relative h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
             loading="lazy"
@@ -3603,13 +3605,15 @@ export function FaceAppearanceTile({
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
             <span className="inline-flex items-center gap-1 rounded border border-border bg-surface/70 px-1.5 py-0.5">
               <Icon className="h-3 w-3" />
-              {appearance.hostType}
+              {group.kind}
             </span>
-            {appearance.hostType === "video" ? (
-              <span>{formatFaceAppearanceTimeRange(appearance)}</span>
-            ) : (
-              <span>Image appearance</span>
-            )}
+            {group.kind === "video" ? <span>{formatFaceAppearanceTimeRange(group)}</span> : null}
+            {group.kind === "gallery" ? (
+              <span>
+                {group.hostCount} image{group.hostCount === 1 ? "" : "s"}
+              </span>
+            ) : null}
+            {group.date ? <span>{formatDate(group.date)}</span> : null}
           </div>
           <h3
             className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
@@ -3617,20 +3621,29 @@ export function FaceAppearanceTile({
           >
             {hostLabel}
           </h3>
-          {appearance.topConfidence != null ? (
-            <div className="text-xs text-secondary">{Math.round(appearance.topConfidence * 100)}% confidence</div>
+          {performerNames ? (
+            <p className="truncate text-xs text-secondary" title={performerNames}>
+              {performerNames}
+            </p>
+          ) : null}
+          {group.topConfidence != null ? (
+            <div className="text-xs text-secondary">{Math.round(group.topConfidence * 100)}% confidence</div>
           ) : null}
         </>
       }
       footer={
         <>
-          <CountPill icon={<Film className="w-3.5 h-3.5" />} count={appearance.frameSampleCount} title="Frames" />
-          <CountPill
-            icon={<Eye className="w-3.5 h-3.5" />}
-            count={appearance.retainedSpatialSampleCount}
-            title="Samples"
-          />
-          <CountPill icon={<Layers className="w-3.5 h-3.5" />} count={appearance.segmentCount} title="Segments" />
+          <CountPill icon={<Film className="w-3.5 h-3.5" />} count={group.frameSampleCount} title="Frames" />
+          {single ? (
+            <>
+              <CountPill
+                icon={<Eye className="w-3.5 h-3.5" />}
+                count={single.retainedSpatialSampleCount}
+                title="Samples"
+              />
+              <CountPill icon={<Layers className="w-3.5 h-3.5" />} count={single.segmentCount} title="Segments" />
+            </>
+          ) : null}
         </>
       }
     >
@@ -3639,7 +3652,7 @@ export function FaceAppearanceTile({
   );
 }
 
-function formatFaceAppearanceTimeRange(appearance: FaceAppearance) {
+function formatFaceAppearanceTimeRange(appearance: Pick<FaceAppearanceGroup, "firstSeenAtSec" | "lastSeenAtSec">) {
   const start = appearance.firstSeenAtSec == null ? null : formatFaceAppearanceTime(appearance.firstSeenAtSec);
   const end = appearance.lastSeenAtSec == null ? null : formatFaceAppearanceTime(appearance.lastSeenAtSec);
   return start && end && start !== end ? `${start} - ${end}` : (start ?? end ?? "Video appearance");

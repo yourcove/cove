@@ -118,6 +118,8 @@ import type {
   FaceDeleteImpact,
   FaceImageSources,
   FaceMergedFace,
+  FaceAppearanceGroup,
+  FaceAppearanceGroupItem,
   FaceMoveAppearancesRequest,
   FaceMoveAppearancesResult,
   FaceNotPresentResult,
@@ -1128,6 +1130,13 @@ export const faces: {
     id: number,
     opts?: { q?: string; sort?: string; direction?: "asc" | "desc"; seed?: number; page?: number; perPage?: number },
   ) => Promise<PaginatedResponse<FaceAppearance>>;
+  /** What the face appears in, with its images gathered by gallery. */
+  appearanceGroups: (
+    id: number,
+    opts?: { q?: string; sort?: string; direction?: "asc" | "desc"; seed?: number; page?: number; perPage?: number },
+  ) => Promise<PaginatedResponse<FaceAppearanceGroup>>;
+  /** Every image of the face that a gallery's entry stands for, under the search the entry was found with. */
+  appearanceGroupImages: (id: number, galleryId: number, q?: string) => Promise<FaceAppearanceGroupItem[]>;
   videoFaces: (videoId: number) => Promise<FaceHostFace[]>;
   imageFaces: (imageId: number) => Promise<FaceHostFace[]>;
   performerFaces: (performerId: number) => Promise<Face[]>;
@@ -1290,6 +1299,17 @@ export const faces: {
   ) =>
     request<PaginatedResponse<FaceAppearance>>(
       `/faces/${id}/appearances${buildQuery({ page: opts?.page, perPage: opts?.perPage, q: opts?.q, seed: opts?.seed }, { sort: opts?.sort, direction: opts?.direction })}`,
+    ),
+  appearanceGroups: (
+    id: number,
+    opts?: { q?: string; sort?: string; direction?: "asc" | "desc"; seed?: number; page?: number; perPage?: number },
+  ) =>
+    request<PaginatedResponse<FaceAppearanceGroup>>(
+      `/faces/${id}/appearance-groups${buildQuery({ page: opts?.page, perPage: opts?.perPage, q: opts?.q, seed: opts?.seed }, { sort: opts?.sort, direction: opts?.direction })}`,
+    ),
+  appearanceGroupImages: (id: number, galleryId: number, q?: string) =>
+    request<FaceAppearanceGroupItem[]>(
+      `/faces/${id}/appearance-groups/gallery/${galleryId}${buildQuery(undefined, { q })}`,
     ),
   videoFaces: (videoId: number) => request<FaceHostFace[]>(`/videos/${videoId}/faces`),
   imageFaces: (imageId: number) => request<FaceHostFace[]>(`/images/${imageId}/faces`),

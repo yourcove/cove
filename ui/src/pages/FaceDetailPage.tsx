@@ -25,6 +25,7 @@ import { faces, performers } from "../api/client";
 import type {
   Face,
   FaceAppearance,
+  FaceAppearanceGroup,
   FaceDeleteImpact,
   FaceSimilar,
   FaceSuggestion,
@@ -140,9 +141,10 @@ function isFaceTab(value: string): value is FaceTab {
   return (FACE_TABS as readonly string[]).includes(value);
 }
 
-type FaceAppearanceListItem = FaceAppearance & { id: string | number };
+type FaceAppearanceGroupListItem = Omit<FaceAppearanceGroup, "id"> & { id: string; groupId: number };
 
 const APPEARANCE_SORT_OPTIONS = [
+  { value: "date", label: "Date" },
   { value: "random", label: "Random" },
   { value: "last_seen", label: "Last Seen" },
   { value: "first_seen", label: "First Seen" },
@@ -162,7 +164,7 @@ const SIMILAR_SORT_OPTIONS = [
 ];
 
 const SIMILAR_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 18, sort: "distance", direction: "asc" };
-const APPEARANCE_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 24, sort: "last_seen", direction: "desc" };
+const APPEARANCE_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 24, sort: "date", direction: "desc" };
 const GRID_OR_LIST = ["grid", "list"] as const;
 type GridOrList = (typeof GRID_OR_LIST)[number];
 
@@ -179,11 +181,11 @@ function querySimilarFaces(faceId: number, nextFilter: FindFilter) {
   });
 }
 
-async function queryFaceAppearances(
+async function queryFaceAppearanceGroups(
   faceId: number,
   nextFilter: FindFilter,
-): Promise<PaginatedResponse<FaceAppearanceListItem>> {
-  const page = await faces.appearances(faceId, {
+): Promise<PaginatedResponse<FaceAppearanceGroupListItem>> {
+  const page = await faces.appearanceGroups(faceId, {
     q: nextFilter.q?.trim() || undefined,
     sort: nextFilter.sort,
     direction: nextFilter.direction,
@@ -191,7 +193,11 @@ async function queryFaceAppearances(
     page: nextFilter.page ?? 1,
     perPage: nextFilter.perPage ?? 24,
   });
-  return { ...page, items: page.items.map((appearance) => ({ ...appearance, id: appearance.appearanceId })) };
+  return {
+    ...page,
+    // A video, a gallery and an image can share a number, so the list tells them apart by kind as well.
+    items: page.items.map((group) => ({ ...group, id: `${group.kind}:${group.id}`, groupId: group.id })),
+  };
 }
 
 /**
@@ -309,10 +315,10 @@ function useFaceAppearancesList(faceId: number) {
         : urlState.filter,
     [urlState.displayMode, urlState.filter],
   );
-  const query = useDetailListQuery<FaceAppearanceListItem>({
-    queryKey: ["face", faceId, "appearances"],
+  const query = useDetailListQuery<FaceAppearanceGroupListItem>({
+    queryKey: ["face", faceId, "appearance-groups"],
     filter,
-    queryFn: (nextFilter) => queryFaceAppearances(faceId, nextFilter),
+    queryFn: (nextFilter) => queryFaceAppearanceGroups(faceId, nextFilter),
   });
   return { ...urlState, filter, zoomLevel, setZoomLevel, query };
 }
@@ -404,12 +410,13 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     queryFn: (nextFilter) => querySimilarFaces(id, nextFilter),
     enabled: activeTab !== "similar",
   });
-  const { data: appearancesCountPage } = useDetailListQuery<FaceAppearanceListItem>({
-    queryKey: ["face", id, "appearances"],
-    filter: APPEARANCE_DEFAULT_FILTER,
-    queryFn: (nextFilter) => queryFaceAppearances(id, nextFilter),
-    enabled: activeTab !== "appearances" && face != null && !face.appearanceCount,
+  // It counts videos and images, where the open list counts galleries, so it is asked for on that tab too.
+  const { data: appearancesCountPage } = useQuery({
+    queryKey: ["face", id, "appearances", "count"],
+    queryFn: () => faces.appearances(id, { page: 1, perPage: 1 }),
+    enabled: face != null && !face.appearanceCount,
   });
+  const appearanceCount = face?.appearanceCount || (appearancesCountPage?.totalCount ?? 0);
 
   const { data: deleteImpact, isLoading: deleteImpactLoading } = useQuery({
     queryKey: ["face", id, "delete-impact"],
@@ -771,7 +778,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const tabs = useMemo(
     () => [
       { key: "overview", label: "Overview" },
-      { key: "appearances", label: "Appears In", count: face?.appearanceCount || appearancesCountPage.totalCount },
+      { key: "appearances", label: "Appears In", count: appearanceCount },
       {
         key: "similar",
         label: "Similar Performers",
@@ -781,7 +788,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       },
       ...(canReview ? [{ key: "review", label: "Review Faces" }] : []),
     ],
-    [canReview, face?.appearanceCount, appearancesCountPage.totalCount, hasSimilarCount, similarCountPage.totalCount],
+    [canReview, appearanceCount, hasSimilarCount, similarCountPage.totalCount],
   );
 
   useDocumentTitle(face ? title : null);
@@ -1051,13 +1058,14 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             <div>
               <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Appears In</h2>
               <p className="mt-1 text-sm text-secondary">
-                Every video and image this face appears in, with the face as it looks in each appearance there.
+                Every video, gallery and image this face appears in, with the face as it looks there and the performers
+                of each.
               </p>
             </div>
             <div className="text-xs text-muted">
               {appearancesLoadError
                 ? "Unavailable"
-                : `${faceAppearancesPage.totalCount} appearance${faceAppearancesPage.totalCount === 1 ? "" : "s"}`}
+                : `${faceAppearancesPage.totalCount} ${faceAppearancesPage.totalCount === 1 ? "entry" : "entries"}`}
             </div>
           </div>
 
@@ -1108,7 +1116,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   key={face.id}
                   face={face}
                   faceTitle={title}
-                  appearances={faceAppearancesPage.items}
+                  groups={faceAppearancesPage.items.map((group) => ({ ...group, id: group.groupId }))}
+                  searchTerm={appearanceFilter.q?.trim() || undefined}
                   detections={faceDetections}
                   canWrite={canWriteFace}
                   canEditOccurrences={canEditOccurrences}
@@ -1122,7 +1131,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                 />
               ) : (
                 <FaceAppearancesGrid
-                  appearances={faceAppearancesPage.items}
+                  groups={faceAppearancesPage.items}
                   onNavigate={onNavigate}
                   onSplit={canCorrectAppearances ? setSplitAppearance : undefined}
                   onMarkNotPresent={canCorrectAppearances ? confirmMarkNotPresent : undefined}
@@ -1259,7 +1268,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           {
             key: "appearances",
             label: "Appearances",
-            value: face.appearanceCount || appearancesCountPage.totalCount,
+            value: appearanceCount,
             icon: <Eye className="h-4 w-4" />,
           },
           { key: "videos", label: "Videos", value: face.videoCount, icon: <Film className="h-4 w-4" /> },
@@ -1610,7 +1619,7 @@ function FaceCandidateRow({
 }
 
 function FaceAppearancesGrid({
-  appearances,
+  groups,
   onNavigate,
   onSplit,
   onMarkNotPresent,
@@ -1621,7 +1630,7 @@ function FaceAppearancesGrid({
   isFetchingNextPage,
   loadMore,
 }: {
-  appearances: FaceAppearanceListItem[];
+  groups: FaceAppearanceGroupListItem[];
   onNavigate: (r: any) => void;
   onSplit?: (host: FaceAppearanceHost) => void;
   onMarkNotPresent?: (host: FaceAppearanceHost) => void;
@@ -1634,8 +1643,8 @@ function FaceAppearancesGrid({
 }) {
   return (
     <VirtualizedEntityGrid
-      items={appearances}
-      getItemKey={(appearance) => appearance.appearanceId}
+      items={groups}
+      getItemKey={(group) => group.id}
       minCardWidth={`${getEntityCardMinWidthPx("faces", zoomLevel)}px`}
       virtualMinColumnWidth={getEntityCardMinWidthPx("faces", zoomLevel)}
       estimateRowHeight={280}
@@ -1645,14 +1654,15 @@ function FaceAppearancesGrid({
       hasNextPage={hasNextPage}
       isFetchingNextPage={isFetchingNextPage}
       loadMore={loadMore}
-      renderItem={(appearance) => (
+      renderItem={(group) => (
         <FaceAppearanceTile
-          appearance={appearance}
-          onClick={() => onNavigate({ page: appearance.hostType, id: appearance.hostId })}
+          group={{ ...group, id: group.groupId }}
+          onClick={() => onNavigate({ page: group.kind, id: group.groupId })}
         >
-          {onSplit || onMarkNotPresent ? (
+          {/* A correction is about one video or image. Those in a gallery are picked out in the list view. */}
+          {group.kind !== "gallery" && (onSplit || onMarkNotPresent) ? (
             <AppearanceCorrectionActions
-              appearance={appearance}
+              appearance={group.items[0].appearance}
               onSplit={onSplit}
               onMarkNotPresent={onMarkNotPresent}
               markingNotPresent={markingNotPresent}

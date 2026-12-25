@@ -10,6 +10,8 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- A face's **Appears In** tab now gathers the images of a gallery into one entry, so a face in thousands of images no longer fills hundreds of pages. An image in several galleries is listed once, under the gallery with the most images of the face. Each video, gallery and image shows its date and its performers, and the new **Date** sort, newest first, is the default. The tab also loads faster for a face with many appearances. To correct images in a gallery, select them in the list view; **Separate** and **Not present** in the card grid are for videos and images that are not in a gallery.
+- For API authors: `GET /api/faces/{id}/appearance-groups` lists what a face appears in with its images gathered by gallery, and `GET /api/faces/{id}/appearance-groups/gallery/{galleryId}` lists all of its images in one of them. `GET /api/faces/{id}/appearances` is unchanged.
 - Security: the **Faces** list, the page of a face and the face review lists no longer show a suggested performer to a user who is not allowed to see that performer. Search, the suggestion filters, the sort by suggested match and linking of selected suggestions on **Faces** leave the performer out too.
 - Fixed: rejecting a performer from your library as the suggestion for a face no longer removes the suggestion for other users until Cove calculates it again. The rejection applies only to you.
 - Fixed: a search for a number after a hyphen, such as `face-12345` or the date `2031-05-17`, now finds the item. Before, the search left it out even when you entered the exact name or title.

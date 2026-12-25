@@ -1,7 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Detection, Face, FaceAppearance, FaceHostTrack, FaceImageSources } from "../api/types";
+import type {
+  Detection,
+  Face,
+  FaceAppearanceGroup,
+  FaceAppearanceGroupItem,
+  FaceHostTrack,
+  FaceImageSources,
+} from "../api/types";
 import { useState } from "react";
 import { FaceAppearanceBreakdown, type FaceMoveOutcome, MoveOutcomeList } from "../components/FaceAppearanceBreakdown";
 import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonImages";
@@ -9,6 +16,7 @@ import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonIm
 const api = vi.hoisted(() => ({
   imageSources: vi.fn(),
   hostTracks: vi.fn(),
+  appearanceGroupImages: vi.fn(),
   moveAppearances: vi.fn(),
   setCoverFromDetection: vi.fn(),
   deleteCover: vi.fn(),
@@ -55,24 +63,73 @@ function track(groupKey: string, detectionId: number, seconds: number): FaceHost
   };
 }
 
-function appearance(hostId: number, title: string): FaceAppearance {
+function groupItem(
+  hostType: "video" | "image",
+  hostId: number,
+  title: string,
+  crops: FaceAppearanceGroupItem["crops"] = [],
+  otherGalleryCount = 0,
+): FaceAppearanceGroupItem {
   return {
-    appearanceId: hostId,
-    hostType: "video",
-    hostId,
-    title,
-    thumbnailUrl: "",
-    frameSampleCount: 4,
-    retainedSpatialSampleCount: 4,
-    segmentCount: 1,
+    appearance: {
+      appearanceId: hostId,
+      hostType,
+      hostId,
+      title,
+      thumbnailUrl: "",
+      frameSampleCount: 4,
+      retainedSpatialSampleCount: 4,
+      segmentCount: 1,
+    },
+    crops,
+    otherGalleryCount,
   };
 }
 
+function videoGroup(id: number, title: string): FaceAppearanceGroup {
+  return {
+    kind: "video",
+    id,
+    title,
+    thumbnailUrl: "",
+    hostCount: 1,
+    frameSampleCount: 4,
+    performers: [],
+    items: [groupItem("video", id, title)],
+  };
+}
+
+function galleryGroup(
+  items: FaceAppearanceGroupItem[],
+  overrides: Partial<FaceAppearanceGroup> = {},
+): FaceAppearanceGroup {
+  return {
+    ...videoGroup(90, "Beach set"),
+    kind: "gallery",
+    hostCount: items.length,
+    items,
+    ...overrides,
+  };
+}
+
+const galleryImages = (count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    groupItem("image", 200 + index, `Image ${index}`, [{ groupKey: "k", detectionId: 300 + index }]),
+  );
+
 const face = { id: 5, coverImageUrl: "/faces/5/image" } as Face;
-const appearances = [appearance(70, "First video"), appearance(71, "Second video")];
+const videoGroups = [videoGroup(70, "First video"), videoGroup(71, "Second video")];
 const unknownCover: FaceImageSources["cover"] = { hasStoredCover: true, detectionId: null, sourceOnFace: false };
 
-function renderBreakdown(options: { canWrite?: boolean; canEditOccurrences?: boolean; detections?: Detection[] } = {}) {
+function renderBreakdown(
+  options: {
+    canWrite?: boolean;
+    canEditOccurrences?: boolean;
+    detections?: Detection[];
+    groups?: FaceAppearanceGroup[];
+    searchTerm?: string;
+  } = {},
+) {
   const onNavigate = vi.fn();
   const onChanged = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -87,7 +144,8 @@ function renderBreakdown(options: { canWrite?: boolean; canEditOccurrences?: boo
         <FaceAppearanceBreakdown
           face={face}
           faceTitle="Mixed face"
-          appearances={appearances}
+          groups={options.groups ?? videoGroups}
+          searchTerm={options.searchTerm}
           detections={options.detections ?? []}
           canWrite={options.canWrite ?? true}
           canEditOccurrences={options.canEditOccurrences ?? true}
@@ -457,6 +515,124 @@ describe("FaceAppearanceBreakdown", () => {
     expect(api.hostTracks).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Select the appearance/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Select all" })).toBeNull();
+  });
+
+  it("shows a gallery's images in one section without a request for each, and links to the gallery and each image", async () => {
+    const { onNavigate } = renderBreakdown({
+      groups: [
+        galleryGroup(
+          [groupItem("image", 200, "Sunset", [{ groupKey: "k", detectionId: 300 }], 1), ...galleryImages(3).slice(1)],
+          {
+            date: "2030-05-01",
+          },
+        ),
+      ],
+    });
+
+    const section = await screen.findByRole("region", { name: "Beach set" });
+    expect(within(section).getByText("gallery · 2030-05-01 · 3 images · 4 samples")).toBeInTheDocument();
+    expect(within(section).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(section).getByText("Also in 1 other gallery")).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("link", { name: "Beach set" }));
+    expect(onNavigate).toHaveBeenLastCalledWith({ page: "gallery", id: 90 });
+    fireEvent.click(within(section).getByRole("link", { name: "Sunset" }));
+    expect(onNavigate).toHaveBeenLastCalledWith({ page: "image", id: 200 });
+    expect(api.hostTracks).not.toHaveBeenCalled();
+    expect(api.appearanceGroupImages).not.toHaveBeenCalled();
+  });
+
+  it("moves single appearances of a gallery's images, and an image whole when all of it is selected", async () => {
+    api.moveAppearances.mockResolvedValue({ outcomes: [] });
+    renderBreakdown({
+      groups: [
+        galleryGroup([
+          groupItem("image", 200, "Two faces", [
+            { groupKey: "a", detectionId: 300 },
+            { groupKey: "b", detectionId: 301 },
+          ]),
+          groupItem("image", 201, "One face", [{ groupKey: "a", detectionId: 302 }]),
+          groupItem("image", 202, "Unnamed", [{ groupKey: null, detectionId: 303 }]),
+        ]),
+      ],
+    });
+    await screen.findByRole("region", { name: "Beach set" });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Select the appearance in Two faces" })[1]);
+    select(/Select the appearance in One face/);
+    select(/Select the appearance in Unnamed/);
+    select(/Not this person/);
+    select(/^Move$/);
+
+    await waitFor(() =>
+      expect(api.moveAppearances).toHaveBeenCalledWith(5, {
+        moves: [
+          { hostType: "image", hostId: 200, groupKeys: ["b"] },
+          { hostType: "image", hostId: 201, groupKeys: undefined },
+          { hostType: "image", hostId: 202, groupKeys: undefined },
+        ],
+        performerId: undefined,
+      }),
+    );
+  });
+
+  it("loads the rest of a large gallery when they are asked for", async () => {
+    api.appearanceGroupImages.mockResolvedValue(galleryImages(30));
+    renderBreakdown({ groups: [galleryGroup(galleryImages(12), { hostCount: 30 })], searchTerm: "beach" });
+
+    const section = await screen.findByRole("region", { name: "Beach set" });
+    expect(within(section).getByText("Showing 12 of 30 images.")).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Show all 30" }));
+    await waitFor(() => expect(within(section).getAllByRole("listitem")).toHaveLength(30));
+    expect(api.appearanceGroupImages).toHaveBeenCalledWith(5, 90, "beach");
+    fireEvent.click(within(section).getByRole("button", { name: "Show fewer" }));
+    expect(within(section).getAllByRole("listitem")).toHaveLength(12);
+  });
+
+  it("selects every image of a large gallery, also those not shown", async () => {
+    api.appearanceGroupImages.mockResolvedValue(galleryImages(30));
+    renderBreakdown({ groups: [galleryGroup(galleryImages(12), { hostCount: 30 })] });
+
+    const section = await screen.findByRole("region", { name: "Beach set" });
+    fireEvent.click(within(section).getByRole("button", { name: "Select all 30" }));
+    expect(await screen.findByText("30 appearances in 30 places selected")).toBeInTheDocument();
+    expect(within(section).getAllByRole("listitem")).toHaveLength(12);
+    fireEvent.click(within(section).getByRole("button", { name: "Select none" }));
+    expect(screen.queryByRole("region", { name: "Selected appearances" })).not.toBeInTheDocument();
+  });
+
+  it("says so and selects nothing when the rest of a gallery cannot be loaded", async () => {
+    api.appearanceGroupImages.mockRejectedValue(new Error("offline"));
+    renderBreakdown({ groups: [galleryGroup(galleryImages(12), { hostCount: 30 })] });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Select all 30" }));
+    expect(await screen.findByText("Could not load the other images in this gallery")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Selected appearances" })).not.toBeInTheDocument();
+  });
+
+  it("names the performers of a video, and folds away a long list", async () => {
+    const performers = Array.from({ length: 9 }, (_, index) => ({ id: index + 1, name: `Performer ${index + 1}` }));
+    const { onNavigate } = renderBreakdown({ groups: [{ ...videoGroups[0], performers }] });
+
+    const list = await screen.findByRole("list", { name: "Performers" });
+    expect(within(list).getAllByRole("link")).toHaveLength(6);
+    fireEvent.click(within(list).getByRole("link", { name: "Performer 2" }));
+    expect(onNavigate).toHaveBeenLastCalledWith({ page: "performer", id: 2 });
+    fireEvent.click(within(list).getByRole("button", { name: "Show 3 more performers" }));
+    expect(within(list).getAllByRole("link")).toHaveLength(9);
+  });
+
+  it("folds away a long list of results, with what failed first", () => {
+    const outcomes: FaceMoveOutcome[] = Array.from({ length: 30 }, (_, index) => ({
+      host: { hostType: "image", hostId: index, title: `Image ${index}` },
+      ...(index === 29 ? { error: "No match." } : { targetFaceId: 40, createdNewFace: true }),
+    }));
+    render(<MoveOutcomeList outcomes={outcomes} onNavigate={vi.fn()} onDismiss={vi.fn()} />);
+
+    expect(screen.getAllByRole("listitem")).toHaveLength(10);
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("Image 29: No match.");
+    expect(screen.getByText("1 of 30 had a problem.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 30" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(30);
   });
 });
 
