@@ -161,7 +161,7 @@ internal sealed class VideoTextSearch(CoveContext db, string search, IReadOnlyLi
 
     /// <summary>Matches a term in any indexed field, or only in the fields with one weight.</summary>
     private static string TextQuery(Term term, string weight = "")
-        => term.Phrase is not { } phrase ? term.Text + ":*" + weight
+        => term.Phrase is not { } phrase ? FullTextSearchHelpers.PrefixQuery(term.Text, weight)
             : weight.Length == 0 ? phrase.ToTsQuery() : phrase.ToTsQuery(weight);
 
     internal IQueryable<Video> Order(IQueryable<Video> query)

@@ -10,6 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- Fixed: a search for a number after a hyphen, such as `face-12345` or the date `2031-05-17`, now finds the item. Before, the search left it out even when you entered the exact name or title.
 - The cards on the **Faces** page are simpler. The face name and the updated date are gone, so a card shows the linked performer, or the top suggestion with its confidence, and the counts. An unlinked face with a name but no suggestion still shows its name. A green line and link icon mark the linked faces. The list view keeps the name and date columns.
 - You can now reject a top suggestion directly on the **Faces** page, with the new button to the right of **Compare**.
 - Searching for faces by a performer's name or alias now also finds the unlinked faces that have this performer as their top suggestion. Before, it found only the linked faces and those with a matching name of their own.

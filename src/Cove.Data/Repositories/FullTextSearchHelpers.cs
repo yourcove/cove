@@ -394,6 +394,20 @@ public static class FullTextSearchHelpers
     {
         if (search is not { HasWords: true })
             return null;
-        return string.Join(" & ", search.Terms.Select(term => term + ":*").Concat(search.Phrases.Select(phrase => phrase.ToTsQuery())));
+        return string.Join(" & ", search.Terms.Select(term => PrefixQuery(term)).Concat(search.Phrases.Select(phrase => phrase.ToTsQuery())));
+    }
+
+    /// <summary>
+    /// Matches the words that start with a term, optionally only in the fields with one weight. PostgreSQL reads
+    /// a hyphen before a number as a minus sign and indexes "face-12345" as "face" and "-12345", so a number also
+    /// matches with the hyphen. One or two digits match only a complete number that way, because a date
+    /// often has a month or day that starts with them.
+    /// </summary>
+    internal static string PrefixQuery(string term, string weight = "")
+    {
+        if (!term.All(char.IsAsciiDigit))
+            return $"{term}:*{weight}";
+        var hyphenated = term.Length > 2 ? $":*{weight}" : weight.Length > 0 ? $":{weight}" : "";
+        return $"({term}:*{weight} | '-{term}'{hyphenated})";
     }
 }
