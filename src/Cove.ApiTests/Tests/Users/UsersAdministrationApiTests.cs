@@ -172,7 +172,8 @@ public sealed class UsersAdministrationApiTests(
         string endpoint)
     {
         var owner = AsUser();
-        using var manager = await CreateManagerSessionAsync(owner, permission);
+        var (managerUsername, managerSession) = await CreateManagerSessionAsync(owner, permission);
+        using var manager = managerSession;
         var username = $"granted-{Guid.NewGuid():N}";
         const string password = "Granted password 123!";
         object Request(params string[] roles) => endpoint == "/api/users"
@@ -188,17 +189,23 @@ public sealed class UsersAdministrationApiTests(
             body.GetProperty("missing").EnumerateArray().Select(item => item.GetString()).Should().Equal(Permissions.RolesWrite);
         }
 
-        // The same username is still free, so the refused request left nothing behind.
         (await manager.Client.SendStatusAsync(HttpMethod.Post, endpoint, Request(), TestContext.Current.CancellationToken))
             .Should().Be(HttpStatusCode.OK);
+
+        var denied = await WaitForAuditsByAsync(managerUsername, AuditActions.PermissionDeny);
+        denied.Should().ContainSingle().Which.Detail.Should().Contain(Permissions.RolesWrite).And.Contain(endpoint);
+        // Only the request without roles created anything.
+        var createAction = endpoint == "/api/users" ? AuditActions.UserCreate : AuditActions.UserInviteCreate;
+        (await WaitForAuditsByAsync(managerUsername, createAction)).Should().ContainSingle();
     }
 
     [Fact]
     public async Task GivenUserManagerWithRoleWrite_WhenAccountsAreRequestedWithRole_ThenTheyAreAllowed()
     {
         var owner = AsUser();
-        using var manager = await CreateManagerSessionAsync(
+        var (_, managerSession) = await CreateManagerSessionAsync(
             owner, Permissions.UsersWrite, Permissions.UsersInvite, Permissions.RolesWrite);
+        using var manager = managerSession;
 
         var created = await manager.Client.CreateUserAsync(new CreateUserRequest(
             $"granted-{Guid.NewGuid():N}",
@@ -210,7 +217,9 @@ public sealed class UsersAdministrationApiTests(
         created.Roles.Should().Equal(BuiltinRoles.Member);
     }
 
-    private static async Task<CoveAuthSession> CreateManagerSessionAsync(CoveClient owner, params string[] permissions)
+    private static async Task<(string Username, CoveAuthSession Session)> CreateManagerSessionAsync(
+        CoveClient owner,
+        params string[] permissions)
     {
         var suffix = Guid.NewGuid().ToString("N");
         const string password = "User manager password 123!";
@@ -218,7 +227,21 @@ public sealed class UsersAdministrationApiTests(
             new CreateRoleRequest($"User manager {suffix}", "Manages users.", permissions), TestContext.Current.CancellationToken);
         var user = await owner.CreateUserAsync(
             new CreateUserRequest($"user-manager-{suffix}", password, Roles: [role.Name]), TestContext.Current.CancellationToken);
-        return await owner.CreateAuthSessionAsync(user.Username, password, TestContext.Current.CancellationToken);
+        return (user.Username, await owner.CreateAuthSessionAsync(user.Username, password, TestContext.Current.CancellationToken));
+    }
+
+    private async Task<IReadOnlyList<AuditEventDto>> WaitForAuditsByAsync(string username, string action)
+    {
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            var page = await AsUser().GetAuditEventsAsync(action, TestContext.Current.CancellationToken);
+            var matches = page.Items.Where(item => item.ActorUsername == username).ToList();
+            if (matches.Count > 0)
+                return matches;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken);
+        }
+
+        throw new TimeoutException($"No {action} audit event by {username} was persisted within two seconds.");
     }
 
     private static async Task AssertUnknownRoleAsync(CoveClient client, string endpoint, object request, string unknownRole)
