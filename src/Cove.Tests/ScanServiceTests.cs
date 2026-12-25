@@ -3149,6 +3149,267 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public void ApplyFfprobeMetadata_ReadsStreamDetails()
+    {
+        var videoFile = new VideoFile();
+        const string json = """
+        {
+          "format": { "duration": "60", "bit_rate": "12500000" },
+          "streams": [
+            { "codec_type": "video", "codec_name": "hevc", "codec_tag_string": "hev1", "profile": "Main 10", "level": 153,
+              "pix_fmt": "yuv420p10le", "color_transfer": "smpte2084", "color_primaries": "bt2020", "bit_rate": "12000000",
+              "field_order": "progressive", "width": 3840, "height": 2160, "r_frame_rate": "60/1", "avg_frame_rate": "60/1" },
+            { "codec_type": "audio", "codec_name": "aac", "profile": "LC", "channels": 2, "channel_layout": "stereo",
+              "sample_rate": "48000", "bit_rate": "256000", "disposition": { "default": 1 }, "tags": { "language": "eng" } },
+            { "codec_type": "audio", "codec_name": "ac3", "channels": 6, "channel_layout": "5.1(side)", "sample_rate": "48000",
+              "disposition": { "default": 0 }, "tags": { "LANGUAGE": "und", "title": "Commentary" } },
+            { "codec_type": "subtitle", "codec_name": "mov_text", "disposition": { "default": 0, "forced": 1 }, "tags": { "language": "fin" } }
+          ]
+        }
+        """;
+
+        ScanService.ApplyFfprobeMetadata(videoFile, json);
+
+        var metadata = videoFile.ProbeMetadata;
+        Assert.Equal("hev1", metadata.VideoCodecTag);
+        Assert.Equal("Main 10", metadata.VideoProfile);
+        Assert.Equal(153, metadata.VideoLevel);
+        Assert.Equal("yuv420p10le", metadata.PixelFormat);
+        Assert.Equal(10, metadata.BitDepth);
+        Assert.Equal("smpte2084", metadata.ColorTransfer);
+        Assert.Equal("bt2020", metadata.ColorPrimaries);
+        Assert.Equal(12_000_000, metadata.VideoBitRate);
+        Assert.Equal("progressive", metadata.FieldOrder);
+        Assert.Collection(metadata.AudioTracks!,
+            track =>
+            {
+                Assert.Equal(("aac", "LC", 2, "stereo", 48000), (track.Codec, track.Profile, track.Channels, track.ChannelLayout, track.SampleRate));
+                Assert.Equal((256_000L, "eng", null, true), (track.BitRate, track.Language, track.Title, track.IsDefault));
+            },
+            track =>
+            {
+                Assert.Equal(("ac3", 6, "5.1(side)"), (track.Codec, track.Channels, track.ChannelLayout));
+                Assert.Equal(((long?)null, (string?)null, "Commentary", false), (track.BitRate, track.Language, track.Title, track.IsDefault));
+            });
+        var subtitle = Assert.Single(metadata.SubtitleTracks!);
+        Assert.Equal(("mov_text", "fin", false, true), (subtitle.Codec, subtitle.Language, subtitle.IsDefault, subtitle.IsForced));
+        // The scanner reads the index position from the file itself, not from ffprobe's output.
+        Assert.Null(metadata.IndexAtStart);
+    }
+
+    [Fact]
+    public void ApplyFfprobeMetadata_LeavesUnreportedStreamDetailsUnknown()
+    {
+        var videoFile = new VideoFile();
+        const string json = """
+        {
+          "format": { "duration": "60" },
+          "streams": [
+            { "codec_type": "video", "codec_name": "h264", "codec_tag_string": "[0][0][0][0]", "profile": "unknown", "level": -99,
+              "pix_fmt": "yuvj420p", "bits_per_raw_sample": "8", "color_transfer": "", "width": 640, "height": 480 }
+          ]
+        }
+        """;
+
+        ScanService.ApplyFfprobeMetadata(videoFile, json);
+
+        var metadata = videoFile.ProbeMetadata;
+        Assert.Null(metadata.VideoCodecTag);
+        Assert.Null(metadata.VideoProfile);
+        Assert.Null(metadata.VideoLevel);
+        Assert.Equal(8, metadata.BitDepth);
+        Assert.Null(metadata.ColorTransfer);
+        Assert.Null(metadata.ColorPrimaries);
+        Assert.Null(metadata.VideoBitRate);
+        Assert.Null(metadata.FieldOrder);
+        Assert.Empty(metadata.AudioTracks!);
+        Assert.Empty(metadata.SubtitleTracks!);
+    }
+
+    [Theory]
+    [InlineData("hevc", "hvc1", 183, "hvc1", 183)]
+    [InlineData("hevc", "hev1", 0, "hev1", null)]   // 0 is no HEVC level
+    [InlineData("av1", "av01", 0, "av01", 0)]       // AV1 level 2.0
+    [InlineData("h264", "avc1", -99, "avc1", null)] // ffprobe's unknown level
+    [InlineData("rawvideo", "raw ", 0, "raw ", null)] // QuickTime tags can end in a space
+    [InlineData("h264", "[27][0][0][0]", 40, null, 40)] // MPEG-TS stream type, not a tag
+    [InlineData("h264", "    ", 40, null, 40)]
+    public void ApplyFfprobeMetadata_ReadsTheCodecTagAndLevel(string codec, string tag, int level, string? expectedTag, int? expectedLevel)
+    {
+        var videoFile = new VideoFile();
+        var json = $$"""
+        {
+          "format": { "duration": "10" },
+          "streams": [
+            { "codec_type": "video", "codec_name": "{{codec}}", "codec_tag_string": "{{tag}}", "level": {{level}}, "width": 640, "height": 480 }
+          ]
+        }
+        """;
+
+        ScanService.ApplyFfprobeMetadata(videoFile, json);
+
+        Assert.Equal(expectedTag, videoFile.ProbeMetadata.VideoCodecTag);
+        Assert.Equal(expectedLevel, videoFile.ProbeMetadata.VideoLevel);
+    }
+
+    [Theory]
+    [InlineData("yuv420p", 8)]
+    [InlineData("yuvj420p", 8)]
+    [InlineData("nv12", 8)]
+    [InlineData("yuv420p10le", 10)]
+    [InlineData("yuv422p10be", 10)]
+    [InlineData("yuva444p12le", 12)]
+    [InlineData("p010le", 10)]
+    [InlineData("gbrp10le", 10)]
+    [InlineData("gray16le", 16)]
+    [InlineData("gray", 8)]
+    [InlineData("yuv411p", 8)]
+    [InlineData("p210le", 10)]
+    [InlineData("rgb24", null)]
+    [InlineData("pal8", null)]
+    [InlineData("", null)]
+    public void BitDepthFromPixelFormat_ReadsTheDepthFromTheFormatName(string pixelFormat, int? expected)
+        => Assert.Equal(expected, ScanVideoProcessor.BitDepthFromPixelFormat(pixelFormat));
+
+    public static TheoryData<string, byte[], bool?> Mp4IndexLayouts => new()
+    {
+        { "index before media", Concat(Box("ftyp", 16), Box("moov", 40), Box("mdat", 100)), true },
+        { "index after media", Concat(Box("ftyp", 16), Box("free", 8), Box("mdat", 100), Box("moov", 40)), false },
+        { "64-bit media box first", Concat(Box("ftyp", 16), LargeBox("mdat", 100), Box("moov", 40)), false },
+        { "64-bit box skipped before the index", Concat(Box("ftyp", 16), LargeBox("free", 24), Box("moov", 40)), true },
+        { "64-bit size cut off by the end of the file", Concat(Box("ftyp", 16), Box("free", 1, 12)), null },
+        { "QuickTime preview box first", Concat(Box("pnot", 20), Box("moov", 40), Box("mdat", 100)), true },
+        // An incomplete download still declares the full size of its media box.
+        { "media box longer than the file", Concat(Box("ftyp", 16), Box("mdat", 1_000_000)), false },
+        { "box running to the end of the file", Concat(Box("ftyp", 16), Box("free", 0, 24)), null },
+        { "box overrunning the file", Concat(Box("ftyp", 16), Box("free", 1_000_000)), null },
+        { "box smaller than its header", Concat(Box("ftyp", 16), Box("free", 4, 8)), null },
+        { "not an ISO media file", [0x1A, 0x45, 0xDF, 0xA3, 0, 0, 0, 0, 0, 0, 0, 0], null },
+        { "empty file", [], null },
+    };
+
+    [Theory]
+    [MemberData(nameof(Mp4IndexLayouts))]
+    public async Task Mp4IndexLocator_FindsWhetherTheIndexPrecedesTheMedia(string layout, byte[] bytes, bool? expected)
+    {
+        using var stream = new MemoryStream(bytes);
+        Assert.True(expected == await Mp4IndexLocator.IsIndexAtStartAsync(stream, TestContext.Current.CancellationToken), layout);
+    }
+
+    private static byte[] Box(string type, uint declaredSize, int? actualLength = null)
+    {
+        var bytes = new byte[actualLength ?? (int)declaredSize];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes, declaredSize);
+        System.Text.Encoding.ASCII.GetBytes(type, 0, 4, bytes, 4);
+        return bytes;
+    }
+
+    private static byte[] LargeBox(string type, int size)
+    {
+        var bytes = new byte[size];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes, 1);
+        System.Text.Encoding.ASCII.GetBytes(type, 0, 4, bytes, 4);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(8), (ulong)size);
+        return bytes;
+    }
+
+    private static byte[] Concat(params byte[][] boxes) => boxes.SelectMany(box => box).ToArray();
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task StartScan_ReplacesStoredStreamDetailsWhenReprobing()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            await WriteValidVideoAsync(Path.Combine(tempRoot, "known.mp4"));
+            Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddMinutes(-10));
+            const string twoAudioTracks = """
+            {
+              "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "0.2", "bit_rate": "100000" },
+              "streams": [
+                { "codec_type": "video", "codec_name": "h264", "codec_tag_string": "avc1", "width": 16, "height": 16, "r_frame_rate": "25/1" },
+                { "codec_type": "audio", "codec_name": "aac", "channels": 2 },
+                { "codec_type": "audio", "codec_name": "ac3", "channels": 6 }
+              ]
+            }
+            """;
+            var probe = new StubMediaProbeService(MediaProbeResult.Succeeded(twoAudioTracks));
+            await using var environment = await CreateBareEnvironmentAsync(tempRoot, probe);
+            environment.Service.StartScan();
+
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal("avc1", file.ProbeMetadata.VideoCodecTag);
+                Assert.Equal(["aac", "ac3"], file.ProbeMetadata.AudioTracks!.Select(track => track.Codec));
+                Assert.True(file.ProbeMetadata.IndexAtStart);
+            }
+
+            // Re-probing a file whose stored document already holds tracks replaces them rather than adding to them.
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                await db.Database.ExecuteSqlRawAsync(
+                    "UPDATE files SET \"ProbeMetadata\" = jsonb_set(\"ProbeMetadata\", '{{ProbeVersion}}', '1')", TestContext.Current.CancellationToken);
+                await db.Database.ExecuteSqlRawAsync("UPDATE folders SET \"ScanSignature\" = 'previous-release'", TestContext.Current.CancellationToken);
+            }
+            probe.Result = MediaProbeResult.Succeeded("""
+            {
+              "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "0.2", "bit_rate": "100000" },
+              "streams": [
+                { "codec_type": "video", "codec_name": "h264", "codec_tag_string": "avc1", "width": 16, "height": 16, "r_frame_rate": "25/1" },
+                { "codec_type": "audio", "codec_name": "opus", "channels": 2 },
+                { "codec_type": "subtitle", "codec_name": "mov_text" }
+              ]
+            }
+            """);
+            environment.Service.StartScan();
+
+            Assert.Equal(2, probe.CallCount);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, file.ProbeMetadata.ProbeVersion);
+                Assert.Equal("opus", Assert.Single(file.ProbeMetadata.AudioTracks!).Codec);
+                Assert.Equal("mov_text", Assert.Single(file.ProbeMetadata.SubtitleTracks!).Codec);
+            }
+
+            // A document written by version 1 holds only the version: its track lists load as not read, and the file is re-read.
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                await db.Database.ExecuteSqlRawAsync(
+                    "UPDATE files SET \"ProbeMetadata\" = '{{\"ProbeVersion\": 1}}'", TestContext.Current.CancellationToken);
+                await db.Database.ExecuteSqlRawAsync("UPDATE folders SET \"ScanSignature\" = 'previous-release'", TestContext.Current.CancellationToken);
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Null(file.ProbeMetadata.VideoCodecTag);
+                Assert.Null(file.ProbeMetadata.AudioTracks);
+            }
+            environment.Service.StartScan();
+
+            Assert.Equal(3, probe.CallCount);
+            // Reading the new values changes only the probe document, which is not an update of the video.
+            Assert.Contains("0 updated", environment.JobService.LatestSubTask);
+            await using (var scope = environment.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal("avc1", file.ProbeMetadata.VideoCodecTag);
+                Assert.Equal("opus", Assert.Single(file.ProbeMetadata.AudioTracks!).Codec);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     [RequiresPostgres]
     public async Task StartScan_ReprobesUnchangedVideoProbedByAnOlderScanner()
     {
@@ -3187,6 +3448,8 @@ public class ScanServiceTests
                 var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
                 var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
                 Assert.Equal(25, file.FrameRate);
+                // ffprobe did not name an MP4 container, so the file's bytes are not walked for the index position.
+                Assert.Null(file.ProbeMetadata.IndexAtStart);
                 Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, file.ProbeMetadata.ProbeVersion);
             }
 
@@ -3228,7 +3491,12 @@ public class ScanServiceTests
                 file.Size = truncated.Length;
                 file.ModTime = truncated.LastWriteTimeUtc;
                 file.FrameRate = 23.5;
-                file.ProbeMetadata = new VideoFileProbeMetadata();
+                file.ProbeMetadata = new VideoFileProbeMetadata
+                {
+                    ProbeVersion = 1,
+                    VideoCodecTag = "avc1",
+                    AudioTracks = [new VideoFileAudioTrack { Codec = "aac", Channels = 2 }],
+                };
                 foreach (var folder in await db.Folders.ToListAsync(TestContext.Current.CancellationToken))
                     folder.ScanSignature = "previous-release";
                 await db.SaveChangesAsync(TestContext.Current.CancellationToken);
@@ -3248,7 +3516,9 @@ public class ScanServiceTests
                 var file = await db.VideoFiles.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
                 Assert.Equal(16, file.Width);
                 Assert.Equal(23.5, file.FrameRate);
-                Assert.Equal(0, file.ProbeMetadata.ProbeVersion);
+                Assert.Equal(1, file.ProbeMetadata.ProbeVersion);
+                Assert.Equal("avc1", file.ProbeMetadata.VideoCodecTag);
+                Assert.Equal("aac", Assert.Single(file.ProbeMetadata.AudioTracks!).Codec);
                 Assert.Equal(Cove.Api.Services.Health.HealthCheckIds.UnreadableMedia, Assert.Single(await db.FileHealthIssues.ToListAsync(TestContext.Current.CancellationToken)).CheckId);
             }
 

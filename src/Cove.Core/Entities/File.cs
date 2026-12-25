@@ -98,8 +98,81 @@ public class VideoFileProbeMetadata
     /// The scanner's probe version when these values were read. A scan re-probes an unchanged file whose
     /// version is older than the current one, so a release that reads new or corrected values refreshes
     /// existing files without a forced rescan. 0 means the file was probed before probe versions existed.
+    /// A file that cannot be re-probed, such as an incomplete download, keeps its values and its older version.
     /// </summary>
     public int ProbeVersion { get; set; }
+
+    // Each value below is null when ffprobe did not report it or the file was probed by a version that did not
+    // read it. The video values describe the same stream as VideoFile.VideoCodec.
+
+    /// <summary>The video stream's codec tag, such as <c>hvc1</c>, <c>hev1</c> or <c>avc1</c>.</summary>
+    public string? VideoCodecTag { get; set; }
+
+    /// <summary>The codec profile as ffprobe names it, such as <c>Main 10</c> or <c>High</c>.</summary>
+    public string? VideoProfile { get; set; }
+
+    /// <summary>
+    /// The codec level as ffprobe reports it: 41 for H.264 level 4.1, 30 times the level for HEVC (153 is 5.1),
+    /// and AV1's seq_level_idx, where 0 is level 2.0.
+    /// </summary>
+    public int? VideoLevel { get; set; }
+
+    /// <summary>The decoded pixel format, such as <c>yuv420p</c> or <c>yuv420p10le</c>.</summary>
+    public string? PixelFormat { get; set; }
+
+    /// <summary>Bits per colour sample: 8, 10 or 12.</summary>
+    public int? BitDepth { get; set; }
+
+    /// <summary>The transfer characteristic: <c>smpte2084</c> (HDR10/PQ) and <c>arib-std-b67</c> (HLG) mark HDR.</summary>
+    public string? ColorTransfer { get; set; }
+
+    /// <summary>The colour primaries, such as <c>bt709</c> or <c>bt2020</c>.</summary>
+    public string? ColorPrimaries { get; set; }
+
+    /// <summary>The video stream's own bit rate in bits per second, when the container records it.</summary>
+    public long? VideoBitRate { get; set; }
+
+    /// <summary>The field order: <c>progressive</c>, or <c>tt</c>, <c>bb</c>, <c>tb</c> or <c>bt</c> for interlaced video.</summary>
+    public string? FieldOrder { get; set; }
+
+    /// <summary>
+    /// For MP4 and QuickTime files, whether the index (the <c>moov</c> box) precedes the media data, which lets
+    /// playback start without first reading the end of the file. Null for other containers.
+    /// </summary>
+    public bool? IndexAtStart { get; set; }
+
+    /// <summary>The file's audio streams in container order; empty when it has none.</summary>
+    public List<VideoFileAudioTrack>? AudioTracks { get; set; }
+
+    /// <summary>The file's embedded subtitle streams in container order; empty when it has none.</summary>
+    public List<VideoFileSubtitleTrack>? SubtitleTracks { get; set; }
+}
+
+/// <summary>An audio stream inside a <see cref="VideoFile"/>.</summary>
+public class VideoFileAudioTrack
+{
+    public string Codec { get; set; } = string.Empty;
+    public string? Profile { get; set; }
+    public int? Channels { get; set; }
+    public string? ChannelLayout { get; set; }
+    public int? SampleRate { get; set; }
+    public long? BitRate { get; set; }
+    /// <summary>The stream's language tag, usually an ISO 639-2 code such as <c>eng</c>.</summary>
+    public string? Language { get; set; }
+    public string? Title { get; set; }
+    public bool IsDefault { get; set; }
+}
+
+/// <summary>An embedded subtitle stream inside a <see cref="VideoFile"/>.</summary>
+public class VideoFileSubtitleTrack
+{
+    /// <summary>The subtitle codec, such as <c>mov_text</c>, <c>subrip</c>, <c>ass</c> or <c>hdmv_pgs_subtitle</c>.</summary>
+    public string Codec { get; set; } = string.Empty;
+    /// <summary>The stream's language tag, usually an ISO 639-2 code such as <c>eng</c>.</summary>
+    public string? Language { get; set; }
+    public string? Title { get; set; }
+    public bool IsDefault { get; set; }
+    public bool IsForced { get; set; }
 }
 
 public class ImageFile : BaseFileEntity

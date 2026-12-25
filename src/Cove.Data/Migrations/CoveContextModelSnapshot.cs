@@ -7540,7 +7540,27 @@ namespace Cove.Data.Migrations
                         {
                             b1.Property<int>("VideoFileId");
 
+                            b1.Property<int?>("BitDepth");
+
+                            b1.Property<string>("ColorPrimaries");
+
+                            b1.Property<string>("ColorTransfer");
+
+                            b1.Property<string>("FieldOrder");
+
+                            b1.Property<bool?>("IndexAtStart");
+
+                            b1.Property<string>("PixelFormat");
+
                             b1.Property<int>("ProbeVersion");
+
+                            b1.Property<long?>("VideoBitRate");
+
+                            b1.Property<string>("VideoCodecTag");
+
+                            b1.Property<int?>("VideoLevel");
+
+                            b1.Property<string>("VideoProfile");
 
                             b1.HasKey("VideoFileId");
 
@@ -7552,6 +7572,70 @@ namespace Cove.Data.Migrations
 
                             b1.WithOwner()
                                 .HasForeignKey("VideoFileId");
+
+                            b1.OwnsMany("Cove.Core.Entities.VideoFileAudioTrack", "AudioTracks", b2 =>
+                                {
+                                    b2.Property<int>("VideoFileProbeMetadataVideoFileId");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAdd();
+
+                                    b2.Property<long?>("BitRate");
+
+                                    b2.Property<string>("ChannelLayout");
+
+                                    b2.Property<int?>("Channels");
+
+                                    b2.Property<string>("Codec")
+                                        .IsRequired();
+
+                                    b2.Property<bool>("IsDefault");
+
+                                    b2.Property<string>("Language");
+
+                                    b2.Property<string>("Profile");
+
+                                    b2.Property<int?>("SampleRate");
+
+                                    b2.Property<string>("Title");
+
+                                    b2.HasKey("VideoFileProbeMetadataVideoFileId", "__synthesizedOrdinal");
+
+                                    b2.ToTable("files");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("VideoFileProbeMetadataVideoFileId");
+                                });
+
+                            b1.OwnsMany("Cove.Core.Entities.VideoFileSubtitleTrack", "SubtitleTracks", b2 =>
+                                {
+                                    b2.Property<int>("VideoFileProbeMetadataVideoFileId");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAdd();
+
+                                    b2.Property<string>("Codec")
+                                        .IsRequired();
+
+                                    b2.Property<bool>("IsDefault");
+
+                                    b2.Property<bool>("IsForced");
+
+                                    b2.Property<string>("Language");
+
+                                    b2.Property<string>("Title");
+
+                                    b2.HasKey("VideoFileProbeMetadataVideoFileId", "__synthesizedOrdinal");
+
+                                    b2.ToTable("files");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("VideoFileProbeMetadataVideoFileId");
+                                });
+
+                            b1.Navigation("AudioTracks");
+
+                            b1.Navigation("SubtitleTracks");
                         });
 
                     b.Navigation("ProbeMetadata")

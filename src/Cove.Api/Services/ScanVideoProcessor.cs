@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Cove.Core.Common;
@@ -9,7 +11,7 @@ using Cove.Data;
 
 namespace Cove.Api.Services;
 
-internal sealed class ScanVideoProcessor(
+internal sealed partial class ScanVideoProcessor(
     CoveConfiguration config,
     IFingerprintService fingerprintService,
     IMediaProbeService mediaProbeService,
@@ -81,7 +83,7 @@ internal sealed class ScanVideoProcessor(
             if (contentChanged || forceMetadataProbe || NeedsMetadataProbe(existing))
             {
                 if (videoProbeJson != null)
-                    ApplyFfprobeMetadata(existing, videoProbeJson);
+                    await ApplyProbeJsonAsync(existing, videoProbeJson, path, ct);
                 else
                     await ProbeVideoAsync(existing, path, ct);
             }
@@ -188,7 +190,7 @@ internal sealed class ScanVideoProcessor(
     {
         // Probe with FFprobe for metadata
         if (videoProbeJson != null)
-            ApplyFfprobeMetadata(videoFile, videoProbeJson);
+            await ApplyProbeJsonAsync(videoFile, videoProbeJson, path, ct);
         else
             await ProbeVideoAsync(videoFile, path, ct);
 
@@ -315,9 +317,11 @@ internal sealed class ScanVideoProcessor(
     /// Version of what <see cref="ApplyFfprobeMetadata"/> reads. Raise it when a release reads a new value or
     /// corrects how an existing one is read: the next scan then re-probes every unchanged video file whose
     /// <see cref="VideoFileProbeMetadata.ProbeVersion"/> is older, without refreshing fingerprints or assets.
-    /// Version 1 chooses the frame rate from the average rate instead of trusting the nominal rate.
+    /// Version 1 chooses the frame rate from the average rate instead of trusting the nominal rate. Version 2
+    /// reads the codec tag, profile, level, pixel format and bit depth, colour transfer and primaries, video
+    /// stream bit rate, field order, index position and audio and subtitle tracks.
     /// </summary>
-    internal const int CurrentProbeVersion = 1;
+    internal const int CurrentProbeVersion = 2;
 
     // ffprobe's nominal rate is sometimes the container timebase (16000, 12800, 90000) rather than a frame
     // rate. Nothing a library holds plays this fast; Matroska reports exactly 1000 for its millisecond timebase.
@@ -339,7 +343,13 @@ internal sealed class ScanVideoProcessor(
     {
         var result = await mediaProbeService.ProbeAsync(path, ct);
         if (result.Status == MediaProbeStatus.Success && result.Json != null)
-            ApplyFfprobeMetadata(videoFile, result.Json);
+            await ApplyProbeJsonAsync(videoFile, result.Json, path, ct);
+    }
+
+    private static async Task ApplyProbeJsonAsync(VideoFile videoFile, string json, string path, CancellationToken ct)
+    {
+        if (ApplyFfprobeMetadata(videoFile, json))
+            videoFile.ProbeMetadata.IndexAtStart = await Mp4IndexLocator.IsIndexAtStartAsync(path, ct);
     }
 
     /// <summary>
@@ -347,21 +357,26 @@ internal sealed class ScanVideoProcessor(
     /// (using local "first stream seen" flags rather than gating on the current field values), so
     /// re-probing an already-populated file after an in-place re-encode updates the stored codec,
     /// resolution, framerate, duration, and bitrate instead of silently keeping the stale values.
+    /// Returns whether ffprobe read the file as MP4 or QuickTime, whose index position it does not report.
     /// </summary>
-    internal static void ApplyFfprobeMetadata(VideoFile videoFile, string json)
+    internal static bool ApplyFfprobeMetadata(VideoFile videoFile, string json)
     {
-        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
+        var isIsoMedia = false;
 
         // Extract format duration
         if (root.TryGetProperty("format", out var format))
         {
+            // ffprobe names one demuxer for the whole family: "mov,mp4,m4a,3gp,3g2,mj2".
+            isIsoMedia = ReadKnownString(format, "format_name")?.Split(',').Contains("mov") == true;
             if (format.TryGetProperty("duration", out var dur) && double.TryParse(dur.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var duration))
                 videoFile.Duration = duration;
             if (format.TryGetProperty("bit_rate", out var br) && long.TryParse(br.GetString(), out var bitrate))
                 videoFile.BitRate = bitrate;
         }
 
+        var metadata = new VideoFileProbeMetadata { ProbeVersion = CurrentProbeVersion, AudioTracks = [], SubtitleTracks = [] };
         if (root.TryGetProperty("streams", out var streams))
         {
             var sawVideoStream = false;
@@ -369,9 +384,15 @@ internal sealed class ScanVideoProcessor(
             foreach (var stream in streams.EnumerateArray())
             {
                 var codecType = stream.TryGetProperty("codec_type", out var ct2) ? ct2.GetString() : null;
+                if (codecType == "audio")
+                    metadata.AudioTracks.Add(ReadAudioTrack(stream));
+                else if (codecType == "subtitle")
+                    metadata.SubtitleTracks.Add(ReadSubtitleTrack(stream));
+
                 if (codecType == "video" && !sawVideoStream)
                 {
                     sawVideoStream = true;
+                    ReadVideoStreamDetails(stream, metadata);
                     // Written as a pair: one axis from a rotated probe and the other from a stale
                     // one would describe no real picture.
                     if (stream.TryGetProperty("width", out var w) && stream.TryGetProperty("height", out var h))
@@ -393,8 +414,122 @@ internal sealed class ScanVideoProcessor(
             }
         }
 
-        videoFile.ProbeMetadata = new VideoFileProbeMetadata { ProbeVersion = CurrentProbeVersion };
+        videoFile.ProbeMetadata = metadata;
+        return isIsoMedia;
     }
+
+    private static void ReadVideoStreamDetails(JsonElement stream, VideoFileProbeMetadata metadata)
+    {
+        // Matroska and MPEG-TS carry no four-character tag; ffprobe then prints byte values such as [0][0][0][0].
+        // QuickTime tags can end in a space ("raw "), so the tag is read untrimmed.
+        metadata.VideoCodecTag = stream.TryGetProperty("codec_tag_string", out var tag) && tag.ValueKind == JsonValueKind.String
+            && tag.GetString() is { Length: 4 } tagText && !tagText.Contains('[') && !string.IsNullOrWhiteSpace(tagText) ? tagText : null;
+        metadata.VideoProfile = ReadKnownString(stream, "profile");
+        // ffprobe reports -99 when the level is unknown. Level 0 is AV1 level 2.0, but no H.264 or HEVC level.
+        metadata.VideoLevel = stream.TryGetProperty("level", out var level) && level.ValueKind == JsonValueKind.Number
+            && level.TryGetInt32(out var levelValue) && (levelValue > 0 || (levelValue == 0 && ReadKnownString(stream, "codec_name") == "av1"))
+            ? levelValue
+            : null;
+        metadata.PixelFormat = ReadKnownString(stream, "pix_fmt");
+        metadata.BitDepth = ReadPositiveInt(stream, "bits_per_raw_sample") ?? BitDepthFromPixelFormat(metadata.PixelFormat);
+        metadata.ColorTransfer = ReadKnownString(stream, "color_transfer");
+        metadata.ColorPrimaries = ReadKnownString(stream, "color_primaries");
+        metadata.VideoBitRate = ReadPositiveLong(stream, "bit_rate");
+        metadata.FieldOrder = ReadKnownString(stream, "field_order");
+    }
+
+    private static VideoFileAudioTrack ReadAudioTrack(JsonElement stream) => new()
+    {
+        Codec = ReadKnownString(stream, "codec_name") ?? string.Empty,
+        Profile = ReadKnownString(stream, "profile"),
+        Channels = ReadPositiveInt(stream, "channels"),
+        ChannelLayout = ReadKnownString(stream, "channel_layout"),
+        SampleRate = ReadPositiveInt(stream, "sample_rate"),
+        BitRate = ReadPositiveLong(stream, "bit_rate"),
+        Language = ReadTag(stream, "language"),
+        Title = ReadTag(stream, "title"),
+        IsDefault = ReadDisposition(stream, "default"),
+    };
+
+    private static VideoFileSubtitleTrack ReadSubtitleTrack(JsonElement stream) => new()
+    {
+        Codec = ReadKnownString(stream, "codec_name") ?? string.Empty,
+        Language = ReadTag(stream, "language"),
+        Title = ReadTag(stream, "title"),
+        IsDefault = ReadDisposition(stream, "default"),
+        IsForced = ReadDisposition(stream, "forced"),
+    };
+
+    // ffprobe writes "unknown" for values it could not determine; "und" is the undetermined language code.
+    private static string? ReadKnownString(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        var text = value.GetString()?.Trim();
+        return string.IsNullOrEmpty(text) || text is "unknown" or "und" ? null : text;
+    }
+
+    private static string? ReadTag(JsonElement stream, string tag)
+    {
+        if (!stream.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Object)
+            return null;
+        // Some Matroska muxers write tag names in upper case (LANGUAGE).
+        foreach (var property in tags.EnumerateObject())
+        {
+            if (string.Equals(property.Name, tag, StringComparison.OrdinalIgnoreCase))
+                return ReadKnownString(tags, property.Name);
+        }
+        return null;
+    }
+
+    private static bool ReadDisposition(JsonElement stream, string flag)
+        => stream.TryGetProperty("disposition", out var disposition)
+            && disposition.ValueKind == JsonValueKind.Object
+            && disposition.TryGetProperty(flag, out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out var set) && set != 0;
+
+    // ffprobe writes some numbers as JSON numbers (channels, level) and others as strings (sample_rate, bit_rate).
+    private static long? ReadPositiveLong(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value))
+            return null;
+        long number;
+        if (value.ValueKind == JsonValueKind.Number)
+        {
+            if (!value.TryGetInt64(out number))
+                return null;
+        }
+        else if (value.ValueKind != JsonValueKind.String
+            || !long.TryParse(value.GetString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out number))
+        {
+            return null;
+        }
+        return number > 0 ? number : null;
+    }
+
+    private static int? ReadPositiveInt(JsonElement element, string property)
+        => ReadPositiveLong(element, property) is { } number && number <= int.MaxValue ? (int)number : null;
+
+    /// <summary>
+    /// HEVC and VP9 streams carry no <c>bits_per_raw_sample</c>, so their depth comes from the pixel format name
+    /// (<c>yuv420p10le</c>, <c>p010le</c>). The common planar and semi-planar formats without a depth are 8-bit.
+    /// </summary>
+    internal static int? BitDepthFromPixelFormat(string? pixelFormat)
+    {
+        if (string.IsNullOrEmpty(pixelFormat))
+            return null;
+        var match = PixelFormatBitDepth().Match(pixelFormat);
+        if (match.Success)
+            return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return pixelFormat is "yuv420p" or "yuvj420p" or "yuv422p" or "yuvj422p" or "yuv444p" or "yuvj444p" or "yuv440p" or "yuvj440p"
+            or "yuv411p" or "yuvj411p" or "yuv410p" or "nv12" or "nv21" or "nv16" or "nv24" or "gray"
+            ? 8
+            : null;
+    }
+
+    [GeneratedRegex(@"^(?:yuva?4[0-4]{2}p|gbra?p|gray|p[024])(\d{1,2})(?:le|be)$")]
+    private static partial Regex PixelFormatBitDepth();
 
     /// <summary>
     /// Chooses the stored frame rate from ffprobe's nominal (<c>r_frame_rate</c>) and average
@@ -411,9 +546,9 @@ internal sealed class ScanVideoProcessor(
         return average ?? nominal ?? 0;
     }
 
-    private static double? ParsePlausibleFrameRate(System.Text.Json.JsonElement stream, string property)
+    private static double? ParsePlausibleFrameRate(JsonElement stream, string property)
     {
-        if (!stream.TryGetProperty(property, out var value) || value.ValueKind != System.Text.Json.JsonValueKind.String)
+        if (!stream.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.String)
             return null;
         var parts = (value.GetString() ?? "").Split('/');
         if (parts.Length != 2
