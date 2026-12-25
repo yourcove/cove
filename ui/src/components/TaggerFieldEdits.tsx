@@ -82,6 +82,26 @@ function customFieldValue(raw: unknown, definition: CustomFieldDefinition) {
   return value;
 }
 
+const TIMESTAMP =
+  /^(\d{4}-\d{2}-\d{2})[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,7})?)?(Z|[+-](0\d|1[0-4]):[0-5]\d)?$/i;
+
+/**
+ * What is wrong with a typed date or timestamp. The server would guess at some of these: it stores a custom
+ * date as a whole day, so a year and month alone would become the first of that month.
+ */
+function customDateProblem(raw: unknown, { type }: CustomFieldDefinition) {
+  if ((type !== "date" && type !== "timestamp") || typeof raw !== "string") return undefined;
+  const isWholeDate = (text: string) => text.length === 10 && isValidPartialIsoDate(text);
+  const entries = raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (type === "date") return entries.every(isWholeDate) ? undefined : "use YYYY-MM-DD.";
+  return entries.every((entry) => isWholeDate(TIMESTAMP.exec(entry)?.[1] ?? ""))
+    ? undefined
+    : "use YYYY-MM-DDTHH:mm or YYYY-MM-DDTHH:mm:ss, optionally followed by Z or an offset such as +02:00.";
+}
+
 /** The edits after one custom field changed; without a change the edit is taken back. */
 export function withCustomFieldEdit(
   edits: TaggerFieldEdits | undefined,
@@ -92,9 +112,9 @@ export function withCustomFieldEdit(
   const next = { ...customFields };
   if (change) {
     const value = customFieldValue(change.raw, definition);
-    const problem =
-      change.problem ??
-      (value === undefined ? `${definition.label || definition.key}: a value cannot be read.` : undefined);
+    const reason =
+      customDateProblem(change.raw, definition) ?? (value === undefined ? "a value cannot be read." : undefined);
+    const problem = change.problem ?? (reason && `${definition.label || definition.key}: ${reason}`);
     next[definition.key] = { raw: change.raw, value: value ?? null, problem };
   } else delete next[definition.key];
   const all = Object.keys(next).length > 0 ? { ...rest, customFields: next } : rest;
