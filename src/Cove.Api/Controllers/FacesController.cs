@@ -507,14 +507,14 @@ public partial class FacesController(
         var computedCounts = await LoadComputedCountsAsync(items.Select(face => face.Id).ToArray(), cancellationToken);
         var ordinals = await LoadPerformerFaceOrdinalsAsync(items, cancellationToken);
         var coverFallbacks = await LoadFaceCoverFallbackUrlsAsync(items, cancellationToken);
-        var decided = await ResolveDecidedTopSuggestionsAsync(items, cancellationToken);
+        var topSuggestions = await LoadShownTopSuggestionsAsync(items, cancellationToken);
         logger.LogDebug("Faces.List total: {Ms}ms", totalSw.ElapsedMilliseconds);
 
         return new PaginatedResponse<FaceDto>(
             items.Select(face => MapToDto(
                 face,
                 computedCounts.TryGetValue(face.Id, out var counts) ? counts : null,
-                ResolveTopSuggestion(face, decided),
+                topSuggestions.GetValueOrDefault(face.Id),
                 performerFaceOrdinal: ordinals.TryGetValue(face.Id, out var ord) ? ord : null,
                 coverFallbackUrl: coverFallbacks.GetValueOrDefault(face.Id))).ToList(),
             totalCount,
@@ -723,14 +723,13 @@ public partial class FacesController(
             return NotFound();
 
         var computedCounts = await LoadComputedCountsAsync(new[] { id }, cancellationToken);
-        var decided = await ResolveDecidedTopSuggestionsAsync([face], cancellationToken);
-        var topSuggestion = ResolveTopSuggestion(face, decided);
+        var topSuggestions = await LoadShownTopSuggestionsAsync([face], cancellationToken);
         var fieldProvenance = await LoadFaceFieldProvenanceAsync(face.Id, cancellationToken);
         var ordinals = await LoadPerformerFaceOrdinalsAsync([face], cancellationToken);
         return Ok(MapToDto(
             face,
             computedCounts.TryGetValue(face.Id, out var counts) ? counts : null,
-            topSuggestion,
+            topSuggestions.GetValueOrDefault(face.Id),
             fieldProvenance,
             ordinals.TryGetValue(face.Id, out var ord) ? ord : null));
     }
@@ -928,15 +927,8 @@ public partial class FacesController(
 
         var ranked = await BuildRankedSuggestionsAsync(id, maxResults, cancellationToken);
         await SyncStoredTopSuggestionAsync(face, ranked.FirstOrDefault(), cancellationToken);
-        if (principalAccessor?.Current is { } principal
-            && (!principal.Has(Permissions.PerformersRead) || principal.ReadRestrictedEntityKinds.Contains(EntityKinds.Performer)
-                || principal.Kind == PrincipalKind.ShareLink))
-        {
-            var ids = ranked.Select(ResolveLocalPerformerId).OfType<int>().ToArray();
-            var visible = await db.Performers.Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToListAsync(cancellationToken);
-            ranked = ranked.Where(s => ResolveLocalPerformerId(s) is not int local || visible.Contains(local)).ToList();
-        }
-        return Ok(ranked);
+        var hidden = await LoadHiddenPerformerIdsAsync(ranked.Select(ResolveLocalPerformerId), cancellationToken);
+        return Ok(ranked.Where(s => ResolveLocalPerformerId(s) is not int local || !hidden.Contains(local)).ToList());
     }
 
     [HttpPost]
@@ -995,6 +987,9 @@ public partial class FacesController(
             TopSuggestionCandidateCount,
             cancellationToken,
             includeReferenceMatches: true);
+
+        var hiddenPerformerIds = await LoadHiddenPerformerIdsAsync(
+            suggestionsByFaceId.Values.SelectMany(items => items).Select(ResolveLocalPerformerId), cancellationToken);
 
         // Each linked face stages rows for every host it appears on, so a large selection is saved in chunks with the
         // tracker cleared between them, keeping memory and held locks bounded by the chunk rather than the selection.
@@ -1075,6 +1070,14 @@ public partial class FacesController(
                     changedTopMatchFaceIds.Add(faceId);
                     continue;
                 }
+
+                // The list shows no suggestion when the user cannot read its performer, so there is nothing to link.
+                if (top is not null && ResolveLocalPerformerId(top) is int topPerformerId && hiddenPerformerIds.Contains(topPerformerId))
+                {
+                    skipped.Add(new FaceBatchSkippedDto(faceId, "No linkable top suggestion was available."));
+                    continue;
+                }
+
                 var conflictGroupId = top?.ConflictGroupId;
                 var conflictCandidates = string.IsNullOrEmpty(conflictGroupId)
                     ? []
@@ -1087,12 +1090,15 @@ public partial class FacesController(
                         continue;
                     }
 
-                    if (dto.MergeConflicting)
+                    // Merging adds the names of the other matches to the top one, so it leaves out a performer the user
+                    // cannot read. With none left to merge, the top match is linked directly.
+                    var secondaryIds = conflictCandidates
+                        .Where(item => item.PerformerId != top.PerformerId
+                            && !(ResolveLocalPerformerId(item) is int localId && hiddenPerformerIds.Contains(localId)))
+                        .Select(item => item.PerformerId)
+                        .ToList();
+                    if (dto.MergeConflicting && secondaryIds.Count > 0)
                     {
-                        var secondaryIds = conflictCandidates
-                            .Where(item => item.PerformerId != top.PerformerId)
-                            .Select(item => item.PerformerId)
-                            .ToList();
                         var mergeDecision = new FaceSuggestionDecisionDto(top.PerformerId, FaceSuggestionDecisionValues.Merge, SecondaryPerformerIds: secondaryIds);
                         var mergeOutcome = await TryHandleProviderSuggestionDecisionAsync(faceId, mergeDecision, FaceSuggestionDecisionValues.Merge, cancellationToken);
                         if (mergeOutcome is { Succeeded: true }) { succeeded.Add(faceId); continue; }
@@ -1125,7 +1131,7 @@ public partial class FacesController(
                 }
 
                 var suggestion = ordered
-                    .FirstOrDefault(item => ResolveLocalPerformerId(item).HasValue);
+                    .FirstOrDefault(item => ResolveLocalPerformerId(item) is int localId && !hiddenPerformerIds.Contains(localId));
                 var performerId = suggestion is null ? null : ResolveLocalPerformerId(suggestion);
                 if (performerId.HasValue)
                 {
@@ -2809,10 +2815,44 @@ public partial class FacesController(
         return overrides;
     }
 
-    private static FaceTopSuggestionDto? ResolveTopSuggestion(Face face, IReadOnlyDictionary<int, FaceTopSuggestionDto?> decidedOverrides)
-        => decidedOverrides.TryGetValue(face.Id, out var replacement)
-            ? replacement
-            : MapStoredTopSuggestion(face);
+    /// <summary>The top suggestion to show the current user for each face that has one.</summary>
+    private async Task<Dictionary<int, FaceTopSuggestionDto>> LoadShownTopSuggestionsAsync(
+        IReadOnlyCollection<Face> faces,
+        CancellationToken cancellationToken)
+    {
+        var decided = await ResolveDecidedTopSuggestionsAsync(faces, cancellationToken);
+        var shown = new Dictionary<int, FaceTopSuggestionDto>(faces.Count);
+        foreach (var face in faces)
+        {
+            if ((decided.TryGetValue(face.Id, out var replacement) ? replacement : MapStoredTopSuggestion(face)) is { } suggestion)
+                shown[face.Id] = suggestion;
+        }
+
+        await RemoveHiddenPerformersAsync(shown, cancellationToken);
+        return shown;
+    }
+
+    private async Task RemoveHiddenPerformersAsync(Dictionary<int, FaceTopSuggestionDto> suggestions, CancellationToken cancellationToken)
+    {
+        var hidden = await LoadHiddenPerformerIdsAsync(suggestions.Values.Select(item => item.LocalPerformerId), cancellationToken);
+        foreach (var (faceId, suggestion) in suggestions)
+        {
+            if (suggestion.LocalPerformerId is int local && hidden.Contains(local))
+                suggestions.Remove(faceId);
+        }
+    }
+
+    /// <summary>The given local performers that the current user cannot read.</summary>
+    private async Task<HashSet<int>> LoadHiddenPerformerIdsAsync(IEnumerable<int?> localPerformerIds, CancellationToken cancellationToken)
+    {
+        if (!FaceTopSuggestionService.NeedsPerformerCheck(principalAccessor?.Current))
+            return [];
+
+        var ids = localPerformerIds.OfType<int>().ToHashSet();
+        if (ids.Count > 0)
+            ids.ExceptWith(await db.Performers.Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToListAsync(cancellationToken));
+        return ids;
+    }
 
     private async Task SaveLinkedBatchAsync(int[] ids, IReadOnlyDictionary<int, Face> faces, CancellationToken ct)
     {
@@ -2952,6 +2992,8 @@ public partial class FacesController(
                 topSuggestions[faceId] = MapTopSuggestion(top);
             }
         }
+
+        await RemoveHiddenPerformersAsync(topSuggestions, cancellationToken);
         return topSuggestions;
     }
 
