@@ -197,8 +197,8 @@ public class VideoEngagementControllerTests
                 VideoLevel = 183,
                 BitDepth = 8,
                 IndexAtStart = true,
-                AudioTracks = [new VideoFileAudioTrack { Codec = "aac", Channels = 2, Language = "eng", IsDefault = true }],
-                SubtitleTracks = [],
+                AudioTracks = [new VideoFileAudioTrack { Codec = "aac", Channels = 2, Language = "eng", IsDefault = true, IsOriginal = true, IsVisualImpaired = true }],
+                SubtitleTracks = [new VideoFileSubtitleTrack { Codec = "mov_text", IsForced = true, IsCommentary = true, IsDub = true, IsHearingImpaired = true }],
             },
         });
         context.Videos.Add(video);
@@ -214,7 +214,10 @@ public class VideoEngagementControllerTests
         Assert.Equal((2, "hvc1", "Main", 183, 8, true), (probe.ProbeVersion, probe.VideoCodecTag, probe.VideoProfile, probe.VideoLevel, probe.BitDepth, probe.IndexAtStart));
         var track = Assert.Single(probe.AudioTracks!);
         Assert.Equal(("aac", 2, "eng", true), (track.Codec, track.Channels, track.Language, track.IsDefault));
-        Assert.Empty(probe.SubtitleTracks!);
+        Assert.Equal((false, false, true, false, true), (track.IsCommentary, track.IsDub, track.IsOriginal, track.IsHearingImpaired, track.IsVisualImpaired));
+        var subtitle = Assert.Single(probe.SubtitleTracks!);
+        Assert.Equal(("mov_text", false, true), (subtitle.Codec, subtitle.IsDefault, subtitle.IsForced));
+        Assert.Equal((true, true, false, true, false), (subtitle.IsCommentary, subtitle.IsDub, subtitle.IsOriginal, subtitle.IsHearingImpaired, subtitle.IsVisualImpaired));
     }
 
     [Fact]

@@ -7589,7 +7589,17 @@ namespace Cove.Data.Migrations
                                     b2.Property<string>("Codec")
                                         .IsRequired();
 
+                                    b2.Property<bool>("IsCommentary");
+
                                     b2.Property<bool>("IsDefault");
+
+                                    b2.Property<bool>("IsDub");
+
+                                    b2.Property<bool>("IsHearingImpaired");
+
+                                    b2.Property<bool>("IsOriginal");
+
+                                    b2.Property<bool>("IsVisualImpaired");
 
                                     b2.Property<string>("Language");
 
@@ -7617,9 +7627,19 @@ namespace Cove.Data.Migrations
                                     b2.Property<string>("Codec")
                                         .IsRequired();
 
+                                    b2.Property<bool>("IsCommentary");
+
                                     b2.Property<bool>("IsDefault");
 
+                                    b2.Property<bool>("IsDub");
+
                                     b2.Property<bool>("IsForced");
+
+                                    b2.Property<bool>("IsHearingImpaired");
+
+                                    b2.Property<bool>("IsOriginal");
+
+                                    b2.Property<bool>("IsVisualImpaired");
 
                                     b2.Property<string>("Language");
 

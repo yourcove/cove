@@ -449,6 +449,11 @@ internal sealed partial class ScanVideoProcessor(
         Language = ReadTag(stream, "language"),
         Title = ReadTag(stream, "title"),
         IsDefault = ReadDisposition(stream, "default"),
+        IsCommentary = ReadDisposition(stream, "comment"),
+        IsDub = ReadDisposition(stream, "dub"),
+        IsOriginal = ReadDisposition(stream, "original"),
+        IsHearingImpaired = ReadDisposition(stream, "hearing_impaired"),
+        IsVisualImpaired = ReadDisposition(stream, "visual_impaired"),
     };
 
     private static VideoFileSubtitleTrack ReadSubtitleTrack(JsonElement stream) => new()
@@ -458,6 +463,11 @@ internal sealed partial class ScanVideoProcessor(
         Title = ReadTag(stream, "title"),
         IsDefault = ReadDisposition(stream, "default"),
         IsForced = ReadDisposition(stream, "forced"),
+        IsCommentary = ReadDisposition(stream, "comment"),
+        IsDub = ReadDisposition(stream, "dub"),
+        IsOriginal = ReadDisposition(stream, "original"),
+        IsHearingImpaired = ReadDisposition(stream, "hearing_impaired"),
+        IsVisualImpaired = ReadDisposition(stream, "visual_impaired"),
     };
 
     // ffprobe writes "unknown" for values it could not determine; "und" is the undetermined language code.

@@ -161,6 +161,16 @@ public class VideoFileAudioTrack
     public string? Language { get; set; }
     public string? Title { get; set; }
     public bool IsDefault { get; set; }
+    /// <summary>The file marks the track as commentary.</summary>
+    public bool IsCommentary { get; set; }
+    /// <summary>The file marks the track as dubbed or translated.</summary>
+    public bool IsDub { get; set; }
+    /// <summary>The file marks the track as the original language.</summary>
+    public bool IsOriginal { get; set; }
+    /// <summary>The file marks the track as made for people who are deaf or hard of hearing.</summary>
+    public bool IsHearingImpaired { get; set; }
+    /// <summary>The file marks the track as made for people who are blind or have low vision, such as an audio description.</summary>
+    public bool IsVisualImpaired { get; set; }
 }
 
 /// <summary>An embedded subtitle stream inside a <see cref="VideoFile"/>.</summary>
@@ -173,6 +183,16 @@ public class VideoFileSubtitleTrack
     public string? Title { get; set; }
     public bool IsDefault { get; set; }
     public bool IsForced { get; set; }
+    /// <summary>The file marks the track as commentary.</summary>
+    public bool IsCommentary { get; set; }
+    /// <summary>The file marks the track as dubbed or translated.</summary>
+    public bool IsDub { get; set; }
+    /// <summary>The file marks the track as the original language.</summary>
+    public bool IsOriginal { get; set; }
+    /// <summary>The file marks the track as made for people who are deaf or hard of hearing.</summary>
+    public bool IsHearingImpaired { get; set; }
+    /// <summary>The file marks the track as made for people who are blind or have low vision, such as an audio description.</summary>
+    public bool IsVisualImpaired { get; set; }
 }
 
 public class ImageFile : BaseFileEntity

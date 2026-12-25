@@ -1330,6 +1330,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 Language = track.Language,
                 Title = track.Title,
                 IsDefault = track.IsDefault,
+                IsCommentary = track.IsCommentary,
+                IsDub = track.IsDub,
+                IsOriginal = track.IsOriginal,
+                IsHearingImpaired = track.IsHearingImpaired,
+                IsVisualImpaired = track.IsVisualImpaired,
             }).ToList()
             : null,
         SubtitleTracks = includeTracks
@@ -1340,6 +1345,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 Title = track.Title,
                 IsDefault = track.IsDefault,
                 IsForced = track.IsForced,
+                IsCommentary = track.IsCommentary,
+                IsDub = track.IsDub,
+                IsOriginal = track.IsOriginal,
+                IsHearingImpaired = track.IsHearingImpaired,
+                IsVisualImpaired = track.IsVisualImpaired,
             }).ToList()
             : null,
     };

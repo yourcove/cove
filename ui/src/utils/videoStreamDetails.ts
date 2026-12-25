@@ -47,6 +47,17 @@ export function isInterlaced(probe: VideoFileProbe | null | undefined): boolean 
   return order != null && order !== "" && order !== "progressive";
 }
 
+/** What the file marks a track as. "Commentary" is left out when the track's title already says it. */
+function describeTrackPurpose(track: VideoFileAudioTrack | VideoFileSubtitleTrack): string[] {
+  const parts: string[] = [];
+  if (track.isCommentary && !/commentary/i.test(track.title ?? "")) parts.push("commentary");
+  if (track.isDub) parts.push("dub");
+  if (track.isOriginal) parts.push("original language");
+  if (track.isHearingImpaired) parts.push("for the hearing impaired");
+  if (track.isVisualImpaired) parts.push("audio description");
+  return parts;
+}
+
 /** An audio track, such as "aac LC · stereo · 48 kHz · 128 kbps · eng · Commentary · default". */
 export function describeAudioTrack(track: VideoFileAudioTrack): string {
   const parts = [track.profile ? `${track.codec} ${track.profile}` : track.codec];
@@ -56,6 +67,7 @@ export function describeAudioTrack(track: VideoFileAudioTrack): string {
   if (track.bitRate) parts.push(`${Math.round(track.bitRate / 1000)} kbps`);
   if (track.language) parts.push(track.language);
   if (track.title) parts.push(track.title);
+  parts.push(...describeTrackPurpose(track));
   if (track.isDefault) parts.push("default");
   return parts.join(" · ");
 }
@@ -65,6 +77,7 @@ export function describeSubtitleTrack(track: VideoFileSubtitleTrack): string {
   const parts = [track.codec];
   if (track.language) parts.push(track.language);
   if (track.title) parts.push(track.title);
+  parts.push(...describeTrackPurpose(track));
   if (track.isDefault) parts.push("default");
   if (track.isForced) parts.push("forced");
   return parts.join(" · ");

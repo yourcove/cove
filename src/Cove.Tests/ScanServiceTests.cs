@@ -3104,6 +3104,36 @@ public class ScanServiceTests
         Assert.Equal(ScanVideoProcessor.CurrentProbeVersion, videoFile.ProbeMetadata.ProbeVersion);
     }
 
+    [Theory]
+    [InlineData("comment", true, false, false, false, false)]
+    [InlineData("dub", false, true, false, false, false)]
+    [InlineData("original", false, false, true, false, false)]
+    [InlineData("hearing_impaired", false, false, false, true, false)]
+    [InlineData("visual_impaired", false, false, false, false, true)]
+    public void ApplyFfprobeMetadata_ReadsWhatATrackIsMarkedAs(
+        string disposition, bool commentary, bool dub, bool original, bool hearingImpaired, bool visualImpaired)
+    {
+        var videoFile = new VideoFile();
+        var json = $$"""
+        {
+          "format": { "duration": "60" },
+          "streams": [
+            { "codec_type": "audio", "codec_name": "aac", "disposition": { "default": 0, "{{disposition}}": 1 } },
+            { "codec_type": "subtitle", "codec_name": "subrip", "disposition": { "default": 0, "{{disposition}}": 1 } }
+          ]
+        }
+        """;
+
+        ScanService.ApplyFfprobeMetadata(videoFile, json);
+
+        var expected = (commentary, dub, original, hearingImpaired, visualImpaired);
+        var audio = Assert.Single(videoFile.ProbeMetadata.AudioTracks!);
+        var subtitle = Assert.Single(videoFile.ProbeMetadata.SubtitleTracks!);
+        Assert.Equal(expected, (audio.IsCommentary, audio.IsDub, audio.IsOriginal, audio.IsHearingImpaired, audio.IsVisualImpaired));
+        Assert.Equal(expected, (subtitle.IsCommentary, subtitle.IsDub, subtitle.IsOriginal, subtitle.IsHearingImpaired, subtitle.IsVisualImpaired));
+        Assert.False(audio.IsDefault || subtitle.IsDefault || subtitle.IsForced);
+    }
+
     // Nominal and average rates as ffprobe reported them for files in a real library.
     [Theory]
     [InlineData("24000/1001", "414036000/17252159", 24000.0 / 1001)] // constant rate keeps its exact nominal value

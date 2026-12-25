@@ -76,4 +76,23 @@ describe("stream descriptions", () => {
       "subrip · fin · forced",
     );
   });
+
+  it("describes what the file marks a track as", () => {
+    expect(describeAudioTrack({ codec: "aac", isDefault: false, isDub: true, isVisualImpaired: true })).toBe(
+      "aac · dub · audio description",
+    );
+    expect(
+      describeSubtitleTrack({
+        codec: "subrip",
+        isDefault: true,
+        isForced: false,
+        isOriginal: true,
+        isHearingImpaired: true,
+      }),
+    ).toBe("subrip · original language · for the hearing impaired · default");
+    expect(describeAudioTrack({ codec: "aac", isDefault: false, isCommentary: true })).toBe("aac · commentary");
+    expect(
+      describeAudioTrack({ codec: "aac", title: "Director's Commentary", isDefault: false, isCommentary: true }),
+    ).toBe("aac · Director's Commentary");
+  });
 });

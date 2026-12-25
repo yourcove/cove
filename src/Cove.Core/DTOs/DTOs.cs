@@ -778,6 +778,11 @@ public record VideoFileAudioTrackDto
     public string? Language { get; init; }
     public string? Title { get; init; }
     public bool IsDefault { get; init; }
+    public bool IsCommentary { get; init; }
+    public bool IsDub { get; init; }
+    public bool IsOriginal { get; init; }
+    public bool IsHearingImpaired { get; init; }
+    public bool IsVisualImpaired { get; init; }
 }
 
 public record VideoFileSubtitleTrackDto
@@ -787,6 +792,11 @@ public record VideoFileSubtitleTrackDto
     public string? Title { get; init; }
     public bool IsDefault { get; init; }
     public bool IsForced { get; init; }
+    public bool IsCommentary { get; init; }
+    public bool IsDub { get; init; }
+    public bool IsOriginal { get; init; }
+    public bool IsHearingImpaired { get; init; }
+    public bool IsVisualImpaired { get; init; }
 }
 
 public record CaptionDto(int Id, string LanguageCode, string CaptionType, string Filename);

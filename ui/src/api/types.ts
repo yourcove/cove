@@ -1357,6 +1357,11 @@ export interface VideoFileAudioTrack {
   language?: string | null;
   title?: string | null;
   isDefault: boolean;
+  isCommentary?: boolean;
+  isDub?: boolean;
+  isOriginal?: boolean;
+  isHearingImpaired?: boolean;
+  isVisualImpaired?: boolean;
 }
 
 export interface VideoFileSubtitleTrack {
@@ -1365,6 +1370,11 @@ export interface VideoFileSubtitleTrack {
   title?: string | null;
   isDefault: boolean;
   isForced: boolean;
+  isCommentary?: boolean;
+  isDub?: boolean;
+  isOriginal?: boolean;
+  isHearingImpaired?: boolean;
+  isVisualImpaired?: boolean;
 }
 
 export interface Caption {
