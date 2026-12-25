@@ -3848,6 +3848,8 @@ export interface TagFilterCriteria {
   favorite?: boolean;
   rating?: number;
   favoriteCriterion?: BoolCriterion;
+  /** Whether the tag has a stored image or an image override. */
+  hasImageCriterion?: BoolCriterion;
   ratingCriterion?: IntCriterion;
   videoCountCriterion?: IntCriterion;
   videoCountIncludesChildren?: boolean;
@@ -3897,6 +3899,8 @@ export interface StudioFilterCriteria {
   tagIds?: number[];
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  /** Whether the studio has a stored image or an image override. */
+  hasImageCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
   videoCountCriterion?: IntCriterion;
   urlCriterion?: StringCriterion;
@@ -4087,6 +4091,8 @@ export interface GroupFilterCriteria {
   nameCriterion?: StringCriterion;
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  /** Whether the group has its own front image. A picture borrowed from one of its items does not count. */
+  hasImageCriterion?: BoolCriterion;
   durationCriterion?: IntCriterion;
   studiosCriterion?: MultiIdCriterion;
   tagsCriterion?: MultiIdCriterion;
