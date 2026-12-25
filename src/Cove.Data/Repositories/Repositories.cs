@@ -1056,6 +1056,9 @@ public class TagRepository : ITagRepository
             query = FilterHelpers.ApplyRemoteId(query, filter.RemoteIdCriterion, filter.RemoteIdValueCriterion, tag => tag.RemoteIds, remoteId => remoteId.Endpoint, remoteId => remoteId.RemoteId);
 
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, t => t.RemoteIds.Count);
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, t =>
+                (t.ImageBlobId != null && t.ImageBlobId != string.Empty)
+                || (t.ImageOverrideBlobId != null && t.ImageOverrideBlobId != string.Empty));
 
             // Aliases criterion
             query = FilterHelpers.ApplyStringCollection(query, filter.AliasesCriterion, t => t.Aliases.Select(a => a.Alias));
@@ -1618,6 +1621,9 @@ public class StudioRepository : IStudioRepository
             query = FilterHelpers.ApplyRemoteId(query, filter.RemoteIdCriterion, filter.RemoteIdValueCriterion, studio => studio.RemoteIds, remoteId => remoteId.Endpoint, remoteId => remoteId.RemoteId);
 
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, s => s.RemoteIds.Count);
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, s =>
+                (s.ImageBlobId != null && s.ImageBlobId != string.Empty)
+                || (s.ImageOverrideBlobId != null && s.ImageOverrideBlobId != string.Empty));
 
             // Timestamp criteria
             query = FilterHelpers.ApplyTimestamp(query, filter.CreatedAtCriterion, s => s.CreatedAt);
@@ -3296,6 +3302,8 @@ public class GroupRepository : IGroupRepository
                     : query.Where(g => !builtInKeys.Contains(g.QuerySourceKey));
             }
             query = FilterHelpers.ApplyBool(query, filter.ShowInVideoListsCriterion, g => g.ShowInVideoLists);
+            // Only the group's own front image counts, not the item picture its card falls back to.
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, g => g.FrontImageBlobId != null && g.FrontImageBlobId != string.Empty);
             query = FilterHelpers.ApplyNullableTimestamp(query, filter.LastResolvedAtCriterion, g => g.LastResolvedAt);
             query = FilterHelpers.ApplyInt(query, filter.SortOrderCriterion, g => g.SortOrder);
             query = FilterHelpers.ApplyInt(query, filter.CachedItemCountCriterion, g => g.CachedItemCount ?? 0);

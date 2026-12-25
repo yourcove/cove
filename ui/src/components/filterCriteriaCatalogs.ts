@@ -506,6 +506,7 @@ export const TAG_CRITERIA: CriteriaDefinitionList<TagFilterCriteria> = [
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   {
     id: "videoCount",
     label: "Video Count",
@@ -611,6 +612,7 @@ export const STUDIO_CRITERIA: CriteriaDefinitionList<StudioFilterCriteria> = [
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
     id: "videoCount",
@@ -1197,6 +1199,7 @@ export const GROUP_CRITERIA: CriteriaDefinitionList<GroupFilterCriteria> = [
   },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   { id: "director", label: "Director", type: "string", filterKey: "directorCriterion" },
   { id: "description", label: "Description", type: "string", filterKey: "synopsisCriterion" },
   { id: "duration", label: "Duration", type: "duration", filterKey: "durationCriterion" },

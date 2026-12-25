@@ -247,6 +247,24 @@ describe("filter criteria definitions", () => {
     }
   });
 
+  it.each([
+    ["studios", STUDIO_CRITERIA],
+    ["tags", TAG_CRITERIA],
+    ["groups", GROUP_CRITERIA],
+  ] as const)("offers a Has Image condition for %s", (_name, criteria: CriterionDefinition[]) => {
+    expect(criteria).toContainEqual({
+      id: "hasImage",
+      label: "Has Image",
+      type: "bool",
+      filterKey: "hasImageCriterion",
+    });
+    for (const value of [true, false]) {
+      expect(sanitizeFilterCriteria({ hasImageCriterion: { value } }, criteria)).toEqual({
+        hasImageCriterion: { value },
+      });
+    }
+  });
+
   it("does not expose unsupported performer path filtering", () => {
     expect(PERFORMER_CRITERIA.some((criterion) => criterion.id === "path")).toBe(false);
   });

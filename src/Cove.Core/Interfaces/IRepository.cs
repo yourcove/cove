@@ -525,6 +525,8 @@ public class TagFilter
     public MultiIdCriterion? ChildrenCriterion { get; set; }
     public MultiIdCriterion? TagGroupsCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the tag has a stored image or an image override.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
     public StringCriterion? NameCriterion { get; set; }
@@ -578,6 +580,8 @@ public class StudioFilter
     public StringCriterion? RemoteIdValueCriterion { get; set; }
     public IntCriterion? RemoteIdCountCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the studio has a stored image or an image override.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
     public StringCriterion? NameCriterion { get; set; }
@@ -782,6 +786,8 @@ public class GroupFilter
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the group has its own front image. A picture borrowed from one of its items does not count.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public StringCriterion? DirectorCriterion { get; set; }
     public StringCriterion? SynopsisCriterion { get; set; }
     public StringCriterion? KindCriterion { get; set; }
