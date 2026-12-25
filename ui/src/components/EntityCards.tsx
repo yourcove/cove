@@ -3371,12 +3371,15 @@ export function FaceTile({
   onSelect,
   selecting,
   selectionLabel,
+  hideName = false,
   children,
 }: {
   face: Face;
   onClick: (options?: MultiSelectToggleOptions) => void;
   /** Names the face in the selection toggle's accessible name. */
   selectionLabel?: string;
+  /** Leaves out the face's name and update date, for a grid whose `children` already say who the face is. */
+  hideName?: boolean;
   /** The face page tab the tile opens; defaults to the page's first tab. */
   detailTab?: string;
   selected?: boolean;
@@ -3396,7 +3399,8 @@ export function FaceTile({
       selecting={selecting}
       selectionLabel={selectionLabel}
       mediaClassName="aspect-square bg-surface/80"
-      bodyClassName="p-2.5"
+      // Only linked faces get the green line, so a page of unlinked faces under review stays neutral.
+      bodyClassName={hideName && face.performerId ? "border-t-emerald-500/50 p-2.5" : "p-2.5"}
       extensionClassName="border-t border-border/50 p-2.5"
       extensionBeforeFooter
       media={
@@ -3436,19 +3440,23 @@ export function FaceTile({
         </>
       }
       body={
-        <>
-          <h3
-            className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
-            title={title}
-          >
-            {title}
-          </h3>
-          <div className="truncate text-xs text-secondary" title={face.performerId ? undefined : face.performerName}>
-            {face.performerId && face.performerName
-              ? `Updated ${formatDate(face.updatedAt)}`
-              : face.performerName || `Updated ${formatDate(face.updatedAt)}`}
-          </div>
-        </>
+        hideName ? (
+          children
+        ) : (
+          <>
+            <h3
+              className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+              title={title}
+            >
+              {title}
+            </h3>
+            <div className="truncate text-xs text-secondary" title={face.performerId ? undefined : face.performerName}>
+              {face.performerId && face.performerName
+                ? `Updated ${formatDate(face.updatedAt)}`
+                : face.performerName || `Updated ${formatDate(face.updatedAt)}`}
+            </div>
+          </>
+        )
       }
       footer={
         <>
@@ -3478,7 +3486,7 @@ export function FaceTile({
         </>
       }
     >
-      {children}
+      {hideName ? null : children}
     </EntityTileFrame>
   );
 }

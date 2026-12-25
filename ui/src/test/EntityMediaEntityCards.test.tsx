@@ -704,3 +704,43 @@ describe("entity card names", () => {
     expect(screen.getByText(name)).toHaveAttribute("title", name);
   });
 });
+
+describe("FaceTile name", () => {
+  const face = {
+    id: 2,
+    label: "Sample Face",
+    ignored: false,
+    detectionCount: 1,
+    videoCount: 0,
+    imageCount: 0,
+    createdAt: "2026-07-11T00:00:00Z",
+    updatedAt: "2026-07-11T00:00:00Z",
+    appearanceCount: 1,
+    frameSampleCount: 1,
+  };
+
+  it("shows the name and update date by default", () => {
+    render(<FaceTile face={face} onClick={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "Sample Face" })).toBeInTheDocument();
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+  });
+
+  it("leaves both out with hideName but keeps the children and the link's name", () => {
+    render(
+      <FaceTile face={face} onClick={vi.fn()} hideName>
+        <span>Card details</span>
+      </FaceTile>,
+    );
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Card details")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Open face Sample Face" })).toBeInTheDocument();
+  });
+
+  it("marks only linked faces with hideName", () => {
+    const { container, rerender } = render(<FaceTile face={face} onClick={vi.fn()} hideName />);
+    expect(container.querySelector(".card-body")).not.toHaveClass("border-t-emerald-500/50");
+    rerender(<FaceTile face={{ ...face, performerId: 4, performerName: "Sample" }} onClick={vi.fn()} hideName />);
+    expect(container.querySelector(".card-body")).toHaveClass("border-t-emerald-500/50");
+  });
+});
