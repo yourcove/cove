@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Cove.Core.Entities;
 using Cove.Core.Enums;
 using Cove.Core.Interfaces;
+using Cove.Data.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cove.Data.Repositories;
@@ -87,7 +88,10 @@ public class FaceRepository : IFaceRepository
         query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, face => face.ImageCount);
         query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Face, null, filter.CustomFieldCriteria);
         query = FilterHelpers.ApplyBool(query, filter.HasCoverCriterion, face => face.CoverBlobId != null && face.CoverBlobId != "");
-        query = FilterHelpers.ApplyBool(query, filter.HasSuggestionCriterion, face => face.TopSuggestionPerformerId != null);
+        query = FilterHelpers.ApplyBool(query, filter.HasSuggestionCriterion, NeedsPerformerCheck(_db)
+            ? face => face.TopSuggestionPerformerId != null
+                && (face.TopSuggestionLocalPerformerId == null || _db.Performers.Any(performer => performer.Id == face.TopSuggestionLocalPerformerId))
+            : face => face.TopSuggestionPerformerId != null);
 
         var hasTopSuggestionFilter = filter.MinSuggestionConfidence.HasValue
             || filter.SuggestionConfidenceCriterion != null
@@ -128,6 +132,9 @@ public class FaceRepository : IFaceRepository
         return await PageAsync(sortedQuery, findFilter, ct);
     }
 
+    private static bool NeedsPerformerCheck(CoveContext db)
+        => FaceTopSuggestionService.NeedsPerformerCheck(db.CurrentPrincipalForReadOptimization);
+
     /// <summary>The faces whose stored top suggestion is the one the current user sees on them.</summary>
     private IQueryable<Face> WithShownTopSuggestion(IQueryable<Face> query)
     {
@@ -143,6 +150,11 @@ public class FaceRepository : IFaceRepository
                 decision.FaceId == face.Id
                 && decision.UserId == decisionUserId
                 && decision.PerformerId == face.TopSuggestionPerformerId));
+
+        // The list leaves out a suggested local performer the user cannot read, so no search or filter may reveal it.
+        if (NeedsPerformerCheck(_db))
+            query = query.Where(face => face.TopSuggestionLocalPerformerId == null
+                || _db.Performers.Any(performer => performer.Id == face.TopSuggestionLocalPerformerId));
 
         return query;
     }
@@ -210,6 +222,17 @@ public class FaceRepository : IFaceRepository
             "appearance" => query.OrderBy(face => face.MergedIntoFaceId != null).ThenByDescending(face => face.AppearanceCount).ThenByDescending(face => face.FrameSampleCount).ThenBy(face => face.Label).ThenBy(face => face.Id),
             // Suggestion review ordering: unlinked faces with the strongest suggestions first; direction-agnostic.
             // Match the cards' half-up rounding. Keep namesakes separate and ignore refresh timestamps.
+            // A suggestion the user cannot read sorts as if the face had none, so its place does not reveal it.
+            "suggestion_confidence" when NeedsPerformerCheck(db) => query
+                // One join, because a subquery would run again for each of the sort keys.
+                .LeftJoin(db.Performers, face => face.TopSuggestionLocalPerformerId, performer => (int?)performer.Id,
+                    (face, performer) => new { Face = face, Shown = face.TopSuggestionLocalPerformerId == null || performer != null })
+                .OrderBy(row => row.Face.PerformerId != null)
+                .ThenByDescending(row => Math.Floor(((row.Shown ? row.Face.TopSuggestionConfidence : null) ?? -1f) + 0.5))
+                .ThenBy(row => NaturalSort.Key(row.Shown ? row.Face.TopSuggestionPerformerName : null))
+                .ThenBy(row => row.Shown ? row.Face.TopSuggestionPerformerId : null)
+                .ThenBy(row => row.Face.Id)
+                .Select(row => row.Face),
             "suggestion_confidence" => query.OrderBy(face => face.PerformerId != null)
                 .ThenByDescending(face => Math.Floor((face.TopSuggestionConfidence ?? -1f) + 0.5))
                 .ThenBy(face => NaturalSort.Key(face.TopSuggestionPerformerName))

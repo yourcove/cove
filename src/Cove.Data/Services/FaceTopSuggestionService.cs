@@ -1,3 +1,4 @@
+using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
@@ -40,6 +41,16 @@ public sealed class FaceTopSuggestionService(
     /// <summary>The top suggestion to show, or null when it falls below <see cref="MinimumConfidence"/>.</summary>
     public static T? Shown<T>(T? top) where T : FaceSuggestionDto
         => top is not null && top.Confidence >= MinimumConfidence ? top : null;
+
+    /// <summary>
+    /// Whether some performers can be hidden from the user, so that a suggested local performer needs a check
+    /// against the performers the user can read before its name is shown or searched.
+    /// </summary>
+    internal static bool NeedsPerformerCheck(CovePrincipal? principal)
+        => principal is not null
+            && (!principal.Has(Permissions.PerformersRead)
+                || principal.ReadRestrictedEntityKinds.Contains(EntityKinds.Performer)
+                || principal.Kind == PrincipalKind.ShareLink);
 
     /// <summary>Whether any face provider can suggest performers yet.</summary>
     public bool HasSuggesters => ActiveSuggesters().Count > 0;

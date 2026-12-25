@@ -1045,6 +1045,8 @@ public sealed class FaceSuggestionControllerTests
         var result = await evidence.GetSuggestions(conflict.Id, cancellationToken: ct);
         var visible = Assert.IsAssignableFrom<IReadOnlyList<FaceSuggestionDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
         Assert.Equal(target.Id, Assert.Single(visible).PerformerId);
+        Assert.Null(await ReadTopSuggestionNameAsync(controller, conflict.Id));
+        Assert.Equal("Reference", await ReadTopSuggestionNameAsync(controller, external.Id));
         var limited = await Page("conflicts");
         Assert.Equal(1, limited.TotalCount);
         Assert.Equal(external.Id, Assert.Single(limited.Items).Face.Id);
@@ -1171,6 +1173,173 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(["face-3"], await SearchAsync("external"));
         Assert.Equal(["face-1", "face-3", "face-4"], await SearchAsync("person"));
         Assert.Equal(["Unrelated"], await SearchAsync("unrelated"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectingALocalPerformerKeepsTheStoredSuggestionForOtherUsers(bool batch)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Sample Person" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        var face = SuggestedFace("Suggested", performer);
+        context.Faces.Add(face);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor, suggestionMaintenance: new FaceTopSuggestionService(context, []));
+
+        if (batch)
+            await controller.BatchLink(new FaceBatchLinkDto(performer.Id, [], [face.Id]), ct);
+        else
+            await controller.RecordSuggestionDecision(face.Id, new FaceSuggestionDecisionDto(performer.Id, FaceSuggestionDecisionValues.Reject), ct);
+
+        Assert.Equal(1, await context.FaceSuggestionDecisions.CountAsync(ct));
+        Assert.Null(await ReadTopSuggestionNameAsync(controller, face.Id));
+        SetCurrentUser(scope.PrincipalAccessor, 11, "other");
+        Assert.Equal("Sample Person", await ReadTopSuggestionNameAsync(controller, face.Id));
+    }
+
+    [Fact]
+    public async Task ListAndSearchHideSuggestedPerformersTheUserCannotRead()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Sample Person" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        var local = SuggestedFace("Local", performer);
+        var external = SuggestedFace("External", performer);
+        external.TopSuggestionPerformerId = -5;
+        external.TopSuggestionLocalPerformerId = null;
+        external.TopSuggestionPerformerName = "External Person";
+        external.TopSuggestionConfidence = 80;
+        // Saved first, so that it comes before the hidden suggestion only when both sort as having none.
+        context.Faces.Add(new Face { Label = "None" });
+        await context.SaveChangesAsync(ct);
+        context.Faces.AddRange(local, external);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        var controller = CreateController(context, scope.PrincipalAccessor);
+
+        async Task<(string, string?)[]> SearchAsync(string? search)
+        {
+            var result = await controller.FindPost(new FilteredQueryRequest<FaceFilter> { FindFilter = new FindFilter { Q = search, Sort = "label" } }, ct);
+            var page = Assert.IsType<PaginatedResponse<FaceDto>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            return page.Items.Select(item => (item.Label!, item.TopSuggestion?.PerformerName)).ToArray();
+        }
+
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        Assert.Equal([("External", "External Person"), ("Local", "Sample Person")], await SearchAsync("person"));
+
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 7,
+            Username = "tester",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Permissions = new HashSet<string>([PermissionKeys.FacesRead, PermissionKeys.ImagesRead, PermissionKeys.VideosRead], StringComparer.OrdinalIgnoreCase),
+        });
+        Assert.Equal([("External", "External Person"), ("Local", null), ("None", null)], await SearchAsync(null));
+        Assert.Equal([("External", "External Person")], await SearchAsync("person"));
+        Assert.Null(await ReadTopSuggestionNameAsync(controller, local.Id));
+        Assert.Equal("External Person", await ReadTopSuggestionNameAsync(controller, external.Id));
+
+        // Neither the filters nor the order of the default sort may tell which face has the hidden suggestion.
+        async Task<string[]> ListAsync(FaceFilter filter)
+            => (await new FaceRepository(context).FindAsync(filter, new FindFilter { Sort = "suggestion_confidence" }, ct)).Items.Select(face => face.Label!).ToArray();
+        Assert.Equal(["External"], await ListAsync(new FaceFilter { HasSuggestionCriterion = new BoolCriterion { Value = true } }));
+        Assert.Equal(["None", "Local"], await ListAsync(new FaceFilter { HasSuggestionCriterion = new BoolCriterion { Value = false } }));
+        Assert.Equal(["External"], await ListAsync(new FaceFilter { MinSuggestionConfidence = 50 }));
+        Assert.Equal(["External", "None", "Local"], await ListAsync(new FaceFilter()));
+
+        // The order with the check is the order without it when nothing is hidden, and it keeps the linked performer.
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 7,
+            Username = "tester",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Permissions = new HashSet<string>([PermissionKeys.All], StringComparer.OrdinalIgnoreCase),
+            ReadRestrictedEntityKinds = new HashSet<string> { EntityKinds.Performer },
+        });
+        context.Faces.Add(new Face { Label = "Linked", PerformerId = performer.Id });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        Assert.Equal(["Local", "External", "None", "Linked"], await ListAsync(new FaceFilter()));
+        var (faces, _) = await new FaceRepository(context).FindAsync(null, new FindFilter { Sort = "suggestion_confidence" }, ct);
+        Assert.Equal("Sample Person", faces[^1].Performer?.Name);
+    }
+
+    [Fact]
+    public async Task BatchLinkTopSuggestion_SkipsAPerformerTheUserCannotRead()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var performer = new Performer { Name = "Sample Person" };
+        context.Performers.Add(performer);
+        await context.SaveChangesAsync(ct);
+        var face = SuggestedFace("Suggested", performer);
+        context.Faces.Add(face);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 7,
+            Username = "tester",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Permissions = new HashSet<string>([PermissionKeys.FacesRead, PermissionKeys.FacesWrite], StringComparer.OrdinalIgnoreCase),
+        });
+        var controller = CreateController(context, scope.PrincipalAccessor,
+            new StubFaceSuggester([new FaceSuggestionDto(performer.Id, performer.Name, null, 90, "match", [])]));
+
+        var result = await controller.BatchLinkTopSuggestion(new FaceBatchLinkTopSuggestionDto([face.Id]), ct);
+
+        var outcome = Assert.IsType<FaceBatchOperationResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Empty(outcome.Succeeded);
+        Assert.Equal("No linkable top suggestion was available.", Assert.Single(outcome.Skipped).Reason);
+
+        // A visible reference match that competes with the hidden performer is linked, not merged with the hidden one.
+        var handler = new StubDecisionHandler(context) { LinkTo = performer.Id };
+        context.ChangeTracker.Clear();
+        await context.Faces.ExecuteUpdateAsync(setters => setters
+            .SetProperty(item => item.TopSuggestionPerformerId, -5)
+            .SetProperty(item => item.TopSuggestionLocalPerformerId, (int?)null), ct);
+        controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance,
+            [new StubFaceSuggester([
+                new FaceSuggestionDto(-5, "Reference", null, 95, "match", [], ConflictGroupId: "group"),
+                new FaceSuggestionDto(performer.Id, performer.Name, null, 90, "match", [], ConflictGroupId: "group"),
+            ])],
+            principalAccessor: scope.PrincipalAccessor, faceSuggestionDecisionHandlers: [handler]);
+        await controller.BatchLinkTopSuggestion(new FaceBatchLinkTopSuggestionDto([face.Id], LinkConflicting: true, MergeConflicting: true), ct);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal((-5, FaceSuggestionDecisionValues.Accept), (request.PerformerId, request.Decision));
+    }
+
+    private static Face SuggestedFace(string label, Performer performer) => new()
+    {
+        Label = label,
+        TopSuggestionPerformerId = performer.Id,
+        TopSuggestionLocalPerformerId = performer.Id,
+        TopSuggestionPerformerName = performer.Name,
+        TopSuggestionConfidence = 90,
+        TopSuggestionComputedAt = DateTime.UtcNow,
+    };
+
+    private static async Task<string?> ReadTopSuggestionNameAsync(FacesController controller, int faceId)
+    {
+        var result = await controller.GetById(faceId, TestContext.Current.CancellationToken);
+        return Assert.IsType<FaceDto>(Assert.IsType<OkObjectResult>(result.Result).Value).TopSuggestion?.PerformerName;
     }
 
     [Fact]
@@ -1791,8 +1960,11 @@ public sealed class FaceSuggestionControllerTests
     {
         public int? LinkTo { get; set; }
 
+        public List<FaceSuggestionDecisionRequest> Requests { get; } = [];
+
         public async Task<FaceSuggestionDecisionOutcome> TryHandleAsync(FaceSuggestionDecisionRequest request, CancellationToken cancellationToken = default)
         {
+            Requests.Add(request);
             await context.Faces
                 .Where(face => face.Id == request.FaceId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(face => face.PerformerId, LinkTo), cancellationToken);

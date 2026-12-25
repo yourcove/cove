@@ -217,6 +217,41 @@ public sealed class QuotedPhraseSearchTests(CovePostgresDatabase database) : ICl
         Assert.Equal(["Indigo Meadow", "Linked"], Sorted((await new FaceRepository(db).FindAsync(null, find, Ct)).Items, item => item.Label));
     }
 
+    [Theory]
+    [InlineData("sample-12345")]
+    [InlineData("sample-123")]
+    [InlineData("12345")]
+    [InlineData("\"sample-12345\"")]
+    public async Task Lists_MatchANumberAfterAHyphen(string search)
+    {
+        await using var db = database.CreateContext();
+        db.AddRange(
+            new Face { Label = "sample-12345" },
+            new Face { Label = "sample-67890" },
+            new Video { Title = "sample-12345" },
+            new Video { Title = "sample-67890" });
+        await db.SaveChangesAsync(Ct);
+        var find = new FindFilter { Q = search };
+
+        Assert.Equal(["sample-12345"], (await new FaceRepository(db).FindAsync(null, find, Ct)).Items.Select(face => face.Label).Distinct());
+        Assert.Equal(["sample-12345"], (await new VideoRepository(db).FindAsync(null, find, Ct)).Items.Select(video => video.Title).Distinct());
+    }
+
+    [Fact]
+    public async Task Lists_MatchADateButNotTheStartOfItsDayOrMonth()
+    {
+        await using var db = database.CreateContext();
+        db.AddRange(new Video { Title = "Zephyrine 2031-05-17" }, new Video { Title = "Zephyrine part-1" });
+        await db.SaveChangesAsync(Ct);
+
+        async Task<string?[]> TitlesAsync(string search)
+            => (await new VideoRepository(db).FindAsync(null, new FindFilter { Q = search }, Ct)).Items.Select(video => video.Title).ToArray();
+
+        Assert.Equal(["Zephyrine 2031-05-17"], await TitlesAsync("2031-05-17"));
+        Assert.Equal(["Zephyrine 2031-05-17"], await TitlesAsync("zephyrine 17"));
+        Assert.Equal(["Zephyrine part-1"], await TitlesAsync("zephyrine 1"));
+    }
+
     [Fact]
     public async Task MediaLists_MatchAQuotedPhraseInTextRelatedNameOrPath()
     {
