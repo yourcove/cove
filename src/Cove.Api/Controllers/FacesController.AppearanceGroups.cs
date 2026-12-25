@@ -148,7 +148,12 @@ public partial class FacesController
             .GroupBy(link => link.ImageId)
             .ToDictionary(
                 group => group.Key,
-                group => group.OrderByDescending(link => imagesInGallery[link.GalleryId]).ThenBy(link => link.GalleryId).First().GalleryId);
+                // Two copies of a gallery hold the same images. The one with a date can be placed in the list.
+                group => group
+                    .OrderByDescending(link => imagesInGallery[link.GalleryId])
+                    .ThenByDescending(link => galleries[link.GalleryId].Date.HasValue)
+                    .ThenBy(link => link.GalleryId)
+                    .First().GalleryId);
 
         var videos = await LoadVideoMediaAsync(videoIds, cancellationToken);
         var looseImageIds = imageIds.Where(imageId => !galleryByImage.ContainsKey(imageId)).ToArray();

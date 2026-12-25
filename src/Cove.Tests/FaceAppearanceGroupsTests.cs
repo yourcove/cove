@@ -50,6 +50,22 @@ public sealed class FaceAppearanceGroupsTests
         Assert.Equal(["Shared", "Second"], gallery.Items.Select(item => item.Appearance.Title));
     }
 
+    [Fact]
+    public async Task OfTwoGalleriesWithTheSameImages_TheDatedOneIsShown()
+    {
+        await using var scope = await Scope.CreateAsync();
+        var face = scope.AddFace();
+        var undated = scope.AddGallery("Copy", null);
+        await scope.SaveAsync();
+        var dated = scope.AddGallery("Original", new DateOnly(2024, 5, 4));
+        var image = scope.AddImage("Image", undated, dated);
+        await scope.SaveAsync();
+        scope.AddAppearance(face, FaceAppearanceHostType.Image, image.Id, "k");
+        await scope.SaveAsync();
+
+        Assert.Equal(dated.Id, Assert.Single((await scope.GroupsAsync(face.Id)).Items).Id);
+    }
+
     [Theory]
     [InlineData("desc", new[] { "New", "Old", "Undated" })]
     [InlineData("asc", new[] { "Old", "New", "Undated" })]
