@@ -3174,6 +3174,36 @@ public class VideoFilterBehaviorTests
         Assert.Equal([nameof(Image.MaxFileSize)], Assert.IsType<string[]>(index.FindAnnotation("Npgsql:IndexInclude")!.Value));
     }
 
+    [Fact]
+    [RequiresPostgres]
+    public async Task ImageAggregateAsync_ReadsTheTotalsFromTheCoveringIndexAlone()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var explainer = new TotalsPlanInterceptor();
+        await using var context = await CreateContextAsync(database, options => options.AddInterceptors(explainer));
+        static Image ImageIn(string folder) => new()
+        {
+            Files = [new ImageFile { Basename = "still.jpg", ParentFolder = new Folder { Path = folder, ModTime = DateTime.UtcNow }, Format = "jpg", Size = 1024, ModTime = DateTime.UtcNow }],
+        };
+        context.Images.AddRange(ImageIn(@"C:\library"), ImageIn(@"D:\other"), ImageIn(@"D:\more"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await context.Database.ExecuteSqlRawAsync("VACUUM ANALYZE images", TestContext.Current.CancellationToken);
+        // Above the limit, the files of the folder are joined.
+        var repository = new ImageRepository(context) { FolderImageLimit = 0 };
+        Task<ImageAggregate> TotalsAsync(CriterionModifier modifier) => repository.AggregateAsync(
+            new ImageFilter { PathCriterion = new StringCriterion { Value = @"C:\library", Modifier = modifier } }, null, TestContext.Current.CancellationToken);
+
+        // With a table this small a sequential scan is cheapest, so rule it out to see which index can serve the sums.
+        await using var transaction = await context.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await context.Database.ExecuteSqlRawAsync("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off", TestContext.Current.CancellationToken);
+
+        Assert.Equal(new ImageAggregate(3, 3072), await repository.AggregateAsync(null, null, TestContext.Current.CancellationToken));
+        Assert.Equal(new ImageAggregate(1, 1024), await TotalsAsync(CriterionModifier.UnderPath));
+        Assert.Equal(new ImageAggregate(2, 2048), await TotalsAsync(CriterionModifier.NotUnderPath));
+        Assert.Equal(3, explainer.Plans.Count);
+        Assert.All(explainer.Plans, plan => Assert.Contains("Index Only Scan using \"IX_images_Id_totals\" on images", plan, StringComparison.Ordinal));
+    }
+
     // Explains each totals query on its own connection and transaction, with the same parameters, before it runs.
     private sealed class TotalsPlanInterceptor : DbCommandInterceptor
     {

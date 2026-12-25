@@ -2414,7 +2414,8 @@ public class ImageRepository : IImageRepository
     /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
     /// library. Broader filters keep that walk: it usually meets a match soon, and finding all of their matches first
     /// can mean reading every image. A search whose path matches are resolved to ids finds its matches through indexes,
-    /// so its limit is <see cref="PathSubqueryThreshold"/> when that is higher. Tests lower the limits to reach both paths.
+    /// so its limit is <see cref="PathSubqueryThreshold"/> when that is higher. A small folder does this in
+    /// every sort, and a large folder on its own skips it; see <see cref="FolderImageLimit"/>. Tests lower the limits to reach both paths.
     /// </summary>
     internal int FilterFirstLimit { get; init; } = 20_000;
 
@@ -2424,6 +2425,9 @@ public class ImageRepository : IImageRepository
     /// not ask for one may still count.
     /// </summary>
     internal int DeepPageOffset { get; init; } = 10_000;
+
+    /// <summary>A folder filter over at most this many image files is resolved to image ids. Tests lower it to reach the other forms.</summary>
+    internal int FolderImageLimit { get; init; } = 20_000;
 
     private static readonly System.Linq.Expressions.Expression<Func<Image, string?>> DisplayTitleSelector = image =>
         image.Title != null && image.Title != ""
@@ -2584,7 +2588,7 @@ public class ImageRepository : IImageRepository
         => _db.ImageFiles.Where(file => file.ImageId != null)
             .Where(FullTextSearchHelpers.On<ImageFile>(file => file.Path, FullTextSearchHelpers.PathMatches(search.Terms, search.Phrases)));
 
-    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct)
+    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex, bool? MatchesMany)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, bool forTotals = false)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
         var findsMatchesByIndex = false;
@@ -2620,15 +2624,22 @@ public class ImageRepository : IImageRepository
         // Build filter query once (lightweight, no includes)
         var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
         filterQuery = ApplyImageFilters(filterQuery, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
+        var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && filter?.PerformerFilterCriterion == null;
+        (filterQuery, var isLargeFolder) = await ApplyFolderCriterionAsync(filterQuery, filter?.PathCriterion, readsImageRows: !forTotals || !onlyFolder, ct);
+        // Only what the folder tells about the matches of the whole query: other conditions or access rules can leave few.
+        bool? matchesMany = filter?.PathCriterion?.Modifier != CriterionModifier.UnderPath ? null
+            : isLargeFolder == false ? false
+            : isLargeFolder == true && onlyFolder && !ReadsOnlySomeImages(currentPrincipal) ? true
+            : null;
         (filterQuery, findsMatchesByIndex) = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
 
-        return (await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct), findsMatchesByIndex);
+        return (await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct), findsMatchesByIndex, matchesMany);
     }
 
     public async Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var (filterQuery, findsMatchesByIndex) = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, findsMatchesByIndex, matchesMany) = await BuildFilteredQueryAsync(filter, findFilter, ct);
 
         var perPage = findFilter?.PerPage ?? 25;
 
@@ -2647,12 +2658,12 @@ public class ImageRepository : IImageRepository
         var desc = primarySort?.Direction == Core.Enums.SortDirection.Desc
             || (primarySort is null && findFilter?.Direction == Core.Enums.SortDirection.Desc);
 
-        // The read scope may wrap an unfiltered list in IgnoreQueryFilters; any filter adds a Where around that.
-        var isFiltered = filterQuery.Expression is MethodCallExpression { Method.Name: not nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) };
+        var isFiltered = IsFiltered(filterQuery);
         int? matchCount = null;
         // A search needs this in every sort: PostgreSQL cannot tell a rare word from a common one, and walks the
         // sort's index through the whole library looking for the few images that match.
-        if (isFiltered && (sort is "date" or "title" or "path" || !string.IsNullOrWhiteSpace(findFilter?.Q)))
+        // A folder that was resolved to its few images is cheap to sort in any order, and a large one needs no check.
+        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || !string.IsNullOrWhiteSpace(findFilter?.Q)))
         {
             var limit = findsMatchesByIndex ? Math.Max(FilterFirstLimit, PathSubqueryThreshold) : FilterFirstLimit;
             // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
@@ -2725,6 +2736,10 @@ public class ImageRepository : IImageRepository
         return (sorted, totalCount);
     }
 
+    // The read scope may wrap an unfiltered list in IgnoreQueryFilters; any filter adds a Where around that.
+    private static bool IsFiltered(IQueryable<Image> query)
+        => query.Expression is MethodCallExpression { Method.Name: not nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) };
+
     private static bool IgnoresQueryFilters(Expression expression)
     {
         while (expression is MethodCallExpression { Arguments: [var source, ..] } call)
@@ -2750,7 +2765,7 @@ public class ImageRepository : IImageRepository
         using var relativeDates = RelativeDateEvaluation.Begin();
         // Same filtering and ordering as FindAsync, but the ids never leave the lightweight query: no count,
         // no offset and no entity load, so selecting every match costs one projection instead of N pages.
-        var (filterQuery, _) = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct);
 
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2774,7 +2789,7 @@ public class ImageRepository : IImageRepository
     public async Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var (query, _) = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (query, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct, forTotals: true);
 
         return await query.AsNoTracking()
             .GroupBy(_ => 1)
@@ -2822,7 +2837,9 @@ public class ImageRepository : IImageRepository
         if (filter.GalleriesCriterion != null)
             query = FilterHelpers.ApplyMultiId(query, filter.GalleriesCriterion, i => i.ImageGalleries.Select(ig => ig.GalleryId));
 
-        query = ApplyPathCriterion(query, filter.PathCriterion);
+        // A folder condition needs its files first; ApplyFolderCriterionAsync applies it after these.
+        if (!IsFolderCriterion(filter.PathCriterion))
+            query = ApplyPathCriterion(query, filter.PathCriterion);
 
         query = ApplyFingerprintCriterion(query, filter.FingerprintCriterion);
         query = ApplyFingerprintCriterion(query, filter.ChecksumCriterion, "md5");
@@ -3095,6 +3112,39 @@ public class ImageRepository : IImageRepository
         };
     }
 
+    /// <summary>
+    /// Keeps the images with a file in the folder of <paramref name="criterion"/> or below it, or leaves them out.
+    /// The images of a small folder are resolved to ids. For a larger one, joining the files by folder id is fastest
+    /// when nothing else is needed from the image rows, because the totals then come from an index. A page, a search
+    /// or another condition reads those rows anyway, and testing the paths kept on them costs less than the join.
+    /// IsLargeFolder is null when there is no folder condition, or its number of images is not clear.
+    /// </summary>
+    private async Task<(IQueryable<Image> Query, bool? IsLargeFolder)> ApplyFolderCriterionAsync(IQueryable<Image> query, StringCriterion? criterion, bool readsImageRows, CancellationToken ct)
+    {
+        if (!IsFolderCriterion(criterion))
+            return (query, null);
+        var under = criterion!.Modifier == CriterionModifier.UnderPath;
+        var folderFiles = await FolderFiles.FindAsync(_db, [FilterHelpers.NormalizeFolderPathValue(criterion.Value)], ct);
+        var inFolder = folderFiles.Among(_db.ImageFiles.Where(file => file.ImageId != null)).Select(file => file.ImageId!.Value);
+        // Only counted against the limit, so any of them will do; the constant only tells EF Core that this is intended.
+        var ids = await inFolder.OrderBy(_ => 1).Take(FolderImageLimit + 1).ToArrayAsync(ct);
+        if (ids.Length <= FolderImageLimit)
+            return (under ? query.Where(image => ids.Contains(image.Id)) : query.Where(image => !ids.Contains(image.Id)), false);
+        // An image can have several files in the folder, so half the limit in different images counts as
+        // large. That can skip the check for a folder of slightly fewer images than FilterFirstLimit, which only costs time.
+        bool? isLarge = ids.Distinct().Count() > FolderImageLimit / 2 ? true : null;
+        if (readsImageRows)
+            return (ApplyPathCriterion(query, criterion), isLarge);
+        // Leaving out must stay NOT EXISTS: PostgreSQL cannot turn NOT IN into an anti-join.
+        return (under ? query.Where(image => inFolder.Contains(image.Id)) : query.Where(image => !inFolder.Any(id => id == image.Id)), isLarge);
+    }
+
+    private bool ReadsOnlySomeImages(Cove.Core.Auth.CovePrincipal? principal)
+        => _db.CurrentShareLinkIdForReadOptimization is not null || principal?.ReadRestrictedEntityKinds.Contains(EntityKinds.Image) == true;
+
+    private static bool IsFolderCriterion(StringCriterion? criterion)
+        => criterion is { Modifier: CriterionModifier.UnderPath or CriterionModifier.NotUnderPath };
+
     private static IQueryable<Image> ApplyPathCriterion(IQueryable<Image> query, StringCriterion? criterion)
     {
         if (criterion == null) return query;
@@ -3102,7 +3152,9 @@ public class ImageRepository : IImageRepository
         var value = criterion.Value.Replace("\\", "/");
         var pattern = $"%{value}%";
         var exactPattern = $"%\n{value}\n%";
-        var folder = NormalizeFolderPath(value);
+        var folder = FilterHelpers.NormalizeFolderPathValue(value);
+        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
+            folder = folder.ToLowerInvariant();
         var folderExactNeedle = $"\n{folder}\n";
         var folderDescendantNeedle = $"\n{folder}{(folder.EndsWith('/') ? "" : "/")}";
 
@@ -3115,9 +3167,9 @@ public class ImageRepository : IImageRepository
             CriterionModifier.MatchesRegex => query.Where(i => i.FileSearchText != null && Regex.IsMatch(i.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.NotMatchesRegex => query.Where(i => i.FileSearchText == null || !Regex.IsMatch(i.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.UnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(i => i.FileSearchText != null
-                && (i.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) || i.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
+                && (i.FileSearchText.ToLower().Contains(folderExactNeedle) || i.FileSearchText.ToLower().Contains(folderDescendantNeedle))),
             CriterionModifier.NotUnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(i => i.FileSearchText == null
-                || (!i.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) && !i.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
+                || (!i.FileSearchText.ToLower().Contains(folderExactNeedle) && !i.FileSearchText.ToLower().Contains(folderDescendantNeedle))),
             CriterionModifier.UnderPath => query.Where(i => i.FileSearchText != null
                 && (i.FileSearchText.Contains(folderExactNeedle) || i.FileSearchText.Contains(folderDescendantNeedle))),
             CriterionModifier.NotUnderPath => query.Where(i => i.FileSearchText == null
@@ -3127,15 +3179,6 @@ public class ImageRepository : IImageRepository
             _ => query,
         };
     }
-
-    private static string NormalizeFolderPath(string value)
-    {
-        var normalized = value.Replace("\\", "/").Trim();
-        while (normalized.Length > 1 && normalized.EndsWith('/') && !(normalized.Length == 3 && normalized[1] == ':'))
-            normalized = normalized[..^1];
-        return normalized;
-    }
-
 }
 
 public class GroupRepository : IGroupRepository
