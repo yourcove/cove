@@ -7,7 +7,7 @@ import { SortableList } from "../components/SortableList";
 import { CreateModalActions, EditModal, Field, TextInput, TextArea } from "../components/EditModal";
 import { useMultiSelect } from "../hooks/useMultiSelect";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
-import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
+import { usePrefetchBookmarkStates, invalidateAfterBulkSaveForLater } from "../state/bookmarkStates";
 import { Layers } from "lucide-react";
 import { GroupTile } from "../components/EntityCards";
 import { GROUP_CRITERIA } from "../components/filterCriteriaCatalogs";
@@ -151,10 +151,11 @@ export function GroupsPage({ onNavigate }: Props) {
 
   const bulkEditMut = useMutation({
     mutationFn: (values: Record<string, unknown>) => groups.bulkUpdate({ ids: [...selectedIds], ...values } as any),
-    onSuccess: () => {
+    onSuccess: (_result, values) => {
       setShowBulkEdit(false);
       selectNone();
       queryClient.invalidateQueries({ queryKey: ["groups"] });
+      invalidateAfterBulkSaveForLater(queryClient, "group", values);
     },
   });
 

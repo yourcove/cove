@@ -1807,6 +1807,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "GroupIds.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkVideoUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Video, out bookmarkUserId))
+            return Forbid();
+
         var videos = await db.Videos
             .Include(s => s.VideoTags)
             .Include(s => s.VideoPerformers)
@@ -1938,6 +1943,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             foreach (var video in videos)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Video, video.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Video, videos.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(videos.Select(video => video.Id).ToList()));
     }
 

@@ -17,6 +17,7 @@ import { AddToGroupAction } from "./AddToGroupAction";
 import { BulkEditDialog, VIDEO_BULK_FIELDS } from "./BulkEditDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
+import { invalidateAfterBulkSaveForLater } from "../state/bookmarkStates";
 import {
   getBatchDownloadOptionsStorageKey,
   getUndownloadedSelectionItems,
@@ -149,12 +150,13 @@ export function VideoSelectionActions({
       const payload: BulkVideoUpdate = { ids: [...selectedIds], ...(values as Omit<BulkVideoUpdate, "ids">) };
       return videos.bulkUpdate(payload);
     },
-    onSuccess: () => {
+    onSuccess: (_result, values) => {
       setShowBulkEdit(false);
       onSelectNone();
       invalidate();
       // Ratings and favorites set here are the user's engagement, which cards read separately.
       queryClient.invalidateQueries({ queryKey: ["engagement", "video"] });
+      invalidateAfterBulkSaveForLater(queryClient, "video", values);
     },
   });
 

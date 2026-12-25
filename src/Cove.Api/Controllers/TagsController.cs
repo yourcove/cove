@@ -1091,6 +1091,11 @@ public class TagsController(
     [RequiresPermission(Permissions.TagsWrite)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkTagUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Tag, out bookmarkUserId))
+            return Forbid();
+
         var tags = await db.Tags
             .Include(t => t.ParentRelations)
             .Include(t => t.ChildRelations)
@@ -1140,6 +1145,8 @@ public class TagsController(
                 await engagementService.SetFavoriteAsync(AffinityHostType.Tag, tag.Id, dto.Favorite.Value, ct);
 
         await EvictSegmentSpanCachesForTagsAsync(tags.Select(tag => tag.Id), ct);
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Tag, tags.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(tags.Select(tag => tag.Id).ToList()));
     }
 

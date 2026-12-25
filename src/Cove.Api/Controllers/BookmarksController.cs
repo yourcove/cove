@@ -2,6 +2,7 @@ using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
+using Cove.Api.Services;
 using Cove.Data;
 using Cove.Data.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -138,23 +139,5 @@ public class BookmarksController(CoveContext db, ICurrentPrincipalAccessor princ
     }
 
     private bool HasPermission(AffinityHostType hostType)
-    {
-        var permission = hostType switch
-        {
-            AffinityHostType.Video => Permissions.VideosRead,
-            AffinityHostType.Audio => Permissions.AudiosRead,
-            AffinityHostType.Text => Permissions.TextsRead,
-            AffinityHostType.Image => Permissions.ImagesRead,
-            AffinityHostType.Performer => Permissions.PerformersRead,
-            AffinityHostType.Face => Permissions.FacesRead,
-            AffinityHostType.Tag => Permissions.TagsRead,
-            AffinityHostType.Studio => Permissions.StudiosRead,
-            AffinityHostType.Gallery => Permissions.GalleriesRead,
-            AffinityHostType.Group => Permissions.GroupsRead,
-            AffinityHostType.Segment => Permissions.SegmentsRead,
-            _ => null,
-        };
-        return permission is not null && principalAccessor.Current?.Has(permission) == true;
-    }
+        => BulkBookmarks.RequiredPermission(hostType) is { } permission && principalAccessor.Current?.Has(permission) == true;
 }
-

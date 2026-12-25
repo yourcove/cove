@@ -1009,6 +1009,11 @@ public class PerformersController(IPerformerRepository performerRepo, MetadataSe
     [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkPerformerUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Performer, out bookmarkUserId))
+            return Forbid();
+
         var performers = await db.Performers
             .Include(p => p.PerformerTags)
             .Where(p => dto.Ids.Contains(p.Id))
@@ -1066,6 +1071,8 @@ public class PerformersController(IPerformerRepository performerRepo, MetadataSe
             foreach (var performer in performers)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Performer, performer.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Performer, performers.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(performers.Select(performer => performer.Id).ToList()));
     }
 

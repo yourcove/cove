@@ -600,6 +600,11 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
     [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "PerformerIds", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkGalleryUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Gallery, out bookmarkUserId))
+            return Forbid();
+
         var galleries = await db.Galleries
             .Include(g => g.GalleryTags)
             .Include(g => g.GalleryPerformers)
@@ -645,6 +650,8 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
             foreach (var gallery in galleries)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Gallery, gallery.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Gallery, galleries.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(galleries.Select(gallery => gallery.Id).ToList()));
     }
 
