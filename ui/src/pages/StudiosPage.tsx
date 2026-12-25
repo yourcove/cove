@@ -7,6 +7,7 @@ import { CreateModalActions, EditModal, Field, TextInput, TextArea } from "../co
 import { EntityReferenceSelector } from "../components/EntityReferenceSelector";
 import { useMultiSelect } from "../hooks/useMultiSelect";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import { Building2 } from "lucide-react";
 import { STUDIO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import { StudioTagger } from "../components/StudioTagger";
@@ -70,6 +71,10 @@ export function StudiosPage({ onNavigate }: Props) {
   const totalCount = listData.totalCount;
   const isLoading = listData.isLoading;
   const { engagementById } = useEntityEngagementBatch(
+    "studio",
+    items.map((item) => item.id),
+  );
+  usePrefetchBookmarkStates(
     "studio",
     items.map((item) => item.id),
   );

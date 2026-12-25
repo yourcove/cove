@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tags, tagGroups } from "../api/client";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import type { Tag, TagCreate, TagFilterCriteria } from "../api/types";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -107,6 +108,10 @@ export function TagsPage({ onNavigate }: Props) {
   const totalCount = displayMode === "graph" ? (graphData?.totalCount ?? 0) : listData.totalCount;
   const isLoading = displayMode === "graph" ? isGraphLoading : listData.isLoading;
   const { engagementById } = useEntityEngagementBatch(
+    "tag",
+    items.map((item) => item.id),
+  );
+  usePrefetchBookmarkStates(
     "tag",
     items.map((item) => item.id),
   );

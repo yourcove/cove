@@ -326,17 +326,19 @@ describe("mixed group item prefetch", () => {
           { hostType: "video", hostId: 1 },
           { hostType: "audio", hostId: 2 },
           { hostType: "video", hostId: 3 },
-          { hostType: "performer", hostId: 4 },
+          { hostType: "face", hostId: 4 },
+          { hostType: "performer", hostId: 6 },
           { hostType: "group", hostId: 5 },
         ]}
       />,
     );
 
-    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(4));
     expect(batchSpy.mock.calls.map(([request]) => request)).toEqual(
       expect.arrayContaining([
         { hostType: "video", hostIds: [1, 3] },
         { hostType: "audio", hostIds: [2] },
+        { hostType: "performer", hostIds: [6] },
         { hostType: "group", hostIds: [5] },
       ]),
     );

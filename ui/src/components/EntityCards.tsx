@@ -1696,6 +1696,7 @@ export function PerformerTile({
             }
           />
           {engagement ? <RatingBanner rating={engagement.rating} /> : null}
+          {!selecting ? <CardBookmarkButton hostType="performer" hostId={performer.id} /> : null}
           {performer.favorite ? (
             <Heart className="absolute right-1.5 top-1.5 z-[5] h-4 w-4 fill-red-500 text-red-500 drop-shadow-md" />
           ) : null}
@@ -1951,6 +1952,7 @@ export function StudioTile({
             }
           />
           <RatingBanner rating={engagement?.rating} />
+          {!selecting ? <CardBookmarkButton hostType="studio" hostId={studio.id} /> : null}
           {studio.favorite ? (
             <Heart className="absolute right-1.5 top-1.5 z-[5] h-4 w-4 fill-red-500 text-red-500 drop-shadow-md" />
           ) : null}
@@ -3164,6 +3166,7 @@ export function TagTile({
       media={
         <>
           <RatingBanner rating={engagement?.rating} />
+          {!selecting ? <CardBookmarkButton hostType="tag" hostId={tag.id} /> : null}
           {favorite ? (
             <Heart className="absolute right-2 top-2 z-10 h-4 w-4 fill-red-500 text-red-500 drop-shadow" />
           ) : null}

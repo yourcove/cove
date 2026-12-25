@@ -4,7 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContextValue } from "../auth/AuthContext";
 import { AuthContext } from "../auth/optionalAuth";
 import { bookmarks } from "../api/client";
-import { AudioTile, GalleryTile, GroupTile, ImageTile, TextTile, VideoCard } from "../components/EntityCards";
+import {
+  AudioTile,
+  GalleryTile,
+  GroupTile,
+  ImageTile,
+  PerformerTile,
+  StudioTile,
+  TagTile,
+  TextTile,
+  VideoCard,
+} from "../components/EntityCards";
 import { RatingBanner } from "../components/Rating";
 
 const base = {
@@ -49,6 +59,9 @@ const cards = {
   group: () => <GroupTile group={base} onClick={noop} selected={false} onSelect={noop} />,
   audio: () => <AudioTile audio={base} onClick={noop} selected={false} onSelect={noop} />,
   text: () => <TextTile text={base} onClick={noop} selected={false} onSelect={noop} />,
+  performer: () => <PerformerTile performer={base} onClick={noop} selected={false} onSelect={noop} />,
+  studio: () => <StudioTile studio={base} onClick={noop} selected={false} onSelect={noop} />,
+  tag: () => <TagTile tag={base} onClick={noop} selected={false} onSelect={noop} />,
 };
 
 beforeEach(() => {

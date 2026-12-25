@@ -111,6 +111,9 @@ const CARD_BOOKMARK_HOST_TYPES: ReadonlySet<AffinityHostType> = new Set([
   "group",
   "audio",
   "text",
+  "performer",
+  "studio",
+  "tag",
 ]);
 
 export interface BookmarkHostRef {
