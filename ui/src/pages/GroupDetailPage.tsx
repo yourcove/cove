@@ -122,7 +122,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { sortSeededRandom } from "../utils/seededRandomSort";
 import { getSortClauses } from "../utils/sortClauses";
-import { parseDateFilterValue } from "../utils/relativeDate";
+import { parseDateFilterPeriod, parseDateFilterValue } from "../utils/relativeDate";
 import { useDetailListUrlState } from "../hooks/useDetailListUrlState";
 import { compareNatural } from "../utils/naturalCompare";
 import { normalizeFolderPath } from "../utils/folderPaths";
@@ -2178,9 +2178,37 @@ function matchesNumberCriterion(value: number | undefined, criterion?: IntCriter
   }
 }
 
-function matchesDateCriterion(value: string | undefined, criterion: DateCriterion | undefined, dateReference: Date) {
+export function matchesDateCriterion(
+  value: string | undefined,
+  criterion: DateCriterion | undefined,
+  dateReference: Date,
+) {
   if (!criterion) return true;
-  return matchesTimestampCriterion(value, criterion, dateReference, true);
+  const date = value ? Date.parse(value) : Number.NaN;
+  const { start, end } = parseDateFilterPeriod(criterion.value, dateReference);
+  const second = parseDateFilterPeriod(criterion.value2, dateReference);
+  const hasRange = Number.isFinite(date) && Number.isFinite(start) && Number.isFinite(second.end);
+  // Bounds given latest first are swapped, as on the server.
+  const [lower, upper] = start <= second.end ? [start, second.end] : [second.start, end];
+
+  switch (criterion.modifier ?? "EQUALS") {
+    case "IS_NULL":
+      return !Number.isFinite(date);
+    case "NOT_NULL":
+      return Number.isFinite(date);
+    case "NOT_EQUALS":
+      return !(date >= start && date <= end);
+    case "GREATER_THAN":
+      return date > end;
+    case "LESS_THAN":
+      return date < start;
+    case "BETWEEN":
+      return hasRange && date >= lower && date <= upper;
+    case "NOT_BETWEEN":
+      return hasRange && (date < lower || date > upper);
+    default:
+      return date >= start && date <= end;
+  }
 }
 
 function matchesMultiIdCriterion(values: number[], criterion?: MultiIdCriterion) {
@@ -3562,12 +3590,11 @@ export function matchesTimestampCriterion(
   value: string | undefined,
   criterion: TimestampCriterion | undefined,
   dateReference: Date,
-  dateOnly = false,
 ) {
   if (!criterion) return true;
   const timestamp = value ? Date.parse(value) : Number.NaN;
-  const expected = parseDateFilterValue(criterion.value, dateReference, dateOnly);
-  const expected2 = parseDateFilterValue(criterion.value2, dateReference, dateOnly);
+  const expected = parseDateFilterValue(criterion.value, dateReference);
+  const expected2 = parseDateFilterValue(criterion.value2, dateReference);
   const modifier = criterion.modifier ?? "EQUALS";
 
   switch (modifier) {

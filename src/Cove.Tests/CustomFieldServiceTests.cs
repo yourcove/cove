@@ -263,6 +263,7 @@ public class CustomFieldServiceTests
     [InlineData("2015", "2015")]
     [InlineData("2015-03", "2015-03")]
     [InlineData("2015-03-02", "2015-03-02")]
+    [InlineData("2015-3", "2015-03")]
     [InlineData("2015/03/02", "2015-03-02")]
     public async Task SaveValuesAsync_DatePreservesPrecision(string input, string expected)
     {

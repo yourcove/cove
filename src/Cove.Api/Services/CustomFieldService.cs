@@ -991,13 +991,8 @@ public sealed class CustomFieldService(
         if (value is DateTime dateTime)
             return Set(new PartialDate(DateOnly.FromDateTime(dateTime), DatePrecision.Day), out result);
 
-        var text = Convert.ToString(value, CultureInfo.InvariantCulture);
-        if (PartialDate.TryParse(text, out result))
-            return result.Value.HasValue;
-
-        // Other full-date spellings, such as 2015/03/02, have always been accepted.
-        return DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            && Set(new PartialDate(date, DatePrecision.Day), out result);
+        return PartialDate.TryParseAnySpelling(Convert.ToString(value, CultureInfo.InvariantCulture), out result)
+            && result.Value.HasValue;
     }
 
     private static bool TryConvertTimestamp(object value, out DateTime result)

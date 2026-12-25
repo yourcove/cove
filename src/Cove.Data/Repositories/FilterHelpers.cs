@@ -1222,21 +1222,14 @@ public static class FilterHelpers
     private static bool TryParseDatePeriod(string? value, out DateOnly start, out DateOnly end)
     {
         start = end = default;
-        if (PartialDate.TryParse(value, out var partial))
+        if (!PartialDate.TryParseAnySpelling(value, out var partial) || partial.Value is not { } first) return false;
+        start = first;
+        end = partial.Precision switch
         {
-            if (partial.Value is not { } first) return false;
-            start = first;
-            end = partial.Precision switch
-            {
-                DatePrecision.Year => new DateOnly(first.Year, 12, 31),
-                DatePrecision.Month => new DateOnly(first.Year, first.Month, DateTime.DaysInMonth(first.Year, first.Month)),
-                _ => first,
-            };
-            return true;
-        }
-
-        if (!DateOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out start)) return false;
-        end = start;
+            DatePrecision.Year => new DateOnly(first.Year, 12, 31),
+            DatePrecision.Month => new DateOnly(first.Year, first.Month, DateTime.DaysInMonth(first.Year, first.Month)),
+            _ => first,
+        };
         return true;
     }
 

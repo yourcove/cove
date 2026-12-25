@@ -6,6 +6,9 @@ namespace Cove.Core.Helpers;
 
 public readonly record struct PartialDate(DateOnly? Value, DatePrecision Precision)
 {
+    private static readonly string[] OtherMonthFormats =
+        ["yyyy-M", "yyyy/M", "M/yyyy", "MMMM yyyy", "MMM yyyy", "yyyy MMMM", "yyyy MMM"];
+
     public static bool TryParse(string? input, out PartialDate result)
     {
         result = new PartialDate(null, DatePrecision.Day);
@@ -21,6 +24,7 @@ public readonly record struct PartialDate(DateOnly? Value, DatePrecision Precisi
 
         if (value.Length == 7
             && int.TryParse(value.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var monthYear)
+            && monthYear >= 1
             && value[4] == '-'
             && int.TryParse(value.AsSpan(5, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var month)
             && month is >= 1 and <= 12)
@@ -38,6 +42,27 @@ public readonly record struct PartialDate(DateOnly? Value, DatePrecision Precisi
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Also reads other spellings of a date, such as 2015/03/02, 2015-3, or March 2015, and keeps the precision
+    /// of those that name no day.
+    /// </summary>
+    public static bool TryParseAnySpelling(string? input, out PartialDate result)
+    {
+        if (TryParse(input, out result))
+            return true;
+
+        if (DateOnly.TryParseExact(input, OtherMonthFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var month))
+        {
+            result = new PartialDate(month, DatePrecision.Month);
+            return true;
+        }
+
+        if (!DateOnly.TryParse(input, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            return false;
+        result = new PartialDate(day, DatePrecision.Day);
+        return true;
     }
 
     public static PartialDate Parse(string? input)
