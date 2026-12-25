@@ -1138,6 +1138,7 @@ describe("VideoTagger", () => {
           definition("notes", "Notes", "longText"),
           definition("score", "Score", "number"),
           definition("raw", "Raw data", "json"),
+          definition("seen", "Seen", "boolean"),
         ]),
       );
       afterEach(() => mocks.customFieldDefinitions.mockReset());
@@ -1166,6 +1167,26 @@ describe("VideoTagger", () => {
         validity.mockRestore();
         await userEvent.type(input, "5");
         expect((await apply()).edits).toEqual({ customFields: { score: 5 } });
+      });
+
+      it("has a checkbox for a boolean, which tells no value from false", async () => {
+        await review();
+        await screen.findByRole("button", { name: "Seen" });
+        await editAnother("Seen");
+        const checkbox = () => screen.getByRole("checkbox", { name: "Edit Seen" });
+        expect(checkbox()).toBePartiallyChecked();
+        expect(screen.queryByRole("button", { name: "Clear Seen" })).not.toBeInTheDocument();
+        await userEvent.click(checkbox());
+        expect(checkbox()).toBeChecked();
+        await userEvent.click(screen.getByRole("button", { name: "Clear Seen" }));
+        expect(checkbox()).toBePartiallyChecked();
+        expect(checkbox()).toHaveFocus();
+
+        await userEvent.click(checkbox());
+        await userEvent.click(checkbox());
+        expect(checkbox()).not.toBeChecked();
+        expect(checkbox()).not.toBePartiallyChecked();
+        expect((await apply()).edits).toEqual({ customFields: { seen: false } });
       });
 
       it("has an input on every match for one chosen in the settings, saved only once typed in", async () => {

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Plus } from "lucide-react";
 import type { CustomFieldDefinition, Video, VideoReviewEdits } from "../api/types";
 import { ConfiguredFieldInput, CustomFieldDisplayValue, normalizeConfiguredFieldValue } from "./CustomFields";
@@ -235,6 +236,56 @@ export function fieldEdit(
   };
 }
 
+/**
+ * A yes-or-no field as a checkbox. A field without a value is neither: it shows a gray dash, and Clear
+ * goes back to it, which a plain checkbox could not tell from False.
+ */
+function BooleanFieldInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (value: boolean | null) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const isSet = typeof value === "boolean";
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.indeterminate = !isSet;
+  }, [isSet]);
+  return (
+    <span className="flex items-center gap-2 py-1">
+      <label className="inline-flex cursor-pointer items-center gap-2">
+        <input
+          ref={ref}
+          type="checkbox"
+          aria-label={`Edit ${label}`}
+          checked={value === true}
+          onChange={(event) => onChange(event.target.checked)}
+          className={`h-4 w-4 ${isSet ? "accent-accent" : "accent-muted"}`}
+        />
+        <span className={isSet ? "text-foreground" : "text-muted"}>
+          {isSet ? (value ? "True" : "False") : "Not set"}
+        </span>
+      </label>
+      {isSet ? (
+        <button
+          type="button"
+          aria-label={`Clear ${label}`}
+          onClick={() => {
+            onChange(null);
+            ref.current?.focus(); // The button goes away with the value.
+          }}
+          className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-card-hover hover:text-foreground"
+        >
+          Clear
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
 /** The rows of the custom fields that are chosen in the settings, opened, or edited. No source fills them. */
 export function customFieldRows(video: Video, editing: TaggerFieldEditing): { field: DiffField; current: unknown }[] {
   return (editing.customFields ?? []).flatMap((definition) => {
@@ -265,14 +316,22 @@ export function customFieldRows(video: Video, editing: TaggerFieldEditing): { fi
           // would then not see the problem.
           onInput={(event) => noteProblem(event.target)}
         >
-          <ConfiguredFieldInput
-            definition={definition}
-            value={typed ? typed.raw : current}
-            onChange={(raw) => editing.onEditCustomField?.(definition, { raw, problem })}
-            onJsonValidityChange={() => {}}
-            ariaLabel={`Edit ${label}`}
-            longTextRows={3}
-          />
+          {definition.type === "boolean" && !definition.isMultiValue ? (
+            <BooleanFieldInput
+              label={label}
+              value={typed ? typed.raw : current}
+              onChange={(raw) => editing.onEditCustomField?.(definition, { raw })}
+            />
+          ) : (
+            <ConfiguredFieldInput
+              definition={definition}
+              value={typed ? typed.raw : current}
+              onChange={(raw) => editing.onEditCustomField?.(definition, { raw, problem })}
+              onJsonValidityChange={() => {}}
+              ariaLabel={`Edit ${label}`}
+              longTextRows={3}
+            />
+          )}
         </fieldset>
       ),
       onStart: () => startFieldEdit(video, editing, key),
