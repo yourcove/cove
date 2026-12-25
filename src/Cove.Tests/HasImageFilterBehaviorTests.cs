@@ -23,7 +23,7 @@ public class HasImageFilterBehaviorTests
         await SeedStudiosAsync(context);
 
         var (items, totalCount) = await new StudioRepository(context).FindAsync(
-            RoundTrip(new StudioFilter { HasImageCriterion = new BoolCriterion { Value = hasImage } }),
+            FromUiJson<StudioFilter>(hasImage),
             Page, TestContext.Current.CancellationToken);
 
         Assert.Equal(expected.Length, totalCount);
@@ -40,7 +40,7 @@ public class HasImageFilterBehaviorTests
         await SeedTagsAsync(context);
 
         var (items, totalCount) = await new TagRepository(context).FindAsync(
-            RoundTrip(new TagFilter { HasImageCriterion = new BoolCriterion { Value = hasImage } }),
+            FromUiJson<TagFilter>(hasImage),
             Page, TestContext.Current.CancellationToken);
 
         Assert.Equal(expected.Length, totalCount);
@@ -57,7 +57,7 @@ public class HasImageFilterBehaviorTests
         await SeedGroupsAsync(context);
 
         var (items, totalCount) = await new GroupRepository(context).FindAsync(
-            RoundTrip(new GroupFilter { HasImageCriterion = new BoolCriterion { Value = hasImage } }),
+            FromUiJson<GroupFilter>(hasImage),
             Page, TestContext.Current.CancellationToken);
 
         Assert.Equal(expected.Length, totalCount);
@@ -88,9 +88,10 @@ public class HasImageFilterBehaviorTests
         Assert.Equal(["FrontAndBack"], groups.Select(item => item.Name).ToArray());
     }
 
-    // The shape saved filters and the API send.
-    private static T RoundTrip<T>(T filter)
-        => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(filter))!;
+    // The JSON the filter dialog and saved filters send.
+    private static T FromUiJson<T>(bool hasImage)
+        => JsonSerializer.Deserialize<T>(
+            $$"""{ "hasImageCriterion": { "value": {{(hasImage ? "true" : "false")}} } }""", JsonSerializerOptions.Web)!;
 
     private static StringCriterion NameIncludes(string text) => new() { Value = text, Modifier = CriterionModifier.Includes };
 
