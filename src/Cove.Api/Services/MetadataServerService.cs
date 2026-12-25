@@ -48,6 +48,8 @@ public partial class MetadataServerService : IMetadataServerService
     /// </summary>
     private const int PhashMatchThreshold = 8;
 
+    private const string RequestBlockedPrefix = "Request blocked";
+
     private const string PerformerFragment = """
 fragment PerformerFields on Performer {
   id
@@ -3361,7 +3363,11 @@ query Me {
         var transient = MetadataServerRequestPolicy.IsTransient(response.StatusCode);
 
         // A busy server's error page is HTML too (Cloudflare's rate limit is one), and is retried like any
-        // other busy answer; HTML in any other answer means the endpoint is not a GraphQL server.
+        // other busy answer. With a 403 it is a firewall's block page, which says nothing about the endpoint;
+        // HTML in any other answer means the endpoint is not a GraphQL server.
+        if (isHtml && response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            throw new InvalidOperationException(
+                $"{RequestBlockedPrefix}: {box.Endpoint} refused the request with an HTML page (HTTP 403 {response.ReasonPhrase}). A firewall in front of the server may be blocking Cove; try a different User agent for this server in Settings");
         if (isHtml && !(transient && !response.IsSuccessStatusCode))
             throw new InvalidOperationException(
                 $"Invalid endpoint: {box.Endpoint} returned an HTML page (HTTP {(int)response.StatusCode} {response.ReasonPhrase}) instead of a GraphQL response");
@@ -3925,6 +3931,7 @@ query Me {
         return message switch
         {
             _ when message.StartsWith("invalid endpoint", StringComparison.Ordinal) => ex.Message,
+            _ when ex.Message.StartsWith(RequestBlockedPrefix, StringComparison.Ordinal) => ex.Message,
             _ when message.Contains("doctype") || message.Contains("<html") => "Invalid endpoint",
             _ when message.Contains("connection refused") || message.Contains("no such host") || message.Contains("name or service not known") => "No response from server",
             _ when message.Contains("signature is invalid") || message.Contains("unauthorized") || message.Contains("forbidden") => "Invalid or expired API key.",

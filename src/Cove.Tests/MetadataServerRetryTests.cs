@@ -122,6 +122,23 @@ public class MetadataServerRetryTests
         Assert.Equal([browser, browser], run.UserAgents);
     }
 
+    [Fact]
+    public async Task AFirewallsBlockPage_IsReportedAsBlockedRatherThanAsAnInvalidEndpoint()
+    {
+        var blocked = new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("<!DOCTYPE html><html><title>Sorry, you have been blocked</title></html>", Encoding.UTF8, "text/html"),
+        };
+
+        var run = await ValidateAsync(blocked, Json(Ok));
+
+        Assert.False(run.Result.Valid);
+        Assert.Equal(1, run.Requests);
+        Assert.StartsWith("Request blocked: https://retry.example/graphql", run.Result.Status);
+        Assert.Contains("HTTP 403", run.Result.Status);
+        Assert.Contains("User agent", run.Result.Status);
+    }
+
     private sealed record Run(MetadataServerValidationResultDto Result, int Requests, List<TimeSpan> Waits, List<string> UserAgents);
 
     private static Task<Run> ValidateAsync(params HttpResponseMessage[] responses)
