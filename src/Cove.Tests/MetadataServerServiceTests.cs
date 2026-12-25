@@ -2608,6 +2608,61 @@ public sealed class MetadataServerServiceTests
         Assert.Equal(createdParent.Id, updatedSecond.ParentId);
     }
 
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImageDownloads_SendTheServersConfiguredUserAgent(bool performerImage)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var performer = new Performer { Name = "Jane Doe" };
+        var studio = new Studio { Name = "Fixture Studio" };
+        studio.RemoteIds.Add(new StudioRemoteId { Endpoint = Endpoint, RemoteId = "remote-studio" });
+        context.AddRange(performer, studio);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var handler = new ImageServingHandler(GraphQlData(performerImage
+            ? """
+              "findPerformer": { "id": "remote-performer", "name": "Jane Doe", "aliases": [], "deleted": false, "urls": [], "images": [{ "url": "https://cdn.example/image.jpg" }], "tattoos": [], "piercings": [] }
+              """
+            : """
+              "findStudio": { "id": "remote-studio", "name": "Fixture Studio", "aliases": [], "urls": [], "images": [{ "url": "https://cdn.example/image.jpg" }], "parent": null }
+              """));
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(context, httpClient, configuration: new CoveConfiguration
+        {
+            Scraping = new ScrapingConfig
+            {
+                MetadataServers = [new MetadataServerInstance { Endpoint = Endpoint, ApiKey = ApiKey, Name = "Fixture Box", UserAgent = "Custom/1.0" }],
+            },
+        });
+
+        if (performerImage)
+            await service.MergePerformerAsync(performer, Endpoint, "remote-performer", TestContext.Current.CancellationToken);
+        else
+            await service.BatchTagStudiosAsync(Endpoint, [studio.Id], refreshAlreadyTagged: true, excludeFields: null, createParentStudios: false, progress: null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Custom/1.0"], handler.ImageUserAgents);
+        Assert.False(handler.ApiKeySentForImage);
+    }
+
+    private sealed class ImageServingHandler(string graphQlResponse) : HttpMessageHandler
+    {
+        public List<string> ImageUserAgents { get; } = [];
+        public bool ApiKeySentForImage { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(graphQlResponse, Encoding.UTF8, "application/json") });
+
+            ImageUserAgents.Add(request.Headers.UserAgent.ToString());
+            ApiKeySentForImage |= request.Headers.Contains("ApiKey");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xE0]) });
+        }
+    }
+
     [Fact]
     [RequiresPostgres]
     public async Task SubmitVideoDraftAsync_SendsExpectedGraphQlPayload()

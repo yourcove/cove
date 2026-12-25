@@ -436,6 +436,9 @@ public class MetadataServerInstance
     public string ApiKey { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public int MaxRequestsPerMinute { get; set; } = 240;
+
+    /// <summary>The User-Agent sent to this server; empty sends Cove's own.</summary>
+    public string UserAgent { get; set; } = string.Empty;
 }
 
 public static class CoveDefaultPaths

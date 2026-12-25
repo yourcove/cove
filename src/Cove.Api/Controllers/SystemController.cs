@@ -489,7 +489,7 @@ public class SystemController(
             {
                 ScraperDirectories = [],
                 MetadataServers = config.Scraping.MetadataServers
-                    .Select(server => server with { ApiKey = string.Empty })
+                    .Select(server => server with { ApiKey = string.Empty, UserAgent = string.Empty })
                     .ToList(),
             },
             PluginConfigurations = [],

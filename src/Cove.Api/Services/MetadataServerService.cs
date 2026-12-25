@@ -371,7 +371,7 @@ query Me {
         }
 
         ApplyRemotePerformer(performer, box.Endpoint, remote, importConfig);
-        await DownloadPerformerImageAsync(performer, remote, GetMetadataFieldStrategy(importConfig?.FieldStrategies, "image", MetadataFieldStrategy.Merge), ct, importConfig?.ImageUrl);
+        await DownloadPerformerImageAsync(performer, remote, box.Endpoint, GetMetadataFieldStrategy(importConfig?.FieldStrategies, "image", MetadataFieldStrategy.Merge), ct, importConfig?.ImageUrl);
         var fieldProvenance = BuildPerformerMetadataFieldProvenance(remote, importConfig, box.Endpoint);
         if (fieldProvenance.Count > 0 && _fieldProvenanceService != null)
             await _fieldProvenanceService.RecordManyAsync(AffinityHostType.Performer, performer.Id, fieldProvenance, BuildMetadataSourceKey(box.Endpoint), sourceRunId: box.Endpoint, cancellationToken: ct);
@@ -477,7 +477,7 @@ query Me {
         // Default keeps an existing cover and only fills when missing; "replace"/"overwrite" replaces it.
         var studioImageMode = GetImportStrategy(fieldStrategies, "image", defaultStrategy: "merge");
         if (!IsIgnoredImportStrategy(studioImageMode))
-            await DownloadStudioImageAsync(studio, remote, ct, overwrite: IsReplaceImportStrategy(studioImageMode));
+            await DownloadStudioImageAsync(studio, remote, box.Endpoint, ct, overwrite: IsReplaceImportStrategy(studioImageMode));
 
         // Resolve parent studio
         if (createParentStudios && !IsIgnoredImportStrategy(parentMode) && (remote.Parent != null || IsReplaceImportStrategy(parentMode)))
@@ -2294,7 +2294,16 @@ query Me {
         return !string.IsNullOrEmpty(requested) && urls.Contains(requested, StringComparer.Ordinal) ? requested : urls[0];
     }
 
-    private async Task DownloadPerformerImageAsync(Performer performer, MetadataServerRemotePerformer remote, MetadataFieldStrategy imageStrategy, CancellationToken ct, string? requestedImageUrl = null)
+    /// <summary>Fetches an image a metadata server listed, with the User-Agent that server's requests carry.</summary>
+    private async Task<HttpResponseMessage> GetImageAsync(string imageUrl, string endpoint, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, imageUrl);
+        MetadataServerRequestPolicy.SetUserAgent(
+            request, _config.Scraping.MetadataServers.FirstOrDefault(box => EndpointsMatch(box.Endpoint, endpoint))?.UserAgent);
+        return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
+
+    private async Task DownloadPerformerImageAsync(Performer performer, MetadataServerRemotePerformer remote, string endpoint, MetadataFieldStrategy imageStrategy, CancellationToken ct, string? requestedImageUrl = null)
     {
         if (imageStrategy == MetadataFieldStrategy.Ignore || remote.Images.Count == 0)
             return;
@@ -2321,7 +2330,7 @@ query Me {
         {
             var imageUrl = ResolvePerformerImageUrl(remote.Images.Select(image => image.Url), requestedImageUrl);
             if (imageUrl == null) return;
-            using var response = await _httpClient.GetAsync(imageUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await GetImageAsync(imageUrl, endpoint, ct);
             if (!response.IsSuccessStatusCode) return;
 
             var contentType = response.Content.Headers.ContentType?.MediaType ?? "image/jpeg";
@@ -2334,7 +2343,7 @@ query Me {
         }
     }
 
-    private async Task DownloadStudioImageAsync(Studio studio, MetadataServerRemoteStudio remote, CancellationToken ct, bool overwrite = false)
+    private async Task DownloadStudioImageAsync(Studio studio, MetadataServerRemoteStudio remote, string endpoint, CancellationToken ct, bool overwrite = false)
     {
         if (remote.Images.Count == 0)
             return;
@@ -2361,7 +2370,7 @@ query Me {
         try
         {
             var imageUrl = remote.Images[0].Url;
-            using var response = await _httpClient.GetAsync(imageUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await GetImageAsync(imageUrl, endpoint, ct);
             if (!response.IsSuccessStatusCode) return;
 
             // Read into memory so we can sniff the real content type
@@ -2523,7 +2532,7 @@ query Me {
         _db.Performers.Add(performer);
 
         ApplyRemotePerformer(performer, endpoint, remote);
-        await DownloadPerformerImageAsync(performer, remote, MetadataFieldStrategy.Merge, ct);
+        await DownloadPerformerImageAsync(performer, remote, endpoint, MetadataFieldStrategy.Merge, ct);
         return performer;
     }
 
@@ -2579,7 +2588,7 @@ query Me {
         UpsertRemoteId(studio.RemoteIds, endpoint, remote.Id, id => id.Endpoint, id => id.RemoteId, (id, value) => id.RemoteId = value, value => new StudioRemoteId { Endpoint = endpoint, RemoteId = value });
 
         // Download studio image
-        await DownloadStudioImageAsync(studio, remote, ct);
+        await DownloadStudioImageAsync(studio, remote, endpoint, ct);
 
         // Resolve parent studio
         if (remote.Parent != null && studio.ParentId == null)
@@ -2603,7 +2612,7 @@ query Me {
                     var box = ResolveBox(endpoint);
                     var parentRemote = await GetRemoteStudioAsync(box, studioId: remote.Parent.Id, studioName: null, ct);
                     if (parentRemote != null)
-                        await DownloadStudioImageAsync(parent, parentRemote, ct);
+                        await DownloadStudioImageAsync(parent, parentRemote, endpoint, ct);
                 }
                 catch (Exception ex)
                 {
@@ -3322,6 +3331,7 @@ query Me {
         using var request = new HttpRequestMessage(HttpMethod.Post, box.Endpoint);
         if (!string.IsNullOrWhiteSpace(box.ApiKey))
             request.Headers.TryAddWithoutValidation("ApiKey", box.ApiKey);
+        MetadataServerRequestPolicy.SetUserAgent(request, box.UserAgent);
 
         var graphQlRequest = new MetadataServerGraphQlRequest(query, variables);
         if (image == null)
@@ -3400,6 +3410,7 @@ query Me {
         ApiKey = dto.ApiKey?.Trim() ?? string.Empty,
         Name = dto.Name?.Trim() ?? string.Empty,
         MaxRequestsPerMinute = dto.MaxRequestsPerMinute > 0 ? dto.MaxRequestsPerMinute : 240,
+        UserAgent = dto.UserAgent?.Trim() ?? string.Empty,
     };
 
     private static MetadataServerPerformerMatchDto ToMatchDto(MetadataServerInstance box, MetadataServerRemotePerformer performer)
