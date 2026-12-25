@@ -41,7 +41,7 @@ import {
   getFeedMediaStyle,
 } from "../components/FeedCardFrame";
 import { NarrativeText } from "../components/NarrativeText";
-import { BookmarkButton } from "../components/BookmarkButton";
+import { CardBookmarkButton } from "../components/CardBookmarkButton";
 import { ScraperEntityTagger } from "../components/ScraperEntityTagger";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { VirtualizedInfiniteList } from "../components/VirtualizedInfiniteList";
@@ -641,14 +641,7 @@ function ImageFeedCard({
         disabled={selecting}
         selectionSafeZone
       />
-      {!selecting && (
-        <BookmarkButton
-          hostType="image"
-          hostId={image.id}
-          compact
-          className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
-      )}
+      {!selecting && <CardBookmarkButton hostType="image" hostId={image.id} />}
     </>
   );
 
@@ -807,14 +800,7 @@ function ImageWallCard({
         disabled={selecting}
         selectionSafeZone
       />
-      {!selecting && (
-        <BookmarkButton
-          hostType="image"
-          hostId={image.id}
-          compact
-          className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
-      )}
+      {!selecting && <CardBookmarkButton hostType="image" hostId={image.id} />}
     </WallMediaCard>
   );
 }

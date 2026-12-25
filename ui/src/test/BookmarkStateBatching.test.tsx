@@ -351,7 +351,7 @@ describe("BookmarkButton and the session", () => {
   it.each([
     ["a share-link guest", session({ id: "0f8e2c", kind: "shareLink" })],
     ["an auth-disabled install without an owner", session({ id: "system", kind: "system" })],
-  ])("does not ask for states as %s", async (_label, auth) => {
+  ])("offers no button and asks for no states as %s", async (_label, auth) => {
     renderWithClient(
       <>
         <VideoCard video={video(1)} onClick={vi.fn()} />
@@ -362,7 +362,8 @@ describe("BookmarkButton and the session", () => {
 
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(batchSpy).not.toHaveBeenCalled();
-    expect(cardButton("Video 1")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Video 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save for Later/ })).not.toBeInTheDocument();
   });
 
   it.each([

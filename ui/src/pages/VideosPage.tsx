@@ -56,7 +56,7 @@ import {
   getFeedMediaStyle,
 } from "../components/FeedCardFrame";
 import { NarrativeText } from "../components/NarrativeText";
-import { BookmarkButton } from "../components/BookmarkButton";
+import { CardBookmarkButton } from "../components/CardBookmarkButton";
 import { VirtualizedInfiniteList } from "../components/VirtualizedInfiniteList";
 import { VirtualizedEntityGrid, VirtualizedWallColumns } from "../components/VirtualizedEntityLayouts";
 import { VideoListTable } from "../components/VideoListTable";
@@ -1358,12 +1358,7 @@ function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate:
         selectionSafeZone
       />
       <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-surface">
-        <BookmarkButton
-          hostType="group"
-          hostId={group.id}
-          compact
-          className="absolute left-1 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
+        <CardBookmarkButton hostType="group" hostId={group.id} position="left-1" />
         {group.frontImagePath ? (
           <LoadedImage
             src={group.frontImagePath}
@@ -1571,14 +1566,7 @@ function VideoFeedCard({
         disabled={selecting}
         selectionSafeZone
       />
-      {!selecting && (
-        <BookmarkButton
-          hostType="video"
-          hostId={video.id}
-          compact
-          className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
-      )}
+      {!selecting && <CardBookmarkButton hostType="video" hostId={video.id} />}
     </>
   );
 
@@ -1925,14 +1913,7 @@ function VideoVerticalViewerCard({
           disabled={selecting}
           selectionSafeZone
         />
-        {!selecting && (
-          <BookmarkButton
-            hostType="video"
-            hostId={video.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        )}
+        {!selecting && <CardBookmarkButton hostType="video" hostId={video.id} />}
         {duration > 0 ? (
           <span className="absolute right-2 top-12 rounded bg-black/65 px-2 py-0.5 text-xs text-white">
             {formatDuration(duration)}

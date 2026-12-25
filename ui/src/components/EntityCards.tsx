@@ -84,7 +84,8 @@ import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
 import { faceDisplayName } from "../utils/faceDisplay";
 import { fullscreenContainerFor } from "../utils/fullscreenPortal";
 import { getAudioDisplayTitle, getTextDisplayTitle, pickPrimaryTextFile } from "../utils/audioTextDisplay";
-import { BookmarkButton } from "./BookmarkButton";
+import { CardBookmarkButton } from "./CardBookmarkButton";
+import { CARD_CONTROL_VISIBILITY } from "./cardControls";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { SegmentPreviewMedia } from "./SegmentPreviewMedia";
 import { toggleOptionsFromEvent, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
@@ -1410,14 +1411,7 @@ export function VideoCard({
         {(selected !== undefined || selecting) && (
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
         )}
-        {!selecting && (
-          <BookmarkButton
-            hostType="video"
-            hostId={video.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        )}
+        {!selecting && <CardBookmarkButton hostType="video" hostId={video.id} />}
         <StudioCardOverlay
           studioId={video.studioId}
           studioName={video.studioName}
@@ -1441,7 +1435,7 @@ export function VideoCard({
               e.stopPropagation();
               onQuickView();
             }}
-            className="absolute bottom-1 left-1 z-10 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded bg-black/60 text-white hover:bg-black/80"
+            className={`absolute bottom-1 left-1 z-10 rounded bg-black/60 p-1 text-white hover:bg-black/80 pointer-coarse:p-1.5 ${CARD_CONTROL_VISIBILITY}`}
             title="Quick View"
           >
             <Eye className="w-3.5 h-3.5" />
@@ -2167,14 +2161,7 @@ export function ImageTile({
         {(selected !== undefined || selecting) && (
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
         )}
-        {!selecting && (
-          <BookmarkButton
-            hostType="image"
-            hostId={image.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        )}
+        {!selecting && <CardBookmarkButton hostType="image" hostId={image.id} />}
         {image.studioName && (
           <div
             className="absolute top-1 right-1 text-[10px] bg-black/70 px-1 py-0.5 rounded text-white truncate max-w-[80%]"
@@ -2189,7 +2176,7 @@ export function ImageTile({
               e.stopPropagation();
               onQuickView();
             }}
-            className="absolute bottom-1 left-1 z-10 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded bg-black/60 text-white hover:bg-black/80"
+            className={`absolute bottom-1 left-1 z-10 rounded bg-black/60 p-1 text-white hover:bg-black/80 pointer-coarse:p-1.5 ${CARD_CONTROL_VISIBILITY}`}
             title="Quick View"
           >
             <Eye className="w-3.5 h-3.5" />
@@ -2390,14 +2377,7 @@ export function GalleryTile({
             )}
           />
           <RatingBanner rating={engagement?.rating} />
-          {!selecting ? (
-            <BookmarkButton
-              hostType="gallery"
-              hostId={gallery.id}
-              compact
-              className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-            />
-          ) : null}
+          {!selecting ? <CardBookmarkButton hostType="gallery" hostId={gallery.id} /> : null}
           <StudioCardOverlay
             studioId={gallery.studioId}
             studioName={gallery.studioName}
@@ -2768,14 +2748,7 @@ export function GroupTile({
             }
           />
           <RatingBanner rating={engagement?.rating} />
-          {!selecting ? (
-            <BookmarkButton
-              hostType="group"
-              hostId={group.id}
-              compact
-              className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-            />
-          ) : null}
+          {!selecting ? <CardBookmarkButton hostType="group" hostId={group.id} /> : null}
           {group.kind === "dynamic" ? (
             <span className="absolute bottom-1 left-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
               Dynamic
@@ -2965,14 +2938,7 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
             <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
           </div>
         ) : null}
-        {!selecting ? (
-          <BookmarkButton
-            hostType="audio"
-            hostId={audio.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        ) : null}
+        {!selecting ? <CardBookmarkButton hostType="audio" hostId={audio.id} /> : null}
         <div data-audio-preview-ignore onMouseEnter={stopPreview}>
           <StudioCardOverlay
             studioId={audio.studioId}
@@ -3099,14 +3065,7 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
         {selected !== undefined || selecting ? (
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
         ) : null}
-        {!selecting ? (
-          <BookmarkButton
-            hostType="text"
-            hostId={text.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        ) : null}
+        {!selecting ? <CardBookmarkButton hostType="text" hostId={text.id} /> : null}
         <StudioCardOverlay
           studioId={text.studioId}
           studioName={text.studioName}

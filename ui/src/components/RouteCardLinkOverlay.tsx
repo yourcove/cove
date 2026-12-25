@@ -1,3 +1,4 @@
+import { CARD_CONTROL_VISIBILITY } from "./cardControls";
 import { createRouteLinkProps } from "./cardNavigation";
 import type { Route } from "../router/location";
 import { createContext, useContext, type MouseEventHandler, type ReactNode } from "react";
@@ -98,7 +99,7 @@ export function CardSelectionToggle({
           onToggle(toggleOptionsFromEvent(event));
         }}
         onPointerDown={(event) => event.stopPropagation()}
-        className={`absolute left-0.5 top-0.5 z-10 flex h-8 w-8 items-center justify-center rounded-md transition-opacity ${selected || selecting ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+        className={`absolute left-0.5 top-0.5 z-10 flex h-8 w-8 items-center justify-center rounded-md ${selected || selecting ? "transition-opacity" : CARD_CONTROL_VISIBILITY}`}
       >
         <span
           className={`flex h-4 w-4 items-center justify-center rounded border shadow-sm ${selected ? "border-accent bg-accent text-white" : "border-border bg-background/95 text-transparent"}`}
