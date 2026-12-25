@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.Auth;
 using Cove.Core.Entities.Auth;
@@ -124,6 +127,52 @@ public sealed class UsersAdministrationApiTests(
         var deletedRead = () => owner.GetUserAsync(disposable.Id);
         await deletedRead.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*returned 404 (NotFound)*");
+    }
+
+    [Fact]
+    public async Task GivenUnknownRole_WhenUserIsCreated_ThenRequestIsRefusedAndTheUsernameStaysFree()
+    {
+        var owner = AsUser();
+        var username = $"unknown-role-{Guid.NewGuid():N}";
+        const string password = "Unknown role password 123!";
+        var unknownRole = $"missing-{Guid.NewGuid():N}";
+
+        // One valid name beside the unknown one: nothing may be saved for either.
+        await AssertUnknownRoleAsync(
+            owner, "/api/users", new CreateUserRequest(username, password, Roles: [BuiltinRoles.Member, unknownRole]), unknownRole);
+
+        (await owner.TryLoginAsync(username, password, TestContext.Current.CancellationToken)).Should().BeFalse();
+        var created = await owner.CreateUserAsync(
+            new CreateUserRequest(username, password, Roles: [BuiltinRoles.Member]), TestContext.Current.CancellationToken);
+        created.Roles.Should().Equal(BuiltinRoles.Member);
+        (await owner.TryLoginAsync(username, password, TestContext.Current.CancellationToken)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GivenUnknownRole_WhenRolesAreSetOrInvited_ThenRequestIsRefusedAndExistingRolesAreKept()
+    {
+        var owner = AsUser();
+        var unknownRole = $"missing-{Guid.NewGuid():N}";
+        var user = await owner.CreateUserAsync(new CreateUserRequest(
+            $"keeps-role-{Guid.NewGuid():N}",
+            "Keeps role password 123!",
+            Roles: [BuiltinRoles.Member]), TestContext.Current.CancellationToken);
+
+        await AssertUnknownRoleAsync(owner, $"/api/users/{user.Id}/roles", new { roles = new[] { unknownRole } }, unknownRole);
+        await AssertUnknownRoleAsync(owner, "/api/users/invite", new CreateInviteRequest(Roles: [unknownRole]), unknownRole);
+
+        (await owner.GetUserAsync(user.Id, TestContext.Current.CancellationToken)).Roles.Should().Equal(BuiltinRoles.Member);
+    }
+
+    private static async Task AssertUnknownRoleAsync(CoveClient client, string endpoint, object request, string unknownRole)
+    {
+        using var http = client.CreateHttpClient();
+        using var response = await http.PostAsJsonAsync(endpoint, request, ApiJson.Options, TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        body.GetProperty("code").GetString().Should().Be("UNKNOWN_ROLE");
+        body.GetProperty("message").GetString().Should().Be($"Unknown role(s): {unknownRole}");
     }
 
     private static void AssertInvite(InviteTokenDto invite, DateTime before, Uri baseAddress)
