@@ -89,6 +89,28 @@ public sealed class ExtensionLoginSessionServiceTests
     }
 
     [Fact]
+    public async Task External_login_works_during_a_failed_login_lockout()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = database.CreateContext();
+        await SeedUserAsync(db);
+        var user = await db.Users.SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
+        user.IsLocked = true;
+        user.FailedLoginCount = UserService.MaxFailedLogins;
+        user.LockedUntil = DateTime.UtcNow.AddMinutes(10);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var service = CreateService(db);
+        var browser = NewContext();
+        var binding = service.BeginBrowserSession(browser);
+        SetBindingCookie(browser, binding);
+
+        var completion = await service.CompleteAsync(browser, binding, Identity("alice"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(ExtensionLoginCompletionFailure.None, completion.Failure);
+        Assert.NotNull(await service.RedeemAsync(browser, completion.Code!, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Completed_external_login_expires_before_redemption()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

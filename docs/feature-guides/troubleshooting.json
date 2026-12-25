@@ -203,7 +203,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "If too many incorrect passwords lock your account, wait 15 minutes. An administrator can also select Unlock in Settings → Security & Access → Users."
+          "text": "If too many incorrect passwords lock your account, wait 15 minutes. During that time you cannot sign in with your password or change it, but devices that are already signed in, API tokens and linked external sign-in continue to work. An administrator can also select Unlock in Settings → Security & Access → Users."
         },
         {
           "type": "paragraph",

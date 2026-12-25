@@ -91,7 +91,7 @@ public sealed class ExtensionLoginSessionService(
         }
 
         var user = await users.GetAsync(userId.Value, ct);
-        if (user is null || !user.IsActive || user.IsLocked || !user.HasPassword)
+        if (user is null || !user.IsActive || user.IsLockedIndefinitely || !user.HasPassword)
         {
             await audit.LogAsync(
                 AuditActions.LoginFail,
@@ -103,7 +103,7 @@ public sealed class ExtensionLoginSessionService(
                 {
                     reason = user is null
                         ? "external_missing_user"
-                        : user.IsLocked
+                        : user.IsLockedIndefinitely
                             ? "external_locked_user"
                             : !user.IsActive
                                 ? "external_inactive_user"
@@ -178,7 +178,7 @@ public sealed class ExtensionLoginSessionService(
         }
 
         var user = await users.GetAsync(ticket.UserId, ct);
-        if (user is null || !user.IsActive || user.IsLocked || !user.HasPassword)
+        if (user is null || !user.IsActive || user.IsLockedIndefinitely || !user.HasPassword)
         {
             await audit.LogAsync(
                 AuditActions.LoginFail,

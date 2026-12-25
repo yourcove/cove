@@ -46,7 +46,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             .Include(u => u.Roles).ThenInclude(r => r.Role)
             .FirstOrDefaultAsync(u => u.Id == userId, ct)
             ?? throw new UnauthorizedException("User not found.");
-        if (!user.IsActive || UserService.IsLockedOut(user, DateTime.UtcNow) || string.IsNullOrWhiteSpace(user.PasswordHash))
+        if (!user.IsActive || UserService.IsLockedIndefinitely(user) || string.IsNullOrWhiteSpace(user.PasswordHash))
             throw new UnauthorizedException("Account is not active.");
 
         var roleNames = user.Roles.Select(r => r.Role!.Name).ToList();
@@ -131,7 +131,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             throw new UnauthorizedException("Refresh token expired.");
         if (existing.User is null
             || !existing.User.IsActive
-            || UserService.IsLockedOut(existing.User, DateTime.UtcNow)
+            || UserService.IsLockedIndefinitely(existing.User)
             || string.IsNullOrWhiteSpace(existing.User.PasswordHash))
             throw new UnauthorizedException("Account is not active.");
 
@@ -370,7 +370,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
                 .FirstOrDefaultAsync(u => u.Id == userId, ct);
             if (user is null
                 || !user.IsActive
-                || UserService.IsLockedOut(user, DateTime.UtcNow)
+                || UserService.IsLockedIndefinitely(user)
                 || string.IsNullOrWhiteSpace(user.PasswordHash)) return null;
 
             var roleIds = user.Roles.Select(r => r.RoleId).Distinct().ToArray();
@@ -430,7 +430,7 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
         if (!VerifyApiTokenSecret(secret, record.TokenHash, out var rehash)) return null;
         if (record.User is null
             || !record.User.IsActive
-            || UserService.IsLockedOut(record.User, DateTime.UtcNow)
+            || UserService.IsLockedIndefinitely(record.User)
             || string.IsNullOrWhiteSpace(record.User.PasswordHash)) return null;
 
         var roleIds = record.User.Roles.Select(r => r.RoleId).Distinct().ToArray();
@@ -531,11 +531,11 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
                 ct);
         if (user is null
             || !user.IsActive
-            || UserService.IsLockedOut(user, DateTime.UtcNow)
+            || UserService.IsLockedIndefinitely(user)
             || string.IsNullOrWhiteSpace(user.PasswordHash))
         {
             _log.LogDebug(
-                "Externally authenticated Cove user {UserId} was rejected because the account is missing, inactive, locked, or lacks a password",
+                "Externally authenticated Cove user {UserId} was rejected because the account is missing, inactive, locked indefinitely, or lacks a password",
                 userId);
             return null;
         }
@@ -737,7 +737,10 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             user.IsActive, UserService.IsLockedOut(user, DateTime.UtcNow), user.IsSystem, user.MustChangePassword,
             !string.IsNullOrWhiteSpace(user.PasswordHash),
             user.LastLoginAt, user.LastLoginIp, user.CreatedAt, roleNames,
-            UserService.ParseUiPreferences(user.UiPreferencesJson, _log));
+            UserService.ParseUiPreferences(user.UiPreferencesJson, _log))
+        {
+            IsLockedIndefinitely = UserService.IsLockedIndefinitely(user),
+        };
     }
 
     public static string HashToken(string raw)
