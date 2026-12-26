@@ -618,6 +618,7 @@ public class JobServiceTests
             await WaitForTerminalStateAsync(service, jobId, TimeSpan.FromSeconds(5));
 
             Assert.Equal(["old-job", jobId], service.GetJobHistory().Select(job => job.Id).Reverse());
+            await WaitForSavedJobAsync(store, jobId);
             Assert.Contains(store.Saved, job => job.Info.Id == jobId && job.Info.Status == JobStatus.Completed);
         }
         finally
@@ -659,6 +660,7 @@ public class JobServiceTests
             var jobId = service.Enqueue("system-update", "Update Cove to 2.0.0", static (_, _) => Task.CompletedTask, exclusive: false);
             Assert.Equal(JobStatus.Completed, (await WaitForTerminalStateAsync(service, jobId, TimeSpan.FromSeconds(5)))!.Status);
 
+            await WaitForSavedJobAsync(store, jobId);
             service.RecordLateFailure(jobId, "Cove 2.0.0 exited during startup.");
 
             var job = Assert.Single(service.GetJobHistory(), job => job.Id == jobId);
@@ -704,6 +706,14 @@ public class JobServiceTests
         }
     }
 
+    // A finished job is saved just after it appears in the history.
+    private static async Task WaitForSavedJobAsync(FakeJobHistoryStore store, string jobId)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (store.Saved.All(job => job.Info.Id != jobId) && DateTime.UtcNow < deadline)
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+    }
+
     private static async Task<HttpContext> CaptureRequestAsync(string method, string path, string body)
     {
         var bytes = Encoding.UTF8.GetBytes(body);
@@ -726,14 +736,14 @@ public class JobServiceTests
         public void Save(StoredJob job) => Saved.Enqueue(job);
     }
 
+    // A job gets its final status before it moves to the history, so only the history counts.
     private static async Task<JobInfo?> WaitForTerminalStateAsync(IJobService service, string jobId, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
-            var job = service.GetJob(jobId);
-            if (job is { Status: JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled })
-                return job;
+            if (service.GetJobHistory().FirstOrDefault(job => job.Id == jobId) is { } finished)
+                return finished;
 
             await Task.Delay(25);
         }
