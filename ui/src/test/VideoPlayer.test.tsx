@@ -3152,14 +3152,38 @@ describe("VideoPlayer seek-bar preview", () => {
     expect(tile.style.height).toBe("89px");
   });
 
-  it("does not show a preview for touch or without sprites", () => {
-    const { seekBar, unmount } = renderWithSeekBar();
-    fireEvent.pointerMove(seekBar, { pointerType: "touch", clientX: 300 });
-    expect(screen.queryByTestId("seek-preview")).not.toBeInTheDocument();
-    unmount();
+  it.each([
+    ["the video has no sprites", { seekPreviewSprites: null }, 500],
+    ["the player is too short for a tile", {}, 40],
+  ])("shows only the time when %s", (_, props, barTop) => {
+    const { seekBar } = renderWithSeekBar(props, barTop);
 
-    const { seekBar: plainSeekBar } = renderWithSeekBar({ seekPreviewSprites: null });
-    fireEvent.pointerMove(plainSeekBar, { pointerType: "mouse", clientX: 300 });
+    fireEvent.pointerMove(seekBar, { pointerType: "mouse", clientX: 300 });
+
+    const preview = screen.getByTestId("seek-preview");
+    expect(preview).toHaveTextContent("1:30");
+    expect(preview.childElementCount).toBe(1);
+
+    fireEvent.pointerLeave(seekBar);
+    expect(screen.queryByTestId("seek-preview")).not.toBeInTheDocument();
+  });
+
+  it("does not show a time while the duration is unknown", () => {
+    const { seekBar } = renderWithSeekBar({ seekPreviewSprites: null, duration: 0 });
+
+    fireEvent.pointerMove(seekBar, { pointerType: "mouse", clientX: 300 });
+
+    expect(screen.queryByTestId("seek-preview")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["with sprites", sprites],
+    ["without sprites", null],
+  ])("does not show a preview for touch %s", (_, seekPreviewSprites) => {
+    const { seekBar } = renderWithSeekBar({ seekPreviewSprites });
+
+    fireEvent.pointerMove(seekBar, { pointerType: "touch", clientX: 300 });
+
     expect(screen.queryByTestId("seek-preview")).not.toBeInTheDocument();
   });
 });
