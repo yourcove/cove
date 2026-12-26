@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Data;
+using System.Numerics;
+using System.Runtime.InteropServices;
 
 using Cove.Core.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -268,19 +271,33 @@ internal sealed class FaceAssignmentReview
         var outliers = new List<Outlier>();
         if (typical.Length > samples.Length / 2)
         {
-            foreach (var (sample, score, mean) in ranked)
+            // Each doubtful sample can be compared with every sample of the performer, which is most of the work of
+            // a review. Hand them out one by one to a few cores: a sample with a close match stops early and the
+            // others do not, so fixed ranges can be uneven. The array keeps their order, so that ties stay stable.
+            var doubtful = ranked.Where(r => r.Score < .55f && typical[0].Score - r.Score >= .1f).ToArray();
+            var corroborated = new bool[doubtful.Length];
+            var options = new ParallelOptions
             {
-                if (score >= .55f || typical[0].Score - score < .1f)
-                    continue;
-                // A rare view can still have excellent independent evidence for the current link.
-                if (samples.Any(s => (s.Track.Type != sample.Track.Type || s.Track.Host != sample.Track.Host)
-                    && Dot(sample.Values, s.Values) >= .65f))
-                    continue;
-                outliers.Add(new(sample, typical[0].Sample.Track.Appearance, score, mean));
-            }
+                CancellationToken = ct, MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 8),
+            };
+            Parallel.ForEach(Partitioner.Create(Enumerable.Range(0, doubtful.Length), EnumerablePartitionerOptions.NoBuffering), options,
+                i => corroborated[i] = HasCloseMatchElsewhere(doubtful[i].Sample, samples));
+            for (var i = 0; i < doubtful.Length; i++)
+                if (!corroborated[i])
+                    outliers.Add(new(doubtful[i].Sample, typical[0].Sample.Track.Appearance, doubtful[i].Score, doubtful[i].Mean));
         }
         Normalize(sum);
         return new Profile(id, model, sum, examples, outliers, FindDisagreements(samples, ct));
+    }
+
+    // A rare view can still have excellent independent evidence for the current link.
+    private static bool HasCloseMatchElsewhere(Sample sample, Sample[] samples)
+    {
+        var (values, type, host) = (sample.Values, sample.Track.Type, sample.Track.Host);
+        foreach (var other in samples)
+            if (Dot(values, other.Values) >= .65f && (other.Track.Type != type || other.Track.Host != host))
+                return true;
+        return false;
     }
 
     private static Dictionary<int, FaceAssignmentFinding> Compare(IEnumerable<Profile> profiles, CancellationToken ct)
@@ -347,10 +364,17 @@ internal sealed class FaceAssignmentReview
         return results;
     }
 
+    // One performer can need tens of millions of these per review, so a plain loop is too slow. Do not use the
+    // System.Numerics.Tensors package: the host's version would replace the one an extension ships for itself.
     private static float Dot(float[] a, float[] b)
     {
-        var sum = 0f;
-        for (var i = 0; i < a.Length; i++)
+        var left = MemoryMarshal.Cast<float, Vector<float>>(a);
+        var right = MemoryMarshal.Cast<float, Vector<float>>(b.AsSpan(0, a.Length));
+        var sums = Vector<float>.Zero;
+        for (var i = 0; i < left.Length; i++)
+            sums += left[i] * right[i];
+        var sum = Vector.Sum(sums);
+        for (var i = left.Length * Vector<float>.Count; i < a.Length; i++)
             sum += a[i] * b[i];
         return sum;
     }
