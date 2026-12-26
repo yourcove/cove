@@ -83,6 +83,7 @@ vi.mock("../components/useExtensionTabs", () => ({
 
 vi.mock("../router/RouteRegistry", () => ({
   ExtensionSlot: () => null,
+  useHasExtensionSlot: () => false,
 }));
 
 vi.mock("../auth/AuthContext", () => ({

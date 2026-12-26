@@ -122,6 +122,7 @@ vi.mock("../hooks/useDocumentTitle", () => ({
 
 vi.mock("../router/RouteRegistry", () => ({
   ExtensionSlot: () => null,
+  useHasExtensionSlot: () => false,
 }));
 
 function buildPerformer() {
