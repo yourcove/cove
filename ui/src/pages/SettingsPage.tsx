@@ -93,6 +93,7 @@ import type {
 } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { ExtensionLoadFailureDetails } from "../extensions/ExtensionLoadStatus";
+import { resolveExtensionIcon } from "../extensions/extensionIcon";
 import { DOWNLOADER_METADATA_PREFERENCE_ID, getScraperSiteKey } from "../components/videoScrapeUtils";
 import { useAppConfig } from "../state/AppConfigContext";
 import { SFW_HIDDEN_METADATA_BATCH_FIELDS } from "../components/sfwPerformerFields";
@@ -627,39 +628,6 @@ const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
   "system-info-updates": ["update", "upgrade", "new version", "release notes", "nightly", "revert", "auto-update"],
   logs: ["logs", "tail", "server log level", "filter", "trace", "debug"],
 };
-
-const extensionSettingsTabIcons: Record<string, typeof FolderOpen> = {
-  database: Database,
-  download: Download,
-  filetext: FileText,
-  folderopen: FolderOpen,
-  harddrive: HardDrive,
-  history: History,
-  info: Info,
-  keyboard: Keyboard,
-  keyround: KeyRound,
-  layers: Layers,
-  monitor: Monitor,
-  playcircle: PlayCircle,
-  plug: Plug,
-  scrolltext: ScrollText,
-  search: Search,
-  searchcode: SearchCode,
-  server: Server,
-  shield: Shield,
-  upload: Upload,
-  usercog: UserCog,
-  users: Users,
-};
-
-function resolveExtensionSettingsTabIcon(iconName?: string): typeof FolderOpen {
-  if (!iconName) {
-    return Plug;
-  }
-
-  const normalized = iconName.replace(/[^a-z0-9]/gi, "").toLowerCase();
-  return extensionSettingsTabIcons[normalized] ?? Plug;
-}
 
 const SETTINGS_TAB_QUERY_KEY = "tab";
 const SETTINGS_NAV_GROUPS_STORAGE_KEY = "cove-settings-nav-groups";
@@ -1455,7 +1423,7 @@ export function SettingsPage() {
       .map((tab) => ({
         key: tab.key.toLowerCase(),
         label: tab.label,
-        icon: resolveExtensionSettingsTabIcon(tab.icon),
+        icon: resolveExtensionIcon(tab.icon, Plug),
         order: tab.order,
         parentTabKey: tab.parentTabKey?.toLowerCase(),
         description: tab.description,

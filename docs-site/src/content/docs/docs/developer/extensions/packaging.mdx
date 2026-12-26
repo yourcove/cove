@@ -60,6 +60,7 @@ JSON property matching is case-insensitive, but use the camel-case names shown h
 | `author` | Optional | Author or organization. |
 | `url` | Optional | Project or source URL. |
 | `iconUrl` | Optional | Extension icon URL. |
+| `icons` | `{}` | Map of icon name to the package-relative path of an `.svg` file, for pages, tabs, settings tabs, and actions. See [Icons](../ui-extension-points/#icons). |
 | `kind` | `extension` | `extension` for compiled code; `bundle` and `scraper-pack` are manifest-only kinds. |
 | `categories` | `[]` | Labels used for registry and installed-extension filtering. Prefer Cove's well-known category strings where they fit. |
 | `minCoveVersion` | Any Cove version | Declared minimum running Cove version. **Install from ZIP** and **Install from URL** reject an incompatible package, and registry selection excludes or rejects incompatible versions. See the startup-discovery limitation below. |

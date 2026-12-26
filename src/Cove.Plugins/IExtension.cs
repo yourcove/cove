@@ -425,7 +425,7 @@ public record ExtensionAction(
     string ActionType,
     /// <summary>Entity types this action applies to (empty = all). E.g. ["video", "performer"]</summary>
     string[] EntityTypes,
-    /// <summary>Icon name (lucide icon).</summary>
+    /// <summary>Lucide icon name, or <c>extension:</c> and a name from <see cref="ExtensionManifestFile.Icons"/>.</summary>
     string? Icon = null,
     /// <summary>
     /// If set, clicking invokes the extension's API endpoint. Otherwise triggers a JS handler.
@@ -498,6 +498,11 @@ public class ExtensionManifestFile
     public string? Author { get; set; }
     public string? Url { get; set; }
     public string? IconUrl { get; set; }
+    /// <summary>
+    /// The extension's own icons: name to package-relative <c>.svg</c> path. A contribution uses one with the
+    /// icon <c>extension:</c> and its name. A contribution without an icon uses <c>default</c>.
+    /// </summary>
+    public Dictionary<string, string> Icons { get; set; } = [];
     /// <summary>Manifest type: "extension" or metadata-only kinds such as "bundle" and "scraper-pack".</summary>
     public string Kind { get; set; } = "extension";
     /// <summary>Minimum Cove version required (semver).</summary>

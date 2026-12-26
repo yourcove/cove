@@ -38,7 +38,6 @@ import {
   ImageIcon,
   Layers,
   MoreVertical,
-  Music,
   Pencil,
   Search,
   Sparkles,
@@ -424,7 +423,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
             key: ec.key,
             label: ec.label,
             value: ec.count,
-            icon: ec.icon === "music" ? <Music className="h-4 w-4" /> : <Layers className="h-4 w-4" />,
+            icon: ec.icon ?? <Layers className="h-4 w-4" />,
           })),
         ]}
         heroContent={

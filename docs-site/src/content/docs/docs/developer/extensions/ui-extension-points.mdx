@@ -45,6 +45,25 @@ route must therefore be an extension backend endpoint that begins the external f
 [External authentication](../extension-points/#external-authentication) for the browser-binding,
 completion-ticket, trusted-middleware, and endpoint-authorization contracts.
 
+## Icons
+
+Pages, detail tabs, settings tabs, and actions have an optional `Icon`. Set it to the name of a [Lucide icon](https://lucide.dev/icons/), such as `folder-open`. Uppercase letters and missing hyphens are accepted. Without an icon, or for a name that Cove does not know, the settings menu shows `plug` and all other places show `puzzle`. A detail tab without an icon uses the default of its page, which can be no icon.
+
+An extension can also use its own icons. Include the SVG files in the package and list them in `extension.json`, with paths relative to that file:
+
+```json
+{
+  "icons": {
+    "default": "icons/reel-tools.svg",
+    "queue": "icons/queue.svg"
+  }
+}
+```
+
+Set `Icon` to `extension:queue` to use `icons/queue.svg`. Where `Icon` is not set, Cove shows the `default` icon, if there is one. `default` does not replace an unknown name or a missing file. Names in `icons` are case-sensitive.
+
+Cove uses only the shape of the file and paints it in the text color. Use a simple shape with a square `viewBox`, because icons are 12 to 16 pixels wide.
+
 ## Pages
 
 `UIPageDefinition` adds a top-level route.
@@ -56,7 +75,7 @@ completion-ticket, trusted-middleware, and endpoint-authorization contracts.
 | `ComponentName` | Exported React component. Cove passes `onNavigate`. One positive numeric child segment is passed as `id`; one non-numeric child segment is passed as `slug`. |
 | `ShowInNav` | Adds the page to the main navigation when `true`. Pages remain directly routable when it is `false`. |
 | `NavOrder` | Positions the navigation item. |
-| `Icon` | Optional navigation icon. The currently recognized values are `music` and `puzzle`; other values render no icon. |
+| `Icon` | Optional [icon](#icons) for the navigation item. |
 | `RequiredPermission` | Requires one permission before Cove shows or renders the page. |
 | `RequiredPermissions`, `RequiredPermissionMode` | Requires all listed permissions by default, or at least one when the mode is `Any`. A non-empty array takes precedence over `RequiredPermission`. |
 
@@ -171,12 +190,12 @@ Render and editor components run inside extension error boundaries. A missing, d
 | `ComponentName` | Exported component; receives `entityId` and `onNavigate`. |
 | `Order` | Interleaves the tab with built-in tabs on performer, studio, tag, gallery, and group pages. |
 | `CountEndpoint` | On performer, studio, tag, gallery, and group pages, an optional endpoint template using `{entityId}`; return JSON containing `count`. |
-| `Icon` | Optional icon name used by extension count-summary cards on performer, studio, and tag pages. |
+| `Icon` | Optional [icon](#icons) for the tab, and for its count-summary card on performer, studio, and tag pages. |
 | `ManualContexts` | Manual contexts active while the tab is selected. |
 | `RequiredPermission` | Requires one permission before Cove returns the tab to a detail page. |
 | `RequiredPermissions`, `RequiredPermissionMode` | Requires all listed permissions by default, or at least one when the mode is `Any`. A non-empty array takes precedence over `RequiredPermission`. |
 
-Video renders contributed tabs after its built-in history tab and ignores `Order`, `CountEndpoint`, and `Icon`. The contract also names `image` and `settings`, but those page types do not currently mount contributed detail tabs. Use settings contributions for settings UI.
+Video renders contributed tabs after its built-in history tab and ignores `Order` and `CountEndpoint`. The contract also names `image` and `settings`, but those page types do not currently mount contributed detail tabs. Use settings contributions for settings UI.
 
 ## Settings tabs and panels
 
@@ -186,7 +205,7 @@ Video renders contributed tabs after its built-in history tab and ignores `Order
 | --- | --- |
 | `Key` | Stable route segment and tab key. |
 | `Label`, `Description` | Navigation and page copy. |
-| `Icon` | Optional icon name. Supported normalized values are `database`, `download`, `filetext`, `folderopen`, `harddrive`, `history`, `info`, `keyboard`, `keyround`, `layers`, `monitor`, `playcircle`, `plug`, `scrolltext`, `search`, `searchcode`, `server`, `shield`, `upload`, `usercog`, and `users`; unknown values fall back to `plug`. |
+| `Icon` | Optional [icon](#icons) for the settings menu. |
 | `ParentTabKey` | Nests the tab beneath another contributed settings tab. |
 | `SearchKeywords`, `Aliases` | Makes settings search and alternate URLs easier to discover. |
 | `Layout` | `Panels` wraps contributions in cards; `Page` gives panels a full-width canvas. |
@@ -202,6 +221,7 @@ Video renders contributed tabs after its built-in history tab and ignores `Order
 | --- | --- |
 | `Id`, `Label` | Stable action identity and visible label. |
 | `ActionType` | Use `toolbar` for single-entity actions or `bulk` for selected list entities. |
+| `Icon` | Optional [icon](#icons) for the button or menu item. |
 | `EntityTypes` | Limits the action to matching entity types; an empty array matches all. |
 | `Pages` | Optionally limits toolbar actions to matching page keys. Bulk action lookup does not apply this field. |
 | `ApiEndpoint` | Endpoint Cove invokes with action, entity, page, and selected-id data. |

@@ -42,26 +42,30 @@ describe("extension counts", () => {
 });
 
 describe("extension tab icons", () => {
-  it("gives each tab the icon it declares, Puzzle for an unknown name, and none when undeclared", async () => {
+  it("gives each tab and its count the icon it declares, Puzzle for an unknown name, and none when undeclared", async () => {
     const original = extensionTabs.current;
     extensionTabs.current = [
-      { key: "cuts", label: "Cuts", icon: "scissors" },
+      { key: "cuts", label: "Cuts", icon: "scissors", countEndpoint: "/counts/{entityId}" },
       { key: "plain", label: "Plain" },
       { key: "typo", label: "Typo", icon: "not-an-icon" },
     ];
+    fetchCount.mockResolvedValueOnce({ ok: true, json: async () => ({ count: 3 }) });
     try {
-      const { result } = renderHook(() => useExtensionTabs("performer", []));
+      const { result } = renderHook(() => useExtensionTabs("performer", [], 1));
+      await waitFor(() => expect(result.current.extensionCounts).toHaveLength(1));
       const [cuts, plain, typo] = result.current.allTabs;
       expect(plain.icon).toBeUndefined();
       const { container } = render(
         <>
           <span data-testid="cuts">{cuts.icon}</span>
           <span data-testid="typo">{typo.icon}</span>
+          <span data-testid="count">{result.current.extensionCounts[0].icon}</span>
         </>,
       );
       // An unknown name still marks the tab as an extension one, as it does in the top navigation.
       expect(container.querySelector("[data-testid=typo] .lucide-puzzle")).not.toBeNull();
       await waitFor(() => expect(container.querySelector("[data-testid=cuts] .lucide-scissors")).not.toBeNull());
+      await waitFor(() => expect(container.querySelector("[data-testid=count] .lucide-scissors")).not.toBeNull());
     } finally {
       extensionTabs.current = original;
     }
