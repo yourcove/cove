@@ -677,7 +677,14 @@ export function UsersTab() {
           onClose={() => setCreating(false)}
         />
       ) : null}
-      {editing ? <EditUserDialog user={editing} roles={rolesQ.data ?? []} onClose={() => setEditing(null)} /> : null}
+      {editing ? (
+        <EditUserDialog
+          user={editing}
+          roles={rolesQ.data ?? []}
+          canAssignRoles={auth.hasPermission("roles.write")}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
       {inviteUser ? <InviteDialog user={inviteUser} onClose={() => setInviteUser(null)} /> : null}
     </div>
   );
@@ -831,7 +838,17 @@ function CreateUserDialog({
   );
 }
 
-function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRow[]; onClose: () => void }) {
+function EditUserDialog({
+  user,
+  roles,
+  canAssignRoles,
+  onClose,
+}: {
+  user: UserRow;
+  roles: RoleRow[];
+  canAssignRoles: boolean;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [displayName, setDisplayName] = useState(user.displayName ?? "");
   const [email, setEmail] = useState(user.email ?? "");
@@ -843,7 +860,7 @@ function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRo
     meta: { suppressGlobalError: true },
     mutationFn: async () => {
       await usersApi.update(user.id, { displayName: displayName || undefined, email: email || undefined, isActive });
-      await usersApi.setRoles(user.id, selectedRoles);
+      if (canAssignRoles) await usersApi.setRoles(user.id, selectedRoles);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
@@ -870,24 +887,26 @@ function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRo
           />
           Active
         </label>
-        <Field label="Roles">
-          <div className="flex flex-wrap gap-2">
-            {roles.map((r) => (
-              <label key={r.name} className={checkboxCardClassName}>
-                <input
-                  className={checkboxClassName}
-                  type="checkbox"
-                  checked={selectedRoles.includes(r.name)}
-                  disabled={user.isSystem && r.name === "Owner"}
-                  onChange={(e) =>
-                    setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
-                  }
-                />
-                {r.name}
-              </label>
-            ))}
-          </div>
-        </Field>
+        {canAssignRoles ? (
+          <Field label="Roles">
+            <div className="flex flex-wrap gap-2">
+              {roles.map((r) => (
+                <label key={r.name} className={checkboxCardClassName}>
+                  <input
+                    className={checkboxClassName}
+                    type="checkbox"
+                    checked={selectedRoles.includes(r.name)}
+                    disabled={user.isSystem && r.name === "Owner"}
+                    onChange={(e) =>
+                      setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
+                    }
+                  />
+                  {r.name}
+                </label>
+              ))}
+            </div>
+          </Field>
+        ) : null}
         {err ? <p className="text-sm text-red-400">{err}</p> : null}
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
@@ -898,6 +917,16 @@ function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRo
       </div>
     </Modal>
   );
+}
+
+/** The reason the server gave for a refused request, instead of the whole response body. */
+function requestErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Failed";
+  try {
+    return JSON.parse(message.replace(/^API Error \d+: /, "")).message ?? message;
+  } catch {
+    return message;
+  }
 }
 
 function InviteDialog({ user, onClose }: { user: UserRow; onClose: () => void }) {
@@ -911,7 +940,7 @@ function InviteDialog({ user, onClose }: { user: UserRow; onClose: () => void })
       setInvite(nextInvite);
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   // Run once per opened dialog: TanStack Query keeps `mutate` stable for the mutation's lifetime.
