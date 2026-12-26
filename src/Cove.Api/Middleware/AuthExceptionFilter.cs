@@ -8,7 +8,7 @@ namespace Cove.Api.Middleware;
 /// <summary>
 /// Maps <see cref="ForbiddenException"/> / <see cref="UnauthorizedException"/> thrown
 /// from service methods into clean 403 / 401 responses, and <see cref="UnknownRoleException"/>
-/// into a 400 that names the roles.
+/// and <see cref="SuperuserRoleException"/> into a 400.
 /// </summary>
 public sealed class AuthExceptionFilter : IExceptionFilter
 {
@@ -29,6 +29,10 @@ public sealed class AuthExceptionFilter : IExceptionFilter
             case UnauthorizedException ue:
                 context.Result = new ObjectResult(new { code = "UNAUTHORIZED", message = ue.Message })
                 { StatusCode = StatusCodes.Status401Unauthorized };
+                context.ExceptionHandled = true;
+                break;
+            case SuperuserRoleException superuserRole:
+                context.Result = new BadRequestObjectResult(new { code = "OWNER_ONLY_PERMISSION", message = superuserRole.Message });
                 context.ExceptionHandled = true;
                 break;
             case UnknownRoleException unknownRole:

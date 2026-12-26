@@ -14,6 +14,110 @@ public sealed class PrivilegeCeilingApiTests(
     private static readonly string[] RoleManager = [Permissions.UsersWrite, Permissions.UsersInvite, Permissions.RolesWrite, Permissions.RolesDelete];
 
     [Fact]
+    public async Task GivenRoleManager_WhenRolesAreAssigned_ThenOnlyRolesWithinTheirPermissionsAreAllowed()
+    {
+        var owner = AsUser();
+        var (manager, session) = await SignInAsync(owner, RoleManager);
+        using var _ = session;
+        var lesser = await CreateRoleAsync(owner, Permissions.UsersRead);
+        var target = await CreateUserAsync(owner);
+        var spaced = await owner.CreateRoleAsync(
+            new CreateRoleRequest($"{NewName()} ", null, [Permissions.VideosDelete]), TestContext.Current.CancellationToken);
+        (await SetRolesAsync(session.Client, manager, spaced.Name)).Should().Be(HttpStatusCode.Forbidden);
+        (await PostAsync(session.Client, "/api/users", new CreateUserRequest(NewName(), Password, Roles: [spaced.Name])))
+            .Should().Be(HttpStatusCode.Forbidden);
+
+        foreach (var role in new[] { BuiltinRoles.Owner, BuiltinRoles.Member })
+        {
+            (await SetRolesAsync(session.Client, manager, role)).Should().Be(HttpStatusCode.Forbidden);
+            (await SetRolesAsync(session.Client, target, role)).Should().Be(HttpStatusCode.Forbidden);
+            (await PostAsync(session.Client, "/api/users", new CreateUserRequest(NewName(), Password, Roles: [role])))
+                .Should().Be(HttpStatusCode.Forbidden);
+            (await PostAsync(session.Client, "/api/users/invite", new CreateInviteRequest(Roles: [role])))
+                .Should().Be(HttpStatusCode.Forbidden);
+            // Invites ignore spaces around role names.
+            (await PostAsync(session.Client, "/api/users/invite", new CreateInviteRequest(Roles: [$" {role} "])))
+                .Should().Be(HttpStatusCode.Forbidden);
+        }
+
+        (await SetRolesAsync(session.Client, target, lesser.Name)).Should().Be(HttpStatusCode.OK);
+        (await PostAsync(session.Client, "/api/users", new CreateUserRequest(NewName(), Password, Roles: [lesser.Name])))
+            .Should().Be(HttpStatusCode.OK);
+        (await PostAsync(session.Client, "/api/users/invite", new CreateInviteRequest(Roles: [lesser.Name])))
+            .Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GivenOwnerTokenLimitedToRoles_WhenRolesAreAssigned_ThenItsScopeIsTheLimit()
+    {
+        var owner = AsUser();
+        var target = await CreateUserAsync(owner);
+        var token = await owner.CreateApiTokenAsync("Roles", RoleManager, DateTime.UtcNow.AddHours(1), TestContext.Current.CancellationToken);
+
+        (await SetRolesAsync(AsUser(token), target, BuiltinRoles.Owner)).Should().Be(HttpStatusCode.Forbidden);
+        (await SetRolesAsync(owner, target, BuiltinRoles.Owner)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GivenRoleManager_WhenRolesOfAnOwnerAreTakenAway_ThenTheOwnerKeepsThem()
+    {
+        var owner = AsUser();
+        var (_, session) = await SignInAsync(owner, RoleManager);
+        using var _ = session;
+        var otherOwner = await CreateUserAsync(owner, BuiltinRoles.Owner);
+
+        (await SetRolesAsync(session.Client, otherOwner)).Should().Be(HttpStatusCode.Forbidden);
+
+        (await owner.GetUserAsync(otherOwner.Id, TestContext.Current.CancellationToken)).Roles.Should().Equal(BuiltinRoles.Owner);
+        (await SetRolesAsync(owner, otherOwner, BuiltinRoles.Member)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GivenRoleManager_WhenRolesAreEdited_ThenPermissionsTheyLackCannotBeAddedOrTakenAway()
+    {
+        var owner = AsUser();
+        var (manager, session) = await SignInAsync(owner, RoleManager);
+        using var _ = session;
+        var ownRole = (await owner.SendAsync<IReadOnlyList<RoleDto>>(HttpMethod.Get, "/api/roles", null, TestContext.Current.CancellationToken))
+            .Single(role => role.Name == manager.Roles.Single());
+        var stronger = await CreateRoleAsync(owner, Permissions.UsersRead, Permissions.VideosDelete);
+        var lesser = await CreateRoleAsync(owner, Permissions.UsersRead);
+
+        Task<HttpStatusCode> Create(params string[] permissions) =>
+            PostAsync(session.Client, "/api/roles", new CreateRoleRequest(NewName(), null, permissions));
+        Task<HttpStatusCode> Update(RoleDto role, params string[] permissions) => session.Client.SendStatusAsync(
+            HttpMethod.Put, $"/api/roles/{role.Id}", new UpdateRoleRequest(null, permissions), TestContext.Current.CancellationToken);
+        Task<HttpStatusCode> Delete(RoleDto role) => session.Client.SendStatusAsync(
+            HttpMethod.Delete, $"/api/roles/{role.Id}", cancellationToken: TestContext.Current.CancellationToken);
+
+        (await Create(Permissions.VideosDelete)).Should().Be(HttpStatusCode.Forbidden);
+        (await Create("videos.*")).Should().Be(HttpStatusCode.Forbidden);
+        (await Create("*.delete")).Should().Be(HttpStatusCode.Forbidden);
+        (await Update(ownRole, [.. RoleManager, Permissions.VideosDelete])).Should().Be(HttpStatusCode.Forbidden);
+        (await Update(stronger, Permissions.UsersRead)).Should().Be(HttpStatusCode.Forbidden);
+        (await Delete(stronger)).Should().Be(HttpStatusCode.Forbidden);
+
+        (await Create(Permissions.UsersRead)).Should().Be(HttpStatusCode.OK);
+        (await Update(lesser, Permissions.UsersRead, Permissions.UsersWrite)).Should().Be(HttpStatusCode.OK);
+        (await Delete(lesser)).Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task GivenOwner_WhenAnotherRoleWouldBypassEveryCheck_ThenItIsRefused()
+    {
+        var owner = AsUser();
+        var role = await CreateRoleAsync(owner, Permissions.UsersRead);
+
+        (await PostAsync(owner, "/api/roles", new CreateRoleRequest(NewName(), null, [Permissions.All])))
+            .Should().Be(HttpStatusCode.BadRequest);
+        (await owner.SendStatusAsync(
+            HttpMethod.Put,
+            $"/api/roles/{role.Id}",
+            new UpdateRoleRequest(null, [Permissions.All]),
+            TestContext.Current.CancellationToken)).Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task GivenLimitedApiToken_WhenItCreatesATokenWithoutScope_ThenTheNewTokenHasTheSameLimit()
     {
         var owner = AsUser();

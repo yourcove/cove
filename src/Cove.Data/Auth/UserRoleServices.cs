@@ -1170,6 +1170,8 @@ public sealed class RoleService : IRoleService
         var exists = await _db.Roles.AnyAsync(r => r.Name.ToLower() == req.Name.ToLower(), ct);
         if (exists) throw new InvalidOperationException("Role name already in use.");
         ValidatePermissions(req.Permissions);
+        if (req.Permissions.Contains(Permissions.All))
+            throw new SuperuserRoleException();
 
         var role = new Role
         {
@@ -1208,6 +1210,12 @@ public sealed class RoleService : IRoleService
                 // Owner role: must always include "*"
                 if (!permissions.Contains("*"))
                     throw new InvalidOperationException("Cannot remove '*' from the Owner role.");
+            }
+            // A role that got '*' before this was refused may keep it.
+            else if (permissions.Contains(Permissions.All)
+                && !await _db.RolePermissions.AnyAsync(p => p.RoleId == id && p.PermissionKey == Permissions.All, ct))
+            {
+                throw new SuperuserRoleException();
             }
             await SetPermissionsAsync(id, permissions, actor, ct);
         }

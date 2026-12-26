@@ -705,6 +705,7 @@ function CreateUserDialog({
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const { hasPermission } = useAuth();
   const [credentialMode, setCredentialMode] = useState<"invite" | "password">(canInvite ? "invite" : "password");
   const [mustChange, setMustChange] = useState(true);
   const [inviteToken, setInviteToken] = useState<InviteTokenRow | null>(null);
@@ -740,7 +741,7 @@ function CreateUserDialog({
         onClose();
       }
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   if (inviteToken) {
@@ -772,6 +773,7 @@ function CreateUserDialog({
                     className={checkboxClassName}
                     type="checkbox"
                     checked={selectedRoles.includes(r.name)}
+                    disabled={!canAssignRole(r, hasPermission)}
                     onChange={(e) =>
                       setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
                     }
@@ -854,19 +856,24 @@ function EditUserDialog({
   const [email, setEmail] = useState(user.email ?? "");
   const [isActive, setIsActive] = useState(user.isActive);
   const [selectedRoles, setSelectedRoles] = useState<string[]>(user.roles);
+  const rolesChanged =
+    selectedRoles.length !== user.roles.length || selectedRoles.some((name) => !user.roles.includes(name));
+  // The roles of someone with more permissions stay as they are.
+  const { hasPermission } = useAuth();
+  const isStronger = roles.some((role) => user.roles.includes(role.name) && !canAssignRole(role, hasPermission));
   const [err, setErr] = useState<string | null>(null);
 
   const updateM = useMutation({
     meta: { suppressGlobalError: true },
     mutationFn: async () => {
       await usersApi.update(user.id, { displayName: displayName || undefined, email: email || undefined, isActive });
-      if (canAssignRoles) await usersApi.setRoles(user.id, selectedRoles);
+      if (rolesChanged) await usersApi.setRoles(user.id, selectedRoles);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
       onClose();
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   return (
@@ -896,7 +903,7 @@ function EditUserDialog({
                     className={checkboxClassName}
                     type="checkbox"
                     checked={selectedRoles.includes(r.name)}
-                    disabled={user.isSystem && r.name === "Owner"}
+                    disabled={(user.isSystem && r.name === "Owner") || isStronger || !canAssignRole(r, hasPermission)}
                     onChange={(e) =>
                       setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
                     }
@@ -917,6 +924,11 @@ function EditUserDialog({
       </div>
     </Modal>
   );
+}
+
+/** Whether the signed-in user may assign the role: the server refuses roles with permissions they lack. */
+function canAssignRole(role: RoleRow, hasPermission: (key: string) => boolean): boolean {
+  return role.permissions.every(hasPermission);
 }
 
 /** The reason the server gave for a refused request, instead of the whole response body. */
@@ -1097,12 +1109,14 @@ function RoleEditor({
   const grouped = useMemo(() => {
     const m = new Map<string, PermissionInfo[]>();
     for (const p of permissions) {
+      // Only the Owner role can bypass every check.
+      if (p.key === "*" && !role?.permissions.includes("*")) continue;
       const arr = m.get(p.category) ?? [];
       arr.push(p);
       m.set(p.category, arr);
     }
     return Array.from(m.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [permissions]);
+  }, [permissions, role]);
 
   const m = useMutation({
     meta: { suppressGlobalError: true },
@@ -1114,7 +1128,7 @@ function RoleEditor({
       qc.invalidateQueries({ queryKey: ["admin", "roles"] });
       onClose();
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   return (

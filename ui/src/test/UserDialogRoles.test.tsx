@@ -26,8 +26,8 @@ async function openCreateUserDialog(permissions: string[]) {
   await screen.findByText("Password setup");
 }
 
-async function saveNewEmail(permissions: string[]) {
-  const user = { id: 7, username: "sam", roles: ["Member"], isActive: true, email: "old@example.test" } as UserRow;
+async function saveNewEmail(permissions: string[], roles = ["Member"], removeMember = false) {
+  const user = { id: 7, username: "sam", roles, isActive: true, email: "old@example.test" } as UserRow;
   vi.spyOn(usersApi, "list").mockResolvedValue([user]);
   const update = vi.spyOn(usersApi, "update").mockResolvedValue(user);
   const setRoles = vi.spyOn(usersApi, "setRoles").mockResolvedValue(user);
@@ -35,6 +35,7 @@ async function saveNewEmail(permissions: string[]) {
   fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
   fireEvent.change(await screen.findByDisplayValue("old@example.test"), { target: { value: "new@example.test" } });
   const offersRoles = screen.queryByRole("checkbox", { name: /Member/ }) !== null;
+  if (removeMember) fireEvent.click(screen.getByRole("checkbox", { name: /Member/ }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.queryByText("Edit sam")).toBeNull());
   expect(update).toHaveBeenCalledWith(7, expect.objectContaining({ email: "new@example.test" }));
@@ -44,7 +45,10 @@ async function saveNewEmail(permissions: string[]) {
 describe("User dialog roles", () => {
   beforeEach(() => {
     vi.spyOn(usersApi, "list").mockResolvedValue([]);
-    vi.spyOn(rolesApi, "list").mockResolvedValue([{ id: 1, name: "Member" } as RoleRow]);
+    vi.spyOn(rolesApi, "list").mockResolvedValue([
+      { id: 1, name: "Member", permissions: ["videos.read"] } as RoleRow,
+      { id: 2, name: "Owner", permissions: ["*"] } as RoleRow,
+    ]);
   });
 
   afterEach(() => {
@@ -53,9 +57,11 @@ describe("User dialog roles", () => {
   });
 
   it("offers the roles to someone who can assign them", async () => {
-    await openCreateUserDialog(["users.write", "roles.read", "roles.write"]);
+    await openCreateUserDialog(["users.write", "roles.read", "roles.write", "videos.read"]);
 
-    expect(await screen.findByRole("checkbox", { name: /Member/ })).toBeTruthy();
+    expect(await screen.findByRole("checkbox", { name: /Member/ })).toHaveProperty("disabled", false);
+    // The first checkbox also answers to the label of the whole group.
+    expect(screen.getAllByRole("checkbox", { name: /Owner/ }).at(-1)).toHaveProperty("disabled", true);
   });
 
   it("shows only the reason when a password link is refused", async () => {
@@ -77,11 +83,18 @@ describe("User dialog roles", () => {
     expect(setRoles).not.toHaveBeenCalled();
   });
 
-  it("saves the roles of an edited user for someone who can assign them", async () => {
-    const { offersRoles, setRoles } = await saveNewEmail(["users.write", "roles.read", "roles.write"]);
+  it("saves changed roles of an edited user for someone who can assign them", async () => {
+    const permissions = ["users.write", "roles.read", "roles.write", "videos.read"];
+    const { offersRoles, setRoles } = await saveNewEmail(permissions, ["Member"], true);
 
     expect(offersRoles).toBe(true);
-    expect(setRoles).toHaveBeenCalledWith(7, ["Member"]);
+    expect(setRoles).toHaveBeenCalledWith(7, []);
+  });
+
+  it("saves an edited user with more permissions without sending the unchanged roles", async () => {
+    const { setRoles } = await saveNewEmail(["users.write", "roles.read", "roles.write"], ["Owner"]);
+
+    expect(setRoles).not.toHaveBeenCalled();
   });
 
   it("leaves the roles out for someone who can only create users", async () => {
