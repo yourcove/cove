@@ -94,6 +94,10 @@ public sealed class UserService : IUserService
         var exists = await _db.Users.AnyAsync(u => u.Username.ToLower() == req.Username.ToLower(), ct);
         if (exists) throw new InvalidOperationException("Username already in use.");
 
+        var roleNames = DistinctRoleNames(req.Roles ?? []);
+        var roles = await LoadRolesAsync(roleNames, ct);
+
+        var now = DateTime.UtcNow;
         var user = new User
         {
             Username = req.Username,
@@ -103,14 +107,26 @@ public sealed class UserService : IUserService
             PasswordAlgo = PasswordHasher.Algorithm,
             IsActive = true,
             MustChangePassword = req.MustChangePassword,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
+            CreatedAt = now,
+            UpdatedAt = now,
         };
+        foreach (var role in roles)
+            user.Roles.Add(new UserRoleAssignment
+            {
+                RoleId = role.Id,
+                GrantedAt = now,
+                GrantedByUserId = actor?.UserId,
+            });
+        // One save for the user and its roles, so that a failure leaves neither behind.
         _db.Users.Add(user);
         await _db.SaveChangesAsync(ct);
 
-        if (req.Roles is { Count: > 0 })
-            await SetRolesAsync(user.Id, req.Roles, actor, ct);
+        if (roles.Count > 0)
+        {
+            OwnerAccounts.Invalidate();
+            await _audit.LogAsync(AuditActions.RoleGrant, AuditOutcomes.Success, actor,
+                "user", user.Id.ToString(), new { roles = roleNames }, ct);
+        }
 
         await _audit.LogAsync(AuditActions.UserCreate, AuditOutcomes.Success, actor,
             "user", user.Id.ToString(), new { user.Username }, ct);
@@ -410,8 +426,7 @@ public sealed class UserService : IUserService
         }
 
         var roles = NormalizeRoles(req.Roles);
-        if (roles.Count > 0)
-            await LoadRolesAsync(roles, ct);
+        await LoadRolesAsync(roles, ct);
 
         var (plain, hash) = TokenService.NewOpaqueToken();
         var expires = DateTime.UtcNow.Add(InviteTokenTtl);
@@ -512,7 +527,7 @@ public sealed class UserService : IUserService
         if (exists) throw new InviteTokenException("Username already in use.");
 
         var roles = DeserializeRoles(row.RolesJson);
-        var roleRows = roles.Count > 0 ? await LoadRolesAsync(roles, ct) : new List<Role>();
+        var roleRows = await LoadRolesAsync(roles, ct);
         var now = DateTime.UtcNow;
         var user = new User
         {
@@ -585,13 +600,19 @@ public sealed class UserService : IUserService
         }
     }
 
+    private static List<string> DistinctRoleNames(IEnumerable<string> roleNames)
+        => roleNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
     private async Task<List<Role>> LoadRolesAsync(IReadOnlyList<string> roleNames, CancellationToken ct)
     {
+        if (roleNames.Count == 0)
+            return [];
+
         var roles = await _db.Roles.Where(role => roleNames.Contains(role.Name)).ToListAsync(ct);
         if (roles.Count != roleNames.Count)
         {
-            var missing = roleNames.Except(roles.Select(role => role.Name), StringComparer.OrdinalIgnoreCase);
-            throw new InvalidOperationException($"Unknown role(s): {string.Join(", ", missing)}");
+            throw new UnknownRoleException(
+                roleNames.Except(roles.Select(role => role.Name), StringComparer.OrdinalIgnoreCase));
         }
 
         return roles;
@@ -641,13 +662,8 @@ public sealed class UserService : IUserService
 
     public async Task SetRolesAsync(int userId, IEnumerable<string> roleNames, CovePrincipal? actor, CancellationToken ct = default)
     {
-        var nameList = roleNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var roles = await _db.Roles.Where(r => nameList.Contains(r.Name)).ToListAsync(ct);
-        if (roles.Count != nameList.Count)
-        {
-            var missing = nameList.Except(roles.Select(r => r.Name), StringComparer.OrdinalIgnoreCase);
-            throw new InvalidOperationException($"Unknown role(s): {string.Join(", ", missing)}");
-        }
+        var nameList = DistinctRoleNames(roleNames);
+        var roles = await LoadRolesAsync(nameList, ct);
 
         await _db.UserRoleAssignments.Where(r => r.UserId == userId).ExecuteDeleteAsync(ct);
         foreach (var r in roles)

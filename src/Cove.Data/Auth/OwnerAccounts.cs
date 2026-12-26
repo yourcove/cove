@@ -201,3 +201,7 @@ public sealed class OwnerAlreadyClaimedException() : InvalidOperationException("
 
 /// <summary>The username chosen for the owner belongs to another user.</summary>
 public sealed class UsernameInUseException() : InvalidOperationException("Username already in use.");
+
+/// <summary>A request named roles that do not exist.</summary>
+public sealed class UnknownRoleException(IEnumerable<string> roleNames)
+    : InvalidOperationException($"Unknown role(s): {string.Join(", ", roleNames)}");

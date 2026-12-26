@@ -671,7 +671,11 @@ export function UsersTab() {
       </Section>
 
       {creating ? (
-        <CreateUserDialog roles={rolesQ.data ?? []} canInvite={canInviteUsers} onClose={() => setCreating(false)} />
+        <CreateUserDialog
+          roles={auth.hasPermission("roles.write") ? (rolesQ.data ?? []) : []}
+          canInvite={canInviteUsers}
+          onClose={() => setCreating(false)}
+        />
       ) : null}
       {editing ? <EditUserDialog user={editing} roles={rolesQ.data ?? []} onClose={() => setEditing(null)} /> : null}
       {inviteUser ? <InviteDialog user={inviteUser} onClose={() => setInviteUser(null)} /> : null}
@@ -752,23 +756,25 @@ function CreateUserDialog({
         <Field label="Email">
           <input className={inputClassName} value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field label="Roles">
-          <div className="flex flex-wrap gap-2">
-            {roles.map((r) => (
-              <label key={r.name} className={checkboxCardClassName}>
-                <input
-                  className={checkboxClassName}
-                  type="checkbox"
-                  checked={selectedRoles.includes(r.name)}
-                  onChange={(e) =>
-                    setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
-                  }
-                />
-                {r.name}
-              </label>
-            ))}
-          </div>
-        </Field>
+        {roles.length > 0 ? (
+          <Field label="Roles">
+            <div className="flex flex-wrap gap-2">
+              {roles.map((r) => (
+                <label key={r.name} className={checkboxCardClassName}>
+                  <input
+                    className={checkboxClassName}
+                    type="checkbox"
+                    checked={selectedRoles.includes(r.name)}
+                    onChange={(e) =>
+                      setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
+                    }
+                  />
+                  {r.name}
+                </label>
+              ))}
+            </div>
+          </Field>
+        ) : null}
         <Field label="Password setup">
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card p-1">
             <button

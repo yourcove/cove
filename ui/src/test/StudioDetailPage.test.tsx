@@ -83,7 +83,7 @@ vi.mock("../components/useExtensionTabs", () => ({
     extensionCounts: [],
   }),
 }));
-vi.mock("../router/RouteRegistry", () => ({ ExtensionSlot: () => null }));
+vi.mock("../router/RouteRegistry", () => ({ ExtensionSlot: () => null, useHasExtensionSlot: () => false }));
 vi.mock("../hooks/useDocumentTitle", () => ({ useDocumentTitle: () => {} }));
 vi.mock("../components/BulkSelectionActions", () => ({ BulkSelectionActions: () => null }));
 vi.mock("../components/Rating", () => ({
