@@ -1,4 +1,5 @@
 using Cove.Core.Auth;
+using Cove.Data.Auth;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Cove.Api.Controllers;
@@ -75,16 +76,22 @@ public class UsersController : ControllerBase
 
     [HttpPost("{id:int}/password")]
     [RequiresPermission(Permissions.UsersWrite)]
-    public async Task<IActionResult> AdminChangePassword(int id, [FromBody] AdminPasswordRequest req, CancellationToken ct)
+    public async Task<IActionResult> AdminChangePassword(
+        int id,
+        [FromBody] AdminPasswordRequest req,
+        [FromServices] PasswordResetGuard resetGuard,
+        CancellationToken ct)
     {
+        await RequirePermissionsOfUserAsync(id, resetGuard, ct);
         await _users.ChangePasswordAsync(id, req.NewPassword, _principalAccessor.Current, ct);
         return Ok(new { message = "Password updated." });
     }
 
     [HttpPost("{id:int}/invite")]
     [RequiresPermission(Permissions.UsersInvite)]
-    public async Task<IActionResult> Invite(int id, CancellationToken ct)
+    public async Task<IActionResult> Invite(int id, [FromServices] PasswordResetGuard resetGuard, CancellationToken ct)
     {
+        await RequirePermissionsOfUserAsync(id, resetGuard, ct);
         var baseUrl = ResolveInviteBaseUrl(Request);
         return Ok(await _users.CreateInviteAsync(id, baseUrl, _principalAccessor.Current, ct));
     }
@@ -95,14 +102,23 @@ public class UsersController : ControllerBase
     /// </summary>
     private async Task RequireRoleWriteToGrantAsync(IReadOnlyList<string>? roles, CancellationToken ct)
     {
-        var principal = _principalAccessor.Current;
-        if (roles is not { Count: > 0 } || principal?.Has(Permissions.RolesWrite) == true)
-            return;
+        if (roles is { Count: > 0 } && _principalAccessor.Current?.Has(Permissions.RolesWrite) != true)
+            throw await DenyAsync("Assigning roles requires permission to edit roles.", [Permissions.RolesWrite], ct);
+    }
 
-        await _audit.LogAsync(AuditActions.PermissionDeny, AuditOutcomes.Deny, principal,
+    private async Task RequirePermissionsOfUserAsync(int userId, PasswordResetGuard resetGuard, CancellationToken ct)
+    {
+        var missing = await resetGuard.MissingPermissionsAsync(userId, _principalAccessor.Current, ct);
+        if (missing.Count > 0)
+            throw await DenyAsync("You can only reset a user's password if you have all of that user's permissions.", missing, ct);
+    }
+
+    private async Task<ForbiddenException> DenyAsync(string message, IReadOnlyList<string> missing, CancellationToken ct)
+    {
+        await _audit.LogAsync(AuditActions.PermissionDeny, AuditOutcomes.Deny, _principalAccessor.Current,
             "endpoint", ControllerContext.ActionDescriptor.DisplayName,
-            new { missing = new[] { Permissions.RolesWrite }, path = Request.Path.ToString() }, ct);
-        throw new ForbiddenException("Assigning roles requires permission to edit roles.", Permissions.RolesWrite);
+            new { missing, path = Request.Path.ToString() }, ct);
+        return ForbiddenException.ForMissingPermissions(message, missing);
     }
 
     internal static string ResolveInviteBaseUrl(HttpRequest request)

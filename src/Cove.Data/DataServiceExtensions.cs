@@ -135,6 +135,7 @@ services.AddScoped<ITextEncoderRegistry>(sp => sp.GetRequiredService<EmbeddingSe
         services.AddScoped<IAuthorizationService, AuthorizationService>();
         services.AddScoped<TokenService>();
         services.AddScoped<ITokenService>(provider => provider.GetRequiredService<TokenService>());
+        services.AddScoped<PasswordResetGuard>();
         services.AddScoped<IExistingUserPrincipalResolver>(provider => provider.GetRequiredService<TokenService>());
         services.AddScoped<ExternalIdentityService>();
         services.AddScoped<IExternalIdentityService>(provider => provider.GetRequiredService<ExternalIdentityService>());

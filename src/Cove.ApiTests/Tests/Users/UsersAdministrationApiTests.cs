@@ -217,6 +217,132 @@ public sealed class UsersAdministrationApiTests(
         created.Roles.Should().Equal(BuiltinRoles.Member);
     }
 
+    [Theory]
+    [InlineData(Permissions.UsersWrite, "password")]
+    [InlineData(Permissions.UsersInvite, "invite")]
+    public async Task GivenUserManager_WhenPasswordIsReset_ThenOnlyUsersWithoutFurtherPermissionsAreAllowed(
+        string permission,
+        string action)
+    {
+        var owner = AsUser();
+        var (managerUsername, managerSession) = await CreateManagerSessionAsync(owner, permission);
+        using var manager = managerSession;
+        const string password = "Protected password 123!";
+        var protectedOwner = await CreateUserWithRolesAsync(owner, password, BuiltinRoles.Owner);
+        var member = await CreateUserWithRolesAsync(owner, password, BuiltinRoles.Member);
+        var withoutRoles = await CreateUserWithRolesAsync(owner, password);
+
+        using (var client = manager.Client.CreateHttpClient())
+        using (var refused = await client.PostAsJsonAsync(
+            $"/api/users/{protectedOwner.Id}/{action}",
+            new { newPassword = "Replaced password 456!" },
+            ApiJson.Options,
+            TestContext.Current.CancellationToken))
+        {
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            var body = await refused.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+            body.GetProperty("missing").EnumerateArray().Select(item => item.GetString()).Should().Equal(Permissions.All);
+        }
+        await owner.UpdateUserAsync(member.Id, new UpdateUserRequest(IsActive: false), TestContext.Current.CancellationToken);
+        (await ResetAsync(manager.Client, member, action)).Should().Be(HttpStatusCode.Forbidden);
+        (await ResetAsync(manager.Client, withoutRoles, action)).Should().Be(HttpStatusCode.OK);
+
+        (await owner.TryLoginAsync(protectedOwner.Username, password, TestContext.Current.CancellationToken)).Should().BeTrue();
+        var denied = await WaitForAuditsByAsync(managerUsername, AuditActions.PermissionDeny, 2);
+        denied.Should().HaveCount(2).And.Contain(item => item.Detail!.Contains($"/api/users/{protectedOwner.Id}/{action}"));
+    }
+
+    [Theory]
+    [InlineData("password")]
+    [InlineData("invite")]
+    public async Task GivenManagerWithAllAdminPermissions_WhenPasswordIsReset_ThenLesserRolesAreAllowedButOwnerIsNot(string action)
+    {
+        var owner = AsUser();
+        const string password = "Admin reset password 123!";
+        var (_, managerSession) = await CreateManagerSessionAsync(owner, Permissions.AdminDefaults().ToArray());
+        using var session = managerSession;
+
+        foreach (var role in new[] { BuiltinRoles.Member, BuiltinRoles.Viewer, BuiltinRoles.Guest })
+            (await ResetAsync(session.Client, await CreateUserWithRolesAsync(owner, password, role), action))
+                .Should().Be(HttpStatusCode.OK, "the manager holds every permission of {0}", role);
+
+        var otherOwner = await CreateUserWithRolesAsync(owner, password, BuiltinRoles.Owner);
+        (await ResetAsync(session.Client, otherOwner, action)).Should().Be(HttpStatusCode.Forbidden);
+        (await ResetAsync(owner, otherOwner, action)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GivenPasswordLink_WhenUserThenGetsMorePermissionsThanItsCreator_ThenItCannotBeRedeemed()
+    {
+        var owner = AsUser();
+        var (_, managerSession) = await CreateManagerSessionAsync(owner, Permissions.UsersInvite);
+        using var manager = managerSession;
+        const string password = "Promoted password 123!";
+        const string replacement = "Replaced password 456!";
+        var user = await CreateUserWithRolesAsync(owner, password);
+        var managerLink = await manager.Client.CreateUserInviteAsync(user.Id, TestContext.Current.CancellationToken);
+        var ownerLink = await owner.CreateUserInviteAsync(user.Id, TestContext.Current.CancellationToken);
+
+        await owner.SetUserRolesAsync(user.Id, [BuiltinRoles.Owner], TestContext.Current.CancellationToken);
+
+        (await owner.TryRedeemInviteStatusAsync(managerLink.Token, replacement, null, TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.Gone);
+        (await owner.TryLoginAsync(user.Username, password, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await owner.TryRedeemInviteStatusAsync(ownerLink.Token, replacement, null, TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenPasswordLink_WhenItsCreatorIsDisabledOrDeleted_ThenItCannotBeRedeemed(bool delete)
+    {
+        var owner = AsUser();
+        const string password = "Link creator password 123!";
+        var creator = await CreateUserWithRolesAsync(owner, password, BuiltinRoles.Owner);
+        var member = await CreateUserWithRolesAsync(owner, password, BuiltinRoles.Member);
+        using var session = await owner.CreateAuthSessionAsync(creator.Username, password, TestContext.Current.CancellationToken);
+        var link = await session.Client.CreateUserInviteAsync(member.Id, TestContext.Current.CancellationToken);
+        var info = $"/api/auth/invite-info?token={Uri.EscapeDataString(link.Token)}";
+        (await owner.SendStatusAsync(HttpMethod.Get, info, cancellationToken: TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.OK);
+
+        if (delete)
+            await owner.DeleteUserAsync(creator.Id, TestContext.Current.CancellationToken);
+        else
+            await owner.UpdateUserAsync(creator.Id, new UpdateUserRequest(IsActive: false), TestContext.Current.CancellationToken);
+
+        (await owner.SendStatusAsync(HttpMethod.Get, info, cancellationToken: TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.Gone);
+        (await owner.TryRedeemInviteStatusAsync(link.Token, "Replaced password 456!", null, TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.Gone);
+    }
+
+    [Fact]
+    public async Task GivenOwnerTokenLimitedToUsers_WhenOwnPasswordIsReset_ThenTheTokenCannotTakeOverItsOwner()
+    {
+        var owner = AsUser();
+        const string password = "Token owner password 123!";
+        var tokenOwner = await CreateUserWithRolesAsync(owner, password, BuiltinRoles.Owner);
+        using var session = await owner.CreateAuthSessionAsync(tokenOwner.Username, password, TestContext.Current.CancellationToken);
+        var token = await session.Client.CreateApiTokenAsync(
+            "User administration", [Permissions.UsersWrite], DateTime.UtcNow.AddHours(1), TestContext.Current.CancellationToken);
+
+        (await ResetAsync(AsUser(token), tokenOwner, "password")).Should().Be(HttpStatusCode.Forbidden);
+        (await ResetAsync(session.Client, tokenOwner, "password")).Should().Be(HttpStatusCode.OK);
+    }
+
+    private static Task<UserDto> CreateUserWithRolesAsync(CoveClient owner, string password, params string[] roles)
+        => owner.CreateUserAsync(
+            new CreateUserRequest($"reset-{Guid.NewGuid():N}", password, Roles: roles), TestContext.Current.CancellationToken);
+
+    private static Task<HttpStatusCode> ResetAsync(CoveClient client, UserDto user, string action)
+        => client.SendStatusAsync(
+            HttpMethod.Post,
+            $"/api/users/{user.Id}/{action}",
+            new { newPassword = "Replaced password 456!" },
+            TestContext.Current.CancellationToken);
+
     private static async Task<(string Username, CoveAuthSession Session)> CreateManagerSessionAsync(
         CoveClient owner,
         params string[] permissions)
@@ -230,18 +356,18 @@ public sealed class UsersAdministrationApiTests(
         return (user.Username, await owner.CreateAuthSessionAsync(user.Username, password, TestContext.Current.CancellationToken));
     }
 
-    private async Task<IReadOnlyList<AuditEventDto>> WaitForAuditsByAsync(string username, string action)
+    private async Task<IReadOnlyList<AuditEventDto>> WaitForAuditsByAsync(string username, string action, int count = 1)
     {
         for (var attempt = 0; attempt < 40; attempt++)
         {
             var page = await AsUser().GetAuditEventsAsync(action, TestContext.Current.CancellationToken);
             var matches = page.Items.Where(item => item.ActorUsername == username).ToList();
-            if (matches.Count > 0)
+            if (matches.Count >= count)
                 return matches;
             await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken);
         }
 
-        throw new TimeoutException($"No {action} audit event by {username} was persisted within two seconds.");
+        throw new TimeoutException($"Fewer than {count} {action} audit events by {username} were persisted within two seconds.");
     }
 
     private static async Task AssertUnknownRoleAsync(CoveClient client, string endpoint, object request, string unknownRole)
