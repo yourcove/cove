@@ -109,7 +109,7 @@ public sealed partial class CoveClient : IDisposable
     private static string WithCacheNonce(string requestUri)
         => $"{requestUri}{(requestUri.Contains('?') ? '&' : '?')}apiTestNonce={Guid.NewGuid():N}";
 
-    private async Task<T> SendAsync<T>(
+    internal async Task<T> SendAsync<T>(
         HttpMethod method,
         string requestUri,
         object? payload,
