@@ -119,6 +119,10 @@ describe("card controls on touch screens", () => {
 
   it("puts the rating below the controls where they stay visible", () => {
     const { container } = renderCard(<RatingBanner rating={80} />);
-    expect(container.querySelector(".rating-banner-container")).toHaveClass("max-md:top-10", "pointer-coarse:top-10");
+    expect(container.querySelector(".rating-banner-container")).toHaveClass(
+      "max-md:top-10",
+      "pointer-coarse:top-10",
+      "[@media(hover:none)]:top-10",
+    );
   });
 });
