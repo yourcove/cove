@@ -25,6 +25,7 @@ public class BuiltinRolePermissionBackfillTests
 
         await bootstrap.RefreshPermissionCatalogAsync(TestContext.Current.CancellationToken);
 
+        Assert.Superset(Permissions.AdminDefaults().ToHashSet(), await RolePermissionsAsync(database, BuiltinRoles.Admin));
         Assert.Superset(Permissions.ViewerDefaults.ToHashSet(), await RolePermissionsAsync(database, BuiltinRoles.Viewer));
         Assert.Superset(Permissions.MemberDefaults.ToHashSet(), await RolePermissionsAsync(database, BuiltinRoles.Member));
         Assert.Superset(Permissions.GuestDefaults.ToHashSet(), await RolePermissionsAsync(database, BuiltinRoles.Guest));
@@ -44,6 +45,9 @@ public class BuiltinRolePermissionBackfillTests
         Assert.Equal(
             new HashSet<string> { Permissions.VideosRead, Permissions.SavedFiltersWrite, Permissions.SavedFiltersDelete },
             await RolePermissionsAsync(database, BuiltinRoles.Viewer));
+        var adminPermissions = await RolePermissionsAsync(database, BuiltinRoles.Admin);
+        Assert.Contains(Permissions.VideosRead, adminPermissions);
+        Assert.DoesNotContain(Permissions.UsersWrite, adminPermissions);
         Assert.Equal(
             new HashSet<string> { Permissions.VideosWrite, Permissions.EmbeddingsRead, Permissions.AiRunsRead },
             await RolePermissionsAsync(database, BuiltinRoles.Member));
@@ -77,6 +81,7 @@ public class BuiltinRolePermissionBackfillTests
             });
         }
 
+        db.Roles.Add(CustomizedRole(BuiltinRoles.Admin, Permissions.VideosRead));
         db.Roles.Add(CustomizedRole(BuiltinRoles.Viewer, Permissions.VideosRead));
         db.Roles.Add(CustomizedRole(BuiltinRoles.Member, Permissions.VideosWrite));
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
