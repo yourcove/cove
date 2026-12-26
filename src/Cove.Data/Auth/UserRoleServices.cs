@@ -1214,6 +1214,10 @@ public sealed class RoleService : IRoleService
                 if (!permissions.Contains("*"))
                     throw new InvalidOperationException("Cannot remove '*' from the Owner role.");
             }
+            else if (role.IsBuiltin && !permissions.Any())
+            {
+                throw new EmptyBuiltinRoleException();
+            }
             // A role that got '*' before this was refused may keep it.
             else if (permissions.Contains(Permissions.All)
                 && !await _db.RolePermissions.AnyAsync(p => p.RoleId == id && p.PermissionKey == Permissions.All, ct))

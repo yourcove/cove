@@ -58,9 +58,8 @@ public class RolesController : ControllerBase
     [RequiresPermission(Permissions.RolesWrite)]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateRoleRequest req, CancellationToken ct)
     {
-        if (req.Permissions is { } permissions)
-            await DenyIfMissingAsync(
-                await _guard.MissingForRoleChangeAsync(id, permissions, _principalAccessor.Current, ct), ct);
+        await DenyIfMissingAsync(
+            await _guard.MissingForRoleChangeAsync(id, req.Permissions ?? [], _principalAccessor.Current, ct), ct);
         return Ok(await _roles.UpdateAsync(id, req, _principalAccessor.Current, ct));
     }
 

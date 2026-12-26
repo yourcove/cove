@@ -224,6 +224,13 @@ public sealed class LastOwnerException() : InvalidOperationException(
 /// <summary>A role other than Owner was given the permission that bypasses every check.</summary>
 public sealed class SuperuserRoleException() : InvalidOperationException("Only the Owner role can have the permission '*'.");
 
+/// <summary>
+/// A built-in role was about to lose all of its permissions. The next start fills an empty one with its
+/// defaults, so whoever empties and holds it would gain permissions they do not have.
+/// </summary>
+public sealed class EmptyBuiltinRoleException() : InvalidOperationException(
+    "A built-in role must keep at least one permission. Cove would give an empty one its default permissions at the next start.");
+
 /// <summary>A request named roles that do not exist.</summary>
 public sealed class UnknownRoleException(IEnumerable<string> roleNames)
     : InvalidOperationException($"Unknown role(s): {string.Join(", ", roleNames)}");

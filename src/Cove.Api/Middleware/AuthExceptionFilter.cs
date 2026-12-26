@@ -39,6 +39,10 @@ public sealed class AuthExceptionFilter : IExceptionFilter
                 context.Result = new ConflictObjectResult(new { code = "LAST_OWNER", message = lastOwner.Message });
                 context.ExceptionHandled = true;
                 break;
+            case EmptyBuiltinRoleException emptyRole:
+                context.Result = new BadRequestObjectResult(new { code = "BUILTIN_ROLE_EMPTY", message = emptyRole.Message });
+                context.ExceptionHandled = true;
+                break;
             case UnknownRoleException unknownRole:
                 context.Result = new BadRequestObjectResult(new { code = "UNKNOWN_ROLE", message = unknownRole.Message });
                 context.ExceptionHandled = true;

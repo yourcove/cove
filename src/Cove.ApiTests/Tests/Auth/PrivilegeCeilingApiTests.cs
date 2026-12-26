@@ -120,6 +120,31 @@ public sealed class PrivilegeCeilingApiTests(
     }
 
     [Fact]
+    public async Task GivenOwner_WhenABuiltinRoleWouldBeEmpty_ThenItIsRefusedBecauseTheNextStartWouldFillIt()
+    {
+        var owner = AsUser();
+        var roles = await owner.SendAsync<List<RoleDto>>(HttpMethod.Get, "/api/roles", null, TestContext.Current.CancellationToken);
+        foreach (var role in roles.Where(role => role.IsBuiltin))
+            (await owner.SendStatusAsync(
+                HttpMethod.Put, $"/api/roles/{role.Id}", new UpdateRoleRequest(null, []), TestContext.Current.CancellationToken))
+                .Should().NotBe(HttpStatusCode.OK, role.Name);
+    }
+
+    [Fact]
+    public async Task GivenRoleManager_WhenTheOwnerRoleIsDescribed_ThenItIsRefused()
+    {
+        var owner = AsUser();
+        var (_, session) = await SignInAsync(owner, RoleManager);
+        using var _ = session;
+        var roles = await owner.SendAsync<List<RoleDto>>(HttpMethod.Get, "/api/roles", null, TestContext.Current.CancellationToken);
+
+        (await session.Client.SendStatusAsync(
+            HttpMethod.Put, $"/api/roles/{roles.Single(role => role.Name == BuiltinRoles.Owner).Id}",
+            new UpdateRoleRequest("Changed", null), TestContext.Current.CancellationToken))
+            .Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task GivenLimitedApiToken_WhenItCreatesATokenWithoutScope_ThenTheNewTokenHasTheSameLimit()
     {
         var owner = AsUser();

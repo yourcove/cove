@@ -16,7 +16,7 @@ public sealed class RoleGrantGuard(CoveContext db, IPermissionRegistry registry)
         CancellationToken ct = default)
     {
         // Invites trim role names before they look them up; other requests use them as they are.
-        var names = roleNames.SelectMany(name => new[] { name, name.Trim() }).ToList();
+        var names = roleNames.Where(name => name is not null).SelectMany(name => new[] { name, name.Trim() }).ToList();
         return Missing(
             await db.RolePermissions.AsNoTracking()
                 .Where(permission => names.Contains(permission.Role!.Name))
