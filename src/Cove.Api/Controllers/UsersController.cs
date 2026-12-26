@@ -9,11 +9,13 @@ public class UsersController : ControllerBase
 {
     private readonly IUserService _users;
     private readonly ICurrentPrincipalAccessor _principalAccessor;
+    private readonly IAuditService _audit;
 
-    public UsersController(IUserService users, ICurrentPrincipalAccessor principalAccessor)
+    public UsersController(IUserService users, ICurrentPrincipalAccessor principalAccessor, IAuditService audit)
     {
         _users = users;
         _principalAccessor = principalAccessor;
+        _audit = audit;
     }
 
     [HttpGet]
@@ -31,13 +33,17 @@ public class UsersController : ControllerBase
 
     [HttpPost]
     [RequiresPermission(Permissions.UsersWrite)]
-    public async Task<IActionResult> Create([FromBody] CreateUserRequest req, CancellationToken ct) =>
-        Ok(await _users.CreateAsync(req, _principalAccessor.Current, ct));
+    public async Task<IActionResult> Create([FromBody] CreateUserRequest req, CancellationToken ct)
+    {
+        await RequireRoleWriteToGrantAsync(req.Roles, ct);
+        return Ok(await _users.CreateAsync(req, _principalAccessor.Current, ct));
+    }
 
     [HttpPost("invite")]
     [RequiresPermission(Permissions.UsersInvite)]
     public async Task<IActionResult> CreateInvite([FromBody] CreateInviteRequest req, CancellationToken ct)
     {
+        await RequireRoleWriteToGrantAsync(req.Roles, ct);
         var baseUrl = ResolveInviteBaseUrl(Request);
         return Ok(await _users.CreatePendingInviteAsync(req, baseUrl, _principalAccessor.Current, ct));
     }
@@ -81,6 +87,22 @@ public class UsersController : ControllerBase
     {
         var baseUrl = ResolveInviteBaseUrl(Request);
         return Ok(await _users.CreateInviteAsync(id, baseUrl, _principalAccessor.Current, ct));
+    }
+
+    /// <summary>
+    /// Giving a new account roles needs the same permission as changing the roles of an existing one.
+    /// Without this check, whoever may add users could add an Owner and sign in as it.
+    /// </summary>
+    private async Task RequireRoleWriteToGrantAsync(IReadOnlyList<string>? roles, CancellationToken ct)
+    {
+        var principal = _principalAccessor.Current;
+        if (roles is not { Count: > 0 } || principal?.Has(Permissions.RolesWrite) == true)
+            return;
+
+        await _audit.LogAsync(AuditActions.PermissionDeny, AuditOutcomes.Deny, principal,
+            "endpoint", ControllerContext.ActionDescriptor.DisplayName,
+            new { missing = new[] { Permissions.RolesWrite }, path = Request.Path.ToString() }, ct);
+        throw new ForbiddenException("Assigning roles requires permission to edit roles.", Permissions.RolesWrite);
     }
 
     internal static string ResolveInviteBaseUrl(HttpRequest request)
