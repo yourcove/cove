@@ -1,4 +1,6 @@
+using Cove.Api.Services;
 using Cove.Core.Auth;
+using Cove.Core.DTOs;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Cove.Api.Controllers;
@@ -24,5 +26,24 @@ internal static class PermissionDenial
             "endpoint", controller.ControllerContext.ActionDescriptor.DisplayName,
             new { missing, path = controller.Request.Path.ToString() }, ct);
         throw ForbiddenException.ForMissingPermissions(message, missing);
+    }
+
+    /// <summary>
+    /// Only someone with all permissions may change whom Cove trusts. Anyone else could turn
+    /// authentication off, and would then be the owner.
+    /// </summary>
+    public static async Task DenyTrustChangeUnlessOwnerAsync(
+        this ControllerBase controller,
+        ConfigService config,
+        SecurityConfigDto security,
+        ICurrentPrincipalAccessor principals,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        if (config.ChangesWhoIsTrusted(security) && principals.Current?.Has(Permissions.All) != true)
+            await controller.DenyIfMissingAsync(
+                audit, principals.Current,
+                "Only an owner can turn authentication on or off, or change the trusted hosts, known proxies or default-deny setting.",
+                [Permissions.All], ct);
     }
 }

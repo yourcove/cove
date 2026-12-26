@@ -1,6 +1,8 @@
 using System.Net;
+using System.Text.Json;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.Auth;
+using Cove.Core.DTOs;
 using Cove.Core.Entities.Auth;
 
 namespace Cove.ApiTests.Tests.Auth;
@@ -177,8 +179,68 @@ public sealed class PrivilegeCeilingApiTests(
         (await DeleteUserAsync(owner, otherOwner)).Should().Be(HttpStatusCode.NoContent);
     }
 
+    [Fact]
+    public async Task GivenUserWhoMayChangeSettings_WhenWhoIsTrustedWouldChange_ThenItIsRefused()
+    {
+        var owner = AsUser();
+        var (_, session) = await SignInAsync(owner, Permissions.SystemSettingsWrite, Permissions.SystemRestore);
+        using var _ = session;
+        var original = await owner.GetSystemConfigAsync(TestContext.Current.CancellationToken);
+        var security = original.Security;
+        var backup = Path.Combine(Path.GetDirectoryName(AsTestFileSystem().GeneratedPath)!, $"{NewName()}.json");
+        var savedPath = Path.Combine(Path.GetDirectoryName(backup)!, "cove-config.json");
+        async Task<string?> ReadSavedConfigAsync()
+            => File.Exists(savedPath) ? await File.ReadAllTextAsync(savedPath, TestContext.Current.CancellationToken) : null;
+        var saved = await ReadSavedConfigAsync();
+        try
+        {
+            foreach (var changed in new[]
+            {
+                security with { Enabled = !security.Enabled },
+                security with { EnforceDefaultDeny = !security.EnforceDefaultDeny },
+                security with { TrustedHosts = ["*"] },
+                security with { KnownProxies = ["203.0.113.0/24"] },
+            })
+            {
+                var config = original with { Security = changed };
+                (await SaveConfigAsync(session.Client, config)).Should().Be(HttpStatusCode.Forbidden);
+
+                await File.WriteAllTextAsync(
+                    backup, JsonSerializer.Serialize(config, ApiJson.Options), TestContext.Current.CancellationToken);
+                (await PostAsync(session.Client, "/api/database/config/restore", new { backupPath = backup }))
+                    .Should().Be(HttpStatusCode.Forbidden);
+            }
+            (await owner.GetSystemConfigAsync(TestContext.Current.CancellationToken)).Security.Should().BeEquivalentTo(security);
+            (await ReadSavedConfigAsync()).Should().Be(saved);
+
+            // Other settings, in the same section too, still need only the permission for settings.
+            var allowed = original with
+            {
+                DeleteGeneratedDefault = !original.DeleteGeneratedDefault,
+                Security = security with
+                {
+                    AllowAnonymousShareLinks = !security.AllowAnonymousShareLinks,
+                    TrustedHosts = [.. security.TrustedHosts ?? [], " "],
+                },
+            };
+            (await SaveConfigAsync(session.Client, allowed)).Should().Be(HttpStatusCode.OK);
+            (await SaveConfigAsync(owner, original with { Security = security with { TrustedHosts = ["cove.example.com"] } }))
+                .Should().Be(HttpStatusCode.OK);
+            // The last backup trusts other proxies: an owner can restore it.
+            (await PostAsync(owner, "/api/database/config/restore", new { backupPath = backup })).Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            File.Delete(backup);
+            await owner.SaveSystemConfigAsync(original, CancellationToken.None);
+        }
+    }
+
     private static Task<HttpStatusCode> DeleteUserAsync(CoveClient client, UserDto user)
         => client.SendStatusAsync(HttpMethod.Delete, $"/api/users/{user.Id}", cancellationToken: TestContext.Current.CancellationToken);
+
+    private static Task<HttpStatusCode> SaveConfigAsync(CoveClient client, CoveConfigDto config)
+        => client.SendStatusAsync(HttpMethod.Put, "/api/system/config", config, TestContext.Current.CancellationToken);
 
     private static string NewName() => $"ceiling-{Guid.NewGuid():N}";
 

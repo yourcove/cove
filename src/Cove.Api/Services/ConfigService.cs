@@ -520,6 +520,29 @@ public class ConfigService
     }
 
     /// <summary>
+    /// Whether applying the settings would change who may use Cove without signing in, or which requests
+    /// it trusts. While authentication is off, every accepted request runs as the owner.
+    /// </summary>
+    public bool ChangesWhoIsTrusted(SecurityConfigDto next)
+    {
+        var current = _config.Auth;
+        return next.Enabled != current.Enabled
+            || next.EnforceDefaultDeny != current.EnforceDefaultDeny
+            || !SameAddresses(next.KnownProxies, current.KnownProxies)
+            || !SameAddresses(next.TrustedHosts, current.TrustedHosts);
+    }
+
+    private static bool SameAddresses(IEnumerable<string>? next, IEnumerable<string>? current)
+        => NormalizeAddresses(next).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(NormalizeAddresses(current));
+
+    private static List<string> NormalizeAddresses(IEnumerable<string>? addresses)
+        => (addresses ?? [])
+            .Where(address => !string.IsNullOrWhiteSpace(address))
+            .Select(address => address.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>
     /// Apply a config to the live CoveConfiguration without writing cove-config.json, for when the
     /// file on disk already holds it (a restored backup). Without this the running process keeps
     /// serving the old config, and the next save writes it back over the restored file.
@@ -632,16 +655,8 @@ public class ConfigService
         cfg.Auth.Username = string.IsNullOrWhiteSpace(dto.Security.Username) ? null : dto.Security.Username.Trim();
         cfg.Auth.AllowAnonymousShareLinks = dto.Security.AllowAnonymousShareLinks;
         cfg.Auth.EnforceDefaultDeny = dto.Security.EnforceDefaultDeny;
-        cfg.Auth.KnownProxies = (dto.Security.KnownProxies ?? [])
-            .Where(proxy => !string.IsNullOrWhiteSpace(proxy))
-            .Select(proxy => proxy.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        cfg.Auth.TrustedHosts = (dto.Security.TrustedHosts ?? [])
-            .Where(host => !string.IsNullOrWhiteSpace(host))
-            .Select(host => host.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        cfg.Auth.KnownProxies = NormalizeAddresses(dto.Security.KnownProxies);
+        cfg.Auth.TrustedHosts = NormalizeAddresses(dto.Security.TrustedHosts);
         if (!string.IsNullOrWhiteSpace(dto.Security.NewPassword))
             cfg.Auth.HashedPassword = BCrypt.Net.BCrypt.HashPassword(dto.Security.NewPassword);
 

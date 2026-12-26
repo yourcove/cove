@@ -498,8 +498,10 @@ public class SystemController(
 
     [HttpPut("config")]
     [RequiresPermission(Permissions.SystemSettingsWrite)]
-    public async Task<ActionResult<CoveConfigDto>> SaveConfig([FromBody] CoveConfigDto config)
+    public async Task<ActionResult<CoveConfigDto>> SaveConfig([FromBody] CoveConfigDto config, CancellationToken ct = default)
     {
+        await this.DenyTrustChangeUnlessOwnerAsync(configService, config.Security, principalAccessor, auditService, ct);
+
         // Update settings (including automatic updates) belong to system.update and are saved through
         // PUT /api/updates/settings, and File Health settings through PUT /api/file-health/settings. Ignoring them
         // here also stops a stale settings page from reverting them.

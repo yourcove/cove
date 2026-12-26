@@ -6,6 +6,8 @@ import type { CoveConfig } from "../api/types";
 import { SettingsPage } from "../pages/SettingsPage";
 import { createAppQueryClient } from "../queryClient";
 
+const isOwner = vi.hoisted(() => ({ value: true }));
+
 vi.mock("../state/AppConfigContext", () => {
   const config = {
     covePaths: [],
@@ -25,7 +27,7 @@ vi.mock("../state/AppConfigContext", () => {
 });
 
 vi.mock("../auth/AuthContext", () => {
-  const hasPermission = () => true;
+  const hasPermission = (key: string) => key !== "*" || isOwner.value;
   return { useAuth: () => ({ authEnabled: false, user: null, refreshMe: async () => {}, hasPermission }) };
 });
 
@@ -195,6 +197,7 @@ describe("Settings, owner sign-in form submitted while another setting is being 
 
 describe("Settings auto-save", () => {
   afterEach(() => {
+    isOwner.value = true;
     cleanup();
     vi.restoreAllMocks();
   });
@@ -235,5 +238,19 @@ describe("Settings auto-save", () => {
 
     expect(saveConfig.mock.calls.map(([config]) => config.security.allowAnonymousShareLinks)).toEqual([false, true]);
     expect(shareLinks()).toBeChecked();
+  });
+
+  it("lets only an owner change whom Cove trusts", async () => {
+    window.history.replaceState({}, "", "/settings/security-access/authentication");
+    isOwner.value = false;
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <SettingsPage />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByLabelText("Authentication required")).toHaveProperty("disabled", true);
+    expect(screen.getByText("Add trusted host").closest("fieldset")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Allow anonymous share links")).toHaveProperty("disabled", false);
   });
 });
