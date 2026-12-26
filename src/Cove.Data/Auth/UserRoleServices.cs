@@ -351,6 +351,7 @@ public sealed class UserService : IUserService
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, ct)
             ?? throw new KeyNotFoundException("User not found.");
         if (user.IsSystem) throw new InvalidOperationException("Cannot delete the Owner account.");
+        await OwnerAccounts.RequireAnotherClaimedOwnerAsync(_db, id, ct);
         _db.Users.Remove(user);
         await _db.SaveChangesAsync(ct);
         OwnerAccounts.Invalidate();
@@ -666,6 +667,8 @@ public sealed class UserService : IUserService
     {
         var nameList = DistinctRoleNames(roleNames);
         var roles = await LoadRolesAsync(nameList, ct);
+        if (!roles.Any(role => role.Name == BuiltinRoles.Owner))
+            await OwnerAccounts.RequireAnotherClaimedOwnerAsync(_db, userId, ct);
 
         await _db.UserRoleAssignments.Where(r => r.UserId == userId).ExecuteDeleteAsync(ct);
         foreach (var r in roles)

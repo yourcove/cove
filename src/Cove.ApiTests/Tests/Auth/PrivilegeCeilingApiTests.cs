@@ -163,6 +163,23 @@ public sealed class PrivilegeCeilingApiTests(
         (await GetUsersAsync(renewed.Client)).Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task GivenUserWhoMayDeleteUsers_WhenAnOwnerIsDeleted_ThenItIsRefused()
+    {
+        var owner = AsUser();
+        var (_, session) = await SignInAsync(owner, Permissions.UsersDelete);
+        using var _ = session;
+        var otherOwner = await CreateUserAsync(owner, BuiltinRoles.Owner);
+        var lesser = await CreateUserAsync(owner);
+
+        (await DeleteUserAsync(session.Client, otherOwner)).Should().Be(HttpStatusCode.Forbidden);
+        (await DeleteUserAsync(session.Client, lesser)).Should().Be(HttpStatusCode.NoContent);
+        (await DeleteUserAsync(owner, otherOwner)).Should().Be(HttpStatusCode.NoContent);
+    }
+
+    private static Task<HttpStatusCode> DeleteUserAsync(CoveClient client, UserDto user)
+        => client.SendStatusAsync(HttpMethod.Delete, $"/api/users/{user.Id}", cancellationToken: TestContext.Current.CancellationToken);
+
     private static string NewName() => $"ceiling-{Guid.NewGuid():N}";
 
     private static Task<HttpStatusCode> GetUsersAsync(CoveClient client)

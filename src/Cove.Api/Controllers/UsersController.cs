@@ -64,8 +64,10 @@ public class UsersController : ControllerBase
 
     [HttpDelete("{id:int}")]
     [RequiresPermission(Permissions.UsersDelete)]
-    public async Task<IActionResult> Delete(int id, CancellationToken ct)
+    public async Task<IActionResult> Delete(int id, [FromServices] PasswordResetGuard resetGuard, CancellationToken ct)
     {
+        await RequirePermissionsOfUserAsync(
+            id, resetGuard, "You can only delete a user if you have all of that user's permissions.", ct);
         await _users.DeleteAsync(id, _principalAccessor.Current, ct);
         return NoContent();
     }
