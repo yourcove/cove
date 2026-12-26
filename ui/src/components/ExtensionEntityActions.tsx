@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Puzzle } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { captureActionStatusSession, reportActionStatus } from "../state/actionStatus";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { extensions } from "../api/client";
 import type { ExtensionAction } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
+import { resolveExtensionIcon } from "../extensions/extensionIcon";
 import { registerManualContext } from "./ManualContext";
 
 export interface ExtensionEntityActionsProps {
@@ -179,6 +180,7 @@ export function ExtensionEntityActions({
       <>
         {actions.map((action) => {
           const isPending = invokeActionMut.isPending && pendingActionId === action.id;
+          const Icon = resolveExtensionIcon(action.icon);
           return (
             <button
               key={action.id}
@@ -190,7 +192,7 @@ export function ExtensionEntityActions({
               disabled={invokeActionMut.isPending}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-surface disabled:opacity-60"
             >
-              {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Puzzle className="h-3.5 w-3.5" />}
+              {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
               {action.label}
             </button>
           );
@@ -203,6 +205,7 @@ export function ExtensionEntityActions({
     <>
       {actions.map((action) => {
         const isPending = invokeActionMut.isPending && pendingActionId === action.id;
+        const Icon = resolveExtensionIcon(action.icon);
         return (
           <button
             key={action.id}
@@ -211,7 +214,7 @@ export function ExtensionEntityActions({
             disabled={invokeActionMut.isPending}
             className="flex items-center gap-1.5 rounded border border-border bg-card px-3 py-1.5 text-sm text-secondary transition-colors hover:border-accent hover:text-foreground disabled:opacity-60"
           >
-            {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Puzzle className="h-3.5 w-3.5" />}
+            {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
             {action.label}
           </button>
         );

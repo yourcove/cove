@@ -95,7 +95,7 @@ export function useExtensionTabs(pageType: string, builtInTabs: Tab[], entityId?
     () =>
       extTabs
         .filter((t) => t.countEndpoint && extCounts[t.key] != null)
-        .map((t) => ({ key: t.key, label: t.label, count: extCounts[t.key], icon: t.icon })),
+        .map((t) => ({ key: t.key, label: t.label, count: extCounts[t.key], icon: extensionTabIcon(t.icon) })),
     [extTabs, extCounts],
   );
 

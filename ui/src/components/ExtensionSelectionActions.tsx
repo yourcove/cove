@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Puzzle } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { captureActionStatusSession, reportActionStatus } from "../state/actionStatus";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { extensions } from "../api/client";
 import type { ExtensionAction } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
+import { resolveExtensionIcon } from "../extensions/extensionIcon";
 import { registerManualContext } from "./ManualContext";
 
 export interface ExtensionSelectionActionsProps {
@@ -169,6 +170,7 @@ export function ExtensionSelectionActions({ entityType, selectedIds }: Extension
     <>
       {actions.map((action) => {
         const isPending = invokeActionMut.isPending && pendingActionId === action.id;
+        const Icon = resolveExtensionIcon(action.icon);
         return (
           <button
             key={action.id}
@@ -176,7 +178,7 @@ export function ExtensionSelectionActions({ entityType, selectedIds }: Extension
             disabled={invokeActionMut.isPending}
             className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10 disabled:opacity-60"
           >
-            {isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Puzzle className="w-3 h-3" />}
+            {isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Icon className="w-3 h-3" />}
             {action.label}
           </button>
         );

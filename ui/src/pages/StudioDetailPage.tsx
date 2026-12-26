@@ -45,7 +45,6 @@ import {
   Link as LinkIcon,
   Loader2,
   MoreVertical,
-  Music,
   Pencil,
   Search,
   Trash2,
@@ -432,7 +431,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
             key: ec.key,
             label: ec.label,
             value: ec.count,
-            icon: ec.icon === "music" ? <Music className="h-4 w-4" /> : undefined,
+            icon: ec.icon,
           })),
         ]}
         metaRow={

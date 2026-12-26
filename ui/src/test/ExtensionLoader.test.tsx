@@ -196,6 +196,9 @@ describe("ExtensionLoaderProvider reconciliation", () => {
     ["square-scissors", "circle[cx='8.5'][cy='8.5']"],
     ["SCISSORS", "circle[cx='6'][cy='6']"],
     ["music", "path[d='M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19']"],
+    ["folderopen", ".lucide-folder-open"],
+    // Without its hyphen this name is the different icon "letters".
+    ["letter-s", ".lucide-letter-s"],
     ["not-an-icon", ".lucide-puzzle"],
     ["toString", ".lucide-puzzle"],
     [undefined, ".lucide-puzzle"],

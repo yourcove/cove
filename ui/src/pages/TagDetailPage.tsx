@@ -52,7 +52,6 @@ import {
   Layers,
   Loader2,
   MoreVertical,
-  Music,
   Pencil,
   Search,
   Tag as TagIcon,
@@ -422,7 +421,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
             key: ec.key,
             label: ec.label,
             value: ec.count,
-            icon: ec.icon === "music" ? <Music className="h-4 w-4" /> : undefined,
+            icon: ec.icon,
           })),
         ]}
         metaRow={
