@@ -11,6 +11,7 @@ import { bookmarks } from "../api/client";
 import type { BookmarkBatchRequest } from "../api/types";
 import { BookmarkButton } from "../components/BookmarkButton";
 import { GroupTile, ImageTile, VideoCard } from "../components/EntityCards";
+import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { useState } from "react";
 import type { AuthContextValue } from "../auth/AuthContext";
 import { AuthContext } from "../auth/optionalAuth";
@@ -313,6 +314,28 @@ describe("list page Save for Later prefetch over time", () => {
   });
 });
 
+describe("shared entity view prefetch", () => {
+  const performer = { id: 7, name: "Performer 7", tags: [], urls: [], aliases: [] } as any;
+
+  it.each([
+    ["grid", 1],
+    ["list", 0],
+    ["wall", 0],
+  ] as const)("in %s mode makes %i batch requests", async (displayMode, requests) => {
+    renderWithClient(
+      <RelatedEntityListView
+        entityType="performers"
+        infinitePageSize={false}
+        items={[performer]}
+        displayMode={displayMode}
+        onNavigate={vi.fn()}
+      />,
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(batchSpy).toHaveBeenCalledTimes(requests);
+  });
+});
+
 describe("mixed group item prefetch", () => {
   function MixedItems({ refs }: { refs: BookmarkHostRef[] }) {
     usePrefetchBookmarkStateRefs(refs);
@@ -326,17 +349,19 @@ describe("mixed group item prefetch", () => {
           { hostType: "video", hostId: 1 },
           { hostType: "audio", hostId: 2 },
           { hostType: "video", hostId: 3 },
-          { hostType: "performer", hostId: 4 },
+          { hostType: "face", hostId: 4 },
+          { hostType: "performer", hostId: 6 },
           { hostType: "group", hostId: 5 },
         ]}
       />,
     );
 
-    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(4));
     expect(batchSpy.mock.calls.map(([request]) => request)).toEqual(
       expect.arrayContaining([
         { hostType: "video", hostIds: [1, 3] },
         { hostType: "audio", hostIds: [2] },
+        { hostType: "performer", hostIds: [6] },
         { hostType: "group", hostIds: [5] },
       ]),
     );
@@ -351,7 +376,7 @@ describe("BookmarkButton and the session", () => {
   it.each([
     ["a share-link guest", session({ id: "0f8e2c", kind: "shareLink" })],
     ["an auth-disabled install without an owner", session({ id: "system", kind: "system" })],
-  ])("does not ask for states as %s", async (_label, auth) => {
+  ])("offers no button and asks for no states as %s", async (_label, auth) => {
     renderWithClient(
       <>
         <VideoCard video={video(1)} onClick={vi.fn()} />
@@ -362,7 +387,8 @@ describe("BookmarkButton and the session", () => {
 
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(batchSpy).not.toHaveBeenCalled();
-    expect(cardButton("Video 1")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Video 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save for Later/ })).not.toBeInTheDocument();
   });
 
   it.each([

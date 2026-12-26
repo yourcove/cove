@@ -70,6 +70,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { GroupEditModal } from "./GroupEditModal";
+import { CARD_CONTROL_VISIBILITY } from "../components/cardControls";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NarrativeText } from "../components/NarrativeText";
 import { ExtensionSlot } from "../router/RouteRegistry";
@@ -1369,7 +1370,7 @@ function GroupItemsPanel({
             <div
               className={`relative h-full rounded-lg ${isDragging ? "opacity-50" : ""} ${isOver ? "outline outline-2 outline-accent" : ""}`}
             >
-              {/* The handle is handed to the card, which shows it in its own row of hover buttons. */}
+              {/* The handle is handed to the card, which shows it in its own row of controls. */}
               <CardCornerActionContext.Provider
                 value={
                   <button
@@ -1382,7 +1383,7 @@ function GroupItemsPanel({
                       event.preventDefault();
                       event.stopPropagation();
                     }}
-                    className="absolute left-[4.25rem] top-1 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded border border-border border-white/20 bg-black/60 bg-card/80 text-white opacity-0 shadow transition-opacity before:absolute before:-inset-2 before:content-[''] hover:bg-black/80 focus:opacity-100 active:cursor-grabbing group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                    className={`absolute left-[4.25rem] top-1 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded border border-border border-white/20 bg-black/60 bg-card/80 text-white shadow before:absolute before:-inset-2 before:content-[''] hover:bg-black/80 active:cursor-grabbing ${CARD_CONTROL_VISIBILITY}`}
                     title="Drag to reorder"
                   >
                     <GripVertical className="h-3.5 w-3.5" />

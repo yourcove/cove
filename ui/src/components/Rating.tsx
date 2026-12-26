@@ -282,7 +282,8 @@ export function RatingBanner({ rating }: { rating?: number }) {
   const bannerColor = getRatingBannerColor(rating, options);
 
   return (
-    <div className="rating-banner-container absolute top-1.5 left-1.5 z-[4] pointer-events-none">
+    // Below the card's corner buttons wherever cardControls keeps those visible, so they never cover it.
+    <div className="rating-banner-container absolute top-1.5 left-1.5 z-[4] pointer-events-none max-md:top-10 pointer-coarse:top-10 [@media(hover:none)]:top-10">
       <div
         className="flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-white font-bold shadow-md backdrop-blur-sm"
         style={{ background: bannerColor, fontSize: "0.7rem", lineHeight: 1.2 }}
