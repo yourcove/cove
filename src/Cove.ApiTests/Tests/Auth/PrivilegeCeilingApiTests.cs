@@ -32,6 +32,33 @@ public sealed class PrivilegeCeilingApiTests(
         (await GetUsersAsync(AsUser(fromUnlimited))).Should().Be(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenSignedInUser_WhenTheirPasswordIsReset_ThenTheirSessionsEnd(bool byLink)
+    {
+        var owner = AsUser();
+        const string replacement = "Replaced password 456!";
+        var (user, session) = await SignInAsync(owner, Permissions.UsersRead);
+        using var _ = session;
+        (await GetUsersAsync(session.Client)).Should().Be(HttpStatusCode.OK);
+
+        if (byLink)
+        {
+            var link = await owner.CreateUserInviteAsync(user.Id, TestContext.Current.CancellationToken);
+            (await owner.TryRedeemInviteStatusAsync(link.Token, replacement, null, TestContext.Current.CancellationToken))
+                .Should().Be(HttpStatusCode.OK);
+        }
+        else
+        {
+            await owner.ChangeUserPasswordAsync(user.Id, replacement, TestContext.Current.CancellationToken);
+        }
+
+        (await GetUsersAsync(session.Client)).Should().Be(HttpStatusCode.Unauthorized);
+        using var renewed = await owner.CreateAuthSessionAsync(user.Username, replacement, TestContext.Current.CancellationToken);
+        (await GetUsersAsync(renewed.Client)).Should().Be(HttpStatusCode.OK);
+    }
+
     private static string NewName() => $"ceiling-{Guid.NewGuid():N}";
 
     private static Task<HttpStatusCode> GetUsersAsync(CoveClient client)

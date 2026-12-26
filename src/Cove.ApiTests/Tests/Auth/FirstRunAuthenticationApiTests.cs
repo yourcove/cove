@@ -70,6 +70,14 @@ public sealed class FirstRunAuthenticationApiTests
         var reused = await PostForJsonAsync(browser, "/api/auth/setup-token-redeem", new { token = setupToken, password = ApiTestUsers.Password, username }, HttpStatusCode.Gone, TestContext.Current.CancellationToken);
         reused.GetProperty("code").GetString().Should().Be("TOKEN_EXPIRED");
 
+        // A later setup token resets the owner's password, which ends the sessions from before.
+        var resetToken = await server.DbUser.CreateSetupTokenAsync(TestContext.Current.CancellationToken);
+        await PostForJsonAsync(browser, "/api/auth/setup-token-redeem", new { token = resetToken, password = "Replaced password 456!" }, HttpStatusCode.OK, TestContext.Current.CancellationToken);
+        using var oldSession = new HttpClient { BaseAddress = server.BaseAddress };
+        oldSession.DefaultRequestHeaders.Authorization = new("Bearer", login.GetProperty("token").GetString());
+        using var afterReset = await oldSession.GetAsync("/api/users", TestContext.Current.CancellationToken);
+        afterReset.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
         var after = await GetBootstrapStatusAsync(browser, TestContext.Current.CancellationToken);
         after.GetProperty("ownerExists").GetBoolean().Should().BeTrue();
         after.GetProperty("hasSetupToken").GetBoolean().Should().BeFalse();

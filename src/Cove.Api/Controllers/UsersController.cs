@@ -80,10 +80,13 @@ public class UsersController : ControllerBase
         int id,
         [FromBody] AdminPasswordRequest req,
         [FromServices] PasswordResetGuard resetGuard,
+        [FromServices] ITokenService tokens,
         CancellationToken ct)
     {
         await RequirePermissionsOfUserAsync(id, resetGuard, ct);
         await _users.ChangePasswordAsync(id, req.NewPassword, _principalAccessor.Current, ct);
+        // The password has changed: the old sessions must end even if the caller has gone away.
+        await tokens.RevokeAllForUserAsync(id, CancellationToken.None);
         return Ok(new { message = "Password updated." });
     }
 
