@@ -30,6 +30,10 @@ public class ExtensionsController(
     {
         var manifest = extensionManager.GetAggregatedManifest();
         manifest.FrontendRuntimeVersion = FrontendRuntimeContract.Version;
+        manifest.Pages = [.. manifest.Pages.Select(page => page with { Icon = ResolveIcon(page.ExtensionId, page.Icon) })];
+        manifest.Tabs = [.. manifest.Tabs.Select(tab => tab with { Icon = ResolveIcon(tab.ExtensionId, tab.Icon) })];
+        manifest.SettingsTabs = [.. manifest.SettingsTabs.Select(tab => tab with { Icon = ResolveIcon(tab.ExtensionId, tab.Icon) })];
+        manifest.Actions = [.. manifest.Actions.Select(action => action with { Icon = ResolveIcon(action.ExtensionId, action.Icon) })];
 
         var jsBundles = extensionManager.GetEnabledJsBundles();
         var cssBundles = extensionManager.GetEnabledCssBundles();
@@ -146,6 +150,32 @@ public class ExtensionsController(
         Response.Headers.Append("Pragma", "no-cache");
         Response.Headers.Append("Expires", "0");
         return Content(string.Join("\n", lines), "text/css");
+    }
+
+    /// <summary>
+    /// Replaces <c>extension:</c> and a name, or an unset icon, with the address of that icon from the extension's
+    /// <c>icons</c> map. Any other icon, or one whose file does not exist, stays as declared.
+    /// </summary>
+    private string? ResolveIcon(string? extensionId, string? icon)
+    {
+        const string ownIconPrefix = "extension:";
+        var name = string.IsNullOrEmpty(icon) ? "default"
+            : icon.StartsWith(ownIconPrefix, StringComparison.Ordinal) ? icon[ownIconPrefix.Length..]
+            : null;
+        if (name == null || extensionId == null
+            || extensionManager.GetManifestFile(extensionId) is not { } manifestFile
+            || manifestFile.Icons?.GetValueOrDefault(name) is not { } path)
+            return icon;
+
+        // The folder that GetAsset reads for this ID.
+        var basePath = Path.Combine(extensionManager.Context.DataDirectory, extensionId);
+        var fullPath = Path.Combine(basePath, path);
+        if (!System.IO.File.Exists(fullPath) || !IsPathInsideDirectory(basePath, fullPath))
+            return icon;
+
+        // The UI puts the address in a CSS url("...").
+        var escapedPath = string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
+        return BuildAssetUrl(extensionId, escapedPath, manifestFile.Version);
     }
 
     private string BuildAssetUrl(string extensionId, string path, string? extensionVersion = null)

@@ -49,6 +49,21 @@ completion-ticket, trusted-middleware, and endpoint-authorization contracts.
 
 Pages, detail tabs, settings tabs, and actions have an optional `Icon`. Set it to the name of a [Lucide icon](https://lucide.dev/icons/), such as `folder-open`. Uppercase letters and missing hyphens are accepted. Without an icon, or for a name that Cove does not know, the settings menu shows `plug` and all other places show `puzzle`. A detail tab without an icon uses the default of its page, which can be no icon.
 
+An extension can also use its own icons. Include the SVG files in the package and list them in `extension.json`, with paths relative to that file:
+
+```json
+{
+  "icons": {
+    "default": "icons/reel-tools.svg",
+    "queue": "icons/queue.svg"
+  }
+}
+```
+
+Set `Icon` to `extension:queue` to use `icons/queue.svg`. Where `Icon` is not set, Cove shows the `default` icon, if there is one. `default` does not replace an unknown name or a missing file. Names in `icons` are case-sensitive.
+
+Cove uses only the shape of the file and paints it in the text color. Use a simple shape with a square `viewBox`, because icons are 12 to 16 pixels wide.
+
 ## Pages
 
 `UIPageDefinition` adds a top-level route.

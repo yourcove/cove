@@ -199,6 +199,7 @@ describe("ExtensionLoaderProvider reconciliation", () => {
     ["folderopen", ".lucide-folder-open"],
     // Without its hyphen this name is the different icon "letters".
     ["letter-s", ".lucide-letter-s"],
+    ["/api/extensions/assets/ext/queue.svg?v=1", "[style*='/api/extensions/assets/ext/queue.svg?v=1'] > rect"],
     ["not-an-icon", ".lucide-puzzle"],
     ["toString", ".lucide-puzzle"],
     [undefined, ".lucide-puzzle"],
