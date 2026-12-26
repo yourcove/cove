@@ -11,6 +11,7 @@ import { bookmarks } from "../api/client";
 import type { BookmarkBatchRequest } from "../api/types";
 import { BookmarkButton } from "../components/BookmarkButton";
 import { GroupTile, ImageTile, VideoCard } from "../components/EntityCards";
+import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { useState } from "react";
 import type { AuthContextValue } from "../auth/AuthContext";
 import { AuthContext } from "../auth/optionalAuth";
@@ -310,6 +311,28 @@ describe("list page Save for Later prefetch over time", () => {
     fireEvent.click(screen.getByRole("button", { name: "Toggle selection" }));
     await waitFor(() => expect(cardButton("Video 6")).toHaveAttribute("aria-pressed", "true"));
     expect(batchSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("shared entity view prefetch", () => {
+  const performer = { id: 7, name: "Performer 7", tags: [], urls: [], aliases: [] } as any;
+
+  it.each([
+    ["grid", 1],
+    ["list", 0],
+    ["wall", 0],
+  ] as const)("in %s mode makes %i batch requests", async (displayMode, requests) => {
+    renderWithClient(
+      <RelatedEntityListView
+        entityType="performers"
+        infinitePageSize={false}
+        items={[performer]}
+        displayMode={displayMode}
+        onNavigate={vi.fn()}
+      />,
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(batchSpy).toHaveBeenCalledTimes(requests);
   });
 });
 

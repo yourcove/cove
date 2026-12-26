@@ -216,7 +216,8 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
     [engagementHostType, items],
   );
   const { engagementById } = useEntityEngagementBatch(engagementHostType ?? "video", engagementIds);
-  usePrefetchBookmarkStates(engagementHostType, engagementIds);
+  // Only the grid's cards have a Save for Later button.
+  usePrefetchBookmarkStates(engagementHostType, effectiveDisplayMode === "grid" ? engagementIds : []);
   const loadingState = { infinitePageSize, hasNextPage, isFetchingNextPage, loadMore };
   const appConfig = useOptionalAppConfig();
   const feedVideoSource = appConfig?.config?.ui.feedVideoSource ?? "preview";
