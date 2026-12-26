@@ -1,3 +1,5 @@
+using System.Data;
+
 using Cove.Core.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,26 +25,7 @@ internal sealed class FaceAssignmentReview
 
     public async Task RefreshAsync(CoveContext db, CancellationToken ct)
     {
-        // Require an exact, unambiguous track. A single video or even one analysis run can have
-        // appearances of several people, and merge operations can change the owning face.
-        var query =
-            from a in ExistingAppearances(db)
-            join f in db.Faces on a.FaceId equals f.Id
-            join e in db.Embeddings on new { HostId = a.FaceId, a.SourceKey, a.SourceRunId, a.GroupKey }
-                equals new { e.HostId, e.SourceKey, e.SourceRunId, GroupKey = e.Meta!.RootElement.GetProperty("trackKey").GetString() }
-            where f.PerformerId != null && !f.Ignored && f.MergedIntoFaceId == null
-                && a.SourceRunId != null && a.SourceRunId != "" && a.GroupKey != null && a.GroupKey != ""
-                && e.HostType == EmbeddingHostType.Face && e.Modality == EmbeddingModality.Face && !e.IsSemantic
-                && e.Meta != null && a.Payload != null
-                && e.Meta.RootElement.GetProperty("assetId").GetString() != null
-                && e.Meta.RootElement.GetProperty("assetId").GetString() == a.Payload.RootElement.GetProperty("assetId").GetString()
-            select new Track(f.PerformerId!.Value, f.Id, a.Id, a.HostType, a.HostId, e.Id, e.UpdatedAt,
-                new Model(e.SourceKey, e.Kind, e.KindFamily, e.Dim));
-
-        var tracks = (await query.ToListAsync(ct))
-            .GroupBy(t => t.Embedding).Where(g => g.Count() == 1).Select(g => g.First())
-            .GroupBy(t => t.Appearance).Where(g => g.Count() == 1).Select(g => g.First())
-            .GroupBy(t => t.Performer).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Appearance).ToArray());
+        var tracks = await db.Database.CreateExecutionStrategy().ExecuteAsync(() => LoadTracksAsync(db, ct));
         var changed = tracks.Where(p => !inputs.TryGetValue(p.Key, out var old) || !p.Value.SequenceEqual(old)).ToArray();
         if (changed.Length == 0 && tracks.Count == inputs.Count && initialized)
             return;
@@ -123,6 +106,48 @@ internal sealed class FaceAssignmentReview
         foreach (var pair in tracks)
             inputs.Add(pair.Key, pair.Value);
         initialized = true;
+    }
+
+    private static async Task<Dictionary<int, Track[]>> LoadTracksAsync(CoveContext db, CancellationToken ct)
+    {
+        // Require an exact, unambiguous track. A single video or even one analysis run can have
+        // appearances of several people, and merge operations can change the owning face.
+        // Pair the two sides here, not in SQL: PostgreSQL has no statistics for the keys inside the JSON, expects
+        // almost no rows, and then reads every appearance of a face again for each of its samples. That took
+        // longer than a request may last once a face had thousands of appearances.
+        // Both reads share one snapshot, so a move between them cannot hide a track and lose a saved dismissal.
+        // Never commit it: Cove treats a commit as a library write and clears its caches.
+        await using var snapshot = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        var linked = db.Faces.Where(f => f.PerformerId != null && !f.Ignored && f.MergedIntoFaceId == null);
+        var appearances = await (
+            from a in ExistingAppearances(db)
+            join f in linked on a.FaceId equals f.Id
+            where a.SourceRunId != null && a.SourceRunId != "" && a.GroupKey != null && a.GroupKey != "" && a.Payload != null
+            select new
+            {
+                Performer = f.PerformerId!.Value, a.FaceId, a.Id, a.HostType, a.HostId, a.SourceKey, a.SourceRunId, a.GroupKey,
+                Asset = a.Payload!.RootElement.GetProperty("assetId").GetString(),
+            }).ToListAsync(ct);
+        var embeddings = await (
+            from e in db.Embeddings
+            join f in linked on e.HostId equals f.Id
+            where e.HostType == EmbeddingHostType.Face && e.Modality == EmbeddingModality.Face && !e.IsSemantic && e.Meta != null
+            select new
+            {
+                e.HostId, e.Id, e.UpdatedAt, e.SourceKey, e.SourceRunId, e.Kind, e.KindFamily, e.Dim,
+                Track = e.Meta!.RootElement.GetProperty("trackKey").GetString(),
+                Asset = e.Meta.RootElement.GetProperty("assetId").GetString(),
+            }).ToListAsync(ct);
+
+        return appearances.Where(a => a.Asset != null)
+            .Join(embeddings,
+                a => (a.FaceId, a.SourceKey, a.SourceRunId, a.GroupKey, a.Asset),
+                e => (FaceId: e.HostId, e.SourceKey, e.SourceRunId, GroupKey: e.Track, e.Asset),
+                (a, e) => new Track(a.Performer, a.FaceId, a.Id, a.HostType, a.HostId, e.Id, e.UpdatedAt,
+                    new Model(e.SourceKey, e.Kind, e.KindFamily, e.Dim)))
+            .GroupBy(t => t.Embedding).Where(g => g.Count() == 1).Select(g => g.First())
+            .GroupBy(t => t.Appearance).Where(g => g.Count() == 1).Select(g => g.First())
+            .GroupBy(t => t.Performer).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Appearance).ToArray());
     }
 
     private static bool SameExamples(FaceAssignmentFinding previous, FaceAssignmentFinding next) =>
