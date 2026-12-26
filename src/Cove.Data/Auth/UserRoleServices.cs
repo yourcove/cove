@@ -24,9 +24,11 @@ public sealed class UserService : IUserService
     private readonly CoveContext _db;
     private readonly IAuditService _audit;
     private readonly ILogger<UserService> _log;
+    private readonly PasswordResetGuard _resetGuard;
 
-    public UserService(CoveContext db, IAuditService audit, ILogger<UserService> log)
+    public UserService(CoveContext db, IAuditService audit, ILogger<UserService> log, PasswordResetGuard? resetGuard = null)
     {
+        _resetGuard = resetGuard ?? new PasswordResetGuard(db, new PermissionRegistry());
         _db = db;
         _audit = audit;
         _log = log;
@@ -768,6 +770,17 @@ public sealed class UserService : IUserService
         var row = await _db.UserInviteTokens.FirstOrDefaultAsync(token => token.TokenHash == hash && token.Purpose == purpose, ct);
         if (row is null || row.ConsumedAt is not null || row.ExpiresAt <= DateTime.UtcNow)
             return null;
+
+        // Without this, a link made for a user with few permissions could be kept until they get more.
+        if (purpose == InvitePurpose
+            && row.UserId is { } userId
+            && !await _resetGuard.CreatorMayStillResetAsync(userId, row.CreatedByUserId, ct))
+        {
+            _log.LogWarning(
+                "Refused a password link for user {UserId}: its creator {CreatorId} no longer holds every permission of that user",
+                userId, row.CreatedByUserId);
+            return null;
+        }
 
         return row;
     }

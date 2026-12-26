@@ -543,7 +543,16 @@ public class OwnerAccountTests
         var unclaimed = await OwnerAccounts.EnsureAsync(db, null, null, Ct);
 
         // What the Users page offers for an account without a password.
-        var invite = await users.CreateInviteAsync(unclaimed.Id, "http://cove.test", null, Ct);
+        // Authentication is still off then, so the request runs as the owner.
+        var actor = new CovePrincipal
+        {
+            UserId = unclaimed.Id,
+            Username = unclaimed.Username,
+            Kind = PrincipalKind.System,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.All },
+        };
+        var invite = await users.CreateInviteAsync(unclaimed.Id, "http://cove.test", actor, Ct);
         var owner = await users.RedeemInviteAsync(invite.Token, Password, null, null, Ct);
 
         Assert.Equal(unclaimed.Id, owner.Id);
