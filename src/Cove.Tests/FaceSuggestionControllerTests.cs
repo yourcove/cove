@@ -141,6 +141,34 @@ public sealed class FaceSuggestionControllerTests
         Assert.Contains("split:video:9", editor.Calls);
     }
 
+    // Joining the two tables on keys inside the JSON made PostgreSQL read every appearance of a face again for each
+    // of its samples, so a face with thousands of appearances took longer to review than a request may last.
+    [Fact]
+    public async Task AssignmentReview_NeverPairsAppearancesWithSamplesInOneQuery()
+    {
+        var commands = new CommandTextRecorder();
+        await using var scope = await CreateContextAsync(commands);
+        commands.Texts.Clear();
+
+        await new FaceAssignmentReview().RefreshAsync(scope.Context, TestContext.Current.CancellationToken);
+
+        Assert.Contains(commands.Texts, text => text.Contains("face_appearances"));
+        Assert.Contains(commands.Texts, text => text.Contains("embeddings"));
+        Assert.DoesNotContain(commands.Texts, text => text.Contains("face_appearances") && text.Contains("embeddings"));
+    }
+
+    private sealed class CommandTextRecorder : DbCommandInterceptor
+    {
+        public List<string> Texts { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Texts.Add(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
     [Fact]
     public async Task AssignmentReview_RequiresIndependentEvidenceAndRetiresMovedTracks()
     {
