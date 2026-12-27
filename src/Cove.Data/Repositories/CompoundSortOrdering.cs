@@ -67,6 +67,13 @@ public sealed class CompoundSortRegistry<TEntity> where TEntity : class
     }
 }
 
+/// <summary>A count for one item, such as its number of faces. Items without a row count as zero.</summary>
+public sealed class HostCount
+{
+    public int HostId { get; init; }
+    public int Count { get; init; }
+}
+
 public sealed class CompoundSortQuery<TEntity> where TEntity : class
 {
     private sealed class SortRow
@@ -75,18 +82,21 @@ public sealed class CompoundSortQuery<TEntity> where TEntity : class
         public UserEntityAffinity? Affinity { get; init; }
         public Rating? Rating { get; init; }
         public DateTime? LastInteractionAt { get; init; }
+        public int? HostCount { get; init; }
     }
 
     private readonly IQueryable<SortRow> _query;
     private readonly bool _hasAffinity;
     private readonly bool _hasRating;
+    private readonly bool _hasHostCount;
     private IOrderedQueryable<SortRow>? _ordered;
 
-    private CompoundSortQuery(IQueryable<SortRow> query, bool hasAffinity, bool hasRating)
+    private CompoundSortQuery(IQueryable<SortRow> query, bool hasAffinity, bool hasRating, bool hasHostCount)
     {
         _query = query;
         _hasAffinity = hasAffinity;
         _hasRating = hasRating;
+        _hasHostCount = hasHostCount;
     }
 
     public static CompoundSortQuery<TEntity> Create(
@@ -99,7 +109,8 @@ public sealed class CompoundSortQuery<TEntity> where TEntity : class
         bool includeRating,
         InteractionHostType? interactionHostType = null,
         InteractionKind? interactionKind = null,
-        bool includeInteraction = false)
+        bool includeInteraction = false,
+        IQueryable<HostCount>? hostCounts = null)
     {
         var hasAffinity = includeAffinity && userId.HasValue && affinityHostType.HasValue;
         var hasRating = includeRating && userId.HasValue && ratingHostType.HasValue;
@@ -186,7 +197,28 @@ public sealed class CompoundSortQuery<TEntity> where TEntity : class
                     });
         }
 
-        return new CompoundSortQuery<TEntity>(rows, hasAffinity, hasRating);
+        // Joined last, so the joins above do not need to carry the count along.
+        if (hostCounts != null)
+        {
+            rows = rows
+                .GroupJoin(
+                    hostCounts,
+                    row => EF.Property<int>(row.Entity, "Id"),
+                    count => count.HostId,
+                    (row, matches) => new { row, matches })
+                .SelectMany(
+                    item => item.matches.DefaultIfEmpty(),
+                    (item, count) => new SortRow
+                    {
+                        Entity = item.row.Entity,
+                        Affinity = item.row.Affinity,
+                        Rating = item.row.Rating,
+                        LastInteractionAt = item.row.LastInteractionAt,
+                        HostCount = count == null ? null : count.Count,
+                    });
+        }
+
+        return new CompoundSortQuery<TEntity>(rows, hasAffinity, hasRating, hostCounts != null);
     }
 
     public void Append<TKey>(Expression<Func<TEntity, TKey>> keySelector, bool descending)
@@ -249,6 +281,12 @@ public sealed class CompoundSortQuery<TEntity> where TEntity : class
                 : EF.Property<DateTime?>(row.Affinity, propertyName)
                     ?? (descending ? DateTime.MinValue : DateTime.MaxValue),
             descending);
+    }
+
+    public void AppendHostCount(bool descending)
+    {
+        if (!_hasHostCount) return;
+        _ordered = CompoundSortOrdering.Append(_query, _ordered, row => row.HostCount ?? 0, descending);
     }
 
     public void AppendInteractionTimestamp(bool descending)
