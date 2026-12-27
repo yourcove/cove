@@ -214,6 +214,26 @@ public sealed class ApiTestFileSystem
         return path;
     }
 
+    /// <summary>Creates a two-second video with an English and a French audio track, in the container its name gives.</summary>
+    public async Task<string> CreateMultiAudioVideoAsync(string ffmpegPath, string fileName, CancellationToken cancellationToken = default)
+    {
+        var path = Path.Combine(LibraryPath, fileName);
+        await RunMediaToolAsync(ffmpegPath, "the multi-audio API-test video",
+        [
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x120:r=10:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=400:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=1000:duration=2",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fre",
+            "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            path,
+        ], cancellationToken);
+        RequireNonEmptyOutput(path, "the multi-audio API-test video");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        return path;
+    }
+
     /// <summary>
     /// Creates a synthetic video carrying a display-matrix rotation, the way a phone records portrait
     /// footage: the coded frame stays <paramref name="width"/>x<paramref name="height"/> and a matrix

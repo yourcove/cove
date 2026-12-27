@@ -82,6 +82,44 @@ public class FfmpegConfiguredArgumentTests
         }
     }
 
+    [Fact(Skip = "Requires Unix shell fixtures", SkipUnless = nameof(IsUnix))]
+    public async Task TranscodesMapTheChosenAudioTrackAndKeepItsHlsOutputApart()
+    {
+        using var ffmpeg = new ArgvRecordingExecutable(stdout: "fragment");
+        var root = Path.Combine(Path.GetTempPath(), $"cove-transcode-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var input = Path.Combine(root, "clip.mp4");
+            await File.WriteAllBytesAsync(input, [0], ct);
+            var service = new TranscodeService(
+                new CoveConfiguration { FfmpegPath = ffmpeg.ExecutablePath, HardwareAcceleration = "off", GeneratedPath = root },
+                NullLogger<TranscodeService>.Instance);
+
+            await using (var stream = await service.TranscodeToMp4Async(input, "720p", 0, ct, audioTrack: 2))
+                Assert.NotNull(stream);
+            // The stand-in writes no playlist, so only its arguments matter here.
+            await service.GenerateHlsManifestAsync(7, input, null, 12.5, ct, audioTrack: 1);
+            await service.GenerateHlsManifestAsync(7, input, null, 12.5, ct);
+
+            Assert.Equal(["-i", input, "-map", "0:V:0", "-map", "0:a:2", "-vf"], ffmpeg.Invocations[0].Take(7));
+            Assert.Equal(["-ss", "12.5", "-i", input, "-map", "0:V:0", "-map", "0:a:1"], ffmpeg.Invocations[1].Take(8));
+            Assert.DoesNotContain("-map", ffmpeg.Invocations[2]);
+
+            var chosen = ffmpeg.Invocations[1][^1];
+            Assert.NotEqual(chosen, ffmpeg.Invocations[2][^1]);
+            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(chosen)!, "original_a1_s12_5_0000.ts"), "segment", ct);
+            await using var segment = await service.GetHlsSegmentAsync(7, "original_a1_s12_5_0000.ts", ct);
+            Assert.NotNull(segment);
+            Assert.Null(await service.GetHlsSegmentAsync(7, "original_s12_5_0000.ts", ct));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Conversion_PlacesConfiguredInputArgumentsBeforeTheInput()
     {

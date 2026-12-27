@@ -5,8 +5,10 @@ namespace Cove.Api.Services;
 
 public interface ITranscodeService
 {
-    Task<Stream?> TranscodeToMp4Async(string inputPath, string? resolution, double startSeconds = 0, CancellationToken ct = default);
-    Task<string?> GenerateHlsManifestAsync(int videoId, string inputPath, string? resolution, double startSeconds, CancellationToken ct = default);
+    /// <param name="audioTrack">Zero-based position among the file's audio streams, or null for ffmpeg's own choice.</param>
+    Task<Stream?> TranscodeToMp4Async(string inputPath, string? resolution, double startSeconds = 0, CancellationToken ct = default, int? audioTrack = null);
+    /// <param name="audioTrack">Zero-based position among the file's audio streams, or null for ffmpeg's own choice.</param>
+    Task<string?> GenerateHlsManifestAsync(int videoId, string inputPath, string? resolution, double startSeconds, CancellationToken ct = default, int? audioTrack = null);
     Task<Stream?> GetHlsSegmentAsync(int videoId, string segment, CancellationToken ct = default);
     string[] GetAvailableResolutions(int sourceWidth, int sourceHeight);
 }
@@ -51,7 +53,7 @@ public class TranscodeService : ITranscodeService
             .ToArray();
     }
 
-    public async Task<Stream?> TranscodeToMp4Async(string inputPath, string? resolution, double startSeconds = 0, CancellationToken ct = default)
+    public async Task<Stream?> TranscodeToMp4Async(string inputPath, string? resolution, double startSeconds = 0, CancellationToken ct = default, int? audioTrack = null)
     {
         var ffmpeg = FindFfmpeg();
         if (ffmpeg == null)
@@ -68,7 +70,7 @@ public class TranscodeService : ITranscodeService
         try
         {
             var stream = await TrySpawnTranscodeAsync(
-                ffmpeg, BuildEncodeArgs(ffmpeg, inputPath, resolution, startSeconds, encoder, outputContainer), encoder, inputPath, finalAttempt: encoder == "libx264", ct);
+                ffmpeg, BuildEncodeArgs(ffmpeg, inputPath, resolution, startSeconds, audioTrack, encoder, outputContainer), encoder, inputPath, finalAttempt: encoder == "libx264", ct);
 
             // A hardware-encoder pipeline can fail at runtime even after probing OK — e.g. an NVENC
             // session-limit exhaustion (NV_ENC_ERR_OUT_OF_MEMORY) when previews are generating on the
@@ -78,7 +80,7 @@ public class TranscodeService : ITranscodeService
             {
                 _logger.LogDebug("Live transcode with {Encoder} failed for {Input}; retrying with libx264.", encoder, inputPath);
                 stream = await TrySpawnTranscodeAsync(
-                    ffmpeg, BuildEncodeArgs(ffmpeg, inputPath, resolution, startSeconds, "libx264", outputContainer), "libx264", inputPath, finalAttempt: true, ct);
+                    ffmpeg, BuildEncodeArgs(ffmpeg, inputPath, resolution, startSeconds, audioTrack, "libx264", outputContainer), "libx264", inputPath, finalAttempt: true, ct);
             }
 
             if (stream != null)
@@ -160,13 +162,13 @@ public class TranscodeService : ITranscodeService
         }
     }
 
-    public async Task<string?> GenerateHlsManifestAsync(int videoId, string inputPath, string? resolution, double startSeconds, CancellationToken ct = default)
+    public async Task<string?> GenerateHlsManifestAsync(int videoId, string inputPath, string? resolution, double startSeconds, CancellationToken ct = default, int? audioTrack = null)
     {
         var ffmpeg = FindFfmpeg();
         if (ffmpeg == null) return null;
 
         var profile = resolution ?? "original";
-        var startKey = HlsStartKey(startSeconds);
+        var startKey = HlsStartKey(startSeconds, audioTrack);
         var outputDir = HlsOutputDirectory(videoId, profile, startKey);
         var manifestPath = Path.Combine(outputDir, HlsManifestFileName);
 
@@ -190,7 +192,7 @@ public class TranscodeService : ITranscodeService
                 }
 
                 job = new HlsJob(outputDir, manifestPath);
-                job.Completion = RunHlsJobAsync(job, ffmpeg, inputPath, resolution, profile, startKey, startSeconds);
+                job.Completion = RunHlsJobAsync(job, ffmpeg, inputPath, resolution, profile, startKey, startSeconds, audioTrack);
                 _hlsJobs[manifestPath] = job;
             }
         }
@@ -266,7 +268,7 @@ public class TranscodeService : ITranscodeService
     // resumes it from where it stopped instead of starting over.
     private static readonly TimeSpan HlsIdleTimeout = TimeSpan.FromSeconds(90);
     private static readonly System.Text.RegularExpressions.Regex HlsSegmentPattern =
-        new(@"^(?<profile>original|\d{3,4}p|4K)_(?<start>s\d+(?:_\d{1,3})?)_\d{4,}\.ts$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        new(@"^(?<profile>original|\d{3,4}p|4K)_(?<start>(?:a\d+_)?s\d+(?:_\d{1,3})?)_\d{4,}\.ts$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private readonly Dictionary<string, HlsJob> _hlsJobs = new(StringComparer.Ordinal);
     // Last playlist/segment fetch per output directory, so a directory still being played (even after
     // its encode finished) is not deleted by a newer offset.
@@ -291,9 +293,11 @@ public class TranscodeService : ITranscodeService
                && string.Equals(Path.GetDirectoryName(OutputDir), Path.GetDirectoryName(otherOutputDir), StringComparison.Ordinal);
     }
 
-    /// <summary>Start offsets are part of the output path and segment names: "s12_5" for 12.5 s.</summary>
-    private static string HlsStartKey(double startSeconds)
-        => "s" + Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture).Replace('.', '_');
+    /// <summary>Start offsets are part of the output path and segment names: "s12_5" for 12.5 s. A chosen
+    /// audio track is too, as in "a1_s12_5", so one track's output is never served for another.</summary>
+    private static string HlsStartKey(double startSeconds, int? audioTrack)
+        => (audioTrack is { } track ? string.Create(CultureInfo.InvariantCulture, $"a{track}_") : string.Empty)
+           + "s" + Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture).Replace('.', '_');
 
     private string HlsOutputDirectory(int videoId, string profile, string startKey)
         => Path.Combine(_config.GeneratedPath ?? Path.GetTempPath(), "transcodes", "hls", videoId.ToString(CultureInfo.InvariantCulture), profile, startKey);
@@ -310,7 +314,7 @@ public class TranscodeService : ITranscodeService
     /// next job for the same output appends to it from the encoded position (FFmpeg
     /// <c>append_list</c>), so a playlist handed to a player only ever grows. Like the piped path, a
     /// hardware encoder that fails at runtime is retried with libx264.</summary>
-    private async Task RunHlsJobAsync(HlsJob job, string ffmpeg, string inputPath, string? resolution, string profile, string startKey, double startSeconds)
+    private async Task RunHlsJobAsync(HlsJob job, string ffmpeg, string inputPath, string? resolution, string profile, string startKey, double startSeconds, int? audioTrack)
     {
         await Task.Yield();
         var acquired = false;
@@ -322,11 +326,11 @@ public class TranscodeService : ITranscodeService
             RetireSupersededHlsOutputs(job.OutputDir);
 
             var encoder = GetH264Encoder(ffmpeg);
-            var outcome = await RunHlsEncodeAsync(job, ffmpeg, encoder, inputPath, resolution, profile, startKey, startSeconds);
+            var outcome = await RunHlsEncodeAsync(job, ffmpeg, encoder, inputPath, resolution, profile, startKey, startSeconds, audioTrack);
             if (outcome == HlsEncodeOutcome.Failed && encoder != "libx264")
             {
                 _logger.LogDebug("HLS encode with {Encoder} failed for {Input}; retrying with libx264.", encoder, inputPath);
-                outcome = await RunHlsEncodeAsync(job, ffmpeg, "libx264", inputPath, resolution, profile, startKey, startSeconds);
+                outcome = await RunHlsEncodeAsync(job, ffmpeg, "libx264", inputPath, resolution, profile, startKey, startSeconds, audioTrack);
             }
             job.Failed = outcome == HlsEncodeOutcome.Failed;
         }
@@ -352,7 +356,7 @@ public class TranscodeService : ITranscodeService
 
     private enum HlsEncodeOutcome { Completed, Stopped, Failed }
 
-    private async Task<HlsEncodeOutcome> RunHlsEncodeAsync(HlsJob job, string ffmpeg, string encoder, string inputPath, string? resolution, string profile, string startKey, double startSeconds)
+    private async Task<HlsEncodeOutcome> RunHlsEncodeAsync(HlsJob job, string ffmpeg, string encoder, string inputPath, string? resolution, string profile, string startKey, double startSeconds, int? audioTrack)
     {
         // Resume only a playlist that is genuinely unfinished. A finished one that aged out of the
         // cache, or an unreadable one, is encoded again from scratch into an empty directory.
@@ -376,7 +380,7 @@ public class TranscodeService : ITranscodeService
         // append_list continues the numbering and marks the first appended segment as a discontinuity
         // by itself; discont_start must not be added, as it rewrites the playlist header on every run.
         var flags = resume ? "temp_file+independent_segments+append_list" : "temp_file+independent_segments";
-        var args = BuildEncodeArgs(ffmpeg, inputPath, resolution, startSeconds + encodedSeconds, encoder,
+        var args = BuildEncodeArgs(ffmpeg, inputPath, resolution, startSeconds + encodedSeconds, audioTrack, encoder,
         [
             "-y", "-nostdin", "-sn", "-dn", .. keyframeArgs,
             "-f", "hls", "-hls_time", HlsSegmentSeconds.ToString(CultureInfo.InvariantCulture), "-hls_list_size", "0",
@@ -517,7 +521,7 @@ public class TranscodeService : ITranscodeService
     /// resolution change. Hardware <b>encode</b> (the expensive half) is selected by probe with a
     /// libx264 fallback, so a misconfigured GPU degrades gracefully instead of black-screening.
     /// </summary>
-    private IReadOnlyList<string> BuildEncodeArgs(string ffmpeg, string inputPath, string? resolution, double startSeconds, string encoder, IReadOnlyList<string> outputContainerArgs)
+    private IReadOnlyList<string> BuildEncodeArgs(string ffmpeg, string inputPath, string? resolution, double startSeconds, int? audioTrack, string encoder, IReadOnlyList<string> outputContainerArgs)
     {
         var scaleChain = BuildScaleChain(resolution);
         var videoFilter = FfmpegHwAccel.VideoFilterForEncoder(encoder, scaleChain);
@@ -531,6 +535,11 @@ public class TranscodeService : ITranscodeService
             ? ["-ss", Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture)]
             : [];
 
+        // Any -map turns off ffmpeg's own stream choice, so the video is named too. "V" leaves out cover art.
+        string[] mapArgs = audioTrack is { } track
+            ? ["-map", "0:V:0", "-map", string.Create(CultureInfo.InvariantCulture, $"0:a:{track}")]
+            : [];
+
         // Input/decode args: software by default; add any encoder device setup (e.g. the VAAPI render
         // node) and honor an explicit override.
         return
@@ -539,6 +548,7 @@ public class TranscodeService : ITranscodeService
             .. FfmpegArgumentTokenizer.Split(_config.FfmpegInputArgs),
             .. seekArgs,
             "-i", inputPath,
+            .. mapArgs,
             .. videoFilter,
             .. encodeArgs,
             .. outputContainerArgs,

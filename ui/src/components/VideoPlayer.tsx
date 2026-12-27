@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { usePersistedFlag } from "../hooks/usePersistedFlag";
 import { usePublishActiveMedia } from "./ActiveMedia";
 import {
+  AudioLines,
   Eye,
   EyeOff,
   EllipsisVertical,
@@ -32,7 +33,13 @@ import {
 import { videos } from "../api/client";
 import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import { HLS_MIME_TYPE, supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
-import type { Detection, Segment, VrDescriptor } from "../api/types";
+import type { Detection, Segment, VideoFileAudioTrack, VrDescriptor } from "../api/types";
+import {
+  audioTrackLabels,
+  initialAudioTrack,
+  supportsDirectAudioTrack,
+  withAudioTrack,
+} from "../utils/audioTrackSelection";
 import { isFaceDetection, isLinkedFaceDetection, type FaceOverlayInfo } from "../utils/faceDetections";
 import { DetectionBoxes, type DetectionOverlay } from "./DetectionBoxes";
 import { EnterVrButton } from "./EnterVrButton";
@@ -52,10 +59,12 @@ import {
   type MediaPlayerInteractionSnapshot,
   type MediaPlayerSurface,
 } from "./MediaPlayerExtension";
+import { useHeldVideoFrame } from "./useHeldVideoFrame";
 import { useMediaRecoveryController } from "./useMediaRecoveryController";
 import { useFrozenVideoWatchdog } from "./useFrozenVideoWatchdog";
 import {
   decideInitialPlayback,
+  isBrowserCompatibleAudio,
   needsCodecProbe,
   probeVideoStreamDecoding,
   staticTranscodeReason,
@@ -128,6 +137,7 @@ function useMediaQuery(query: string) {
 // Sentinel quality meaning "transcode at the source resolution" — used as a fallback when no
 // smaller transcode-ladder entries are available (e.g. a sub-360p source).
 const SOURCE_TRANSCODE_QUALITY = "Source";
+const NO_AUDIO_TRACKS: readonly VideoFileAudioTrack[] = [];
 
 function roundPlaybackTime(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -168,7 +178,8 @@ export function VideoPlayer({
   posterUrl,
   format,
   videoCodec,
-  audioCodec,
+  audioCodec: fileAudioCodec,
+  audioTracks = NO_AUDIO_TRACKS,
   sourceDetails,
   duration,
   resumeTime,
@@ -211,6 +222,8 @@ export function VideoPlayer({
   format: string;
   videoCodec?: string;
   audioCodec?: string;
+  /** The file's audio tracks in file order. With more than one, the controls offer a choice. */
+  audioTracks?: readonly VideoFileAudioTrack[] | null;
   /** Size, rates and stream details of the file, which decide whether WebKit can play its HEVC stream directly. */
   sourceDetails?: Omit<HevcSourceDetails, "format">;
   duration: number;
@@ -308,6 +321,7 @@ export function VideoPlayer({
   const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
   const [showCaptions, setShowCaptions] = useState(false);
   const [showQuality, setShowQuality] = useState(false);
+  const [showAudioTracks, setShowAudioTracks] = useState(false);
   const [showMobileOptions, setShowMobileOptions] = useState(false);
   const { style: mobileOptionsStyle } = usePopoverPosition(
     showMobileOptions,
@@ -359,6 +373,31 @@ export function VideoPlayer({
   // An engine that declares this container as directly playable makes the browser's limits irrelevant,
   // so the file is not moved to a transcode up front.
   const directFormatEngine = availableEngines.find((engine) => playsDirectFormat(engine.Component.videoEngine, format));
+  const playbackFileKey = `${videoId}:${fileId ?? "primary"}`;
+  const { canvasRef: heldFrameRef, holdFrame } = useHeldVideoFrame(mediaElement, playbackFileKey);
+  const selectableAudioTracks = audioTracks && audioTracks.length > 1 ? audioTracks : NO_AUDIO_TRACKS;
+  // The viewer's choice, and whether the server refused to put it in the direct stream. Reset per file.
+  const [chosenAudioTrack, setChosenAudioTrack] = useState<number | null>(null);
+  const [directAudioTrackRefused, setDirectAudioTrackRefused] = useState(false);
+  // A scan can add the tracks while the file plays, which must not restart playback.
+  const [audioTracksKnownAtStart, setAudioTracksKnownAtStart] = useState(selectableAudioTracks.length > 0);
+  const directAudioTrackSupported = supportsDirectAudioTrack(format) && !directAudioTrackRefused;
+  // The track the unchanged file plays in a browser.
+  const directDefaultAudioTrack = initialAudioTrack(selectableAudioTracks, supportsDirectAudioTrack(format));
+  // The track that plays, or undefined when the file offers no choice.
+  const audioTrack =
+    selectableAudioTracks.length === 0
+      ? undefined
+      : chosenAudioTrack != null && chosenAudioTrack < selectableAudioTracks.length
+        ? chosenAudioTrack
+        : selectedQuality === "Direct"
+          ? directDefaultAudioTrack
+          : initialAudioTrack(selectableAudioTracks, true);
+  const audioCodec =
+    audioTrack == null || (chosenAudioTrack == null && !audioTracksKnownAtStart)
+      ? fileAudioCodec
+      : selectableAudioTracks[audioTrack].codec;
+  const audioTrackNames = useMemo(() => audioTrackLabels(selectableAudioTracks), [selectableAudioTracks]);
   const browserNeedsLookup =
     staticTranscodeReason(format, audioCodec) !== null || needsCodecProbe(format, videoCodec, audioCodec);
   const compatibilityRequired = browserNeedsLookup && !directFormatEngine;
@@ -376,6 +415,8 @@ export function VideoPlayer({
   const [availableQualities, setAvailableQualities] = useState<string[]>([]);
   // Guards the one-shot automatic transcode fallback (on direct-play error). Reset per video.
   const autoTranscodeTriedRef = useRef(false);
+  // Set while a chosen audio track is the only reason for a transcode, so another track can return to Direct.
+  const audioTrackLeftDirectRef = useRef(false);
   // Guards the one-shot compatibility default selection so a user can still pick Direct later.
   const compatibilityFallbackAppliedRef = useRef(false);
   const [faceOverlayEnabled, setFaceOverlayEnabled] = usePersistedFlag(FACE_OVERLAY_KEY, faceOverlayDefault);
@@ -610,6 +651,9 @@ export function VideoPlayer({
     }
     setPlaying(false);
     setSelectedQuality("Direct");
+    setChosenAudioTrack(null);
+    setDirectAudioTrackRefused(false);
+    setAudioTracksKnownAtStart(selectableAudioTracks.length > 0);
     setTranscodeStartSec(0);
     setCompatibilityLookup({ identity: compatibilityIdentity, pending: compatibilityRequired });
   }
@@ -635,6 +679,7 @@ export function VideoPlayer({
     playTriggered.current = false;
     pendingAutostartRef.current = false;
     autoTranscodeTriedRef.current = false;
+    audioTrackLeftDirectRef.current = false;
     compatibilityFallbackAppliedRef.current = false;
     selectedQualityRef.current = "Direct";
     // Keyed on the file as well as the video: a different file has its own container and codecs,
@@ -1074,10 +1119,13 @@ export function VideoPlayer({
   // The source sentinel transcodes at the original resolution (no `resolution` query param).
   const transcodeResolution = selectedQuality === SOURCE_TRANSCODE_QUALITY ? undefined : selectedQuality;
   const isDirectSource = selectedQuality === "Direct";
+  const transcodeAudioTrack = chosenAudioTrack != null || audioTracksKnownAtStart ? audioTrack : undefined;
   const transcode = isDirectSource
     ? null
-    : transcodeSource(videoId, transcodeResolution, transcodeStartSec, fileId, nativeHlsSupported);
-  const effectiveStreamUrl = transcode ? transcode.url : streamUrl;
+    : transcodeSource(videoId, transcodeResolution, transcodeStartSec, fileId, nativeHlsSupported, transcodeAudioTrack);
+  const effectiveStreamUrl = transcode
+    ? transcode.url
+    : withAudioTrack(streamUrl, chosenAudioTrack != null && directAudioTrackSupported ? audioTrack : undefined);
   // The transcode source declares its own type (MP4 or an HLS playlist). The direct stream declares
   // no type, so the browser reads the container from the bytes. A declared type can only reject the
   // source before any request, which browsers do for the correct type of several containers we serve.
@@ -2006,6 +2054,18 @@ export function VideoPlayer({
     setShowSpeed(false);
   }, []);
 
+  // Has the next source continue at the current position and play state. Returns that position.
+  const keepPlaybackForNextSource = () => {
+    const v = videoRef.current;
+    // A replacement can fail before it consumes the previous element's restore.
+    const pending = sourceRestoreRef.current;
+    const time = pending?.time ?? (v ? toAbsoluteTime(v.currentTime) : currentTime);
+    const shouldPlay = pending?.shouldPlay ?? (v ? shouldResumePlayback(v) : false);
+    sourceRestoreRef.current = { time, shouldPlay };
+    holdFrame();
+    return time;
+  };
+
   const changeQuality = (quality: string) => {
     setShowQuality(false);
     if (quality === selectedQuality) {
@@ -2013,18 +2073,38 @@ export function VideoPlayer({
       if (quality === "Direct" && compatibilityLookupPending) autoTranscodeTriedRef.current = true;
       return;
     }
-    const v = videoRef.current;
-    // A replacement can fail before it consumes the previous element's restore.
-    const pending = sourceRestoreRef.current;
-    const curTime = pending?.time ?? (v ? toAbsoluteTime(v.currentTime) : currentTime);
-    const wasPlaying = pending?.shouldPlay ?? (v ? shouldResumePlayback(v) : false);
-    sourceRestoreRef.current = { time: curTime, shouldPlay: wasPlaying };
+    audioTrackLeftDirectRef.current = false;
+    const curTime = keepPlaybackForNextSource();
     if (quality === "Direct") {
+      // The direct stream of this file always plays its first track.
+      if (!directAudioTrackSupported) setChosenAudioTrack(null);
       setTranscodeStartSec(0);
       autoTranscodeTriedRef.current = true;
     } else {
       setTranscodeStartSec(curTime);
     }
+    selectedQualityRef.current = quality;
+    setSelectedQuality(quality);
+  };
+
+  const highestTranscodeQuality = () =>
+    availableQualities.length > 0 ? availableQualities[availableQualities.length - 1] : SOURCE_TRANSCODE_QUALITY;
+
+  const changeAudioTrack = (index: number) => {
+    setShowAudioTracks(false);
+    if (index === audioTrack) return;
+    const time = keepPlaybackForNextSource();
+    setChosenAudioTrack(index);
+    const onDirect = selectedQuality === "Direct";
+    // A browser plays a track it cannot decode as silence, without an error to recover from.
+    const playsDirectly =
+      (directAudioTrackSupported || index === directDefaultAudioTrack) &&
+      (directFormatEngine != null || isBrowserCompatibleAudio(selectableAudioTracks[index].codec));
+    const useDirect = playsDirectly && (onDirect || audioTrackLeftDirectRef.current);
+    setTranscodeStartSec(useDirect ? 0 : time);
+    if (useDirect === onDirect) return;
+    audioTrackLeftDirectRef.current = !useDirect;
+    const quality = useDirect ? "Direct" : highestTranscodeQuality();
     selectedQualityRef.current = quality;
     setSelectedQuality(quality);
   };
@@ -2038,9 +2118,7 @@ export function VideoPlayer({
   const fallbackToTranscode = () => {
     if (autoTranscodeTriedRef.current) return;
     autoTranscodeTriedRef.current = true;
-    const target =
-      availableQualities.length > 0 ? availableQualities[availableQualities.length - 1] : SOURCE_TRANSCODE_QUALITY;
-    changeQuality(target);
+    changeQuality(highestTranscodeQuality());
   };
 
   // A browser that demuxes the container but cannot decode the video track raises no error: it plays
@@ -2069,12 +2147,18 @@ export function VideoPlayer({
     })
       .then((response) => {
         void response.body?.cancel();
-        return response.ok;
+        if (response.ok) return "reachable";
+        return response.status === 400 || response.status === 422 ? "refused" : "unreachable";
       })
-      .catch(() => false)
-      .then((reachable) => {
+      .catch(() => "unreachable")
+      .then((outcome) => {
         if (sourceGenerationRef.current !== generation || videoRef.current !== video) return;
-        if (!reachable) {
+        if (outcome === "refused" && chosenAudioTrack != null && directAudioTrackSupported) {
+          // The server cannot put this track in the direct stream, so a transcode plays it.
+          setDirectAudioTrackRefused(true);
+          changeQuality(highestTranscodeQuality());
+          audioTrackLeftDirectRef.current = true;
+        } else if (outcome !== "reachable") {
           directRetriedGenerationRef.current = null;
           // serverAwareFetch already reported the probe outcome to server availability.
           recordMediaNetworkError(video, playIntent, false);
@@ -2680,6 +2764,15 @@ export function VideoPlayer({
           {mediaElementChildren}
         </video>
       )}
+      {/* Black beside the picture, because the poster underneath can have another shape. */}
+      <canvas
+        ref={heldFrameRef}
+        hidden
+        aria-hidden="true"
+        data-testid="held-frame"
+        className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+        style={videoStyle}
+      />
       <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
 
       <DetectionBoxes detections={activeDetections} facesById={faceLabelsById} picture={videoBox} />
@@ -2851,6 +2944,23 @@ export function VideoPlayer({
                           </button>
                         ))}
                       </div>
+                      {audioTrack != null ? (
+                        <>
+                          <div className="mb-2 px-2 text-xs text-secondary">Audio track</div>
+                          <div className="mb-2 max-h-40 overflow-y-auto">
+                            {audioTrackNames.map((name, index) => (
+                              <button
+                                key={index}
+                                onClick={() => changeAudioTrack(index)}
+                                aria-pressed={index === audioTrack}
+                                className={`block w-full rounded px-2 py-1 text-left hover:bg-card ${index === audioTrack ? "bg-card text-accent" : ""}`}
+                              >
+                                {name}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : null}
                       <div className="mb-2 px-2 text-xs text-secondary">Playback speed</div>
                       <div className="mb-2 grid grid-cols-4 gap-1">
                         {PLAYBACK_RATES.map((playbackRate) => (
@@ -2989,6 +3099,34 @@ export function VideoPlayer({
                         className={`block w-full text-left px-4 py-1 text-sm hover:bg-card ${quality === selectedQuality ? "text-accent" : "text-white"}`}
                       >
                         {quality}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {audioTrack != null && (
+              <div className="relative hidden md:block">
+                <button
+                  onClick={() => setShowAudioTracks(!showAudioTracks)}
+                  className={`flex p-1 hover:text-accent ${chosenAudioTrack != null ? "text-accent" : ""}`}
+                  title={`Audio track: ${audioTrackNames[audioTrack]}`}
+                  aria-label="Audio track"
+                  aria-expanded={showAudioTracks}
+                >
+                  <AudioLines className="h-4 w-4" />
+                </button>
+                {showAudioTracks && (
+                  <div className="absolute bottom-full right-0 z-10 mb-2 max-h-60 max-w-xs overflow-y-auto rounded border border-border bg-surface py-1 shadow-lg">
+                    {audioTrackNames.map((name, index) => (
+                      <button
+                        key={index}
+                        onClick={() => changeAudioTrack(index)}
+                        aria-pressed={index === audioTrack}
+                        className={`block w-full whitespace-nowrap px-4 py-1 text-left text-sm hover:bg-card ${index === audioTrack ? "text-accent" : "text-white"}`}
+                      >
+                        {name}
                       </button>
                     ))}
                   </div>

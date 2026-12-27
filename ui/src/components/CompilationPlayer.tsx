@@ -602,6 +602,7 @@ export function CompilationPlayer({
             format={currentFile.format}
             videoCodec={currentFile.videoCodec}
             audioCodec={currentFile.audioCodec}
+            audioTracks={currentFile.probe?.audioTracks}
             sourceDetails={currentFile}
             duration={currentFile.duration}
             resumeTime={videoItemStart}
