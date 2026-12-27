@@ -86,20 +86,6 @@ public class ScanServiceTests
     }
 
     [Fact]
-    public void NeedsVideoMetadataProbe_ReturnsTrueWhenProbedByAnOlderScanner()
-    {
-        var videoFile = new VideoFile
-        {
-            Width = 1920,
-            Height = 1080,
-            Duration = 307.9,
-            ProbeMetadata = new VideoFileProbeMetadata { ProbeVersion = ScanVideoProcessor.CurrentProbeVersion - 1 },
-        };
-
-        Assert.True(ScanService.NeedsVideoMetadataProbe(videoFile));
-    }
-
-    [Fact]
     public void DidFileChangeDuringProbe_ReturnsTrueWhenCopyAdvanced()
     {
         var discoveredModTime = new DateTime(2026, 8, 2, 9, 41, 8, DateTimeKind.Utc);
@@ -3176,6 +3162,59 @@ public class ScanServiceTests
         Assert.NotEqual(
             ScanDiscoveryService.ComputeDirectoryScanSignature(config, targets, ScanVideoProcessor.CurrentProbeVersion),
             ScanDiscoveryService.ComputeDirectoryScanSignature(config, targets, ScanVideoProcessor.CurrentProbeVersion + 1));
+    }
+
+    [Fact]
+    public void ApplyFfprobeMetadata_DoesNotTakeAChapterListForASubtitleTrack()
+    {
+        var videoFile = new VideoFile();
+        const string json = """
+        {
+          "streams": [
+            { "codec_type": "subtitle", "codec_name": "mov_text", "codec_tag_string": "text", "tags": { "language": "eng" } },
+            { "codec_type": "subtitle", "codec_name": "mov_text", "codec_tag_string": "tx3g", "tags": { "language": "fin" } },
+            { "codec_type": "subtitle", "codec_name": "subrip", "codec_tag_string": "[0][0][0][0]", "tags": { "language": "swe" } }
+          ]
+        }
+        """;
+
+        ScanService.ApplyFfprobeMetadata(videoFile, json);
+
+        Assert.Equal(["fin", "swe"], videoFile.ProbeMetadata.SubtitleTracks!.Select(track => track.Language));
+    }
+
+    [Theory]
+    [InlineData(0, null, true)]
+    [InlineData(1, null, true)]
+    [InlineData(2, null, false)]
+    [InlineData(2, "subrip", false)]
+    [InlineData(2, "mov_text", true)]
+    [InlineData(3, "mov_text", false)]
+    public void NeedsVideoMetadataProbe_ProbesAgainOnlyWhereTheResultCanDiffer(int probeVersion, string? subtitleCodec, bool expected)
+    {
+        var videoFile = new VideoFile
+        {
+            Width = 1920,
+            Height = 1080,
+            Duration = 60,
+            ProbeMetadata = new VideoFileProbeMetadata
+            {
+                ProbeVersion = probeVersion,
+                SubtitleTracks = subtitleCodec == null ? [] : [new VideoFileSubtitleTrack { Codec = "subrip" }, new VideoFileSubtitleTrack { Codec = subtitleCodec }],
+            },
+        };
+
+        Assert.Equal(expected, ScanService.NeedsVideoMetadataProbe(videoFile));
+    }
+
+    [Fact]
+    public void EffectiveProbeVersion_CountsVersion2DetailsAsVersion3AndNoMore()
+    {
+        // A later version must reach these files again, so they never count as more than version 3.
+        Assert.Equal(3, ScanVideoProcessor.EffectiveProbeVersion(2, []));
+        Assert.Equal(2, ScanVideoProcessor.EffectiveProbeVersion(2, [new VideoFileSubtitleTrack { Codec = "mov_text" }]));
+        Assert.Equal(1, ScanVideoProcessor.EffectiveProbeVersion(1, null));
+        Assert.Equal(4, ScanVideoProcessor.EffectiveProbeVersion(4, []));
     }
 
     [Fact]

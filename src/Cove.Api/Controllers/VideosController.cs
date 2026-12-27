@@ -1337,7 +1337,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 IsVisualImpaired = track.IsVisualImpaired,
             }).ToList()
             : null,
-        SubtitleTracks = includeTracks
+        SubtitleTracks = includeTracks && ScanVideoProcessor.HasReliableSubtitleTracks(metadata)
             ? metadata.SubtitleTracks?.Select(track => new VideoFileSubtitleTrackDto
             {
                 Codec = track.Codec,
