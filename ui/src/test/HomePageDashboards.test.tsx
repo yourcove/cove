@@ -649,6 +649,36 @@ describe("HomePage dashboards", () => {
     expect(mocks.savedFilterGet).not.toHaveBeenCalled();
   });
 
+  it("applies the combined conditions of a saved image filter", async () => {
+    const filterExpression = { operator: "OR", children: [{ filter: { organized: true } }] };
+    mocks.viewSavedFilters = [
+      {
+        id: 5,
+        name: "Image filter",
+        mode: "images",
+        findFilter: "{}",
+        objectFilter: JSON.stringify({ _filterExpression: filterExpression }),
+        uiOptions: "{}",
+      },
+    ];
+    state.active = dashboard(1, "Home", true, [
+      {
+        instanceId: "saved",
+        owner: "cove.core",
+        widgetKey: "collection",
+        label: "Saved",
+        configuration: { source: "saved", savedFilterId: 5 },
+      },
+    ]);
+    renderHome(vi.fn());
+
+    await waitFor(() =>
+      expect(mocks.imagesFindFiltered).toHaveBeenCalledWith(
+        expect.objectContaining({ objectFilter: {}, filterExpression }),
+      ),
+    );
+  });
+
   it("queues the audios of a saved-filter row", async () => {
     mocks.viewSavedFilters = [
       { id: 5, name: "Audio filter", mode: "audios", findFilter: "{}", objectFilter: "{}", uiOptions: "{}" },
