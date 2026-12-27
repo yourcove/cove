@@ -14,6 +14,7 @@ import {
   Clapperboard,
   Download,
   Eye,
+  EyeOff,
   FolderOpen,
   Image as ImageIcon,
   ImageOff,
@@ -63,6 +64,10 @@ import { ImageEditPanel } from "./ImageEditModal";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { LoadedImage } from "../components/LoadedImage";
+import { DetectionBoxes } from "../components/DetectionBoxes";
+import { useImageFaceBoxes } from "../hooks/useImageFaceBoxes";
+import { useImageXray } from "../hooks/useImageXray";
+import { usePictureRect } from "../hooks/usePictureRect";
 
 const ImageDownloadDialog = lazy(() =>
   import("../components/ImageDownloadDialog").then((module) => ({ default: module.ImageDownloadDialog })),
@@ -157,15 +162,23 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
     queryFn: () => faces.imageFaces(id),
     enabled: canReadFaces,
   });
+  const { boxes: faceBoxes, facesById } = useImageFaceBoxes(id);
+  const [xrayEnabled, toggleXray] = useImageXray();
+  const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
+  // While another image loads, the element keeps the picture of the one before.
+  const [pictureId, setPictureId] = useState<number | null>(null);
+  const pictureRect = usePictureRect(pictureId === id && !imageLoadFailed ? imageElement : null);
+  const refreshImageFaces = () => {
+    queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
+    queryClient.invalidateQueries({ queryKey: ["image", id, "detections"] });
+    queryClient.invalidateQueries({ queryKey: ["face"] });
+  };
   const imageFacesLoadError = getLoadError(imageFacesData, imageFacesError);
   const imageFaces = imageFacesData ?? [];
   // Splits the wrong-person occurrences off a face that isn't really in this image (AI.Faces extension).
   const markFaceNotPresentMut = useMutation({
     mutationFn: (faceId: number) => faces.markNotPresent(faceId, { hostType: "image", hostId: Number(id) }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
-      queryClient.invalidateQueries({ queryKey: ["face"] });
-    },
+    onSuccess: refreshImageFaces,
   });
   // Separating two people tangled into one face, one appearance at a time rather than rejecting the
   // whole image (see FaceSplitDialog).
@@ -868,10 +881,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
         hostType="image"
         hostId={Number(id)}
         onClose={() => setSplitFace(null)}
-        onSplit={() => {
-          queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
-          queryClient.invalidateQueries({ queryKey: ["face"] });
-        }}
+        onSplit={refreshImageFaces}
         onMarkNotPresent={
           canWriteFaces && canEditOccurrences && splitFace
             ? () => markFaceNotPresentMut.mutate(splitFace.id)
@@ -946,6 +956,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
               </div>
             ) : null}
             <LoadedImage
+              ref={setImageElement}
               src={images.imageUrl(id)}
               alt={displayTitle}
               className={[
@@ -953,9 +964,27 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                 imageLoadFailed ? "hidden" : "cursor-zoom-in",
               ].join(" ")}
               onError={() => setImageLoadFailed(true)}
-              onLoad={(event) => setImageLoadFailed(event.currentTarget.naturalWidth === 0)}
+              onLoad={(event) => {
+                setImageLoadFailed(event.currentTarget.naturalWidth === 0);
+                setPictureId(id);
+              }}
               onClick={openLightbox}
             />
+            {xrayEnabled && pictureRect ? (
+              <DetectionBoxes detections={faceBoxes} facesById={facesById} picture={pictureRect} />
+            ) : null}
+            {!imageLoadFailed && faceBoxes.length > 0 ? (
+              <button
+                type="button"
+                onClick={toggleXray}
+                className={`absolute top-3 right-14 z-[3] rounded bg-black/60 p-2 transition-opacity hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 ${xrayEnabled ? "text-accent" : "text-white opacity-0"}`}
+                title="X-ray"
+                aria-label="X-ray"
+                aria-pressed={xrayEnabled}
+              >
+                {xrayEnabled ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
+              </button>
+            ) : null}
             {!imageLoadFailed ? (
               <button
                 type="button"
@@ -963,7 +992,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   event.stopPropagation();
                   openLightbox();
                 }}
-                className="absolute top-3 right-3 rounded bg-black/60 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80"
+                className="absolute top-3 right-3 z-[3] rounded bg-black/60 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80"
                 title="View fullscreen (F)"
               >
                 <Maximize className="h-5 w-5" />
