@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { videos, savedFilters } from "../api/client";
+import { galleries, images, savedFilters, videos } from "../api/client";
 import { StudioDetailPage } from "../pages/StudioDetailPage";
 
 const mocks = vi.hoisted(() => ({
@@ -245,6 +245,57 @@ describe("StudioDetailPage", () => {
         }),
       ),
     );
+  });
+
+  it.each([
+    ["Galleries", galleries],
+    ["Images", images],
+  ])("combines filters on the %s tab within the studio", async (tab, api) => {
+    const expression = {
+      operator: "OR",
+      children: ["/a", "/b"].map((value) => ({ filter: { pathCriterion: { value, modifier: "UNDER_PATH" } } })),
+    };
+    window.history.replaceState(
+      null,
+      "",
+      `/studio/25?tab=${tab.toLowerCase()}&filters=${encodeURIComponent(JSON.stringify({ _filterExpression: expression }))}`,
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(api.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          objectFilter: { studiosCriterion: { value: [], modifier: "INCLUDES", requiredIds: [25] } },
+          filterExpression: expression,
+        }),
+      ),
+    );
+  });
+
+  it.each(["galleries", "images"])("offers another path condition on the %s tab", async (tab) => {
+    const user = userEvent.setup();
+    const pathFilter = { pathCriterion: { value: "/a", modifier: "UNDER_PATH" } };
+    window.history.replaceState(
+      null,
+      "",
+      `/studio/25?tab=${tab}&filters=${encodeURIComponent(JSON.stringify(pathFilter))}`,
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+    await user.click(await screen.findByRole("tab", { name: /^Path/ }));
+
+    expect(await screen.findByRole("button", { name: "Add another Path" })).toBeInTheDocument();
   });
 
   it("offers the matching saved-filter library on every relation tab", async () => {

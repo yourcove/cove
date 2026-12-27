@@ -130,7 +130,9 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
       hasImageObjectFilter
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(imageObjectFilter as ImageFilterCriteria, "galleriesCriterion", id),
+            ...splitFilterExpression(
+              withRequiredMultiId(imageObjectFilter as ImageFilterCriteria, "galleriesCriterion", id),
+            ),
           })
         : images.find(nextFilter, { galleryId: id }),
     [hasImageObjectFilter, id, imageObjectFilter],
@@ -904,6 +906,7 @@ function GalleryImagesPanel({
       selectAllMatchingLabel="Select shown"
       onSelectNone={selectNone}
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"

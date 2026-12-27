@@ -1096,11 +1096,13 @@ function StudioGalleriesPanel({
       hasObjectFilter || includeSubStudios
         ? galleries.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredSingleId(
-              objectFilter as GalleryFilterCriteria,
-              "studiosCriterion",
-              studioId,
-              includeSubStudios ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredSingleId(
+                objectFilter as GalleryFilterCriteria,
+                "studiosCriterion",
+                studioId,
+                includeSubStudios ? -1 : undefined,
+              ),
             ),
           })
         : galleries.find(nextFilter, { studioId: String(studioId) }),
@@ -1147,6 +1149,7 @@ function StudioGalleriesPanel({
         />
       }
       criteriaDefinitions={GALLERY_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="galleries"
@@ -1229,11 +1232,13 @@ function StudioImagesPanel({
       hasObjectFilter || includeSubStudios
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredSingleId(
-              objectFilter as ImageFilterCriteria,
-              "studiosCriterion",
-              studioId,
-              includeSubStudios ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredSingleId(
+                objectFilter as ImageFilterCriteria,
+                "studiosCriterion",
+                studioId,
+                includeSubStudios ? -1 : undefined,
+              ),
             ),
           })
         : images.find(nextFilter, { studioId: String(studioId) }),
@@ -1296,6 +1301,7 @@ function StudioImagesPanel({
         />
       }
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"

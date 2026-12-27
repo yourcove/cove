@@ -996,11 +996,13 @@ function TagImagesPanel({
       hasObjectFilter || includeSubTags
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(
-              objectFilter as ImageFilterCriteria,
-              "tagsCriterion",
-              tagId,
-              includeSubTags ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredMultiId(
+                objectFilter as ImageFilterCriteria,
+                "tagsCriterion",
+                tagId,
+                includeSubTags ? -1 : undefined,
+              ),
             ),
           })
         : images.find(nextFilter, { tagIds: String(tagId) }),
@@ -1058,6 +1060,7 @@ function TagImagesPanel({
         />
       }
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"
@@ -1152,11 +1155,13 @@ function TagGalleriesPanel({
       hasObjectFilter || includeSubTags
         ? galleries.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(
-              objectFilter as GalleryFilterCriteria,
-              "tagsCriterion",
-              tagId,
-              includeSubTags ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredMultiId(
+                objectFilter as GalleryFilterCriteria,
+                "tagsCriterion",
+                tagId,
+                includeSubTags ? -1 : undefined,
+              ),
             ),
           })
         : galleries.find(nextFilter, { tagIds: String(tagId) }),
@@ -1198,6 +1203,7 @@ function TagGalleriesPanel({
         />
       }
       criteriaDefinitions={GALLERY_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="galleries"
