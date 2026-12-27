@@ -91,6 +91,8 @@ Clearing that rating produces `rating.deleted` and a `null` value:
 
 Cove publishes one lifecycle event for each top-level entity successfully processed by a supported create, update, or delete mutation. An accepted update can publish even when the submitted values already match persisted state. A bulk request publishes one event per entity found and successfully processed; missing identifiers, duplicate identifiers, rejected requests, and skipped filesystem operations do not produce events.
 
+Rating, favorite, and **Save for Later** belong to the current user. A bulk request that changes only these fields does not publish `<entity>.updated` events. The single-item engagement and bookmark endpoints do not publish them either. A rating change publishes a [rating event](#rating-events). A bulk request that also changes a field of the items publishes one `<entity>.updated` event per entity.
+
 | Entity | Created | Updated | Deleted | Compatibility wire name |
 | --- | --- | --- | --- | --- |
 | Video | `video.created` | `video.updated` | `video.deleted` | Same as canonical |
