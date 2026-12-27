@@ -162,8 +162,8 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
     queryFn: () => faces.imageFaces(id),
     enabled: canReadFaces,
   });
-  const { boxes: faceBoxes, facesById } = useImageFaceBoxes(id);
   const [xrayEnabled, toggleXray] = useImageXray();
+  const { boxes: faceBoxes, facesById } = useImageFaceBoxes(id, { withNames: xrayEnabled });
   const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
   // While another image loads, the element keeps the picture of the one before.
   const [pictureId, setPictureId] = useState<number | null>(null);

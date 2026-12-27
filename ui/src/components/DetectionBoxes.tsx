@@ -14,7 +14,7 @@ interface DetectionBoxesProps {
   picture: PictureRect;
   /**
    * Keeps each label on one line and inside the picture: in its box when there is no room above it, and to the left
-   * from the box's right edge in the right half. Without it, a long label wraps and can leave the picture.
+   * from the box's right edge in the right half. A name that is still too long is cut short. Without it, a long label wraps and can leave the picture.
    */
   fitLabels?: boolean;
   /** How the viewer zooms and moves the picture. Lines and labels keep their size on screen. */
@@ -45,6 +45,8 @@ export function DetectionBoxes({ detections, facesById, picture, fitLabels = fal
         const frameWidth = Math.max(detection.frameWidth, 1);
         const frameHeight = Math.max(detection.frameHeight, 1);
         const color = detectionColor(detection.class);
+        const left = (detection.x / frameWidth) * picture.width;
+        const width = (detection.w / frameWidth) * picture.width;
         const top = (detection.y / frameHeight) * picture.height;
         const labelInBox = fitLabels && top * zoom < LABEL_HEIGHT_PX;
         const labelFromRight = fitLabels && (detection.x + detection.w / 2) / frameWidth > 0.5;
@@ -55,9 +57,9 @@ export function DetectionBoxes({ detections, facesById, picture, fitLabels = fal
             data-detection-box=""
             className="absolute rounded-md border"
             style={{
-              left: (detection.x / frameWidth) * picture.width,
+              left,
               top,
-              width: (detection.w / frameWidth) * picture.width,
+              width,
               height: (detection.h / frameHeight) * picture.height,
               borderColor: color,
               boxShadow: `0 0 0 ${1 / zoom}px ${color}55 inset`,
@@ -66,9 +68,12 @@ export function DetectionBoxes({ detections, facesById, picture, fitLabels = fal
             }}
           >
             <span
-              className={`absolute top-0 ${labelFromRight ? "right-0" : "left-0"} ${labelInBox ? "" : "-translate-y-full"} ${fitLabels ? "whitespace-nowrap" : ""} rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white ${easing}`}
+              className={`absolute top-0 ${labelFromRight ? "right-0" : "left-0"} ${labelInBox ? "" : "-translate-y-full"} ${fitLabels ? "truncate" : ""} rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white ${easing}`}
               style={{
                 backgroundColor: color,
+                ...(fitLabels
+                  ? { width: "max-content", maxWidth: (labelFromRight ? left + width : picture.width - left) * zoom }
+                  : undefined),
                 ...(view
                   ? {
                       scale: String(1 / zoom),

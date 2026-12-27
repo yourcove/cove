@@ -28,12 +28,15 @@ async function loadFaceAfterMerges(faceId: number): Promise<Face | null> {
  * Without the permission to read faces, the boxes have no names.
  *
  * Faces are linked, merged and separated on many pages, so the data always loads again when a view opens. What was
- * loaded before shows until then.
+ * loaded before shows until then. Without `withNames` only the boxes load, enough to know whether there are any.
  */
-export function useImageFaceBoxes(imageId: number | undefined, enabled = true) {
+export function useImageFaceBoxes(
+  imageId: number | undefined,
+  { enabled = true, withNames = true }: { enabled?: boolean; withNames?: boolean } = {},
+) {
   const auth = useOptionalAuth();
   const canReadBoxes = auth != null && canReadEntity("segment", auth.hasPermission);
-  const canReadFaces = auth != null && canReadEntity("face", auth.hasPermission);
+  const loadNames = withNames && auth != null && canReadEntity("face", auth.hasPermission);
   const active = enabled && imageId != null && canReadBoxes;
 
   const { data: detections, isSuccess } = useQuery({
@@ -50,7 +53,7 @@ export function useImageFaceBoxes(imageId: number | undefined, enabled = true) {
   const { data: imageFaces } = useQuery({
     queryKey: ["image", imageId, "faces"],
     queryFn: () => faces.imageFaces(imageId!),
-    enabled: boxes.length > 0 && canReadFaces,
+    enabled: boxes.length > 0 && loadNames,
     staleTime: 0,
   });
 
@@ -63,7 +66,7 @@ export function useImageFaceBoxes(imageId: number | undefined, enabled = true) {
   const { data: unlistedFaces } = useQuery({
     queryKey: ["image", imageId, "faces", "unlisted", unlistedFaceIds],
     queryFn: () => Promise.all(unlistedFaceIds.map(async (id) => ({ id, face: await loadFaceAfterMerges(id) }))),
-    enabled: canReadFaces && unlistedFaceIds.length > 0,
+    enabled: loadNames && unlistedFaceIds.length > 0,
     staleTime: 0,
   });
 
@@ -71,12 +74,12 @@ export function useImageFaceBoxes(imageId: number | undefined, enabled = true) {
     const byId = new Map<number, FaceOverlayInfo>();
     const add = (id: number, face: Pick<Face, "label" | "performerId" | "performerName">) =>
       byId.set(id, { ...face, id, displayName: face.performerName?.trim() || face.label?.trim() });
-    if (canReadFaces) {
+    if (loadNames) {
       for (const face of imageFaces ?? []) add(face.id, face);
       for (const { id, face } of unlistedFaces ?? []) if (face) add(id, face);
     }
     return byId;
-  }, [canReadFaces, imageFaces, unlistedFaces]);
+  }, [loadNames, imageFaces, unlistedFaces]);
 
   return { boxes, facesById, canReadBoxes, loaded: active && isSuccess };
 }

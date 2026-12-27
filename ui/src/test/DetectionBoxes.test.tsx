@@ -101,14 +101,18 @@ describe("DetectionBoxes", () => {
     const { rerender } = render(<DetectionBoxes picture={picture} detections={detections} fitLabels />);
     const atTop = screen.getByText("face 97% · face #1");
     const atRight = screen.getByText("face 97% · face #2");
-    expect(atTop).toHaveClass("left-0", "whitespace-nowrap");
+    expect(atTop).toHaveClass("left-0", "truncate");
+    // As wide as the room to the far edge of the 400 px picture.
+    expect(atTop.style.maxWidth).toBe("360px");
     expect(atTop).not.toHaveClass("-translate-y-full");
     expect(atRight).toHaveClass("right-0", "-translate-y-full");
+    expect(atRight.style.maxWidth).toBe("340px");
 
     rerender(<DetectionBoxes picture={picture} detections={detections} />);
     for (const label of [atTop, atRight]) {
       expect(label).toHaveClass("left-0", "-translate-y-full");
-      expect(label).not.toHaveClass("whitespace-nowrap");
+      expect(label).not.toHaveClass("truncate");
+      expect(label.style.maxWidth).toBe("");
     }
   });
 

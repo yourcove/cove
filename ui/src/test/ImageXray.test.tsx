@@ -113,6 +113,7 @@ const LAYOUT = {
 };
 
 let restoreLayout: () => void;
+const observers = new Set<() => void>();
 
 beforeEach(() => {
   const saved: [object, string, PropertyDescriptor | undefined][] = [];
@@ -135,9 +136,12 @@ beforeEach(() => {
         this.callback = callback;
       }
       observe() {
+        observers.add(this.callback);
         this.callback();
       }
-      disconnect() {}
+      disconnect() {
+        observers.delete(this.callback);
+      }
     },
   );
   window.localStorage.removeItem(XRAY_KEY);
@@ -154,8 +158,11 @@ afterEach(() => {
   mockFaces.get.mockReset();
 });
 
-function withClient(children: React.ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+// The app counts loaded data as fresh for 30 seconds.
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 }, mutations: { retry: false } } });
+
+function withClient(children: React.ReactNode, client = newClient()) {
   return render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
 }
 
@@ -168,8 +175,8 @@ async function load(element: HTMLElement) {
 }
 
 describe("X-ray on the image page", () => {
-  async function renderPage() {
-    const view = withClient(<ImageDetailPage id={12} onNavigate={vi.fn()} />);
+  async function renderPage(client?: QueryClient) {
+    const view = withClient(<ImageDetailPage id={12} onNavigate={vi.fn()} />, client);
     await load(await screen.findByAltText("Mirror portrait"));
     return view;
   }
@@ -231,6 +238,41 @@ describe("X-ray on the image page", () => {
     await renderPage();
 
     expect(await screen.findByText("face 90% · Jane Example")).toBeInTheDocument();
+  });
+
+  it("shows the new name when the page opens again soon after a face was linked elsewhere", async () => {
+    window.localStorage.setItem(XRAY_KEY, "true");
+    mockFaces.imageFaces.mockResolvedValue([face(33, { label: "Person by the window" })]);
+    const client = newClient();
+    const view = await renderPage(client);
+    await screen.findByText("face 90% · Person by the window");
+    view.unmount();
+
+    mockFaces.imageFaces.mockResolvedValue([face(33, { performerId: 3, performerName: "Jane Example" })]);
+    mockImages.detections.list.mockResolvedValue([box(1, 33), box(2, 33, { x: 0 })]);
+    await renderPage(client);
+    await waitFor(() => expect(screen.getAllByText("face 90% · Jane Example")).toHaveLength(2));
+  });
+
+  it("moves the boxes when the image changes size", async () => {
+    window.localStorage.setItem(XRAY_KEY, "true");
+    await renderPage();
+    const label = await screen.findByText("face 90% · Jane Example");
+
+    Object.defineProperty(HTMLImageElement.prototype, "offsetWidth", { configurable: true, get: () => 200 });
+    act(() => observers.forEach((notify) => notify()));
+    expect(label.parentElement!.parentElement).toHaveStyle({ left: "0px", top: "100px", width: "200px" });
+    expect(label.parentElement).toHaveStyle({ left: "100px", width: "20px" });
+  });
+
+  it("loads no names for the boxes while X-ray is off", async () => {
+    mockImages.detections.list.mockResolvedValue([box(1, 50)]);
+    await renderPage();
+    await screen.findByRole("button", { name: "X-ray" });
+    await screen.findAllByRole("tab", { name: /faces/i });
+
+    expect(mockFaces.get).not.toHaveBeenCalled();
+    expect(mockFaces.imageFaces).toHaveBeenCalledTimes(1);
   });
 
   it("has no button on an image without face boxes", async () => {
@@ -369,6 +411,25 @@ describe("X-ray in the fullscreen viewer", () => {
     expect(shown.style.transform).toContain("scale(2.25)");
     expect(layer.style.transform).toBe(shown.style.transform);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("moves the boxes with the image during a swipe, and shows those of the next image after it", async () => {
+    window.localStorage.setItem(XRAY_KEY, "true");
+    renderViewer();
+    const shown = screen.getByAltText("Image 12");
+    await load(shown);
+    const layer = (await screen.findByText("face 90% · Jane Example")).parentElement!.parentElement!;
+    Object.defineProperty(shown, "setPointerCapture", { value: vi.fn() });
+    const finger = { pointerId: 1, isPrimary: true, pointerType: "touch", clientY: 100 };
+    fireEvent.pointerDown(shown, { ...finger, clientX: 300 });
+    fireEvent.pointerMove(shown, { ...finger, clientX: 100 });
+    expect(shown).toHaveStyle({ transform: "scale(1) translate(-200px, 0px)" });
+    expect(layer.style.transform).toBe(shown.style.transform);
+
+    await load(screen.getByAltText("Image 13"));
+    fireEvent.pointerUp(shown, { ...finger, clientX: 100 });
+    expect(await screen.findByText("face 90% · Alex Sample")).toBeInTheDocument();
+    expect(allBoxes()).toHaveLength(1);
   });
 
   it("says when the image has no faces, and keeps the button for the next image", async () => {

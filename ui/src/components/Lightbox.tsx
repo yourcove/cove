@@ -223,7 +223,7 @@ export function Lightbox({
     facesById,
     canReadBoxes,
     loaded: faceBoxesLoaded,
-  } = useImageFaceBoxes(current?.id, open && xrayEnabled);
+  } = useImageFaceBoxes(current?.id, { enabled: open && xrayEnabled });
   // The current image's element once its picture is on screen. The boxes belong to that picture only, not to the
   // previous image that stays up while this one loads.
   const [shownImage, setShownImage] = useState<HTMLImageElement | null>(null);
