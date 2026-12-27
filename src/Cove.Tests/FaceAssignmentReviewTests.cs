@@ -238,7 +238,7 @@ public sealed class FaceAssignmentReviewTests
     [Fact]
     public async Task OnlyRequestsThatChangeFaces_AskForAnotherReview()
     {
-        string[] unchanged = [nameof(FacesController.FindSimilarAppearances), nameof(FacesController.KeepSuspiciousAppearances)];
+        string[] unchanged = [nameof(FacesController.FindPost), nameof(FacesController.FindSimilarAppearances), nameof(FacesController.KeepSuspiciousAppearances)];
         var filter = new FaceLinkSuggestionRefreshFilter(NullLogger<FaceLinkSuggestionRefreshFilter>.Instance);
         foreach (var action in unchanged.Append(nameof(FacesController.MoveAppearances)))
         {
@@ -254,6 +254,67 @@ public sealed class FaceAssignmentReviewTests
                 () => Task.FromResult(new ActionExecutedContext(context, [], this)));
             Assert.Equal(unchanged.Contains(action) ? changes : changes + 1, runner.ChangeCount);
         }
+    }
+
+    [Fact]
+    public async Task FacesList_FiltersAndSortsBySuspiciousAppearancesOfTheUser()
+    {
+        await using var world = await World.CreateAsync();
+        var jane = await world.AddFaceAsync("Jane Example");
+        await world.AddAsync(jane, 101, 30, Jane);
+        await world.AddAsync(jane, 7, 4, Alex);
+        var alex = await world.AddFaceAsync("Alex Sample");
+        await world.AddAsync(alex, 101, 30, Alex);
+        var wrong = await world.AddAsync(alex, 1, 6, Jane);
+        var unlinked = new Face { Label = "Unlinked" };
+        world.Db.Add(unlinked);
+        await world.SaveAsync();
+
+        Assert.Equal([alex.Id, jane.Id], await world.FacesAsync(true));
+        Assert.Equal([unlinked.Id], await world.FacesAsync(false));
+        Assert.Equal([alex.Id, jane.Id, unlinked.Id], await world.FacesAsync(null));
+        Assert.Equal([unlinked.Id, jane.Id, alex.Id], await world.FacesAsync(null, SortDirection.Asc));
+
+        var listed = Assert.IsType<OkObjectResult>((await world.Controller.List(sort: "suspicious_count", direction: SortDirection.Desc, cancellationToken: world.Ct)).Result);
+        Assert.Equal("Alex Sample", Assert.IsType<PaginatedResponse<FaceDto>>(listed.Value).Items[0].PerformerName);
+
+        // It leaves out what this user marked correct, and only for this user.
+        Assert.IsType<ConflictObjectResult>((await world.Controller.KeepSuspiciousAppearances(jane.Id, new(All: true, ExpectedCount: 3), world.Ct)).Result);
+        Assert.Equal([alex.Id, jane.Id], await world.FacesAsync(true));
+        Assert.IsType<OkObjectResult>((await world.Controller.KeepSuspiciousAppearances(jane.Id, new(All: true, ExpectedCount: 4), world.Ct)).Result);
+        await world.KeepAsync(alex, [.. wrong.Take(3).Select(a => a.Id)]);
+        Assert.Equal([alex.Id], await world.FacesAsync(true));
+        await world.KeepAllAsync(alex);
+        Assert.Empty(await world.FacesAsync(true));
+        world.SignIn(11);
+        Assert.Equal([alex.Id, jane.Id], await world.FacesAsync(true));
+
+        // Neither the filter nor the order may tell a user without the review which faces are in doubt.
+        world.SignIn(11, EntityKinds.Video);
+        Assert.IsType<ForbidResult>((await world.Controller.List(suspicious: true, cancellationToken: world.Ct)).Result);
+        Assert.IsType<ForbidResult>((await world.Controller.List(sort: "Suspicious_Count_desc", cancellationToken: world.Ct)).Result);
+        Assert.IsType<ForbidResult>((await world.Controller.FindPost(new() { ObjectFilter = new() { SuspiciousCriterion = new() { Value = false } } }, world.Ct)).Result);
+        Assert.IsType<OkObjectResult>((await world.Controller.List(cancellationToken: world.Ct)).Result);
+    }
+
+    [Fact]
+    public async Task FacesListAndCount_ShowSavedFindingsWhileTheReviewRunsInTheBackground()
+    {
+        await using var world = await World.CreateAsync();
+        var face = await world.AddFaceAsync("Jane Example");
+        await world.AddAsync(face, 101, 30, Jane);
+        await world.AddAsync(face, 7, 4, Alex);
+        await world.SaveAsync(review: false);
+        world.HoldBackgroundWork();
+
+        // Nothing is saved yet, and neither read waits for it.
+        Assert.Empty(await world.FacesAsync(true));
+        Assert.Equal(0, await world.CountAsync());
+        Assert.Empty(await world.Db.Set<FaceAssignmentFinding>().ToListAsync(world.Ct));
+
+        world.StartBackgroundWork();
+        await world.UntilAsync(async () => await world.CountAsync() == 1);
+        Assert.Equal([face.Id], await world.FacesAsync(true));
     }
 
     [Fact]
@@ -567,12 +628,24 @@ public sealed class FaceAssignmentReviewTests
             => Failure ??= exception;
     }
 
+    private sealed class BackgroundScopes(ServiceProvider services) : IServiceScopeFactory
+    {
+        public ManualResetEventSlim Start { get; } = new(true);
+
+        public IServiceScope CreateScope()
+        {
+            Assert.True(Start.Wait(TimeSpan.FromSeconds(30)));
+            return services.CreateScope();
+        }
+    }
+
     /// <summary>A library of 70 videos with a controller for it, signed in as an administrator.</summary>
     private sealed class World : IAsyncDisposable
     {
         private readonly CovePostgresDatabase _database;
         private readonly CurrentPrincipalAccessor _principal = new();
         private readonly FailureLog _log = new();
+        private readonly BackgroundScopes _scopes;
         private readonly FaceAssignmentReviewRunner _runner;
         private readonly FacesController _controller;
         private CovePrincipal _signedIn = null!;
@@ -581,7 +654,8 @@ public sealed class FaceAssignmentReviewTests
         private World(CovePostgresDatabase database, DbCommandInterceptor? interceptor)
         {
             _database = database;
-            _runner = new FaceAssignmentReviewRunner(_log);
+            _scopes = new BackgroundScopes(new ServiceCollection().AddScoped(_ => CreateContext()).BuildServiceProvider());
+            _runner = new FaceAssignmentReviewRunner(_log, _scopes);
             Db = new CoveContext(database.CreateOptions(builder =>
             {
                 if (interceptor is not null)
@@ -704,6 +778,25 @@ public sealed class FaceAssignmentReviewTests
 
         public async Task<PaginatedResponse<FacesController.SuspiciousFace>> ListAsync(int? performerId = null)
             => Ok(await Controller.GetAssignments(performerId, ct: Ct));
+
+        public async Task<int> CountAsync() => Ok(await Controller.GetAssignments(null, perPage: 0, ct: Ct)).TotalCount;
+
+        /// <summary>The ids on the faces list, with the most suspicious faces first unless asked otherwise.</summary>
+        public async Task<int[]> FacesAsync(bool? suspicious, SortDirection direction = SortDirection.Desc)
+            => [.. Ok(await Controller.List(suspicious: suspicious, sort: "suspicious_count", direction: direction, cancellationToken: Ct)).Items.Select(f => f.Id)];
+
+        /// <summary>Makes a review in the background wait until the test lets it start.</summary>
+        public void HoldBackgroundWork() => _scopes.Start.Reset();
+        public void StartBackgroundWork() => _scopes.Start.Set();
+
+        public async Task UntilAsync(Func<Task<bool>> done)
+        {
+            for (var i = 0; !await done(); i++)
+            {
+                Assert.True(i < 200, "The background review did not finish in time.");
+                await Task.Delay(50, Ct);
+            }
+        }
 
         public async Task<FacesController.SuspiciousAppearancePage> PageAsync(Face face, bool includeLess = false, int page = 1, int perPage = 60)
             => Ok(await Controller.GetSuspiciousAppearances(face.Id, includeLess, page, perPage, Ct));

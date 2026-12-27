@@ -70,6 +70,11 @@ public class FaceRepository : IFaceRepository
         query = FilterHelpers.ApplyStudioCriterion(query, filter.PerformersCriterion, face => face.PerformerId);
         query = FilterHelpers.ApplyBool(query, filter.LinkedCriterion, face => face.PerformerId != null);
         query = FilterHelpers.ApplyBool(query, filter.IgnoredCriterion, face => face.Ignored);
+        if (filter.SuspiciousCriterion is { } suspicious)
+        {
+            var faceIds = SuspiciousFindings(_db).Select(finding => finding.FaceId);
+            query = suspicious.Value ? query.Where(face => faceIds.Contains(face.Id)) : query.Where(face => !faceIds.Contains(face.Id));
+        }
         query = await RelatedFilterQuery.ApplyToFacesAsync(_db, query, filter.PerformerFilterCriterion, ct);
 
         // A merged face is absorbed into its surviving target, so it must never surface in the faces list
@@ -131,6 +136,13 @@ public class FaceRepository : IFaceRepository
 
         return await PageAsync(sortedQuery, findFilter, ct);
     }
+
+    private static IQueryable<FaceAssignmentFinding> SuspiciousFindings(CoveContext db)
+        => SuspiciousFaceFindings.Suspicious(db, db.CurrentPrincipalForReadOptimization?.UserId ?? 0);
+
+    /// <summary>Whether this sort key orders by the number of suspicious appearances, which not every user may see.</summary>
+    internal static bool SortsBySuspiciousAppearances(string? sort)
+        => sort?.Trim().StartsWith("suspicious_count", StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool NeedsPerformerCheck(CoveContext db)
         => FaceTopSuggestionService.NeedsPerformerCheck(db.CurrentPrincipalForReadOptimization);
@@ -215,6 +227,11 @@ public class FaceRepository : IFaceRepository
             "frame_sample_count" => OrderFacesBy(query, face => face.FrameSampleCount, descending),
             "video_count" => OrderFacesBy(query, face => face.VideoCount, descending),
             "image_count" => OrderFacesBy(query, face => face.ImageCount, descending),
+            // One join, because a count for each face would check every finding again.
+            "suspicious_count" => OrderBySuspicious(query.LeftJoin(
+                    SuspiciousFindings(db).GroupBy(finding => finding.FaceId).Select(group => new { FaceId = group.Key, Count = group.Count() }),
+                    face => face.Id, group => group.FaceId,
+                    (face, group) => new CountedFace { Face = face, Count = (int?)group!.Count ?? 0 }), descending),
             "random" => SeededRandomOrdering.OrderBy(query, seed, face => face.Id, descending),
             "created" or "created_at" => OrderFacesBy(query, face => face.CreatedAt, descending),
             "updated" or "updated_at" => OrderFacesBy(query, face => face.UpdatedAt, descending),
@@ -241,6 +258,17 @@ public class FaceRepository : IFaceRepository
             _ => query.OrderBy(face => face.MergedIntoFaceId != null).ThenByDescending(face => face.AppearanceCount).ThenByDescending(face => face.FrameSampleCount).ThenBy(face => face.Label).ThenBy(face => face.Id),
         };
     }
+
+    private sealed class CountedFace
+    {
+        public required Face Face { get; init; }
+        public int Count { get; init; }
+    }
+
+    private static IQueryable<Face> OrderBySuspicious(IQueryable<CountedFace> query, bool descending)
+        => (descending
+            ? query.OrderByDescending(row => row.Count).ThenByDescending(row => row.Face.Id)
+            : query.OrderBy(row => row.Count).ThenBy(row => row.Face.Id)).Select(row => row.Face);
 
     private static IQueryable<Face> OrderFacesBy<TKey>(IQueryable<Face> query, Expression<Func<Face, TKey>> keySelector, bool descending)
         => descending

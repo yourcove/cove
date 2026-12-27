@@ -1271,7 +1271,9 @@ describe("FaceDetailPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep assignment" }));
     expect(mockFaces.keepSuspiciousAppearances).not.toHaveBeenCalled();
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Keep assignment" }));
-    await waitFor(() => expect(mockFaces.keepSuspiciousAppearances).toHaveBeenCalledWith(17, { all: true }));
+    await waitFor(() =>
+      expect(mockFaces.keepSuspiciousAppearances).toHaveBeenCalledWith(17, { all: true, expectedCount: 99 }),
+    );
   });
 
   it("confirms a whole-face performer change separately from moving a track", async () => {
@@ -1604,6 +1606,54 @@ describe("FaceDetailPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Select similar" }));
       expect(await screen.findByRole("button", { name: "Comparing..." })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    });
+
+    it("marks every suspicious appearance as correct after a confirmation, and not with a selection", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValueOnce(
+        suspiciousPage([suspicious(20)], { totalCount: 74, suspiciousCount: 74 }),
+      );
+      // The refused attempt reads the page again, and the dialog then names the new number.
+      mockFaces.suspiciousAppearances.mockResolvedValueOnce(
+        suspiciousPage([suspicious(20)], { totalCount: 75, suspiciousCount: 75 }),
+      );
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([]));
+      mockFaces.keepSuspiciousAppearances.mockReset();
+      mockFaces.keepSuspiciousAppearances.mockRejectedValueOnce(new Error("Connection lost"));
+      mockFaces.keepSuspiciousAppearances.mockResolvedValue({ keptCount: 75 });
+      openSuspicious();
+      const all = await screen.findByRole("button", { name: "Mark all as correct" });
+      fireEvent.click(screen.getByRole("button", { name: /^Select the appearance/ }));
+      expect(all).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: /^Select the appearance/ }));
+      expect(all).toBeEnabled();
+
+      fireEvent.click(all);
+      expect(await screen.findByText("Mark 74 appearances as correct?")).toBeInTheDocument();
+      expect(screen.getByText(/also on the other pages/)).toBeInTheDocument();
+      expect(mockFaces.keepSuspiciousAppearances).not.toHaveBeenCalled();
+      const confirm = screen.getByRole("button", { name: "Mark as correct" });
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(await screen.findByText("Connection lost")).toBeInTheDocument();
+      expect(mockFaces.keepSuspiciousAppearances).toHaveBeenLastCalledWith(7, { all: true, expectedCount: 74 });
+      expect(await screen.findByText("Mark 75 appearances as correct?")).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(mockFaces.keepSuspiciousAppearances).toHaveBeenLastCalledWith(7, { all: true, expectedCount: 75 });
+      expect(await screen.findByText(/Marked 75 appearances as correct/)).toBeInTheDocument();
+      expect(await screen.findByText(/Nothing suspicious to review/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Mark all as correct" })).toBeNull();
+    });
+
+    it("shows a picture of the performer that an appearance resembles", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(
+        suspiciousPage([suspicious(20, { otherPerformerId: 13, otherName: "Maria Lopez", otherDetectionId: 77 })]),
+      );
+      openSuspicious();
+      expect(await screen.findByText("Possibly Maria Lopez")).toBeInTheDocument();
+      expect(screen.getByAltText("Reference for Maria Lopez")).toHaveAttribute("src", expect.stringContaining("77"));
     });
 
     it("does not load all appearances first when the page opens on the suspicious ones", async () => {

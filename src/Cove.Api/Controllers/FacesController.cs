@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Data;
 using System.Text.Json;
+using Cove.Api.Middleware;
 using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -442,6 +443,7 @@ public partial class FacesController(
         [FromQuery] string? pathModifier = null,
         [FromQuery] bool? hasCover = null,
         [FromQuery] bool? hasSuggestion = null,
+        [FromQuery] bool? suspicious = null,
         [FromQuery] int? detectionCount = null,
         [FromQuery] int? detectionCount2 = null,
         [FromQuery] string? detectionCountModifier = null,
@@ -493,6 +495,7 @@ public partial class FacesController(
             PathCriterion = pathCriterion,
             HasCoverCriterion = BuildBoolCriterion(hasCover),
             HasSuggestionCriterion = BuildBoolCriterion(hasSuggestion),
+            SuspiciousCriterion = BuildBoolCriterion(suspicious),
             DetectionCountCriterion = BuildIntCriterion(detectionCount, detectionCount2, detectionCountModifier),
             AppearanceCountCriterion = BuildIntCriterion(appearanceCount, appearanceCount2, appearanceCountModifier),
             FrameSampleCountCriterion = BuildIntCriterion(frameSampleCount, frameSampleCount2, frameSampleCountModifier),
@@ -513,12 +516,15 @@ public partial class FacesController(
             Page = page,
             PerPage = perPage,
         };
+        if (!CanListSuspicious(filter, findFilter))
+            return Forbid();
 
         return Ok(await FindFacePageAsync(filter, findFilter, cancellationToken));
     }
 
     /// <summary>POST-based filtered query supporting advanced criteria (JSON body).</summary>
     [HttpPost("find")]
+    [LeavesFacesUnchanged]
     public async Task<ActionResult<PaginatedResponse<FaceDto>>> FindPost([FromBody] FilteredQueryRequest<FaceFilter> req, CancellationToken cancellationToken)
     {
         var filter = req.ObjectFilter ?? new FaceFilter();
@@ -526,6 +532,8 @@ public partial class FacesController(
             return Forbid();
 
         var findFilter = req.FindFilter ?? new FindFilter();
+        if (!CanListSuspicious(filter, findFilter))
+            return Forbid();
         findFilter.Page = Math.Max(findFilter.Page, 1);
         // PerPage <= 0 is a count-only request; otherwise the page is capped like the GET list.
         if (findFilter.PerPage > 0)

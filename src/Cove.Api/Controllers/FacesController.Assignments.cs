@@ -3,6 +3,8 @@ using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Enums;
+using Cove.Core.Interfaces;
+using Cove.Data.Repositories;
 using Cove.Data.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -39,7 +41,8 @@ public partial class FacesController
     public sealed record SimilarAppearances(IReadOnlyList<SuspiciousAppearance> Items, int TotalCount, int SelectionCompared);
 
     /// <summary>Which suspicious appearances are correct: the named ones, or with <paramref name="All"/> every one the face has now.</summary>
-    public sealed record KeepAppearancesRequest(IReadOnlyList<int>? AppearanceIds = null, bool All = false);
+    /// <param name="ExpectedCount">With <paramref name="All"/>, how many the user was told about. Another number is refused, so nothing unseen is hidden.</param>
+    public sealed record KeepAppearancesRequest(IReadOnlyList<int>? AppearanceIds = null, bool All = false, int? ExpectedCount = null);
 
     public sealed record KeepAppearancesResult(int KeptCount);
 
@@ -61,44 +64,30 @@ public partial class FacesController
             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Tracks = appearances[id], Samples = embeddings[id] }))));
     }
 
-    private IQueryable<Face> ActiveFaces() => db.Faces.Where(f => !f.Ignored && f.MergedIntoFaceId == null);
+    private IQueryable<Face> ActiveFaces() => SuspiciousFaceFindings.ActiveFaces(db);
 
-    // Re-check the links on reads and decisions. A move, unlink or merge may have happened
-    // since the worker last ran. Keep the same access boundary as the other evidence groups.
-    private IQueryable<FaceAssignmentFinding> CurrentFindings(int reviewerId)
-    {
-        var active = ActiveFaces();
-        return db.Set<FaceAssignmentFinding>().Where(x => x.Active && !x.KeptBy.Any(u => u.Id == reviewerId)
-            && db.Performers.Any(p => p.Id == x.PerformerId)
-            && active.Any(f => f.Id == x.FaceId && f.PerformerId == x.PerformerId)
-            && FaceAssignmentReview.ExistingAppearances(db).Any(a => a.Id == x.AppearanceId && a.FaceId == x.FaceId && a.HostId == x.HostId
-                && a.HostType == x.HostType && a.GroupKey != null && a.GroupKey != ""
-                && db.Embeddings.Any(e => e.Id == x.EmbeddingId && e.UpdatedAt == x.EmbeddingUpdatedAt
-                    && e.HostType == EmbeddingHostType.Face && e.HostId == x.FaceId && e.SourceKey == a.SourceKey
-                    && e.SourceRunId == a.SourceRunId && e.Meta != null && a.Payload != null
-                    && e.Meta.RootElement.GetProperty("trackKey").GetString() == a.GroupKey
-                    && e.Meta.RootElement.GetProperty("assetId").GetString() == a.Payload.RootElement.GetProperty("assetId").GetString())));
-    }
+    private IQueryable<FaceAssignmentFinding> CurrentFindings(int reviewerId) => SuspiciousFaceFindings.Current(db, reviewerId);
 
-    // A single appearance is suspicious because it matches another performer better. An alternative that the user
-    // cannot see, or that no longer holds, is no reason; the appearance can still be weak on its own.
     private IQueryable<FaceAssignmentFinding> WithAlternative(IQueryable<FaceAssignmentFinding> findings)
-    {
-        var active = ActiveFaces();
-        return findings.Where(x => x.OtherPerformerId != null && db.Performers.Any(p => p.Id == x.OtherPerformerId)
-            && FaceAssignmentReview.ExistingAppearances(db).Any(a => a.Id == x.OtherAppearanceId
-                && active.Any(f => f.Id == a.FaceId && f.PerformerId == x.OtherPerformerId)));
-    }
+        => SuspiciousFaceFindings.WithAlternative(db, findings);
 
     private IQueryable<FaceAssignmentFinding> SuspiciousFindings(int reviewerId, int? performerId = null, int? faceId = null)
-    {
-        var current = CurrentFindings(reviewerId)
+        => SuspiciousFaceFindings.Suspicious(db, reviewerId)
             .Where(x => (performerId == null || x.PerformerId == performerId) && (faceId == null || x.FaceId == faceId));
-        var alternatives = WithAlternative(db.Set<FaceAssignmentFinding>());
-        return current.Where(x => alternatives.Any(o => o.Id == x.Id)
-            || db.Set<FaceAssignmentSummary>().Any(s => s.FaceId == x.FaceId && s.PerformerId == x.PerformerId
-                && (s.Concern == FaceAssignmentConcerns.WeakLink
-                    || s.Concern == FaceAssignmentConcerns.Mixed && x.Similarity <= FaceAssignmentLimits.Suspicious)));
+
+    /// <summary>
+    /// Whether the user may see what the faces list was asked for. A filter or an order by suspicious appearances
+    /// tells which faces have them, so it needs the same access as the review.
+    /// </summary>
+    private bool CanListSuspicious(FaceFilter filter, FindFilter findFilter)
+    {
+        if (filter.SuspiciousCriterion is null && !FaceRepository.SortsBySuspiciousAppearances(findFilter.Sort))
+            return true;
+        if (ReviewEvidenceProvider() is null)
+            return false;
+        // The list shows what is saved. Waiting for the comparison could take many seconds in a large library.
+        AssignmentRunner()?.RefreshInBackground();
+        return true;
     }
 
     [HttpGet("review/assignments")]
@@ -111,7 +100,10 @@ public partial class FacesController
             return Forbid();
         page = Math.Max(1, page);
         perPage = Math.Clamp(perPage, 0, 25);
-        if (AssignmentRunner() is { } runner)
+        // A page that asks only for the number shows it as a hint, so it does not wait for the comparison.
+        if (perPage == 0)
+            AssignmentRunner()?.RefreshInBackground();
+        else if (AssignmentRunner() is { } runner)
             await runner.EnsureCurrentAsync(db);
         var findings = SuspiciousFindings(reviewer, performerId);
         var count = await findings.Select(x => x.FaceId).Distinct().CountAsync(ct);
@@ -236,6 +228,8 @@ public partial class FacesController
             var rows = await (request.All
                 ? SuspiciousFindings(reviewer, faceId: id)
                 : CurrentFindings(reviewer).Where(x => x.FaceId == id && ids.Contains(x.AppearanceId))).ToListAsync(ct);
+            if (request.All && request.ExpectedCount is { } expected && expected != rows.Count)
+                return Conflict(new { error = "The suspicious appearances of this face have changed. Check them, then try again." });
             if (rows.Count == 0)
                 return Ok(new KeepAppearancesResult(0));
             var user = await db.Users.SingleAsync(u => u.Id == reviewer, ct);

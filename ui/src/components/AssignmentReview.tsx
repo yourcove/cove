@@ -19,17 +19,6 @@ type Decision =
   | { row: SuspiciousFace; action: "keep" | "unlink" }
   | { row: SuspiciousFace; action: "move" | "relink"; performer: PerformerRef };
 
-export function useAssignmentCount(enabled: boolean) {
-  const { canGroupSuggestions } = useFaceCapabilities(enabled);
-  const { data } = useQuery({
-    queryKey: ["faces", "assignments", "count"],
-    queryFn: () => faces.assignments(undefined, 1, 0),
-    enabled: enabled && canGroupSuggestions,
-    refetchInterval: 60000,
-  });
-  return data?.totalCount;
-}
-
 function Crop({
   id,
   label,
@@ -290,12 +279,13 @@ function describeDecision(decision: Decision) {
   }
 }
 
+/** The faces of one performer with suspicious appearances. The faces list finds them for every performer. */
 export function AssignmentReview({
   performerId,
   initiallyOpen,
   onNavigate,
 }: {
-  performerId?: number;
+  performerId: number;
   initiallyOpen?: boolean;
   onNavigate: (r: any) => void;
 }) {
@@ -314,7 +304,9 @@ export function AssignmentReview({
       if (choice.action === "keep") {
         const { keptCount } = await faces.keepSuspiciousAppearances(
           row.faceId,
-          row.suspiciousCount === 1 ? { appearanceIds: [row.preview[0].appearanceId] } : { all: true },
+          row.suspiciousCount === 1
+            ? { appearanceIds: [row.preview[0].appearanceId] }
+            : { all: true, expectedCount: row.suspiciousCount },
         );
         if (keptCount === 0) return "Nothing to keep: these appearances are no longer suspicious.";
         return `Kept this assignment. ${keptCount.toLocaleString()} ${keptCount === 1 ? "appearance is" : "appearances are"} no longer suspicious to you.`;
@@ -368,97 +360,92 @@ export function AssignmentReview({
     choice.action === "keep" && choice.row.suspiciousCount === 1 ? decision.mutate(choice) : setConfirm(choice);
   const total = query.data?.totalCount ?? 0;
   const busy = decision.isPending;
-  if (performerId != null && page === 1 && query.isLoading) return <p role="status">Loading assignments…</p>;
-  if (performerId != null && query.data && !total && !query.isError && !decision.isError) {
+  if (page === 1 && query.isLoading) return <p role="status">Loading assignments…</p>;
+  if (query.data && !total && !query.isError && !decision.isError) {
     return decision.isSuccess ? <p role="status">{decision.data}</p> : null;
   }
-  const content = (
-    <section className="space-y-4" aria-label="Review suspicious assignments">
-      <p className="text-sm text-secondary">
-        Each entry is a face with appearances that may not show its performer. Keeping an assignment dismisses them only
-        for you.
-      </p>
-      {query.isLoading && <p role="status">Loading assignments…</p>}
-      {query.isError && (
-        <p role="alert">
-          Could not refresh assignments.{" "}
-          <button className={button} onClick={() => void query.refetch()}>
-            Retry
-          </button>
-        </p>
-      )}
-      {decision.isError && (
-        <p role="alert" className="text-sm text-red-400">
-          {decision.error.message}
-        </p>
-      )}
-      {decision.isSuccess && (
-        <p role="status" className="text-sm text-secondary">
-          {decision.data}
-        </p>
-      )}
-      {query.data && !total && (
-        <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-secondary">
-          No suspicious assignments to review. This does not mean that every link is correct.
-        </p>
-      )}
-      {(total > pageSize || page > 1) && (
-        <div className="flex items-center gap-3 text-sm">
-          <button className={button} disabled={busy || page === 1} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>
-          <span>
-            Page {page} of {Math.max(1, Math.ceil(total / pageSize))} · {total} faces
-          </span>
-          <button className={button} disabled={busy || page * pageSize >= total} onClick={() => setPage(page + 1)}>
-            Next
-          </button>
-        </div>
-      )}
-      <div className="grid gap-4 xl:grid-cols-2">
-        {query.data?.items.map((row) =>
-          row.suspiciousCount === 1 ? (
-            <SingleCard
-              key={row.faceId}
-              row={row}
-              canEdit={canEditOccurrences}
-              disabled={busy || query.isError}
-              onDecide={decide}
-              onNavigate={onNavigate}
-            />
-          ) : (
-            <FaceCard
-              key={row.faceId}
-              row={row}
-              disabled={busy || query.isError}
-              onDecide={decide}
-              onNavigate={onNavigate}
-            />
-          ),
-        )}
-      </div>
-      {confirm && (
-        <ConfirmDialog
-          open
-          {...describeDecision(confirm)}
-          destructive={false}
-          onCancel={() => setConfirm(null)}
-          isPending={busy}
-          onConfirm={() => decision.mutate(confirm)}
-        />
-      )}
-    </section>
-  );
-  return performerId == null ? (
-    content
-  ) : (
+  return (
     <ReviewIssueSection
       title="Suspicious Assignments"
       initiallyOpen={initiallyOpen}
       failed={query.isError}
       count={query.data?.totalCount}
     >
-      {content}
+      <section className="space-y-4" aria-label="Review suspicious assignments">
+        <p className="text-sm text-secondary">
+          Each entry is a face with appearances that may not show its performer. Keeping an assignment dismisses them
+          only for you.
+        </p>
+        {query.isLoading && <p role="status">Loading assignments…</p>}
+        {query.isError && (
+          <p role="alert">
+            Could not refresh assignments.{" "}
+            <button className={button} onClick={() => void query.refetch()}>
+              Retry
+            </button>
+          </p>
+        )}
+        {decision.isError && (
+          <p role="alert" className="text-sm text-red-400">
+            {decision.error.message}
+          </p>
+        )}
+        {decision.isSuccess && (
+          <p role="status" className="text-sm text-secondary">
+            {decision.data}
+          </p>
+        )}
+        {query.data && !total && (
+          <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-secondary">
+            No suspicious assignments to review. This does not mean that every link is correct.
+          </p>
+        )}
+        {(total > pageSize || page > 1) && (
+          <div className="flex items-center gap-3 text-sm">
+            <button className={button} disabled={busy || page === 1} onClick={() => setPage(page - 1)}>
+              Previous
+            </button>
+            <span>
+              Page {page} of {Math.max(1, Math.ceil(total / pageSize))} · {total} faces
+            </span>
+            <button className={button} disabled={busy || page * pageSize >= total} onClick={() => setPage(page + 1)}>
+              Next
+            </button>
+          </div>
+        )}
+        <div className="grid gap-4 xl:grid-cols-2">
+          {query.data?.items.map((row) =>
+            row.suspiciousCount === 1 ? (
+              <SingleCard
+                key={row.faceId}
+                row={row}
+                canEdit={canEditOccurrences}
+                disabled={busy || query.isError}
+                onDecide={decide}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              <FaceCard
+                key={row.faceId}
+                row={row}
+                disabled={busy || query.isError}
+                onDecide={decide}
+                onNavigate={onNavigate}
+              />
+            ),
+          )}
+        </div>
+        {confirm && (
+          <ConfirmDialog
+            open
+            {...describeDecision(confirm)}
+            destructive={false}
+            onCancel={() => setConfirm(null)}
+            isPending={busy}
+            onConfirm={() => decision.mutate(confirm)}
+          />
+        )}
+      </section>
     </ReviewIssueSection>
   );
 }

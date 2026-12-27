@@ -1094,6 +1094,7 @@ type FaceListOptions = {
   pathModifier?: string;
   hasCover?: boolean;
   hasSuggestion?: boolean;
+  suspicious?: boolean;
   detectionCount?: number;
   detectionCount2?: number;
   detectionCountModifier?: string;
@@ -1181,7 +1182,7 @@ export const faces: {
   /** Marks suspicious appearances as correct for this user: the named ones, or all the face has now. */
   keepSuspiciousAppearances: (
     id: number,
-    data: { appearanceIds: number[] } | { all: true },
+    data: { appearanceIds: number[] } | { all: true; expectedCount: number },
   ) => Promise<{ keptCount: number }>;
   review: (
     performerId: number,
@@ -1257,6 +1258,7 @@ export const faces: {
           pathModifier: opts?.pathModifier,
           hasCover: opts?.hasCover,
           hasSuggestion: opts?.hasSuggestion,
+          suspicious: opts?.suspicious,
           detectionCount: opts?.detectionCount,
           detectionCount2: opts?.detectionCount2,
           detectionCountModifier: opts?.detectionCountModifier,

@@ -77,9 +77,11 @@ The API still accepts `visual` for neighbors without an active suggestion. Revie
 
 ### Suspicious assignments
 
-Open **Faces → Suspicious assignments** to see every linked face with appearances that may not show its performer. The button appears when there is something for you to review. Open **Review Faces → Potential Issues → Suspicious Assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
+**Faces** shows the button **Suspicious faces** with the number of linked faces that have appearances which may not show their performer. The button appears when there is something for you to review. It applies the filter **Has Suspicious Appearances** to the list, with the most suspicious faces first. You can combine the filter with others and save it. While the filter is on, a face opens on **Appears In → Suspicious**. These checks require the same access and provider availability as the evidence groups. Without them, Cove does not offer the filter or the sort, and refuses a saved one.
 
-The list has one entry for each face. Mixed faces come first, then the faces with the most suspicious appearances. An entry shows a reference picture of the performer, up to three of the weakest appearances and a count, such as "99 suspicious of 1,098 compared". The count covers only appearances with a usable face vector.
+The button and the filter use the saved results of the last comparison, so that **Faces** does not wait for a new one. If faces changed, the comparison runs in the background, and the button follows within a minute. The **Suspicious** view of a face always waits for current results.
+
+Open **Review Faces → Potential Issues → Suspicious Assignments** on a face or performer to see the doubtful faces of that performer. This list has one entry for each face. Mixed faces come first, then the faces with the most suspicious appearances. An entry shows a reference picture of the performer, up to three of the weakest appearances and a count, such as "99 suspicious of 1,098 compared". The count covers only appearances with a usable face vector.
 
 | Entry | Meaning |
 | --- | --- |
@@ -98,7 +100,7 @@ The list has one entry for each face. Mixed faces come first, then the faces wit
 
 For example, a face linked to Jane Doe also contains 50 appearances of Maria Lopez and 25 of John Smith.
 
-1. Select **Review 75 appearances** on the entry. Cove opens **Appears In → Suspicious** on the face, with the weakest matches first.
+1. On **Faces**, select **Suspicious faces**, then open the face. Cove opens **Appears In → Suspicious**, with the weakest matches first.
 2. Select one appearance of Maria. To check the source, open its title. Cove opens the video at that time, or the image, in a new tab.
 3. Select **Select similar**. Cove selects the other appearances on this face that look like the selected one, and marks them **Added as similar**.
 4. Clear each appearance that shows someone else. If you search again, Cove keeps these cleared.
@@ -107,7 +109,9 @@ For example, a face linked to Jane Doe also contains 50 appearances of Maria Lop
 7. Repeat the steps for John.
 8. Check the result list. It has a link to each face that received appearances. Failed items stay selected, so that you can try again.
 
-If a selected appearance does show Jane, select **Correct**. Cove no longer shows it to you as suspicious. Other reviewers have their own decisions.
+If a selected appearance does show Jane, select **Correct**. Cove no longer shows it to you as suspicious. Other reviewers have their own decisions. If all suspicious appearances show Jane, select **Mark all as correct**. The face leaves the filtered list until Cove finds a new suspicious appearance.
+
+If no appearance looks like Jane and they all show one other person, do not move them. Link the face to that performer on **Overview**.
 
 **Also show less suspicious** adds appearances that match the performer weakly, but not weakly enough to count. **All** shows every appearance of the face. The address of the page keeps these choices.
 
@@ -123,7 +127,7 @@ The interface sends a long move in groups of 10 files. A later group names the f
 
 #### How Cove finds suspicious appearances
 
-The [review runner](../../src/Cove.Data/Services/FaceAssignmentReviewRunner.cs) does not poll. Link changes, AI runs over a file and face edits mark the findings out of date, and the next read of the findings brings them up to date first, recomputing only the performers whose linked tracks changed. The review matches linked appearances to embeddings by source, run, asset and track. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
+The [review runner](../../src/Cove.Data/Services/FaceAssignmentReviewRunner.cs) does not poll. Link changes, AI runs over a file and face edits mark the findings out of date, and the next read of a face or a performer list brings them up to date first, recomputing only the performers whose linked tracks changed. The **Faces** list and its button only start that work and show the saved findings meanwhile. The review matches linked appearances to embeddings by source, run, asset and track. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
 
 The worker stores one row for each weak appearance and one summary for each compared face. If a move replaces a sample before the worker saves, the worker reads the changed performers again, up to three times. An appearance is suspicious in these cases:
 
@@ -277,9 +281,10 @@ All paths below start with `/api/faces`. Use the source face ID for undo and the
 | --- | --- |
 | `GET /capabilities` | Check the available suggestion, comparison and occurrence operations. |
 | `GET /{id}/similar` | Search from one face. |
-| `GET /review/assignments` | List the faces with suspicious appearances, in the library or for one performer. |
+| `GET /?suspicious=true` | List the faces with suspicious appearances, from the last saved comparison. `sort=suspicious_count` orders by their number. |
+| `GET /review/assignments` | List the same faces with a preview of the appearances, in the library or for one performer. `perPage=0` returns only the number, from the last saved comparison. |
 | `GET /{id}/suspicious-appearances` | List the suspicious appearances of a face. Use `includeLess=true` to include the less suspicious ones. |
-| `POST /{id}/suspicious-appearances/keep` | Hide the `appearanceIds`, or `all`, for this reviewer. |
+| `POST /{id}/suspicious-appearances/keep` | Hide the `appearanceIds`, or `all`, for this reviewer. With `all`, send `expectedCount` to refuse the change if the number is different by then. |
 | `POST /{id}/similar-appearances` | Find appearances of the face that look like the `appearanceIds`. |
 | `GET /review/performer/{performerId}` | Get a review list by category. |
 | `GET /{id}/suggestions` | Check current evidence. |

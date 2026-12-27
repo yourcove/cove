@@ -1,3 +1,6 @@
+/** Only for users who can review suspicious appearances. */
+export const SUSPICIOUS_FACE_SORT = "suspicious_count";
+
 export const FACE_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "suggestion_confidence", label: "Suggested Match Confidence" },
   { value: "updated", label: "Updated At" },
@@ -10,6 +13,7 @@ export const FACE_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "frame_sample_count", label: "Frame Sample Count" },
   { value: "video_count", label: "Video Count" },
   { value: "image_count", label: "Image Count" },
+  { value: SUSPICIOUS_FACE_SORT, label: "Suspicious Appearances" },
   { value: "cover_present", label: "Has Cover" },
   { value: "random", label: "Random" },
 ];

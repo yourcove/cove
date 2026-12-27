@@ -94,7 +94,7 @@
         },
         {
           "type": "paragraph",
-          "text": "On Faces, Suspicious assignments lists faces with appearances that may show someone else. For example, a face linked to Jane Doe can also contain Maria Lopez. Choose Review appearances to open them, select one of Maria, and use Select similar to add the others. Clear any that show someone else, then choose This is… and pick Maria. If an appearance does show Jane, choose Correct. An empty list does not prove that every appearance is right."
+          "text": "On Faces, choose Suspicious faces to list only the faces with appearances that may show someone else. For example, a face linked to Jane Doe can also contain Maria Lopez. Open the face to see its doubtful appearances, select one of Maria, and use Select similar to add the others. Clear any that show someone else, then choose This is… and pick Maria. If an appearance does show Jane, choose Correct, or Mark all as correct when they all do. An empty list does not prove that every appearance is right."
         },
         {
           "type": "paragraph",

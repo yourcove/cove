@@ -15,6 +15,7 @@ import {
   moveFaceAppearancesInGroups,
   SelectedAppearancesBar,
 } from "./faceAppearanceMoves";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ListLoadError } from "./ListLoadError";
 import { LoadedImage } from "./LoadedImage";
 import { formatDuration } from "./shared";
@@ -79,6 +80,7 @@ export function FaceSuspiciousAppearances({
   const [page, setPage] = useState(1);
   const { chosen, similar, declined } = selection;
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmingAll, setConfirmingAll] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
   const query = useQuery({
@@ -185,7 +187,22 @@ export function FaceSuspiciousAppearances({
               (keptCount < ids.length ? ` ${appearances(ids.length - keptCount)} did not need it.` : ""),
       );
       void queryClient.invalidateQueries({ queryKey: ["face", face.id, "suspicious-appearances"] });
-      void queryClient.invalidateQueries({ queryKey: ["faces", "assignments"] });
+      void queryClient.invalidateQueries({ queryKey: ["faces"] });
+    },
+  });
+
+  const keepAllMutation = useMutation({
+    meta: { suppressGlobalError: true },
+    mutationFn: (expectedCount: number) => faces.keepSuspiciousAppearances(face.id, { all: true, expectedCount }),
+    // The number can have changed since the page loaded, so the dialog must show the new one.
+    onError: () => void queryClient.invalidateQueries({ queryKey: ["face", face.id, "suspicious-appearances"] }),
+    onSuccess: ({ keptCount }) => {
+      setConfirmingAll(false);
+      setNotice(
+        `Marked ${appearances(keptCount)} as correct. This face counts as suspicious again only when Cove finds a new doubtful appearance.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["face", face.id, "suspicious-appearances"] });
+      void queryClient.invalidateQueries({ queryKey: ["faces"] });
     },
   });
 
@@ -206,8 +223,9 @@ export function FaceSuspiciousAppearances({
     },
   });
 
-  const working = moveMutation.isPending || keepMutation.isPending || similarMutation.isPending;
-  const busy = selected.length > 0 || working;
+  const working =
+    moveMutation.isPending || keepMutation.isPending || keepAllMutation.isPending || similarMutation.isPending;
+  const busy = selected.length > 0 || working || confirmingAll;
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
@@ -268,7 +286,7 @@ export function FaceSuspiciousAppearances({
           {data.suspiciousCount > 0 ? (
             <p>
               {data.concern === "weakLink"
-                ? `No appearance looks like ${performerName}, so the whole face can be linked to the wrong performer.`
+                ? `No appearance looks like ${performerName}, so the whole face can be linked to the wrong performer. If they all show one other person, link the face to that performer instead of moving them.`
                 : `These look least like ${performerName}. Select the ones that show someone else, then say who they are.`}
             </p>
           ) : null}
@@ -315,6 +333,24 @@ export function FaceSuspiciousAppearances({
             }}
           >
             {allOnPageSelected ? "Select none on this page" : "Select all on this page"}
+          </button>
+        ) : null}
+        {data.suspiciousCount > 0 ? (
+          <button
+            type="button"
+            className={ACTION_BUTTON_CLASS}
+            disabled={busy}
+            title={
+              selected.length > 0 ? "Clear the selection first" : `All suspicious appearances do show ${performerName}`
+            }
+            onClick={() => {
+              setNotice(null);
+              keepAllMutation.reset();
+              setConfirmingAll(true);
+            }}
+          >
+            <ThumbsUp className="h-3.5 w-3.5" />
+            Mark all as correct
           </button>
         ) : null}
         {includeLess || data.lessSuspiciousCount > 0 ? (
@@ -463,6 +499,20 @@ export function FaceSuspiciousAppearances({
           {notice}
         </p>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmingAll}
+        title={`Mark ${appearances(data.suspiciousCount)} as correct?`}
+        message={`This says that ${data.suspiciousCount === 1 ? "it shows" : "they all show"} ${performerName}${
+          pageCount > 1 ? ", also on the other pages" : ""
+        }. Cove no longer shows ${data.suspiciousCount === 1 ? "it" : "them"} to you as suspicious.`}
+        confirmLabel="Mark as correct"
+        destructive={false}
+        isPending={keepAllMutation.isPending}
+        errorMessage={keepAllMutation.error ? apiErrorMessage(keepAllMutation.error) : null}
+        onCancel={() => setConfirmingAll(false)}
+        onConfirm={() => keepAllMutation.mutate(data.suspiciousCount)}
+      />
     </div>
   );
 }
@@ -508,7 +558,19 @@ function SuspiciousCard({
             Similarity {item.similarity.toFixed(2)}
             {isAdded ? <span className="block font-semibold text-accent">Added as similar</span> : null}
           </span>
-          {item.otherName ? <span className="block break-words">Possibly {item.otherName}</span> : null}
+          {item.otherName ? (
+            <span className="mt-1 flex items-center gap-1.5">
+              {item.otherDetectionId ? (
+                <LoadedImage
+                  src={faces.detectionCropUrl(item.otherDetectionId, 320, 1.15)}
+                  alt={`Reference for ${item.otherName}`}
+                  className="h-10 w-10 shrink-0 rounded-md object-cover"
+                  loading="lazy"
+                />
+              ) : null}
+              <span className="min-w-0 break-words">Possibly {item.otherName}</span>
+            </span>
+          ) : null}
           {canMove && !item.groupKey ? <span className="block">Cannot be moved on its own</span> : null}
         </>
       }

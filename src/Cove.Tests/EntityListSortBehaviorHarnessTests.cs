@@ -1384,6 +1384,8 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "video_count" => OrderWithDirectionalIdTieBreaker(faces, face => face.VideoCount, descending),
             "image_count" => OrderWithDirectionalIdTieBreaker(faces, face => face.ImageCount, descending),
             "cover_present" => OrderWithDirectionalIdTieBreaker(faces, face => !string.IsNullOrEmpty(face.CoverBlobId), descending),
+            // Nothing in the fixture was compared, so only the tie-breaker is left. FaceAssignmentReviewTests covers the counts.
+            "suspicious_count" => OrderWithDirectionalIdTieBreaker(faces, _ => 0, descending),
             "random" => OrderSeededRandom(faces, face => face.Id, descending),
             _ => throw new InvalidOperationException($"No face sort projection configured for '{sortKey}'."),
         };
