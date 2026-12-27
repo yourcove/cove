@@ -230,6 +230,28 @@ describe("AudioPlayer", () => {
     ]);
   });
 
+  it.each([
+    ["no queue", false, false],
+    ["the first track", false, true],
+    ["the last track", true, false],
+    ["a middle track", true, true],
+  ])("keeps the play button in the middle of the transport controls for %s", (_name, hasPrevious, hasNext) => {
+    render(
+      <AudioPlayer
+        streamUrl="/a"
+        format="mp3"
+        title="Song"
+        duration={1}
+        trackingEnabled={false}
+        onPrev={hasPrevious ? vi.fn() : undefined}
+        onNext={hasNext ? vi.fn() : undefined}
+      />,
+    );
+    const play = screen.getByRole("button", { name: "Play" });
+    const controls = Array.from(play.parentElement!.children);
+    expect(controls.indexOf(play)).toBe((controls.length - 1) / 2);
+  });
+
   it("shows previous and next only when the queue offers them", () => {
     const onNext = vi.fn();
     render(
