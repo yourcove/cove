@@ -8,6 +8,8 @@ import { FilterButton } from "../components/FilterButton";
 import {
   AUDIO_CRITERIA,
   IMAGE_CRITERIA,
+  GALLERY_CRITERIA,
+  TEXT_CRITERIA,
   PERFORMER_CRITERIA,
   STUDIO_CRITERIA,
   TAG_CRITERIA,
@@ -3437,6 +3439,32 @@ describe("FilterDialog", () => {
     });
   });
 
+  it.each([
+    ["images", IMAGE_CRITERIA],
+    ["galleries", GALLERY_CRITERIA],
+  ])("offers distinct performer matching for %s", (_, criteria) => {
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={criteria}
+        activeFilter={{
+          _filterExpression: {
+            operator: "AND",
+            children: [
+              { filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: true } } } } },
+              { filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: false } } } } },
+            ],
+          },
+        }}
+        onApply={vi.fn()}
+        supportsFilterExpressions
+        initialView="advanced"
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Must be different" })).toBeInTheDocument();
+  });
+
   it("does not offer distinct performer matching for unsupported lists or relationship modes", () => {
     const expression = {
       operator: "AND" as const,
@@ -3473,7 +3501,7 @@ describe("FilterDialog", () => {
         <FilterDialog
           open
           onClose={vi.fn()}
-          criteria={IMAGE_CRITERIA}
+          criteria={TEXT_CRITERIA}
           activeFilter={{
             _filterExpression: {
               operator: "AND",

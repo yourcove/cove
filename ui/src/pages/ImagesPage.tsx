@@ -27,6 +27,7 @@ import { useAuth } from "../auth/AuthContext";
 import { canReadEntity, canWriteEntity } from "../auth/visibility";
 import { getImageDisplayTitle } from "../utils/imageDisplay";
 import { useWallColumns } from "../hooks/useWallColumns";
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
 import { WallMediaCard } from "../components/WallMediaCard";
 import {
@@ -110,6 +111,11 @@ export function ImagesPage({ onNavigate }: Props) {
   const canEngageImage = canReadEntity("image", hasPermission) && (user?.kind === "user" || user?.kind === "system");
 
   const hasObjectFilter = Object.keys(objectFilter).length > 0;
+  // The conditions as the API takes them: the combined ones travel next to the object filter, not inside it.
+  const filterConditions = useMemo(
+    () => (hasObjectFilter ? splitFilterExpression(objectFilter as ImageFilterCriteria) : {}),
+    [hasObjectFilter, objectFilter],
+  );
   const visualSearchActive = visualSimilarityAvailable && searchMode === "visual" && Boolean(filter.q?.trim());
   const infinitePageSize = filter.perPage === 0 || displayMode === "feed";
   const defaultInfiniteChunkSize =
@@ -247,7 +253,7 @@ export function ImagesPage({ onNavigate }: Props) {
     queryFn: () =>
       images.aggregate({
         findFilter: aggregateFilter,
-        objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
+        ...filterConditions,
       }),
     enabled: !visualSearchActive,
   });
@@ -260,14 +266,14 @@ export function ImagesPage({ onNavigate }: Props) {
       if (visualSearchActive) {
         return visualSimilarity.searchImages({
           findFilter: nextFilter,
-          objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
+          ...filterConditions,
         });
       }
       return hasObjectFilter
-        ? images.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as ImageFilterCriteria })
+        ? images.findFiltered({ findFilter: nextFilter, ...filterConditions })
         : images.find(nextFilter);
     },
-    [countFromAggregate, hasObjectFilter, objectFilter, visualSearchActive, visualSimilarity],
+    [countFromAggregate, filterConditions, hasObjectFilter, visualSearchActive, visualSimilarity],
   );
 
   const listData = useInfiniteListData<Image>({
@@ -363,14 +369,14 @@ export function ImagesPage({ onNavigate }: Props) {
         : (
             await images.findIds({
               findFilter: filter,
-              objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
+              ...filterConditions,
             })
           ).ids;
       selectIds(ids);
     } finally {
       setSelectAllMatchingPending(false);
     }
-  }, [filter, hasObjectFilter, listData, objectFilter, selectIds, visualSearchActive]);
+  }, [filter, filterConditions, listData, selectIds, visualSearchActive]);
 
   return (
     <>
@@ -421,6 +427,18 @@ export function ImagesPage({ onNavigate }: Props) {
         allowInfinitePageSize
         onNew={canWriteImage ? () => setShowCreate(true) : undefined}
         criteriaDefinitions={IMAGE_CRITERIA}
+        supportsFilterExpressions
+        previewCount={
+          visualSearchActive
+            ? undefined
+            : async (draft, signal) => {
+                const result = await images.findFiltered(
+                  { findFilter: { page: 1, perPage: 0, q: filter.q }, ...splitFilterExpression(draft) },
+                  signal,
+                );
+                return result.totalCount;
+              }
+        }
         objectFilter={objectFilter}
         onObjectFilterChange={setObjectFilter}
         wallColumnCount={wallColumnCount}
