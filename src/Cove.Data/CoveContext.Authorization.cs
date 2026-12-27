@@ -27,6 +27,10 @@ public partial class CoveContext
 
     /// <summary>Whether list filters may test AI runs: without <c>airuns.read</c> the AiRun query filter hides every run.</summary>
     internal bool CanFilterByAiRuns => AuthorizationFiltersBypassed || CanReadAiRuns;
+
+    /// <summary>Whether lists may filter and sort by the number of faces, which needs <c>faces.read</c>.</summary>
+    internal bool CanCountFaces => AuthorizationFiltersBypassed || CanReadFaces;
+
     internal bool CanReadVideoTagTreeWithoutAuthorizationFilters
     {
         get

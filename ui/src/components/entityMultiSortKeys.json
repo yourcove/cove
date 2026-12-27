@@ -38,6 +38,7 @@
     "rating",
     "like_counter",
     "performer_count",
+    "face_count",
     "tag_count"
   ],
   "audios": [

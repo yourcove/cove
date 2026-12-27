@@ -10,6 +10,7 @@ export const IMAGE_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "rating", label: "Rating" },
   { value: "like_counter", label: "Likes" },
   { value: "performer_count", label: "Performer Count" },
+  { value: "face_count", label: "Face Count" },
   { value: "tag_count", label: "Tag Count" },
   { value: "random", label: "Random" },
 ];

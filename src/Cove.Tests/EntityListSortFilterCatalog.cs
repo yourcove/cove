@@ -89,6 +89,7 @@ public static class EntityListSortFilterCatalog
         new("images", "rating", "Rating"),
         new("images", "like_counter", "Likes"),
         new("images", "performer_count", "Performer Count"),
+        new("images", "face_count", "Face Count"),
         new("images", "tag_count", "Tag Count"),
         new("images", "random", "Random"),
         new("images", "visual_match", "Visual Match"),

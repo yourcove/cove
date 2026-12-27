@@ -4055,6 +4055,7 @@ export interface ImageFilterCriteria {
   aiAnalysisCriterion?: AiAnalysisCriterion;
   tagCountCriterion?: IntCriterion;
   performerCountCriterion?: IntCriterion;
+  faceCountCriterion?: IntCriterion;
   performerAgeCriterion?: IntCriterion;
   orientationCriterion?: StringCriterion;
   performerTagsCriterion?: MultiIdCriterion;

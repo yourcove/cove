@@ -680,6 +680,8 @@ public class ImageFilter
     public LongCriterion? FileSizeCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
     public IntCriterion? PerformerCountCriterion { get; set; }
+    /// <summary>Number of different faces found in the image, without faces that were merged into another.</summary>
+    public IntCriterion? FaceCountCriterion { get; set; }
     public IntCriterion? PerformerAgeCriterion { get; set; }
     public StringCriterion? OrientationCriterion { get; set; }
     public AiAnalysisCriterion? AiAnalysisCriterion { get; set; }

@@ -871,6 +871,14 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
   {
+    id: "faceCount",
+    label: "Face Count",
+    type: "number",
+    filterKey: "faceCountCriterion",
+    modifiers: NON_NULL_NUMBER_MODIFIERS,
+    requiredPermission: "faces.read",
+  },
+  {
     id: "performerAge",
     label: "Performer Age",
     type: "number",
