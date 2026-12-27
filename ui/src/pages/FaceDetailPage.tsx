@@ -51,6 +51,7 @@ import { FaceCompareDialog, readReferenceLinkInfo } from "../components/FaceComp
 import { buildFaceCarouselSampleImageUrls, buildFaceHeroImageUrls } from "../components/faceComparisonImages";
 import { FaceAppearanceBreakdown, useFaceImageSources } from "../components/FaceAppearanceBreakdown";
 import { type FaceMoveOutcome, MoveOutcomeList } from "../components/faceAppearanceMoves";
+import { FaceSuspiciousAppearances, NOTHING_SELECTED } from "../components/FaceSuspiciousAppearances";
 import { faceDisplayName, faceShownName } from "../utils/faceDisplay";
 import { DetailSkeleton } from "../components/DetailSkeleton";
 import { EditModal } from "../components/EditModal";
@@ -64,6 +65,8 @@ import { useDetailListQuery } from "../hooks/useDetailListQuery";
 import {
   DetailListStateCacheProvider,
   useDetailListUrlState,
+  useDetailBooleanUrlState,
+  useDetailStringUrlState,
   useDetailTabUrlState,
 } from "../hooks/useDetailListUrlState";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
@@ -85,6 +88,8 @@ interface Props {
   onNavigate: (r: any) => void;
 }
 
+/** What the Appears In tab keeps in the URL besides its list state. */
+const FACE_TAB_URL_KEYS = ["show", "less"];
 const FACE_TABS = ["overview", "appearances", "similar", "review"] as const;
 
 // A face can be merged into another while its page is open: linking it to a performer lets a face extension merge it
@@ -392,7 +397,9 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
   // The tab lives in the URL ("?tab=similar"), so a link, a reload or Back opens the same tab.
-  const { activeTab: urlTab, setActiveTab } = useDetailTabUrlState<string>("overview");
+  const { activeTab: urlTab, setActiveTab } = useDetailTabUrlState<string>("overview", FACE_TAB_URL_KEYS);
+  const [appearanceView, setAppearanceView] = useDetailStringUrlState("show");
+  const [includeLessSuspicious, setIncludeLessSuspicious] = useDetailBooleanUrlState("less");
   const canReview = canWriteFace && canReadPerformers && !!face?.performerId;
   const activeTab: FaceTab = isFaceTab(urlTab) && (urlTab !== "review" || canReview) ? urlTab : "overview";
 
@@ -588,7 +595,17 @@ function FaceDetailPage({ id, onNavigate }: Props) {
 
   // Correcting a cluster that swallowed someone else's appearances. Both actions re-home occurrences
   // onto other faces, so refresh every face query (this one's counts, appearances and similar list).
-  const { canEditOccurrences } = useFaceCapabilities(canWriteFace);
+  const { canEditOccurrences, canGroupSuggestions, isLoading: loadingCapabilities } = useFaceCapabilities(canWriteFace);
+  // The comparison needs a linked performer, and a provider that this user may use.
+  const canReviewSuspicious = canReview && canGroupSuggestions && face?.mergedIntoFaceId == null;
+  const showsSuspicious = canReviewSuspicious && appearanceView === "suspicious";
+  const [suspiciousSelection, setSuspiciousSelection] = useState(NOTHING_SELECTED);
+  // What was wrong for one performer can be right for another, so a new link starts without a selection.
+  const [selectionPerformerId, setSelectionPerformerId] = useState(face?.performerId);
+  if (face && face.performerId !== selectionPerformerId) {
+    setSelectionPerformerId(face.performerId);
+    setSuspiciousSelection(NOTHING_SELECTED);
+  }
   const canCorrectAppearances = canWriteFace && canEditOccurrences;
   const askConfirmation = useConfirmation(canCorrectAppearances, id);
   const [splitAppearance, setSplitAppearance] = useState<FaceAppearanceHost | null>(null);
@@ -717,6 +734,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const [undoMergeBusy, setUndoMergeBusy] = useState(false);
   const pageBusy =
     appearancesBusy ||
+    Object.keys(suspiciousSelection.chosen).length > 0 ||
     reviewBusy ||
     undoMergeBusy ||
     comparingSuggestion != null ||
@@ -1030,7 +1048,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     </div>
   );
 
-  const appearancesContent = (
+  const allAppearancesContent = (
     <FaceAppearancesListScope faceId={id}>
       {({
         filter: appearanceFilter,
@@ -1064,14 +1082,6 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                 : `${faceAppearancesPage.totalCount} ${faceAppearancesPage.totalCount === 1 ? "entry" : "entries"}`}
             </div>
           </div>
-
-          {moveResult?.faceId === id ? (
-            <MoveOutcomeList
-              outcomes={moveResult.outcomes}
-              onNavigate={onNavigate}
-              onDismiss={() => setMoveResult(null)}
-            />
-          ) : null}
 
           <ListQueryState
             header={
@@ -1150,6 +1160,57 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         </section>
       )}
     </FaceAppearancesListScope>
+  );
+  const appearancesContent = (
+    <div className="space-y-4">
+      {canReviewSuspicious ? (
+        <div
+          className="inline-flex rounded-lg border border-border p-0.5"
+          role="group"
+          aria-label="Appearances to show"
+        >
+          {([null, "suspicious"] as const).map((view) => (
+            <button
+              key={view ?? "all"}
+              type="button"
+              aria-pressed={showsSuspicious === (view === "suspicious")}
+              className="rounded-md px-3 py-1 text-sm text-secondary hover:text-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent"
+              onClick={() => setAppearanceView(view)}
+            >
+              {view ? "Suspicious" : "All"}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {moveResult?.faceId === id ? (
+        <MoveOutcomeList outcomes={moveResult.outcomes} onNavigate={onNavigate} onDismiss={() => setMoveResult(null)} />
+      ) : null}
+      {showsSuspicious ? (
+        <FaceSuspiciousAppearances
+          key={`${face.id}:${face.performerId}`}
+          face={face}
+          faceTitle={title}
+          includeLess={includeLessSuspicious}
+          onIncludeLessChange={setIncludeLessSuspicious}
+          selection={suspiciousSelection}
+          onSelectionChange={setSuspiciousSelection}
+          canMove={canCorrectAppearances}
+          onMoved={(outcomes) => setMoveResult({ faceId: id, outcomes })}
+          onBusyChange={setAppearancesBusy}
+          onChanged={(hostTypes) => {
+            invalidateFace();
+            hostTypes.forEach(refreshAfterAppearanceEdit);
+          }}
+        />
+      ) : canReview && loadingCapabilities && appearanceView === "suspicious" ? (
+        // Not known yet whether this view is available, so do not load every appearance for nothing.
+        <p className="text-sm text-secondary" role="status">
+          Loading appearances...
+        </p>
+      ) : (
+        allAppearancesContent
+      )}
+    </div>
   );
 
   const activeTabContent =

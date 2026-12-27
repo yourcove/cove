@@ -26,6 +26,8 @@ export interface FaceMoveOutcome {
 export interface MoveRequest {
   host: AppearanceHost;
   groupKeys: string[];
+  /** What the group keys stand for, so the server can refuse a move when that has changed. */
+  appearanceIds?: number[];
   /** Every appearance of the face there is selected, so the face is not in that video or image at all. */
   wholeHost: boolean;
 }
@@ -70,6 +72,7 @@ export async function moveFaceAppearances(
         hostId: request.host.hostId,
         // Left out for a whole video or image: everything the face has there moves.
         groupKeys: request.wholeHost ? undefined : request.groupKeys,
+        appearanceIds: request.appearanceIds,
       })),
       performerId: performer?.id,
     });
@@ -350,6 +353,7 @@ export function SelectedAppearancesBar({
   isMoving,
   status,
   moveBlocked,
+  clearBlocked,
   onClear,
   children,
 }: {
@@ -363,6 +367,7 @@ export function SelectedAppearancesBar({
   isMoving: boolean;
   status?: ReactNode;
   moveBlocked?: boolean;
+  clearBlocked?: boolean;
   onClear: () => void;
   /** More actions, before the ones that move. */
   children?: ReactNode;
@@ -416,7 +421,7 @@ export function SelectedAppearancesBar({
               </button>
             </>
           ) : null}
-          <button type="button" className={ACTION_BUTTON_CLASS} disabled={isMoving} onClick={onClear}>
+          <button type="button" className={ACTION_BUTTON_CLASS} disabled={isMoving || clearBlocked} onClick={onClear}>
             <X className="h-3.5 w-3.5" />
             Clear
           </button>

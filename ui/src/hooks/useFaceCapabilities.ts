@@ -9,7 +9,7 @@ import { faces } from "../api/client";
  * Cached for the session: installing an extension requires a restart, so this cannot change under us.
  */
 export function useFaceCapabilities(enabled = true) {
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ["faces", "capabilities"],
     queryFn: () => faces.capabilities(),
     enabled,
@@ -18,6 +18,7 @@ export function useFaceCapabilities(enabled = true) {
   });
 
   return {
+    isLoading,
     canEditOccurrences: data?.canEditOccurrences ?? false,
     canSuggest: data?.canSuggest ?? false,
     canReviewHeldFaces: data?.canReviewHeldFaces ?? false,

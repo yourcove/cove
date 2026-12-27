@@ -1,4 +1,5 @@
 import { AssignmentReview, useAssignmentCount } from "../components/AssignmentReview";
+import { useDetailBooleanUrlState } from "../hooks/useDetailListUrlState";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
@@ -330,7 +331,8 @@ export function FacesPage({ onNavigate }: Props) {
   const { hasPermission } = useAuth();
   const canReadPerformers = canReadEntity("performer", hasPermission);
   const canWriteFaces = canWriteEntity("face", hasPermission);
-  const [reviewingAssignments, setReviewingAssignments] = useState(false);
+  // In the URL, so that Back from a face that was opened to correct it returns to the list it came from.
+  const [reviewingAssignments, setReviewingAssignments] = useDetailBooleanUrlState("assignments");
   const assignmentCount = useAssignmentCount(canWriteFaces && canReadPerformers);
   const canDeleteFaces = canDeleteEntity("face", hasPermission);
   const defaultState = useMemo(() => {
@@ -765,7 +767,7 @@ export function FacesPage({ onNavigate }: Props) {
           Back to Faces
         </button>
         <h1 className="text-xl font-semibold">Suspicious assignments</h1>
-        <AssignmentReview />
+        <AssignmentReview onNavigate={onNavigate} />
       </div>
     );
   return (

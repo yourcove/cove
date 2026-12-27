@@ -15,12 +15,15 @@ namespace Cove.Data.Services;
 public sealed class FaceAssignmentReviewRunner(ILogger<FaceAssignmentReviewRunner> logger)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private FaceAssignmentReview _review = new();
+    private readonly FaceAssignmentReview _review = new();
     private long _changes = 1;
     private long _reviewed;
 
     /// <summary>Records that linked faces' tracks may have changed.</summary>
     public void LinkedFacesChanged() => Interlocked.Increment(ref _changes);
+
+    /// <summary>How often a change was reported.</summary>
+    internal long ChangeCount => Interlocked.Read(ref _changes);
 
     /// <summary>Reviews the changes recorded since the last review, if any.</summary>
     public async Task EnsureCurrentAsync(CoveContext db)
@@ -39,8 +42,8 @@ public sealed class FaceAssignmentReviewRunner(ILogger<FaceAssignmentReviewRunne
         }
         catch (Exception ex)
         {
-            // A review stopped part-way may leave its comparison state half-updated; start the next one afresh.
-            _review = new FaceAssignmentReview();
+            // Nothing half-saved may go along with what the request itself saves later.
+            db.ChangeTracker.Clear();
             logger.LogWarning(ex, "Could not review suspicious face assignments; showing the findings saved earlier");
         }
         finally

@@ -347,6 +347,7 @@ export function FaceReviewPanel({
               initiallyOpen={list.searchMode === "assignments"}
               key={performerId}
               performerId={performerId}
+              onNavigate={onNavigate}
             />
           )}
           {canReviewHeldFaces && (

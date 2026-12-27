@@ -1448,7 +1448,15 @@ public record FaceNotPresentResultDto(
 /// </summary>
 public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null);
 
-public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null);
+public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null)
+{
+    /// <summary>
+    /// The appearances that <see cref="GroupKeys"/> stood for when the user chose them. A key is only a number within a
+    /// file, so another analysis can give it to someone else. Nothing on the host moves unless the keys still name
+    /// exactly these.
+    /// </summary>
+    public IReadOnlyList<int>? AppearanceIds { get; init; }
+}
 
 public record FaceMoveAppearancesResultDto(IReadOnlyList<FaceMoveAppearancesOutcomeDto> Outcomes);
 

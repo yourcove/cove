@@ -221,7 +221,7 @@ public partial class FacesController(
         if (request?.Moves is not { Count: > 0 })
             return BadRequest(new { error = "At least one video or image to move appearances on is required." });
 
-        var moves = new List<(string HostType, int HostId, IReadOnlyList<string> GroupKeys)>();
+        var moves = new List<(string HostType, int HostId, IReadOnlyList<string> GroupKeys, IReadOnlyList<int>? AppearanceIds)>();
         foreach (var move in request.Moves)
         {
             var normalizedHostType = NormalizeOccurrenceHostType(move?.HostType);
@@ -230,7 +230,9 @@ public partial class FacesController(
             // Naming no appearances means all of them; an empty list is more likely a caller's mistake.
             if (move.GroupKeys is { Count: 0 })
                 return BadRequest(new { error = "A move that names appearances needs at least one groupKey. Leave groupKeys out to move everything the face has there." });
-            moves.Add((normalizedHostType, move.HostId, move.GroupKeys ?? []));
+            if (move.AppearanceIds is not null && move.GroupKeys is null)
+                return BadRequest(new { error = "A move with appearanceIds also needs the groupKeys that name them." });
+            moves.Add((normalizedHostType, move.HostId, move.GroupKeys ?? [], move.AppearanceIds));
         }
 
         if (!await db.Faces.AnyAsync(face => face.Id == id, cancellationToken))
@@ -248,7 +250,7 @@ public partial class FacesController(
         // between the moves and the link would leave new faces behind that nobody was told about.
         var outcomes = new List<FaceMoveAppearancesOutcomeDto>();
         var anyMoved = false;
-        foreach (var (hostType, hostId, groupKeys) in moves)
+        foreach (var (hostType, hostId, groupKeys, appearanceIds) in moves)
         {
             FaceMoveAppearancesOutcomeDto Outcome(int? targetFaceId = null, bool createdNewFace = false, bool alreadyMoved = false, string? error = null)
                 => new(hostType, hostId, targetFaceId, createdNewFace, alreadyMoved, null, error);
@@ -258,6 +260,11 @@ public partial class FacesController(
                 FaceOccurrenceSplitResultDto? split = null;
                 if (groupKeys.Count > 0)
                 {
+                    if (appearanceIds is not null && !await StillNamedByAsync(id, hostType, hostId, groupKeys, appearanceIds))
+                    {
+                        outcomes.Add(Outcome(error: "The appearances here changed after you selected them. Clear them, then select them again."));
+                        continue;
+                    }
                     split = await editor.SplitAsync(id, hostType, hostId, groupKeys, CancellationToken.None);
                     if (!split.FaceFound)
                     {
@@ -385,6 +392,16 @@ public partial class FacesController(
         await PublishFacesLinkedAsync(createdFaceIds);
         await InvalidateSuggestionAsync(createdFaceIds, CancellationToken.None);
         return Ok(new FaceMoveAppearancesResultDto(outcomes));
+    }
+
+    // The occurrence editor takes the keys in any case. A face that has nothing left on the host is for the editor to report.
+    private async Task<bool> StillNamedByAsync(int faceId, string hostType, int hostId, IReadOnlyList<string> groupKeys, IReadOnlyList<int> appearanceIds)
+    {
+        var type = hostType == "video" ? FaceAppearanceHostType.Video : FaceAppearanceHostType.Image;
+        var present = await db.FaceAppearances.AsNoTracking().Where(a => a.FaceId == faceId && a.HostType == type && a.HostId == hostId)
+            .Select(a => new { a.Id, a.GroupKey }).ToListAsync(CancellationToken.None);
+        return present.Count == 0 || present.Where(a => groupKeys.Contains(a.GroupKey, StringComparer.OrdinalIgnoreCase))
+            .Select(a => a.Id).ToHashSet().SetEquals(appearanceIds);
     }
 
     [HttpGet]
@@ -1599,8 +1616,9 @@ public partial class FacesController(
         {
             if (ReviewEvidenceProvider() is null || principalAccessor?.Current?.UserId is not int reviewer)
                 return Forbid();
-            if (!await CurrentFindings(reviewer, face.PerformerId).AnyAsync(x => x.Id == findingId && x.FaceId == id
-                    && x.Concern != null, cancellationToken)
+            // Only a doubt about the face as a whole is a reason to relink all of it from the review.
+            if (!await SuspiciousFindings(reviewer, face.PerformerId, id).AnyAsync(x => x.Id == findingId
+                    && db.Set<FaceAssignmentSummary>().Any(s => s.FaceId == id && s.Concern != null), cancellationToken)
                 || dto.AssignmentVersion != (await AssignmentVersions([id], cancellationToken))[id])
                 return Conflict(new { error = "The face assignment changed. Refresh the review." });
         }

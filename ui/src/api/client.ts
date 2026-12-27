@@ -122,11 +122,12 @@ import type {
   FaceAppearanceGroupItem,
   FaceMoveAppearancesRequest,
   FaceMoveAppearancesResult,
+  SuspiciousAppearancePage,
+  SuspiciousFace,
   FaceNotPresentResult,
   FaceSimilar,
   FaceReviewCandidate,
   FaceReviewCategory,
-  AssignmentEvidence,
   HeldFaceReviewRow,
   FaceSplitResult,
   FaceSuggestion,
@@ -268,6 +269,8 @@ import type {
 
 const API_BASE = "/api";
 const LONG_API_REQUEST_TIMEOUT_MS = 2 * 60_000;
+/** The first read after a restart or a change reviews the linked faces, which takes longer in a large library. */
+const REVIEW_REQUEST = { timeoutMs: LONG_API_REQUEST_TIMEOUT_MS };
 const UPLOAD_REQUEST_TIMEOUT_MS = 5 * 60_000;
 // The file totals scan every file. The server stops that query after five minutes and answers with its own
 // timeout, so the client waits a little longer to receive that answer.
@@ -1168,14 +1171,16 @@ export const faces: {
     performerId: number | undefined,
     page: number,
     perPage: number,
-  ) => Promise<PaginatedResponse<AssignmentEvidence>>;
-  keepAssignment: (performerId: number, findingId: number) => Promise<void>;
-  moveAssignment: (
-    faceId: number,
-    findingId: number,
-    unlink: boolean,
-    selection?: number[],
-  ) => Promise<FaceMoveAppearancesResult>;
+  ) => Promise<PaginatedResponse<SuspiciousFace>>;
+  suspiciousAppearances: (
+    id: number,
+    opts: { includeLess: boolean; page: number; perPage: number },
+  ) => Promise<SuspiciousAppearancePage>;
+  /** Marks suspicious appearances as correct for this user: the named ones, or all the face has now. */
+  keepSuspiciousAppearances: (
+    id: number,
+    data: { appearanceIds: number[] } | { all: true },
+  ) => Promise<{ keptCount: number }>;
   review: (
     performerId: number,
     opts: {
@@ -1410,19 +1415,20 @@ export const faces: {
       timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
     }),
   assignments: (performerId, page, perPage) =>
-    request<PaginatedResponse<AssignmentEvidence>>(
+    request<PaginatedResponse<SuspiciousFace>>(
       `/faces/review/assignments${buildQuery({ page, perPage }, { performerId })}`,
+      REVIEW_REQUEST,
     ),
-  keepAssignment: (performerId, findingId) =>
-    request<void>(`/faces/review/performer/${performerId}/assignments/${findingId}/keep`, { method: "POST" }),
-  moveAssignment: (faceId, findingId, unlink, selection = []) =>
-    request<FaceMoveAppearancesResult>(
-      `/faces/${faceId}/assignments/${findingId}/move?unlink=${unlink}${selection.map((id) => "&appearanceIds=" + id).join("")}`,
-      {
-        method: "POST",
-        timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
-      },
+  suspiciousAppearances: (id, { includeLess, page, perPage }) =>
+    request<SuspiciousAppearancePage>(
+      `/faces/${id}/suspicious-appearances${buildQuery({ page, perPage }, { includeLess })}`,
+      REVIEW_REQUEST,
     ),
+  keepSuspiciousAppearances: (id, data) =>
+    request<{ keptCount: number }>(`/faces/${id}/suspicious-appearances/keep`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
   review: async (performerId, opts) => {
     const { page, perPage, q, ...filters } = opts;
     const result = await request<
