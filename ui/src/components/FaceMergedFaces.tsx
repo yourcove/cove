@@ -3,11 +3,11 @@ import { useState } from "react";
 import { faces } from "../api/client";
 import type { FaceMergedFace } from "../api/types";
 import type { Route } from "../router/location";
+import { formatDateTime } from "../utils/dateFormat";
 import { getLoadError } from "../utils/queryLoadState";
 import { createRouteLinkProps } from "./cardNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ListLoadError } from "./ListLoadError";
-import { formatDate } from "./shared";
 
 interface Props {
   faceId: number;
@@ -118,7 +118,7 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
               <div className="min-w-0">
                 <span className="text-foreground">{nameOf(face)}</span>
                 <span className="ml-2 text-secondary">
-                  {[face.cause, face.mergedAt ? formatDate(face.mergedAt) : null].filter(Boolean).join(" · ")}
+                  {[face.cause, face.mergedAt ? formatDateTime(face.mergedAt) : null].filter(Boolean).join(" · ")}
                 </span>
               </div>
               {canWrite ? (

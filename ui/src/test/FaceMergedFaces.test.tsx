@@ -47,7 +47,13 @@ describe("FaceMergedFaces", () => {
   it("lists the merged faces, undoes a merge after confirmation, and says where the face went", async () => {
     api.mergedFaces
       .mockResolvedValueOnce([
-        { id: 8, label: "Fragment", cause: "Merged with the other faces of its performer", canUndo: true },
+        {
+          id: 8,
+          label: "Fragment",
+          cause: "Merged with the other faces of its performer",
+          mergedAt: "2026-04-02T12:34:56Z",
+          canUndo: true,
+        },
         { id: 9, label: null, cause: null, canUndo: false },
       ])
       .mockResolvedValue([{ id: 9, label: null, cause: null, canUndo: false }]);
@@ -56,7 +62,9 @@ describe("FaceMergedFaces", () => {
     client.setQueryData(["face", 8], { id: 8, mergedIntoFaceId: 5 });
 
     const section = await screen.findByRole("region", { name: "Merged faces" });
-    expect(await within(section).findByText(/Merged with the other faces of its performer/)).toBeTruthy();
+    expect(
+      await within(section).findByText("Merged with the other faces of its performer · 2026-04-02 12:34:56 UTC"),
+    ).toBeTruthy();
     // A merge nobody recorded is only counted, and offers no undo.
     expect(within(section).getByText(/Undo is currently unavailable for 1 merge/)).toBeTruthy();
     expect(within(section).getAllByRole("listitem")).toHaveLength(1);
