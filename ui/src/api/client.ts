@@ -841,13 +841,14 @@ export const videos = {
   previewStatusUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/preview/status`),
   captionUrl: (videoId: number, captionId: number, format?: "vtt") =>
     buildMediaUrl(`/stream/video/${videoId}/caption/${captionId}`, undefined, undefined, { format }),
-  transcodeUrl: (id: number, resolution?: string, start?: number, fileId?: number) =>
-    buildMediaUrl(`/stream/video/${id}/transcode`, undefined, undefined, { resolution, start, fileId }),
+  transcodeUrl: (id: number, resolution?: string, start?: number, fileId?: number, audioTrack?: number) =>
+    buildMediaUrl(`/stream/video/${id}/transcode`, undefined, undefined, { resolution, start, fileId, audioTrack }),
   hlsMasterUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/hls/master.m3u8`),
-  hlsPlaylistUrl: (id: number, profile: string, start?: number, fileId?: number) =>
+  hlsPlaylistUrl: (id: number, profile: string, start?: number, fileId?: number, audioTrack?: number) =>
     buildMediaUrl(`/stream/video/${id}/hls/${encodeURIComponent(profile)}.m3u8`, undefined, undefined, {
       start,
       fileId,
+      audioTrack,
     }),
   getResolutions: (id: number, fileId?: number) =>
     request<string[]>(`/stream/video/${id}/resolutions${fileId == null ? "" : `?fileId=${fileId}`}`),

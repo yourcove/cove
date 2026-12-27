@@ -48,7 +48,7 @@ export function isInterlaced(probe: VideoFileProbe | null | undefined): boolean 
 }
 
 /** What the file marks a track as. "Commentary" is left out when the track's title already says it. */
-function describeTrackPurpose(track: VideoFileAudioTrack | VideoFileSubtitleTrack): string[] {
+export function describeTrackPurpose(track: VideoFileAudioTrack | VideoFileSubtitleTrack): string[] {
   const parts: string[] = [];
   if (track.isCommentary && !/commentary/i.test(track.title ?? "")) parts.push("commentary");
   if (track.isDub) parts.push("dub");
