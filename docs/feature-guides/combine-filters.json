@@ -154,6 +154,27 @@
               ]
             },
             {
+              "id": "images-from-several-folders",
+              "title": "Show images from either of two folders",
+              "description": "Combine two Path conditions in one Any group.",
+              "blocks": [
+                {
+                  "type": "steps",
+                  "items": [
+                    "Open Images, choose Filters, and select Path.",
+                    "Set the first condition to Under and enter /library/travel.",
+                    "Choose Add another Path, set it to Under, and enter /library/portraits.",
+                    "Open Combine Filters, select AND, and choose Any.",
+                    "Check the match count, then choose Apply. Each result has a file in at least one of the two folders."
+                  ]
+                },
+                {
+                  "type": "note",
+                  "text": "Replace the example folders with folders from your library. The same steps work in Galleries, for galleries made from a folder or an archive."
+                }
+              ]
+            },
+            {
               "id": "distinct-performers-by-age",
               "title": "Require different performers in overlapping age ranges",
               "description": "Use distinct match assignment when separate related records must satisfy separate conditions.",
