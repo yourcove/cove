@@ -32,7 +32,9 @@ import {
 import { videos } from "../api/client";
 import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import { HLS_MIME_TYPE, supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
-import type { Detection, Face, Segment, VrDescriptor } from "../api/types";
+import type { Detection, Segment, VrDescriptor } from "../api/types";
+import { isFaceDetection, isLinkedFaceDetection, type FaceOverlayInfo } from "../utils/faceDetections";
+import { DetectionBoxes, type DetectionOverlay } from "./DetectionBoxes";
 import { EnterVrButton } from "./EnterVrButton";
 import { ExtensionErrorBoundary } from "./ExtensionErrorBoundary";
 import { playsDirectFormat, type VideoEngineElement, type VideoEngineProps, type VideoStreamKind } from "./VideoEngine";
@@ -67,10 +69,7 @@ import { DoubleTapSeekIndicator } from "./DoubleTapSeekIndicator";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../hooks/useVideoSprites";
 import { usePopoverPosition } from "../hooks/usePopoverPosition";
 
-// `displayName` names a face in its X-ray box when the caller knows a better name than its linked performer, such as
-// a suggested match.
-export type FaceOverlayInfo = Pick<Face, "id" | "label" | "performerName" | "performerId"> & { displayName?: string };
-type DetectionOverlay = Detection & { overlayKey?: string };
+export type { FaceOverlayInfo };
 
 const VOLUME_KEY = "cove-video-player-volume";
 const MUTED_KEY = "cove-video-player-muted";
@@ -2683,40 +2682,7 @@ export function VideoPlayer({
       )}
       <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
 
-      {activeDetections.length > 0 && videoBox.width > 0 && videoBox.height > 0 ? (
-        <div className="pointer-events-none absolute inset-0 z-[2]">
-          {activeDetections.map((detection) => {
-            const left = videoBox.left + (detection.x / Math.max(detection.frameWidth, 1)) * videoBox.width;
-            const top = videoBox.top + (detection.y / Math.max(detection.frameHeight, 1)) * videoBox.height;
-            const width = (detection.w / Math.max(detection.frameWidth, 1)) * videoBox.width;
-            const height = (detection.h / Math.max(detection.frameHeight, 1)) * videoBox.height;
-            const color = detectionColor(detection.class);
-
-            return (
-              <div
-                key={detection.overlayKey ?? detection.id}
-                className="absolute rounded-md border shadow-[0_0_0_1px_rgba(0,0,0,0.25)]"
-                style={{
-                  left,
-                  top,
-                  width,
-                  height,
-                  borderColor: color,
-                  boxShadow: `0 0 0 1px ${color}55 inset`,
-                  background: `${color}14`,
-                }}
-              >
-                <span
-                  className="absolute left-0 top-0 -translate-y-full rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white"
-                  style={{ backgroundColor: color }}
-                >
-                  {formatDetectionBadge(detection, faceLabelsById)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+      <DetectionBoxes detections={activeDetections} facesById={faceLabelsById} picture={videoBox} />
 
       {/* oxlint-disable-next-line react/refs -- the context holds ref-reading player callbacks that extensions call from events, not during render */}
       {mediaPlayerExtensionContext ? (
@@ -3134,31 +3100,6 @@ export function VideoPlayer({
   );
 }
 
-function detectionColor(className: string) {
-  const normalized = className.trim().toLowerCase();
-  if (normalized === "face") return "#22c55e";
-  if (normalized === "person" || normalized === "body") return "#38bdf8";
-  if (normalized === "hand") return "#f59e0b";
-  if (normalized === "text") return "#a855f7";
-
-  let hash = 0;
-  for (let index = 0; index < normalized.length; index += 1) {
-    hash = (hash << 5) - hash + normalized.charCodeAt(index);
-    hash |= 0;
-  }
-
-  const hue = Math.abs(hash) % 360;
-  return `hsl(${hue} 80% 55%)`;
-}
-
-function isFaceDetection(detection: Detection) {
-  return (detection.refKind ?? detection.class ?? "").toLowerCase() === "face";
-}
-
-function isLinkedFaceDetection(detection: Detection) {
-  return isFaceDetection(detection) && detection.refKind?.toLowerCase() === "face" && detection.refId != null;
-}
-
 function getPayloadValue(payload: unknown, key: string): unknown {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return undefined;
@@ -3416,16 +3357,4 @@ function interpolateDetection(detections: Detection[], currentTime: number): Det
   }
 
   return last;
-}
-
-function formatDetectionBadge(detection: Detection, faceLabelsById?: Map<number, FaceOverlayInfo>) {
-  const confidence = Math.round(detection.score * 100);
-  const face = detection.refId != null && isFaceDetection(detection) ? faceLabelsById?.get(detection.refId) : undefined;
-  const faceName = face?.displayName?.trim() || face?.performerName?.trim();
-  if (faceName) {
-    return `${detection.class} ${confidence}% · ${faceName}`;
-  }
-
-  const refText = detection.refKind && detection.refId != null ? ` · ${detection.refKind} #${detection.refId}` : "";
-  return `${detection.class} ${confidence}%${refText}`;
 }
