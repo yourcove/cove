@@ -603,6 +603,7 @@ export function CompilationPlayer({
             videoCodec={currentFile.videoCodec}
             audioCodec={currentFile.audioCodec}
             audioTracks={currentFile.probe?.audioTracks}
+            subtitleTracks={currentFile.probe?.subtitleTracks}
             sourceDetails={currentFile}
             duration={currentFile.duration}
             resumeTime={videoItemStart}

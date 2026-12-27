@@ -33,7 +33,8 @@ import {
 import { videos } from "../api/client";
 import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import { HLS_MIME_TYPE, supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
-import type { Detection, Segment, VideoFileAudioTrack, VrDescriptor } from "../api/types";
+import type { Detection, Segment, VideoFileAudioTrack, VideoFileSubtitleTrack, VrDescriptor } from "../api/types";
+import { subtitleOptions, type CaptionFile, type SubtitleOption } from "../utils/subtitleOptions";
 import {
   audioTrackLabels,
   initialAudioTrack,
@@ -59,6 +60,7 @@ import {
   type MediaPlayerInteractionSnapshot,
   type MediaPlayerSurface,
 } from "./MediaPlayerExtension";
+import { useSubtitleTrack } from "./useSubtitleTrack";
 import { useHeldVideoFrame } from "./useHeldVideoFrame";
 import { useMediaRecoveryController } from "./useMediaRecoveryController";
 import { useFrozenVideoWatchdog } from "./useFrozenVideoWatchdog";
@@ -180,6 +182,7 @@ export function VideoPlayer({
   videoCodec,
   audioCodec: fileAudioCodec,
   audioTracks = NO_AUDIO_TRACKS,
+  subtitleTracks,
   sourceDetails,
   duration,
   resumeTime,
@@ -224,6 +227,8 @@ export function VideoPlayer({
   audioCodec?: string;
   /** The file's audio tracks in file order. With more than one, the controls offer a choice. */
   audioTracks?: readonly VideoFileAudioTrack[] | null;
+  /** The subtitle tracks inside the file, in file order. */
+  subtitleTracks?: readonly VideoFileSubtitleTrack[] | null;
   /** Size, rates and stream details of the file, which decide whether WebKit can play its HEVC stream directly. */
   sourceDetails?: Omit<HevcSourceDetails, "format">;
   duration: number;
@@ -244,7 +249,8 @@ export function VideoPlayer({
   faces?: FaceOverlayInfo[];
   /** Whether X-ray starts on for a viewer who has never turned it on or off. */
   faceOverlayDefault?: boolean;
-  captions?: { id: number; languageCode: string; captionType: string; filename: string }[];
+  /** The subtitle files beside the video. */
+  captions?: CaptionFile[];
   onPlay?: () => void;
   onPause?: () => void;
   onPlaybackStateChange?: (playing: boolean) => void;
@@ -319,7 +325,11 @@ export function VideoPlayer({
   const [pip, setPip] = useState(false);
   const [loop, setLoop] = useState(() => !!clip?.loop);
   const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
-  const [showCaptions, setShowCaptions] = useState(false);
+  const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
+  // The language and the kind go on to the next video of a queue. Null means subtitles are off.
+  const [subtitleChoice, setSubtitleChoice] = useState<
+    (Pick<SubtitleOption, "language" | "forced"> & { key: string | null }) | null
+  >(null);
   const [showQuality, setShowQuality] = useState(false);
   const [showAudioTracks, setShowAudioTracks] = useState(false);
   const [showMobileOptions, setShowMobileOptions] = useState(false);
@@ -652,6 +662,7 @@ export function VideoPlayer({
     setPlaying(false);
     setSelectedQuality("Direct");
     setChosenAudioTrack(null);
+    setSubtitleChoice((choice) => choice && { ...choice, key: null });
     setDirectAudioTrackRefused(false);
     setAudioTracksKnownAtStart(selectableAudioTracks.length > 0);
     setTranscodeStartSec(0);
@@ -772,7 +783,25 @@ export function VideoPlayer({
     [selectedQuality, transcodeStartSec],
   );
 
-  // Sidecar caption cues are in file time; a transcode started at an offset needs them shifted.
+  const subtitles = useMemo(
+    () => subtitleOptions(videoId, fileId, captions, subtitleTracks),
+    [captions, fileId, subtitleTracks, videoId],
+  );
+  const selectedSubtitle =
+    subtitleChoice == null
+      ? undefined
+      : (subtitles.find((option) => option.key === subtitleChoice.key) ??
+        subtitles.find(
+          (option) => option.language === subtitleChoice.language && option.forced === subtitleChoice.forced,
+        ));
+  const turnSubtitlesOff = useCallback(() => setSubtitleChoice(null), []);
+  const changeSubtitle = (option: SubtitleOption | undefined) => {
+    setShowSubtitleMenu(false);
+    setSubtitleChoice(option ?? null);
+  };
+  const subtitleMessage = useSubtitleTrack(mediaElement, selectedSubtitle, turnSubtitlesOff);
+
+  // Subtitle cues are in file time; a transcode started at an offset needs them shifted.
   const captionOffsetSec = selectedQuality === "Direct" ? 0 : transcodeStartSec;
   const captionOffsetRef = useRef(captionOffsetSec);
   const captionCueOriginalsRef = useRef<CueOriginalTimes>(new WeakMap());
@@ -1639,14 +1668,6 @@ export function VideoPlayer({
     // Only a mouse rests on the controls; a touch or pen can leave without telling the player.
     lastPointerRef.current = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null;
   }, []);
-
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    for (let i = 0; i < v.textTracks.length; i++) {
-      v.textTracks[i].mode = showCaptions ? "showing" : "hidden";
-    }
-  }, [mediaElement, showCaptions]);
 
   // Rebuilt from primitive values, so a refetched but unchanged file does not restart the lookup below.
   const { width, height, frameRate, bitRate, probe } = sourceDetails ?? {};
@@ -2722,16 +2743,20 @@ export function VideoPlayer({
           else if (activeEngineKey) failActiveEngine();
         }}
       />
-      {captions?.map((cap, idx) => (
-        <track
-          key={cap.id}
-          kind="captions"
-          src={videos.captionUrl(videoId, cap.id, cap.captionType.toLowerCase() === "srt" ? "vtt" : undefined)}
-          srcLang={cap.languageCode === "00" ? "en" : cap.languageCode}
-          label={cap.languageCode === "00" ? cap.filename : cap.languageCode.toUpperCase()}
-          default={idx === 0 && showCaptions}
-        />
-      ))}
+      {subtitles.map((option) =>
+        // Only a chosen track is read from the video, because that can keep the server busy for long.
+        option.embedded && option.key !== selectedSubtitle?.key ? null : (
+          <track
+            // A new element for each source: one that is reused still looks loaded when its source changes.
+            key={option.src}
+            kind="subtitles"
+            src={option.src}
+            srcLang={option.language ?? "en"}
+            label={option.label}
+            default={option.key === selectedSubtitle?.key}
+          />
+        ),
+      )}
     </>
   );
   const EngineComponent = activeEngine?.Component;
@@ -2773,6 +2798,14 @@ export function VideoPlayer({
         className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
         style={videoStyle}
       />
+      {subtitleMessage ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded bg-black/70 px-3 py-1 text-sm text-white"
+        >
+          {subtitleMessage}
+        </div>
+      ) : null}
       <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
 
       <DetectionBoxes detections={activeDetections} facesById={faceLabelsById} picture={videoBox} />
@@ -2998,14 +3031,22 @@ export function VideoPlayer({
                           Picture-in-Picture
                         </button>
                       ) : null}
-                      {captions && captions.length > 0 ? (
-                        <button
-                          onClick={() => setShowCaptions((visible) => !visible)}
-                          className="flex w-full items-center gap-2 rounded px-2 py-2 hover:bg-card"
-                        >
-                          <Subtitles className="h-4 w-4" />
-                          {showCaptions ? "Hide captions" : "Show captions"}
-                        </button>
+                      {subtitles.length > 0 ? (
+                        <>
+                          <div className="mb-2 px-2 text-xs text-secondary">Subtitles</div>
+                          <div className="mb-2 max-h-40 overflow-y-auto">
+                            {[undefined, ...subtitles].map((option) => (
+                              <button
+                                key={option?.key ?? "off"}
+                                onClick={() => changeSubtitle(option)}
+                                aria-pressed={option?.key === selectedSubtitle?.key}
+                                className={`block w-full rounded px-2 py-1 text-left hover:bg-card ${option?.key === selectedSubtitle?.key ? "bg-card text-accent" : ""}`}
+                              >
+                                {option?.label ?? "Off"}
+                              </button>
+                            ))}
+                          </div>
+                        </>
                       ) : null}
                       {hasFaceDetections ? (
                         <button
@@ -3152,14 +3193,32 @@ export function VideoPlayer({
               </button>
             ) : null}
 
-            {captions && captions.length > 0 && (
-              <button
-                onClick={() => setShowCaptions((prev) => !prev)}
-                className={`hidden hover:text-accent p-1 md:inline-flex ${showCaptions ? "text-accent" : ""}`}
-                title={showCaptions ? "Hide captions" : "Show captions"}
-              >
-                <Subtitles className="w-4 h-4" />
-              </button>
+            {subtitles.length > 0 && (
+              <div className="relative hidden md:block">
+                <button
+                  onClick={() => setShowSubtitleMenu(!showSubtitleMenu)}
+                  className={`flex p-1 hover:text-accent ${selectedSubtitle ? "text-accent" : ""}`}
+                  title={`Subtitles: ${selectedSubtitle?.label ?? "Off"}`}
+                  aria-label="Subtitles"
+                  aria-expanded={showSubtitleMenu}
+                >
+                  <Subtitles className="h-4 w-4" />
+                </button>
+                {showSubtitleMenu && (
+                  <div className="absolute bottom-full right-0 z-10 mb-2 max-h-60 max-w-xs overflow-y-auto rounded border border-border bg-surface py-1 shadow-lg">
+                    {[undefined, ...subtitles].map((option) => (
+                      <button
+                        key={option?.key ?? "off"}
+                        onClick={() => changeSubtitle(option)}
+                        aria-pressed={option?.key === selectedSubtitle?.key}
+                        className={`block w-full whitespace-nowrap px-4 py-1 text-left text-sm hover:bg-card ${option?.key === selectedSubtitle?.key ? "text-accent" : "text-white"}`}
+                      >
+                        {option?.label ?? "Off"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
             {hasFaceDetections ? (
