@@ -4,17 +4,25 @@ import { detectionColor, formatDetectionBadge, type FaceOverlayInfo } from "../u
 
 export type DetectionOverlay = Detection & { overlayKey?: string };
 
+// A label is one line of small text. A box closer than this to the top of the picture has no room for it above.
+const LABEL_HEIGHT_PX = 20;
+
 interface DetectionBoxesProps {
   detections: DetectionOverlay[];
   facesById?: ReadonlyMap<number, FaceOverlayInfo>;
   /** Where the visible picture is inside the positioned parent, without the empty space around it. */
   picture: PictureRect;
+  /**
+   * Keeps each label on one line and inside the picture: in its box when there is no room above it, and to the left
+   * from the box's right edge in the right half. Without it, a long label wraps and can leave the picture.
+   */
+  fitLabels?: boolean;
   /** How the viewer zooms and moves the picture. Lines and labels keep their size on screen. */
   view?: { zoom: number; pan: { x: number; y: number }; animated: boolean };
 }
 
 /** Boxes with a label over the detections in a picture or video frame. They never take a pointer event. */
-export function DetectionBoxes({ detections, facesById, picture, view }: DetectionBoxesProps) {
+export function DetectionBoxes({ detections, facesById, picture, fitLabels = false, view }: DetectionBoxesProps) {
   if (detections.length === 0 || picture.width <= 0 || picture.height <= 0) return null;
 
   const zoom = view?.zoom ?? 1;
@@ -37,6 +45,9 @@ export function DetectionBoxes({ detections, facesById, picture, view }: Detecti
         const frameWidth = Math.max(detection.frameWidth, 1);
         const frameHeight = Math.max(detection.frameHeight, 1);
         const color = detectionColor(detection.class);
+        const top = (detection.y / frameHeight) * picture.height;
+        const labelInBox = fitLabels && top * zoom < LABEL_HEIGHT_PX;
+        const labelFromRight = fitLabels && (detection.x + detection.w / 2) / frameWidth > 0.5;
 
         return (
           <div
@@ -45,7 +56,7 @@ export function DetectionBoxes({ detections, facesById, picture, view }: Detecti
             className="absolute rounded-md border"
             style={{
               left: (detection.x / frameWidth) * picture.width,
-              top: (detection.y / frameHeight) * picture.height,
+              top,
               width: (detection.w / frameWidth) * picture.width,
               height: (detection.h / frameHeight) * picture.height,
               borderColor: color,
@@ -55,10 +66,15 @@ export function DetectionBoxes({ detections, facesById, picture, view }: Detecti
             }}
           >
             <span
-              className={`absolute left-0 top-0 -translate-y-full rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white ${easing}`}
+              className={`absolute top-0 ${labelFromRight ? "right-0" : "left-0"} ${labelInBox ? "" : "-translate-y-full"} ${fitLabels ? "whitespace-nowrap" : ""} rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white ${easing}`}
               style={{
                 backgroundColor: color,
-                ...(view ? { scale: String(1 / zoom), transformOrigin: "left bottom" } : undefined),
+                ...(view
+                  ? {
+                      scale: String(1 / zoom),
+                      transformOrigin: `${labelFromRight ? "right" : "left"} ${labelInBox ? "top" : "bottom"}`,
+                    }
+                  : undefined),
               }}
             >
               {formatDetectionBadge(detection, facesById)}

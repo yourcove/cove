@@ -93,6 +93,25 @@ describe("DetectionBoxes", () => {
     expect(label.parentElement!.parentElement).toHaveStyle({ transform: "scale(2) translate(15px, -5px)" });
   });
 
+  it("keeps the labels of an image inside the picture, and leaves those of a video as they were", () => {
+    const detections = [
+      detection({ id: 1, refId: 1, x: 0.1, y: 0.02 }),
+      detection({ id: 2, refId: 2, x: 0.8, y: 0.5, w: 0.05 }),
+    ];
+    const { rerender } = render(<DetectionBoxes picture={picture} detections={detections} fitLabels />);
+    const atTop = screen.getByText("face 97% · face #1");
+    const atRight = screen.getByText("face 97% · face #2");
+    expect(atTop).toHaveClass("left-0", "whitespace-nowrap");
+    expect(atTop).not.toHaveClass("-translate-y-full");
+    expect(atRight).toHaveClass("right-0", "-translate-y-full");
+
+    rerender(<DetectionBoxes picture={picture} detections={detections} />);
+    for (const label of [atTop, atRight]) {
+      expect(label).toHaveClass("left-0", "-translate-y-full");
+      expect(label).not.toHaveClass("whitespace-nowrap");
+    }
+  });
+
   it("draws nothing without detections", () => {
     const { container } = render(<DetectionBoxes picture={picture} detections={[]} />);
     expect(container).toBeEmptyDOMElement();

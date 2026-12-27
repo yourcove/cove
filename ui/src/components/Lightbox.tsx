@@ -1184,6 +1184,7 @@ export function Lightbox({
             detections={faceBoxes}
             facesById={facesById}
             picture={pictureRect}
+            fitLabels
             view={{ zoom, pan, animated: !dragging }}
           />
         ) : null}

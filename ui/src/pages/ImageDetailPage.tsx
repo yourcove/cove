@@ -971,7 +971,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
               onClick={openLightbox}
             />
             {xrayEnabled && pictureRect ? (
-              <DetectionBoxes detections={faceBoxes} facesById={facesById} picture={pictureRect} />
+              <DetectionBoxes detections={faceBoxes} facesById={facesById} picture={pictureRect} fitLabels />
             ) : null}
             {!imageLoadFailed && faceBoxes.length > 0 ? (
               <button
