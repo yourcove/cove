@@ -120,6 +120,52 @@ public class SaveForLaterFilterTests
         Assert.Equal([ids[0], ids[2]], (await videos.FindIdsAsync(null, null, int.MaxValue, Ct, any)).Order());
     }
 
+    [Fact]
+    public async Task CombinesInExpressionsForImages()
+    {
+        await using var scope = await CreateScopeAsync();
+        var ids = await CreateHostsAsync(scope, AffinityHostType.Image);
+        scope.Context.UserBookmarks.Add(new UserBookmark { UserId = UserId, HostType = AffinityHostType.Image, HostId = ids[0] });
+        await scope.Context.SaveChangesAsync(Ct);
+        var repository = new ImageRepository(scope.Context);
+        FilterExpressionNode<ImageFilter> saved = new() { Filter = new ImageFilter { SaveForLaterCriterion = new BoolCriterion { Value = true } } };
+        FilterExpressionNode<ImageFilter> second = new() { Filter = new ImageFilter { TitleCriterion = new StringCriterion { Value = "item 2", Modifier = CriterionModifier.Equals } } };
+
+        async Task ExpectAsync(int[] expected, FilterExpression<ImageFilter> expression)
+        {
+            var (items, total) = await repository.FindAsync(null, null, Ct, expression);
+            Assert.Equal(expected, items.Select(item => item.Id).Order());
+            Assert.Equal(expected.Length, total);
+            Assert.Equal(expected.Length, (await repository.AggregateAsync(null, null, Ct, expression)).Count);
+        }
+
+        await ExpectAsync([ids[0], ids[1]], new() { Operator = FilterExpressionOperator.Or, Children = [saved, second] });
+        await ExpectAsync([ids[1], ids[2]], new() { Operator = FilterExpressionOperator.Not, Children = [saved] });
+    }
+
+    [Fact]
+    public async Task CombinesInExpressionsForGalleries()
+    {
+        await using var scope = await CreateScopeAsync();
+        var ids = await CreateHostsAsync(scope, AffinityHostType.Gallery);
+        scope.Context.UserBookmarks.Add(new UserBookmark { UserId = UserId, HostType = AffinityHostType.Gallery, HostId = ids[0] });
+        await scope.Context.SaveChangesAsync(Ct);
+        var repository = new GalleryRepository(scope.Context);
+        FilterExpressionNode<GalleryFilter> saved = new() { Filter = new GalleryFilter { SaveForLaterCriterion = new BoolCriterion { Value = true } } };
+        FilterExpressionNode<GalleryFilter> second = new() { Filter = new GalleryFilter { TitleCriterion = new StringCriterion { Value = "item 2", Modifier = CriterionModifier.Equals } } };
+
+        async Task ExpectAsync(int[] expected, FilterExpression<GalleryFilter> expression)
+        {
+            var (items, total) = await repository.FindAsync(null, null, Ct, expression);
+            Assert.Equal(expected, items.Select(item => item.Id).Order());
+            Assert.Equal(expected.Length, total);
+            Assert.Equal(expected.Length, (await repository.AggregateAsync(null, null, Ct, expression)).Count);
+        }
+
+        await ExpectAsync([ids[0], ids[1]], new() { Operator = FilterExpressionOperator.Or, Children = [saved, second] });
+        await ExpectAsync([ids[1], ids[2]], new() { Operator = FilterExpressionOperator.Not, Children = [saved] });
+    }
+
     // Audios and texts have a filter of their own here, separate from the one of their lists.
     [Theory]
     [InlineData(AffinityHostType.Video, "video")]
