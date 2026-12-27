@@ -45,6 +45,33 @@
           ]
         }
       ]
+    },
+    {
+      "id": "check-faces-with-x-ray",
+      "title": "See which face is which",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "X-ray draws a box around each face that Cove detected in an image. Use it to check face matches on an image that shows more than one person. For example, an image shows Jane Example and Alex Sample in front of a mirror, and two of the three faces are linked to Jane Example."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open the image.",
+            "Point at the image and select X-ray. On a touch screen, the button always shows.",
+            "Read the name on each box. A face without a performer shows its own label or number.",
+            "Open the image in the lightbox and zoom in if a face is small. The lightbox has the same X-ray button."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Check that both boxes with the name Jane Example are on her or on her reflection. If one is on Alex Sample, open the Faces tab to correct the match."
+        },
+        {
+          "type": "note",
+          "text": "The image page shows the X-ray button only when the image has detected faces. The lightbox always shows it, and shows no boxes for an image without detected faces. You need permission to read segments to see the boxes, and permission to read faces to see the names. Cove remembers in this browser whether X-ray is on for images. Videos have their own setting."
+        }
+      ]
     }
   ]
 }
