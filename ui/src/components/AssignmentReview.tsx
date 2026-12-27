@@ -5,7 +5,7 @@ import { faces } from "../api/client";
 import type { AssignmentEvidence } from "../api/types";
 import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
 import { buildRouteUrl } from "../router/location";
-import { PerformerChoice } from "./FaceAppearanceBreakdown";
+import { PerformerChoice } from "./faceAppearanceMoves";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoadedImage } from "./LoadedImage";
 import { formatDuration } from "./shared";

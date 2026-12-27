@@ -49,12 +49,8 @@ import { FaceSplitDialog } from "../components/FaceSplitDialog";
 import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
 import { FaceCompareDialog, readReferenceLinkInfo } from "../components/FaceCompareDialog";
 import { buildFaceCarouselSampleImageUrls, buildFaceHeroImageUrls } from "../components/faceComparisonImages";
-import {
-  FaceAppearanceBreakdown,
-  type FaceMoveOutcome,
-  MoveOutcomeList,
-  useFaceImageSources,
-} from "../components/FaceAppearanceBreakdown";
+import { FaceAppearanceBreakdown, useFaceImageSources } from "../components/FaceAppearanceBreakdown";
+import { type FaceMoveOutcome, MoveOutcomeList } from "../components/faceAppearanceMoves";
 import { faceDisplayName, faceShownName } from "../utils/faceDisplay";
 import { DetailSkeleton } from "../components/DetailSkeleton";
 import { EditModal } from "../components/EditModal";

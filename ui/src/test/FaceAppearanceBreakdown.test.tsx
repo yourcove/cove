@@ -10,7 +10,8 @@ import type {
   FaceImageSources,
 } from "../api/types";
 import { useState } from "react";
-import { FaceAppearanceBreakdown, type FaceMoveOutcome, MoveOutcomeList } from "../components/FaceAppearanceBreakdown";
+import { FaceAppearanceBreakdown } from "../components/FaceAppearanceBreakdown";
+import { type FaceMoveOutcome, MoveOutcomeList } from "../components/faceAppearanceMoves";
 import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonImages";
 
 const api = vi.hoisted(() => ({
