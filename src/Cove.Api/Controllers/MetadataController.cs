@@ -680,7 +680,7 @@ public class MetadataController(
             var liveVideoIds = new HashSet<int>(await dbCtx.Videos.Select(v => v.Id).ToListAsync(ct));
             var liveImageIds = new HashSet<int>(await dbCtx.Images.Select(i => i.Id).ToListAsync(ct));
 
-            var dirs = new[] { "screenshots", "thumbnails", "previews", "sprites", "transcodes", "vtt", RetiredSegmentPreviewDir };
+            var dirs = new[] { "screenshots", "thumbnails", "previews", "sprites", "transcodes", "vtt", SubtitleTrackService.DirectoryName, RetiredSegmentPreviewDir };
             var totalCleared = 0L;
             var deleted = 0;
             var kept = 0;

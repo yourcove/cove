@@ -223,6 +223,7 @@ public class ThumbnailService(
         DeleteFilesByPattern(Path.Combine(LegacySegmentPreviewDir, bucket), $"{videoId}_t*.webp");
         DeleteFileIfExists(GetVrCardPath(videoId));
         DeleteFileIfExists(GetVrPreviewPath(videoId));
+        DeleteFilesByPattern(Path.Combine(config.GeneratedPath, SubtitleTrackService.DirectoryName), $"{videoId}_*.vtt");
         return Task.CompletedTask;
     }
 
