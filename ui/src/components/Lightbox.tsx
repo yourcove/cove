@@ -14,6 +14,8 @@ import {
   Minimize2,
   Settings,
   ThumbsUp,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { images as imageApi, playback } from "../api/client";
@@ -26,6 +28,10 @@ import { useKeySequence } from "../hooks/useKeySequence";
 import { buildRouteUrl, navigateToUrl, resolveContextualDetailRoute, type Route } from "../router/location";
 import { hasImageReferences, ImageReferencePopovers, type ImageReferences } from "./EntityCards";
 import { LoadedImage } from "./LoadedImage";
+import { DetectionBoxes } from "./DetectionBoxes";
+import { useImageFaceBoxes } from "../hooks/useImageFaceBoxes";
+import { useImageXray } from "../hooks/useImageXray";
+import { usePictureRect } from "../hooks/usePictureRect";
 
 // Movement (px) past which a pointer gesture counts as a pan rather than a click. Below it, releasing
 // the pointer toggles zoom; above it the gesture is a drag and must not also toggle zoom on release.
@@ -211,6 +217,18 @@ export function Lightbox({
     open,
   );
   const failed = failedSrc === current?.src;
+  const [xrayEnabled, toggleXray] = useImageXray();
+  const {
+    boxes: faceBoxes,
+    facesById,
+    canReadBoxes,
+    loaded: faceBoxesLoaded,
+  } = useImageFaceBoxes(current?.id, open && xrayEnabled);
+  // The current image's element once its picture is on screen. The boxes belong to that picture only, not to the
+  // previous image that stays up while this one loads.
+  const [shownImage, setShownImage] = useState<HTMLImageElement | null>(null);
+  const pictureRect = usePictureRect(xrayEnabled ? shownImage : null);
+  const xrayTitle = xrayEnabled && faceBoxesLoaded && faceBoxes.length === 0 ? "X-ray (no faces found)" : "X-ray";
   // References describe the image on screen, so they keep showing the previous one until the next has loaded.
   const referenceImage = loading ? displayed : current;
   const visibleImages =
@@ -995,6 +1013,17 @@ export function Lightbox({
           >
             <RotateCcw size={20} />
           </button>
+          {canReadBoxes ? (
+            <button
+              onClick={toggleXray}
+              className={`p-2 hover:text-white rounded-lg hover:bg-white/10 transition-colors ${xrayEnabled ? "text-accent" : "text-white/80"}`}
+              aria-label="X-ray"
+              aria-pressed={xrayEnabled}
+              title={xrayTitle}
+            >
+              {xrayEnabled ? <Eye size={20} /> : <EyeOff size={20} />}
+            </button>
+          ) : null}
           {fullscreenSupported ? (
             <button
               onClick={() => void toggleFullscreen()}
@@ -1085,6 +1114,7 @@ export function Lightbox({
           return (
             <LoadedImage
               key={image.src}
+              ref={shown && image.src === current?.src ? setShownImage : undefined}
               src={image.src}
               alt={image.title ?? ""}
               aria-hidden={image.src !== current?.src}
@@ -1149,6 +1179,14 @@ export function Lightbox({
             />
           );
         })}
+        {xrayEnabled && pictureRect ? (
+          <DetectionBoxes
+            detections={faceBoxes}
+            facesById={facesById}
+            picture={pictureRect}
+            view={{ zoom, pan, animated: !dragging }}
+          />
+        ) : null}
       </div>
 
       {/* The image name takes the bottom-left; rating, like and references sit on the right,
