@@ -24,12 +24,24 @@ describe("FaceMergedFaces", () => {
   });
   afterEach(cleanup);
 
-  it("shows nothing for a face nothing was merged into", async () => {
+  it("says so when nothing was merged into the face", async () => {
     api.mergedFaces.mockResolvedValue([]);
     renderSection();
 
-    await waitFor(() => expect(api.mergedFaces).toHaveBeenCalledWith(5));
-    expect(screen.queryByRole("region", { name: "Merged faces" })).toBeNull();
+    expect(await screen.findByText("No other faces are merged into this face.")).toBeTruthy();
+    expect(api.mergedFaces).toHaveBeenCalledWith(5);
+  });
+
+  it("offers to try again when the merged faces fail to load", async () => {
+    api.mergedFaces
+      .mockRejectedValueOnce(new Error("API Error 500: failed"))
+      .mockResolvedValue([{ id: 8, label: "Fragment", canUndo: true }]);
+    renderSection();
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not load merged faces");
+    expect(screen.queryByText("No other faces are merged into this face.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Fragment")).toBeTruthy();
   });
 
   it("lists the merged faces, undoes a merge after confirmation, and says where the face went", async () => {
@@ -44,7 +56,7 @@ describe("FaceMergedFaces", () => {
     client.setQueryData(["face", 8], { id: 8, mergedIntoFaceId: 5 });
 
     const section = await screen.findByRole("region", { name: "Merged faces" });
-    expect(within(section).getByText(/Merged with the other faces of its performer/)).toBeTruthy();
+    expect(await within(section).findByText(/Merged with the other faces of its performer/)).toBeTruthy();
     // A merge nobody recorded is only counted, and offers no undo.
     expect(within(section).getByText(/Undo is currently unavailable for 1 merge/)).toBeTruthy();
     expect(within(section).getAllByRole("listitem")).toHaveLength(1);
@@ -88,7 +100,7 @@ describe("FaceMergedFaces", () => {
 
     cleanup();
     renderSection(false);
-    await screen.findByRole("region", { name: "Merged faces" });
+    await screen.findByText("Fragment");
     expect(screen.queryByRole("button")).toBeNull();
   });
 });

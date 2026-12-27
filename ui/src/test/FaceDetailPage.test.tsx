@@ -481,6 +481,38 @@ describe("FaceDetailPage", () => {
     expect(onNavigate).toHaveBeenCalledWith({ page: "face", id: 17, detailTab: "similar" });
   });
 
+  it("lists the merged faces on the History tab and not on the overview", async () => {
+    mockFaces.get.mockResolvedValue({
+      id: 7,
+      label: "Jane Cluster",
+      ignored: false,
+      detectionCount: 0,
+      videoCount: 0,
+      appearanceCount: 0,
+      frameSampleCount: 0,
+      imageCount: 0,
+      createdAt: "2026-04-01T12:00:00Z",
+      updatedAt: "2026-04-02T12:00:00Z",
+    });
+    mockFaces.detections.mockResolvedValue([]);
+    mockFaces.appearances.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+    mockEntityEngagement.get.mockResolvedValue(null);
+    mockFaces.mergedFaces.mockResolvedValue([{ id: 8, label: "Fragment", cause: "Merged by a user", canUndo: true }]);
+
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Jane Cluster" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Merged faces" })).toBeNull();
+    // The list can be long, so it is asked for only when the tab is opened.
+    expect(mockFaces.mergedFaces).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+
+    const section = await screen.findByRole("region", { name: "Merged faces" });
+    expect(await within(section).findByText("Fragment")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=history");
+  });
+
   it("uses the back navigation hook", async () => {
     mockFaces.get.mockResolvedValue({
       id: 7,

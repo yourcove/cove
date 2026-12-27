@@ -90,7 +90,7 @@ interface Props {
 
 /** What the Appears In tab keeps in the URL besides its list state. */
 const FACE_TAB_URL_KEYS = ["show", "less"];
-const FACE_TABS = ["overview", "appearances", "similar", "review"] as const;
+const FACE_TABS = ["overview", "appearances", "similar", "review", "history"] as const;
 
 // A face can be merged into another while its page is open: linking it to a performer lets a face extension merge it
 // into the performer's other faces in the background. The page then moves on to the face that kept its appearances,
@@ -801,6 +801,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         count: hasSimilarCount ? similarCountPage.totalCount : undefined,
       },
       ...(canReview ? [{ key: "review", label: "Review Faces" }] : []),
+      { key: "history", label: "History" },
     ],
     [canReview, appearanceCount, hasSimilarCount, similarCountPage.totalCount],
   );
@@ -984,8 +985,6 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             </div>
           ) : null}
         </section>
-
-        <FaceMergedFaces faceId={id} canWrite={canWriteFace} onNavigate={onNavigate} onBusyChange={setUndoMergeBusy} />
 
         {!face.performerId && canWriteFace ? (
           <section className="space-y-4">
@@ -1226,6 +1225,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       />
     ) : activeTab === "appearances" ? (
       appearancesContent
+    ) : activeTab === "history" ? (
+      <FaceMergedFaces faceId={id} canWrite={canWriteFace} onNavigate={onNavigate} onBusyChange={setUndoMergeBusy} />
     ) : (
       overviewContent
     );
