@@ -11,6 +11,20 @@ Saved state can include the entity type, filter tree, search input, sorts, displ
 
 Results are evaluated against current library data. A saved filter can therefore return different records later even though its definition did not change.
 
+## Personal conditions
+
+Conditions on personal state, such as **Favorite**, **Rating**, and **Save for Later**, use the state of the user who runs the filter. **Save for Later** is available for videos, images, galleries, audios, texts, performers, studios, tags, and groups. **True** matches items the user has saved, and **False** matches all other items. Without a user account, **True** matches nothing and **False** matches every item.
+
+An API query uses the `saveForLaterCriterion` field:
+
+```json
+{
+  "saveForLaterCriterion": {
+    "value": true
+  }
+}
+```
+
 ## Years and months
 
 Date filters, including Date custom fields, accept a year such as `2015` or a year and month such as `2015-03`. The value covers its whole period: `=` finds every date in the period, `>` finds dates after its last day, and `<` finds dates before its first day. **Between** starts on the first day of the first value and ends on the last day of the second value. An item whose own date is only a year or a year and month is compared as the first day of that period. Timestamp filters need a full date.
