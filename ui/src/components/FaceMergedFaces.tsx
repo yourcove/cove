@@ -3,9 +3,11 @@ import { useState } from "react";
 import { faces } from "../api/client";
 import type { FaceMergedFace } from "../api/types";
 import type { Route } from "../router/location";
+import { formatDateTime } from "../utils/dateFormat";
+import { getLoadError } from "../utils/queryLoadState";
 import { createRouteLinkProps } from "./cardNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { formatDate } from "./shared";
+import { ListLoadError } from "./ListLoadError";
 
 interface Props {
   faceId: number;
@@ -32,14 +34,17 @@ const nameOf = (face: Pick<FaceMergedFace, "id" | "label">) => face.label?.trim(
 
 /**
  * The faces that were merged into this face, each with a way to undo its merge. A merge can be made in the
- * background by a face extension, so this is where a wrong one is found and taken back. Shows nothing for a face
- * nothing was merged into.
+ * background by a face extension, so this is where a wrong one is found and taken back.
  */
 export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: Props) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<FaceMergedFace | null>(null);
   const [restored, setRestored] = useState<FaceMergedFace | null>(null);
-  const { data: merged } = useQuery({
+  const {
+    data: merged,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["face", faceId, "merged-faces"],
     queryFn: () => faces.mergedFaces(faceId),
   });
@@ -71,15 +76,23 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
     .filter((face) => face.canUndo)
     .sort((left, right) => (right.mergedAt ?? "").localeCompare(left.mergedAt ?? ""));
   const unavailableCount = (merged?.length ?? 0) - undoable.length;
-  if (!merged?.length && !restored && !undoMutation.isError) return null;
+  const loadError = getLoadError(merged, error);
 
   const restoredRoute = restored ? ({ page: "face", id: restored.id } as Route) : null;
   return (
     <section className="rounded-2xl border border-border bg-card/70 p-5" aria-label="Merged faces">
       <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Merged Faces</h2>
-      <p className="mt-1 text-sm text-secondary">
-        Undoing a merge makes the merged face a face of its own again, with the appearances it brought.
-      </p>
+      {merged?.length ? (
+        <p className="mt-1 text-sm text-secondary">
+          Undoing a merge makes the merged face a face of its own again, with the appearances it brought.
+        </p>
+      ) : loadError ? (
+        <ListLoadError error={loadError} onRetry={() => void refetch()} title="Could not load merged faces" />
+      ) : (
+        <p className="mt-1 text-sm text-secondary">
+          {merged ? "No other faces are merged into this face." : "Loading merged faces..."}
+        </p>
+      )}
 
       {restored && restoredRoute ? (
         <p className="mt-3 text-sm text-secondary" role="status">
@@ -105,7 +118,7 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
               <div className="min-w-0">
                 <span className="text-foreground">{nameOf(face)}</span>
                 <span className="ml-2 text-secondary">
-                  {[face.cause, face.mergedAt ? formatDate(face.mergedAt) : null].filter(Boolean).join(" · ")}
+                  {[face.cause, face.mergedAt ? formatDateTime(face.mergedAt) : null].filter(Boolean).join(" · ")}
                 </span>
               </div>
               {canWrite ? (

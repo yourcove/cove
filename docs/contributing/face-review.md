@@ -254,7 +254,7 @@ In a move request, omit `groupKeys` to move all occurrences on a host. Cove reje
 ### Undo a merge
 
 1. Open the surviving face.
-2. Open **Merged Faces** on the overview.
+2. Open the **History** tab.
 3. If another merge absorbed the target, undo that later merge first.
 4. Select **Undo merge** for the required source.
 5. Confirm the action.

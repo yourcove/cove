@@ -102,7 +102,7 @@
         },
         {
           "type": "paragraph",
-          "text": "To reverse a merge, open the face you kept. Under Merged Faces, choose Undo merge beside the relevant entry. The original face regains its appearances except those moved elsewhere since the merge. Cove can undo merges recorded from version 1.9.0 onward."
+          "text": "To reverse a merge, open the face you kept and select the History tab. Under Merged Faces, choose Undo merge beside the relevant entry. The original face regains its appearances except those moved elsewhere since the merge. Cove can undo merges recorded from version 1.9.0 onward."
         }
       ]
     }
