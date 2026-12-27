@@ -155,6 +155,36 @@ public class SaveForLaterFilterTests
         Assert.Equal([ids[1]], await ResolveAsync(OtherUserId, saved: true));
     }
 
+    // /videos/find answers a repeated query from a cache for a second. The bulk edit writes bookmarks with one
+    // SQL statement rather than through SaveChanges, and the refresh after it must still show the change.
+    [Fact]
+    public async Task VideoList_ReflectsABulkSaveMadeInsideTheCacheWindow_AndIsNeverSharedBetweenUsers()
+    {
+        await using var scope = await CreateScopeAsync();
+        var ids = await CreateHostsAsync(scope, AffinityHostType.Video);
+        var controller = new VideosController(
+            new VideoRepository(scope.Context), scope.Context, null!, null!, null!, new MemoryCache(new MemoryCacheOptions()), null!, null!,
+            new NoOpUserEngagementService(), new CustomFieldService(scope.Context), new EventBus(),
+            principalAccessor: scope.PrincipalAccessor, libraryWriteSignal: scope.WriteSignal);
+        async Task<List<int>> FindAsync()
+        {
+            var query = new VideoFilteredQueryRequest { ObjectFilter = new VideoFilter { SaveForLaterCriterion = new BoolCriterion { Value = true } } };
+            var response = Assert.IsType<OkObjectResult>(await controller.FindPost(query, Ct));
+            return [.. Assert.IsType<PaginatedResponse<VideoDto>>(response.Value).Items.Select(video => video.Id).Order()];
+        }
+
+        Assert.Empty(await FindAsync());
+        await BulkBookmarks.SetAsync(scope.Context, UserId, AffinityHostType.Video, [ids[0], ids[1]], true, Ct);
+        Assert.Equal([ids[0], ids[1]], await FindAsync());
+
+        scope.PrincipalAccessor.Set(Principal(OtherUserId));
+        Assert.Empty(await FindAsync());
+
+        scope.PrincipalAccessor.Set(Principal(UserId));
+        await BulkBookmarks.SetAsync(scope.Context, UserId, AffinityHostType.Video, [ids[0]], false, Ct);
+        Assert.Equal([ids[1]], await FindAsync());
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<List<int>> FindAsync(Scope scope, AffinityHostType hostType, bool saved, bool? favorite = null)
