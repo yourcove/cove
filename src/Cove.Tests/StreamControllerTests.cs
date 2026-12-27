@@ -374,10 +374,10 @@ public class StreamControllerTests
 
     private sealed class FakeTranscodeService : ITranscodeService
     {
-        public Task<Stream?> TranscodeToMp4Async(string inputPath, string? resolution, double startSeconds = 0, CancellationToken ct = default)
+        public Task<Stream?> TranscodeToMp4Async(string inputPath, string? resolution, double startSeconds = 0, CancellationToken ct = default, int? audioTrack = null)
             => Task.FromResult<Stream?>(null);
 
-        public Task<string?> GenerateHlsManifestAsync(int videoId, string inputPath, string? resolution, double startSeconds, CancellationToken ct = default)
+        public Task<string?> GenerateHlsManifestAsync(int videoId, string inputPath, string? resolution, double startSeconds, CancellationToken ct = default, int? audioTrack = null)
             => Task.FromResult<string?>("#EXTM3U\n#EXTINF:4,\noriginal_s0_0000.ts\n#EXTINF:4,\noriginal_s0_0001.ts\n");
 
         public Task<Stream?> GetHlsSegmentAsync(int videoId, string segment, CancellationToken ct = default)

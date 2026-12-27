@@ -12,6 +12,20 @@ public sealed partial class CoveClient
             $"/api/stream/video/{videoId}/screenshot{(seconds.HasValue ? $"?seconds={seconds.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}" : string.Empty)}",
             cancellationToken);
 
+    /// <summary>Reads the direct stream with one audio track, or a part of it, and returns any answer.</summary>
+    public async Task<(HttpStatusCode Status, byte[] Bytes)> ReadVideoAudioTrackAsync(
+        int videoId,
+        int audioTrack,
+        System.Net.Http.Headers.RangeHeaderValue? range = null,
+        string endpoint = "",
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/stream/video/{videoId}{endpoint}?audioTrack={audioTrack}");
+        request.Headers.Range = range;
+        using var response = await _client.SendAsync(request, cancellationToken);
+        return (response.StatusCode, await response.Content.ReadAsByteArrayAsync(cancellationToken));
+    }
+
     public Task<ApiVideoStreamContent> TranscodeVideoAsync(
         int videoId,
         string? resolution,
