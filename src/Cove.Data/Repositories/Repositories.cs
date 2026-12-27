@@ -584,6 +584,7 @@ public class PerformerRepository : IPerformerRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Performer, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Performer, filter.SaveForLaterCriterion);
 
             // What the last Research run found for the performer.
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
@@ -1029,6 +1030,7 @@ public class TagRepository : ITagRepository
             // Advanced criteria
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Tag, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Tag, filter.SaveForLaterCriterion);
 
             // What the last Research run found for the tag.
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
@@ -1602,6 +1604,7 @@ public class StudioRepository : IStudioRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Studio, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Studio, filter.SaveForLaterCriterion);
 
             // What the last Research run found for the studio.
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
@@ -1856,6 +1859,7 @@ public class GalleryRepository : IGalleryRepository
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Gallery, filter.RatingCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Gallery, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Gallery, filter.SaveForLaterCriterion);
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, g => g.ImageCount);
             query = FilterHelpers.ApplyInt(query, filter.LikeCounterCriterion, gallery =>
                 (gallery.ImageGalleries.Select(link => _db.UserEntityAffinities
@@ -2878,6 +2882,7 @@ public class ImageRepository : IImageRepository
         if (filter.LikeCounterCriterion != null)
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, filter.SaveForLaterCriterion);
         if (filter.OrganizedCriterion != null)
             query = query.Where(i => i.Organized == filter.OrganizedCriterion.Value);
         if (filter.ResolutionCriterion != null)
@@ -3314,6 +3319,7 @@ public class GroupRepository : IGroupRepository
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, filter.RatingCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Group, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Group, filter.SaveForLaterCriterion);
             query = FilterHelpers.ApplyInt(query, filter.DurationCriterion, g => g.Duration ?? 0);
 
             if (filter.KindCriterion != null)

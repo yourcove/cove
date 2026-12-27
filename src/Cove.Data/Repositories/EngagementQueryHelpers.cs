@@ -158,6 +158,25 @@ public static class EngagementQueryHelpers
                 affinity.IsFavorite));
     }
 
+    /// <summary>
+    /// Keeps the items the current user has saved for later, or the ones they have not. Without a user account
+    /// nothing is saved.
+    /// </summary>
+    public static IQueryable<T> ApplySaveForLaterCriterion<T>(CoveContext db, IQueryable<T> query, int? userId, AffinityHostType hostType, BoolCriterion? criterion)
+        where T : class
+    {
+        if (criterion == null)
+            return query;
+
+        if (userId is not int selectedUserId)
+            return criterion.Value ? query.Where(_ => false) : query;
+
+        var saved = DynamicGroupSourceQueries.SaveForLater(db, selectedUserId).Where(bookmark => bookmark.HostType == hostType);
+        return criterion.Value
+            ? query.Where(entity => saved.Any(bookmark => bookmark.HostId == EF.Property<int>(entity, "Id")))
+            : query.Where(entity => !saved.Any(bookmark => bookmark.HostId == EF.Property<int>(entity, "Id")));
+    }
+
     public static IQueryable<T> ApplyAffinityDoubleAsIntCriterion<T>(CoveContext db, IQueryable<T> query, int? userId, AffinityHostType hostType, string propertyName, IntCriterion? criterion)
         where T : class
     {

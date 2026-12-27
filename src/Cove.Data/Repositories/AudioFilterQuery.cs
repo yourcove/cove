@@ -106,6 +106,7 @@ public static class AudioFilterQuery
         var userId = EngagementQueryHelpers.CurrentUserId(db);
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, userId, RatingHostType.Audio, filter.RatingCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, userId, AffinityHostType.Audio, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, userId, AffinityHostType.Audio, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityDoubleAsIntCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.TotalConsumedSec), filter.PlayDurationCriterion);
