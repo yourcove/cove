@@ -1917,33 +1917,62 @@ export interface FaceBatchFailed {
   error: string;
 }
 
-export interface AssignmentEvidence {
-  assignmentVersion?: string;
-  id: number;
-  performerId: number;
-  performerName: string;
-  faceId: number;
+/** Why a face as a whole is in doubt: some appearances match the performer, or none of them does. */
+export type FaceAssignmentConcern = "mixed" | "weakLink";
+
+/** An appearance that may not show the performer its face is linked to. */
+export interface SuspiciousAppearance {
+  appearanceId: number;
   hostType: "video" | "image";
   hostId: number;
-  seconds?: number;
-  detectionId?: number;
-  ownDetectionId?: number;
+  title?: string | null;
+  seconds?: number | null;
+  detectionId?: number | null;
+  /** Names the appearance in a move. Missing when it cannot be told from another one on the same file. */
+  groupKey?: string | null;
+  similarity: number;
   otherPerformerId?: number | null;
   otherName?: string | null;
   otherDetectionId?: number | null;
-  concern?: "mixed" | "weakLink" | null;
-  sampleCount?: number;
-  fileCount?: number;
-  samples?: {
-    appearanceId: number;
-    detectionId?: number | null;
-    similarity: number;
-    hostType: "video" | "image";
-    hostId: number;
-    seconds?: number;
-    flagged: boolean;
-  }[];
   supportingFiles: number;
+  /** How closely it matches a selected appearance, in the answer to a search for similar ones. */
+  match?: number | null;
+}
+
+/** A face in the list of suspicious assignments. */
+export interface SuspiciousFace {
+  /** The finding that a change of the whole face's performer refers to. */
+  id: number;
+  faceId: number;
+  performerId: number;
+  performerName: string;
+  concern?: FaceAssignmentConcern | null;
+  suspiciousCount: number;
+  comparedCount: number;
+  referenceDetectionId?: number | null;
+  /** The weakest appearances, at most three. */
+  preview: SuspiciousAppearance[];
+  assignmentVersion?: string | null;
+}
+
+export interface SuspiciousAppearancePage extends PaginatedResponse<SuspiciousAppearance> {
+  suspiciousCount: number;
+  lessSuspiciousCount: number;
+  comparedCount: number;
+  /** Appearances without a usable face vector, about which the review says nothing. */
+  notComparedCount: number;
+  /** Whether enough consistent samples of the performer exist to judge the face as a whole. */
+  hasReference: boolean;
+  concern?: FaceAssignmentConcern | null;
+  referenceDetectionId?: number | null;
+}
+
+export interface SimilarAppearances {
+  /** The closest first, up to a limit. */
+  items: SuspiciousAppearance[];
+  totalCount: number;
+  /** How many of the selected appearances have a face vector to compare with. */
+  selectionCompared: number;
 }
 
 export type FaceReviewCategory =
@@ -2055,9 +2084,17 @@ export interface FaceMergedFace {
 
 export interface FaceMoveAppearancesRequest {
   /** Without groupKeys, everything the face has on that video or image moves. */
-  moves: { hostType: "video" | "image"; hostId: number; groupKeys?: string[] }[];
+  moves: {
+    hostType: "video" | "image";
+    hostId: number;
+    groupKeys?: string[];
+    /** What the groupKeys stood for when they were chosen; the move is refused if they now name something else. */
+    appearanceIds?: number[];
+  }[];
   /** Who the appearances are: the faces the move creates are linked to this performer and combined. */
   performerId?: number;
+  /** A face that an earlier part of the same move created; the faces this part creates are combined into it. */
+  combineWithFaceId?: number;
 }
 
 export interface FaceMoveAppearancesResult {

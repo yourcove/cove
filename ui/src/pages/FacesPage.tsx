@@ -1,5 +1,7 @@
-import { AssignmentReview, useAssignmentCount } from "../components/AssignmentReview";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
+import { useSuspiciousFaceCount } from "../hooks/useSuspiciousFaceCount";
+import type { Route } from "../router/location";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import type {
@@ -50,7 +52,7 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
-import { FACE_SORT_OPTIONS } from "../components/faceSortOptions";
+import { FACE_SORT_OPTIONS, SUSPICIOUS_FACE_SORT } from "../components/faceSortOptions";
 import {
   FACE_PATH_CRITERION,
   FACE_PATH_MODIFIERS,
@@ -76,6 +78,7 @@ const FACE_CRITERIA: CriterionDefinition[] = [
   { id: "source", label: "Source Key", type: "string", filterKey: "primarySourceKeyCriterion" },
   { id: "hasCover", label: "Has Cover", type: "bool", filterKey: "hasCoverCriterion" },
   { id: "hasSuggestion", label: "Has Suggestion", type: "bool", filterKey: "hasSuggestionCriterion" },
+  { id: "suspicious", label: "Has Suspicious Appearances", type: "bool", filterKey: "suspiciousCriterion" },
   { id: "ignored", label: "Ignored", type: "bool", filterKey: "ignoredCriterion" },
   {
     id: "performers",
@@ -223,6 +226,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   const pathCriterion = readPathCriterion(filter.pathCriterion);
   const hasCoverCriterion = readBoolCriterion(filter.hasCoverCriterion);
   const hasSuggestionCriterion = readBoolCriterion(filter.hasSuggestionCriterion);
+  const suspiciousCriterion = readBoolCriterion(filter.suspiciousCriterion);
   const ignoredCriterion = readBoolCriterion(filter.ignoredCriterion);
   const detectionCountCriterion = readFaceCountCriterion(filter.detectionCountCriterion);
   const appearanceCountCriterion = readFaceCountCriterion(filter.appearanceCountCriterion);
@@ -247,6 +251,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   if (pathCriterion) next.pathCriterion = pathCriterion;
   if (hasCoverCriterion) next.hasCoverCriterion = hasCoverCriterion;
   if (hasSuggestionCriterion) next.hasSuggestionCriterion = hasSuggestionCriterion;
+  if (suspiciousCriterion) next.suspiciousCriterion = suspiciousCriterion;
   if (ignoredCriterion) next.ignoredCriterion = ignoredCriterion;
   if (detectionCountCriterion) next.detectionCountCriterion = detectionCountCriterion;
   if (appearanceCountCriterion) next.appearanceCountCriterion = appearanceCountCriterion;
@@ -330,8 +335,9 @@ export function FacesPage({ onNavigate }: Props) {
   const { hasPermission } = useAuth();
   const canReadPerformers = canReadEntity("performer", hasPermission);
   const canWriteFaces = canWriteEntity("face", hasPermission);
-  const [reviewingAssignments, setReviewingAssignments] = useState(false);
-  const assignmentCount = useAssignmentCount(canWriteFaces && canReadPerformers);
+  const { canGroupSuggestions } = useFaceCapabilities(canWriteFaces && canReadPerformers);
+  const canReviewSuspicious = canWriteFaces && canReadPerformers && canGroupSuggestions;
+  const suspiciousFaceCount = useSuspiciousFaceCount(canReviewSuspicious);
   const canDeleteFaces = canDeleteEntity("face", hasPermission);
   const defaultState = useMemo(() => {
     const savedFilter = getDefaultFilter("faces");
@@ -359,6 +365,7 @@ export function FacesPage({ onNavigate }: Props) {
   const pathCriterion = readPathCriterion(objectFilter.pathCriterion);
   const hasCoverCriterion = readBoolCriterion(objectFilter.hasCoverCriterion);
   const hasSuggestionCriterion = readBoolCriterion(objectFilter.hasSuggestionCriterion);
+  const suspiciousCriterion = readBoolCriterion(objectFilter.suspiciousCriterion);
   const ignoredCriterion = readBoolCriterion(objectFilter.ignoredCriterion);
   const detectionCountCriterion = readFaceCountCriterion(objectFilter.detectionCountCriterion);
   const appearanceCountCriterion = readFaceCountCriterion(objectFilter.appearanceCountCriterion);
@@ -383,6 +390,22 @@ export function FacesPage({ onNavigate }: Props) {
     [objectFilter.customFieldCriteria],
   );
   const sort = readFaceSort(filter.sort);
+  // Only offered to users who can review them, but always shown when set, so that it can be taken off again.
+  const filtersSuspicious = suspiciousCriterion != null;
+  const criteriaDefinitions = useMemo(
+    () =>
+      canReviewSuspicious || filtersSuspicious
+        ? FACE_CRITERIA
+        : FACE_CRITERIA.filter((criterion) => criterion.id !== "suspicious"),
+    [canReviewSuspicious, filtersSuspicious],
+  );
+  const sortOptions = useMemo(
+    () =>
+      canReviewSuspicious || sort === SUSPICIOUS_FACE_SORT
+        ? FACE_SORT_OPTIONS
+        : FACE_SORT_OPTIONS.filter((option) => option.value !== SUSPICIOUS_FACE_SORT),
+    [canReviewSuspicious, sort],
+  );
   const [comparison, setComparison] = useState<{ face: Face; suggestion: FaceTopSuggestion } | null>(null);
   const [batchCompareFaceIds, setBatchCompareFaceIds] = useState<number[]>([]);
   const [batchCompareIndex, setBatchCompareIndex] = useState(0);
@@ -404,6 +427,7 @@ export function FacesPage({ onNavigate }: Props) {
       pathModifier: pathCriterion?.modifier,
       hasCover: hasCoverCriterion?.value,
       hasSuggestion: hasSuggestionCriterion?.value,
+      suspicious: suspiciousCriterion?.value,
       ignored: ignoredCriterion?.value,
       detectionCount: detectionCountCriterion?.value,
       detectionCount2: detectionCountCriterion?.value2,
@@ -457,6 +481,7 @@ export function FacesPage({ onNavigate }: Props) {
       hasCoverCriterion?.value,
       hasSuggestionCriterion?.value,
       ignoredCriterion?.value,
+      suspiciousCriterion?.value,
       imageCountCriterion?.modifier,
       imageCountCriterion?.value,
       imageCountCriterion?.value2,
@@ -496,6 +521,15 @@ export function FacesPage({ onNavigate }: Props) {
         perPage: nextFilter.perPage ?? defaultState.filter.perPage ?? 40,
       }),
   });
+
+  // A comparison that finished in the background changes the filtered list along with the number on the button.
+  const refetchList = listData.refetch;
+  const listedCount = useRef(suspiciousFaceCount);
+  useEffect(() => {
+    const before = listedCount.current;
+    listedCount.current = suspiciousFaceCount;
+    if (filtersSuspicious && before != null && before !== suspiciousFaceCount) void refetchList();
+  }, [filtersSuspicious, refetchList, suspiciousFaceCount]);
 
   const items = listData.items;
   const totalCount = listData.totalCount;
@@ -694,6 +728,14 @@ export function FacesPage({ onNavigate }: Props) {
     setFilter({ ...filter, page: 1, sort: "video_count", direction: "desc" });
   }, [filter, setFilter, setObjectFilter]);
 
+  const showSuspicious = useCallback(() => {
+    setObjectFilter({ suspiciousCriterion: { value: true } });
+    setFilter({ ...filter, q: undefined, page: 1, sort: SUSPICIOUS_FACE_SORT, direction: "desc" });
+  }, [filter, setFilter, setObjectFilter]);
+
+  // Someone who asked for these faces wants to see what is wrong with them.
+  const opensSuspicious = suspiciousCriterion?.value === true;
+
   const deleteComparedFaceMutation = useMutation({
     mutationFn: (faceId: number) => faces.delete(faceId),
     onSuccess: () => {
@@ -758,16 +800,6 @@ export function FacesPage({ onNavigate }: Props) {
     setComparison(null);
   }, [batchComparableFaces]);
 
-  if (reviewingAssignments && canWriteFaces && canReadPerformers)
-    return (
-      <div className="space-y-4 p-4">
-        <button type="button" className="text-sm text-accent" onClick={() => setReviewingAssignments(false)}>
-          Back to Faces
-        </button>
-        <h1 className="text-xl font-semibold">Suspicious assignments</h1>
-        <AssignmentReview />
-      </div>
-    );
   return (
     <>
       <ListPage
@@ -781,13 +813,14 @@ export function FacesPage({ onNavigate }: Props) {
             >
               Recurring, not identified
             </button>
-            {assignmentCount ? (
+            {suspiciousFaceCount ? (
               <button
                 type="button"
                 className="rounded-lg border border-border px-3 py-1.5 text-sm text-accent hover:bg-card-hover"
-                onClick={() => setReviewingAssignments(true)}
+                title="Linked faces with appearances that may show someone else"
+                onClick={showSuspicious}
               >
-                Suspicious assignments ({assignmentCount})
+                Suspicious faces ({suspiciousFaceCount.toLocaleString()})
               </button>
             ) : null}
           </>
@@ -803,7 +836,7 @@ export function FacesPage({ onNavigate }: Props) {
         onRetry={() => {
           void listData.refetch();
         }}
-        sortOptions={FACE_SORT_OPTIONS}
+        sortOptions={sortOptions}
         displayMode={displayMode}
         onDisplayModeChange={setDisplayMode}
         showClearAllObjectFilters={false}
@@ -814,7 +847,7 @@ export function FacesPage({ onNavigate }: Props) {
         onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
         selectAllMatchingLabel="Select shown"
         infiniteScroll={listData.infiniteScroll}
-        criteriaDefinitions={FACE_CRITERIA}
+        criteriaDefinitions={criteriaDefinitions}
         objectFilter={appliedObjectFilter}
         onObjectFilterChange={handleObjectFilterChange}
         selectedIds={selectedIds}
@@ -910,8 +943,9 @@ export function FacesPage({ onNavigate }: Props) {
               <FaceTile
                 face={face}
                 onClick={(toggleOptions) =>
-                  selecting ? toggle(face.id, toggleOptions) : onNavigate({ page: "face", id: face.id })
+                  selecting ? toggle(face.id, toggleOptions) : onNavigate(faceRoute(face.id, opensSuspicious))
                 }
+                appearanceView={opensSuspicious ? "suspicious" : undefined}
                 selected={selectedIds.has(face.id)}
                 onSelect={(toggleOptions) => toggle(face.id, toggleOptions)}
                 selecting={selecting}
@@ -938,6 +972,7 @@ export function FacesPage({ onNavigate }: Props) {
         ) : (
           <FaceListTable
             faces={items}
+            opensSuspicious={opensSuspicious}
             onNavigate={onNavigate}
             canReadPerformers={canReadPerformers}
             canWriteFaces={canWriteFaces}
@@ -1139,8 +1174,15 @@ export function FacesPage({ onNavigate }: Props) {
   );
 }
 
+function faceRoute(id: number, suspicious: boolean): Route {
+  return suspicious
+    ? { page: "face", id, detailTab: "appearances", appearanceView: "suspicious" }
+    : { page: "face", id };
+}
+
 function FaceListTable({
   faces,
+  opensSuspicious,
   onNavigate,
   canReadPerformers,
   canWriteFaces,
@@ -1153,6 +1195,7 @@ function FaceListTable({
   selecting,
 }: {
   faces: Face[];
+  opensSuspicious: boolean;
   onNavigate: (r: any) => void;
   canReadPerformers: boolean;
   canWriteFaces: boolean;
@@ -1180,6 +1223,7 @@ function FaceListTable({
           <FaceListRow
             key={face.id}
             face={face}
+            route={faceRoute(face.id, opensSuspicious)}
             onNavigate={onNavigate}
             canReadPerformers={canReadPerformers}
             canWriteFaces={canWriteFaces}
@@ -1227,6 +1271,7 @@ function useFaceListDensity(): FaceListDensity {
 
 function FaceListRow({
   face,
+  route,
   onNavigate,
   canReadPerformers,
   canWriteFaces,
@@ -1240,6 +1285,7 @@ function FaceListRow({
   density,
 }: {
   face: Face;
+  route: Route;
   onNavigate: (r: any) => void;
   canReadPerformers: boolean;
   canWriteFaces: boolean;
@@ -1260,8 +1306,8 @@ function FaceListRow({
       className={`group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
     >
       <RouteCardLinkOverlay
-        route={{ page: "face", id: face.id }}
-        onClick={() => onNavigate({ page: "face", id: face.id })}
+        route={route}
+        onClick={() => onNavigate(route)}
         label={`Open face ${title}`}
         disabled={selecting}
         selectionSafeZone

@@ -45,227 +45,6 @@ public sealed class FaceSuggestionControllerTests
         Assert.Null(saved.TopSuggestionConfidence);
     }
 
-    [Fact]
-    public async Task AssignmentReview_FindsMixedAndWeakLinksWithoutAnotherPerformer()
-    {
-        await using var scope = await CreateContextAsync();
-        var db = scope.Context;
-        var ct = TestContext.Current.CancellationToken;
-        var owner = new Performer { Name = "Assigned" };
-        Face Main() => new() { Performer = owner };
-        var main = Main();
-        var mixed = Main();
-        var weak = Main();
-        var sparse = Main();
-        db.AddRange(main, mixed, weak, sparse);
-        db.AddRange(Enumerable.Range(1, 10).Select(id => new Video { Id = id, Title = $"Video {id}" }));
-        await db.SaveChangesAsync(ct);
-        int sequence = 0;
-        FaceAppearance Add(Face face, int host, float[] vector)
-        {
-            var key = $"sample-{++sequence}";
-            var meta = System.Text.Json.JsonSerializer.SerializeToDocument(new { assetId = host.ToString(), trackKey = key });
-            var a = new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Video,
-                HostId = host, SourceRunId = $"run-{host}", SourceKey = "test", GroupKey = key, Payload = meta };
-            db.Add(a);
-            db.Add(new Embedding { HostId = face.Id, HostType = EmbeddingHostType.Face,
-                Modality = EmbeddingModality.Face, Kind = "face", Dim = vector.Length, Vector = new(vector),
-                SourceKey = "test", SourceRunId = a.SourceRunId, Meta = meta });
-            return a;
-        }
-        for (var host = 1; host <= 5; host++)
-            Add(main, host, [1, 0, 0]);
-        var strong = Add(mixed, 6, [1, 0, 0]);
-        Add(mixed, 7, [0, 1, 0]);
-        Add(mixed, 7, [0, 1, 0]);
-        Add(mixed, 7, [.3f, 1, 0]);
-        Add(weak, 8, [0, 0, 1]);
-        Add(weak, 9, [0, 0, 1]);
-        Add(sparse, 10, [0, 1, 0]);
-        Add(sparse, 10, [0, 1, 0]);
-        await db.SaveChangesAsync(ct);
-        var worker = new FaceAssignmentReview();
-        await worker.RefreshAsync(db, ct);
-        db.ChangeTracker.Clear();
-        var exchange = new Cove.Plugins.ExtensionServiceExchange();
-        exchange.Publish<IFaceReviewEvidenceProvider>("test", new ReviewEvidence());
-        var controller = CreateController(db, scope.PrincipalAccessor, null, exchange);
-        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
-        async Task<PaginatedResponse<FacesController.AssignmentEvidence>> Page(int? performer = null)
-            => Assert.IsType<PaginatedResponse<FacesController.AssignmentEvidence>>(Assert.IsType<OkObjectResult>(
-                (await controller.GetAssignments(performer, ct: ct)).Result).Value);
-        Assert.Equal(2, (await Page()).TotalCount);
-        var rows = (await Page(owner.Id)).Items;
-        Assert.Equal([mixed.Id, weak.Id], rows.Select(r => r.FaceId));
-        Assert.Equal("mixed", rows[0].Concern);
-        Assert.Equal("weakLink", rows[1].Concern);
-        Assert.Null(rows[0].OtherPerformerId);
-        Assert.Equal(4, rows[0].SampleCount);
-        Assert.Equal(2, rows[0].FileCount);
-        Assert.Equal(strong.Id, rows[0].Samples.First().AppearanceId);
-        Assert.IsType<BadRequestObjectResult>((await controller.MoveAssignment(mixed.Id, rows[0].Id, false, ct, [strong.Id])).Result);
-        Assert.IsType<BadRequestObjectResult>((await controller.MoveAssignment(mixed.Id, rows[0].Id, true, ct, [rows[1].Samples[0].AppearanceId])).Result);
-        var arrival = Add(weak, 6, [1, 0, 0]);
-        await db.SaveChangesAsync(ct);
-        Assert.IsType<ConflictObjectResult>((await controller.Link(weak.Id,
-            new FaceLinkDto(null) { AssignmentFindingId = rows[1].Id, AssignmentVersion = rows[1].AssignmentVersion }, ct)).Result);
-        db.Remove(arrival);
-        await db.SaveChangesAsync(ct);
-        Assert.IsType<NoContentResult>(await controller.KeepAssignment(owner.Id, rows[1].Id, ct));
-        Assert.Single((await Page()).Items);
-        await db.FaceAppearances.Where(a => a.Id == strong.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.FaceId, main.Id), ct);
-        Assert.Empty((await Page()).Items);
-        Assert.IsType<NotFoundResult>((await controller.MoveAssignment(mixed.Id, rows[0].Id, true, ct, [strong.Id])).Result);
-        Assert.IsType<ConflictObjectResult>((await controller.Link(mixed.Id, new FaceLinkDto(null) { AssignmentFindingId = rows[0].Id }, ct)).Result);
-        await worker.RefreshAsync(db, ct);
-        Assert.Empty((await Page()).Items);
-
-        Add(main, 8, [0, 1, 0]);
-        Add(main, 9, [0, 1, 0]);
-        await db.SaveChangesAsync(ct);
-        await worker.RefreshAsync(db, ct);
-        var repeated = Assert.Single((await Page()).Items);
-        Assert.Equal(main.Id, repeated.FaceId);
-        Assert.Equal("mixed", repeated.Concern);
-        Assert.Equal(6, repeated.Samples.Count);
-        db.ChangeTracker.Clear();
-        await new FaceAssignmentReview().RefreshAsync(db, ct);
-        Assert.Equal(repeated.Id, Assert.Single((await Page()).Items).Id);
-        var editor = new StubOccurrenceEditor(db, [], [], []);
-        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
-        var picks = repeated.Samples.Where(s => s.Similarity < .1).Select(s => s.AppearanceId).ToArray();
-        Assert.Equal(2, picks.Length);
-        Assert.IsType<OkObjectResult>((await controller.MoveAssignment(main.Id, repeated.Id, true, ct, picks)).Result);
-        Assert.Equal(2, editor.Calls.Count);
-        Assert.Contains("split:video:8", editor.Calls);
-        Assert.Contains("split:video:9", editor.Calls);
-    }
-
-    // Joining the two tables on keys inside the JSON made PostgreSQL read every appearance of a face again for each
-    // of its samples, so a face with thousands of appearances took longer to review than a request may last.
-    [Fact]
-    public async Task AssignmentReview_NeverPairsAppearancesWithSamplesInOneQuery()
-    {
-        var commands = new CommandTextRecorder();
-        await using var scope = await CreateContextAsync(commands);
-        commands.Texts.Clear();
-
-        await new FaceAssignmentReview().RefreshAsync(scope.Context, TestContext.Current.CancellationToken);
-
-        Assert.Contains(commands.Texts, text => text.Contains("face_appearances"));
-        Assert.Contains(commands.Texts, text => text.Contains("embeddings"));
-        Assert.DoesNotContain(commands.Texts, text => text.Contains("face_appearances") && text.Contains("embeddings"));
-    }
-
-    private sealed class CommandTextRecorder : DbCommandInterceptor
-    {
-        public List<string> Texts { get; } = [];
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
-            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        {
-            Texts.Add(command.CommandText);
-            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
-        }
-    }
-
-    [Fact]
-    public async Task AssignmentReview_RequiresIndependentEvidenceAndRetiresMovedTracks()
-    {
-        await using var scope = await CreateContextAsync();
-        var db = scope.Context;
-        var ct = TestContext.Current.CancellationToken;
-        var source = new Face { Performer = new Performer { Name = "Assigned" } };
-        var other = new Face { Performer = new Performer { Name = "Alternative" } };
-        db.AddRange(Enumerable.Range(1, 4).Select(id => new Video { Id = id, Title = $"Example {id}" }));
-        db.AddRange(source, other);
-        await db.SaveChangesAsync(ct);
-
-        FaceAppearance Add(Face face, int host, string key, float[] vector, string kind = "test")
-        {
-            var meta = System.Text.Json.JsonSerializer.SerializeToDocument(new { assetId = host.ToString(), trackKey = key });
-            var appearance = new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Video,
-                HostId = host, SourceRunId = $"run-{host}", SourceKey = "test", GroupKey = key, Payload = meta };
-            db.Add(appearance);
-            db.Add(new Embedding { HostId = face.Id, HostType = EmbeddingHostType.Face,
-                Modality = EmbeddingModality.Face, Kind = kind, Dim = vector.Length, Vector = new(vector),
-                SourceKey = "test", SourceRunId = appearance.SourceRunId, Meta = meta });
-            return appearance;
-        }
-
-        Add(source, 1, "one", [1, 0]);
-        Add(source, 1, "two", [1, 0]);
-        Add(source, 1, "three", [1, 0]);
-        var flagged = Add(source, 1, "four", [0, 1]);
-        Add(source, 2, "zero", [0, 0]);
-        Add(other, 1, "same-file", [0, 1]);
-        Add(other, 2, "one", [0, 1]);
-        Add(other, 2, "two", [0, 1]);
-        Add(other, 3, "one", [0, 1]);
-        Add(other, 5, "missing-host", [0, 1]);
-        Add(other, 4, "incompatible", [0, 1], "different");
-        await db.SaveChangesAsync(ct);
-        var worker = new FaceAssignmentReview();
-        await worker.RefreshAsync(db, ct);
-        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
-
-        Add(other, 4, "one", [0, 1]);
-        var rival = new Face { Performer = new Performer { Name = "Tied alternative" } };
-        db.Add(rival);
-        await db.SaveChangesAsync(ct);
-        foreach (var host in new[] { 2, 3, 4 })
-            Add(rival, host, "same", [0, 1]);
-        await db.SaveChangesAsync(ct);
-        await worker.RefreshAsync(db, ct);
-        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
-
-        rival.Ignored = true;
-        var corroborating = Add(source, 2, "independent", [0, 1]);
-        await db.SaveChangesAsync(ct);
-        await worker.RefreshAsync(db, ct);
-        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
-
-        db.Remove(corroborating);
-        await db.SaveChangesAsync(ct);
-        await worker.RefreshAsync(db, ct);
-        db.ChangeTracker.Clear();
-        var exchange = new Cove.Plugins.ExtensionServiceExchange();
-        exchange.Publish<IFaceReviewEvidenceProvider>("test", new ReviewEvidence());
-        var controller = CreateController(db, scope.PrincipalAccessor, null, exchange);
-        var performer = source.PerformerId!.Value;
-        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
-        Assert.IsType<ForbidResult>((await controller.GetAssignments(performer, ct: ct)).Result);
-        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
-        async Task<PaginatedResponse<FacesController.AssignmentEvidence>> Page()
-            => Assert.IsType<PaginatedResponse<FacesController.AssignmentEvidence>>(Assert.IsType<OkObjectResult>(
-                (await controller.GetAssignments(performer, ct: ct)).Result).Value);
-        var row = Assert.Single((await Page()).Items);
-        Assert.Equal(3, row.SupportingFiles);
-        Assert.Equal(other.PerformerId, row.OtherPerformerId);
-        Assert.Equal(flagged.Id, (await db.Set<FaceAssignmentFinding>().SingleAsync(ct)).AppearanceId);
-        Assert.IsType<NoContentResult>(await controller.KeepAssignment(performer, row.Id, ct));
-        Assert.Empty((await Page()).Items);
-        SetCurrentUser(scope.PrincipalAccessor, 11, "linker", administrator: true);
-        Assert.Single((await Page()).Items);
-        var editor = new StubOccurrenceEditor(db, [], [], []);
-        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
-        var ambiguous = new FaceAppearance { FaceId = source.Id, HostId = 1, HostType = FaceAppearanceHostType.Video,
-            GroupKey = "FOUR", SourceRunId = "previous" };
-        db.Add(ambiguous);
-        await db.SaveChangesAsync(ct);
-        Assert.IsType<ConflictObjectResult>((await controller.MoveAssignment(source.Id, row.Id, true, ct)).Result);
-        Assert.Empty(editor.Calls);
-        db.Remove(ambiguous);
-        await db.SaveChangesAsync(ct);
-        Assert.IsType<OkObjectResult>((await controller.MoveAssignment(source.Id, row.Id, true, ct)).Result);
-        Assert.Equal("split:video:1", Assert.Single(editor.Calls));
-        await db.FaceAppearances.Where(a => a.Id == flagged.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.FaceId, other.Id), ct);
-        Assert.Empty((await Page()).Items);
-        Assert.IsType<NotFoundResult>((await controller.MoveAssignment(source.Id, row.Id, false, ct)).Result);
-        await worker.RefreshAsync(db, ct);
-        Assert.Empty(await db.Set<FaceAssignmentFinding>().ToListAsync(ct));
-    }
-
     private sealed class ReviewEvidence : IFaceReviewEvidenceProvider
     {
         public Dictionary<int, FaceReviewSupport> Matches { get; } = [];
@@ -1895,6 +1674,89 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal((EventType.PerformerFacesLinked, performer.Id), (announced.Event.Type, announced.Event.EntityId));
         Assert.Equal([keptFaceId], Assert.IsType<int[]>(Assert.IsType<Dictionary<string, object?>>(announced.Event.Entity)["faceIds"]));
         Assert.Equal(1, announced.MergedFaceCount);
+    }
+
+    // A long move is sent in parts, which must still leave one person on one face. A face that is no longer the
+    // performer's, for example because someone linked it elsewhere in the meantime, is not joined.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoveAppearances_CombinesALaterPartIntoTheFaceOfAnEarlierOne(bool stillLinkedToThePerformer)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Named Performer" };
+        var someoneElse = new Performer { Name = "Someone Else" };
+        var source = new Face { Label = "Mixed" };
+        var kept = new Face { Label = "Kept", Performer = stillLinkedToThePerformer ? performer : someoneElse };
+        var earlier = new Face { Label = "Created by the first part", Performer = kept.Performer, MergedIntoFace = kept };
+        context.AddRange(performer, someoneElse, source, kept, earlier);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        // The second file matches the face that the first part created.
+        var editor = new StubOccurrenceEditor(context, existingFaceIdByHostId: new() { [20] = kept.Id }, alreadyMovedHostIds: [], failingHostIds: []);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, new EventBus(), exchange);
+
+        var request = new FaceMoveAppearancesDto(
+            [new FaceMoveAppearancesHostDto("video", 10, ["track-a"]), new FaceMoveAppearancesHostDto("video", 20, ["track-b"])],
+            performer.Id)
+        { CombineWithFaceId = earlier.Id };
+        var ok = Assert.IsType<OkObjectResult>((await controller.MoveAppearances(source.Id, request, ct)).Result);
+        var outcomes = Assert.IsType<FaceMoveAppearancesResultDto>(ok.Value).Outcomes;
+
+        Assert.All(outcomes, outcome => Assert.Null(outcome.Error));
+        Assert.Equal(performer.Name, outcomes[0].LinkedPerformerName);
+        Assert.Equal(stillLinkedToThePerformer ? performer.Name : null, outcomes[1].LinkedPerformerName);
+        var created = await context.Faces.AsNoTracking().IgnoreQueryFilters().SingleAsync(face => face.Label == "New from 10", ct);
+        Assert.Equal(performer.Id, created.PerformerId);
+        Assert.Equal(stillLinkedToThePerformer ? kept.Id : null, created.MergedIntoFaceId);
+        Assert.Equal(stillLinkedToThePerformer ? kept.Id : created.Id, outcomes[0].TargetFaceId);
+    }
+
+    // A group key is only a number within a file. After another analysis it can stand for someone else, and two
+    // analyses can both have used it, so a move that names appearances takes nothing when the keys do not match them.
+    [Fact]
+    public async Task MoveAppearances_MovesNothingWhenTheKeysNoLongerNameTheChosenAppearances()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var source = new Face { Label = "Mixed" };
+        context.Faces.Add(source);
+        await context.SaveChangesAsync(ct);
+        FaceAppearance Appearance(int hostId, string key, string run = "first")
+            => new() { FaceId = source.Id, HostType = FaceAppearanceHostType.Video, HostId = hostId, SourceKey = "test", SourceRunId = run, GroupKey = key };
+        var current = Appearance(10, "face-1");
+        var beside = Appearance(10, "face-2");
+        var twice = Appearance(20, "face-1");
+        context.AddRange(current, beside, twice, Appearance(20, "FACE-1", "second"), Appearance(30, "face-1", "second"));
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var editor = new StubOccurrenceEditor(context, existingFaceIdByHostId: [], alreadyMovedHostIds: [], failingHostIds: []);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, new EventBus(), exchange);
+        static FaceMoveAppearancesHostDto Move(int hostId, params int[] ids) => new("video", hostId, ["face-1"]) { AppearanceIds = ids };
+
+        var request = new FaceMoveAppearancesDto([Move(10, current.Id), Move(20, twice.Id), Move(30, 999999), Move(10, current.Id, beside.Id)]);
+        var ok = Assert.IsType<OkObjectResult>((await controller.MoveAppearances(source.Id, request, ct)).Result);
+        var outcomes = Assert.IsType<FaceMoveAppearancesResultDto>(ok.Value).Outcomes;
+
+        Assert.Equal(["split:video:10"], editor.Calls);
+        Assert.Null(outcomes[0].Error);
+        Assert.All(outcomes.Skip(1), outcome => Assert.Contains("changed after you selected them", outcome.Error));
+
+        var unnamed = new FaceMoveAppearancesDto([new FaceMoveAppearancesHostDto("video", 10) { AppearanceIds = [current.Id] }]);
+        Assert.IsType<BadRequestObjectResult>((await controller.MoveAppearances(source.Id, unnamed, ct)).Result);
     }
 
     // Stands in for the extension that owns face occurrences: every move lands on a new face unless the host is

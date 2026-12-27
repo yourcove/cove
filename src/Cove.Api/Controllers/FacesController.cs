@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Data;
 using System.Text.Json;
+using Cove.Api.Middleware;
 using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
@@ -221,7 +222,7 @@ public partial class FacesController(
         if (request?.Moves is not { Count: > 0 })
             return BadRequest(new { error = "At least one video or image to move appearances on is required." });
 
-        var moves = new List<(string HostType, int HostId, IReadOnlyList<string> GroupKeys)>();
+        var moves = new List<(string HostType, int HostId, IReadOnlyList<string> GroupKeys, IReadOnlyList<int>? AppearanceIds)>();
         foreach (var move in request.Moves)
         {
             var normalizedHostType = NormalizeOccurrenceHostType(move?.HostType);
@@ -230,7 +231,9 @@ public partial class FacesController(
             // Naming no appearances means all of them; an empty list is more likely a caller's mistake.
             if (move.GroupKeys is { Count: 0 })
                 return BadRequest(new { error = "A move that names appearances needs at least one groupKey. Leave groupKeys out to move everything the face has there." });
-            moves.Add((normalizedHostType, move.HostId, move.GroupKeys ?? []));
+            if (move.AppearanceIds is not null && move.GroupKeys is null)
+                return BadRequest(new { error = "A move with appearanceIds also needs the groupKeys that name them." });
+            moves.Add((normalizedHostType, move.HostId, move.GroupKeys ?? [], move.AppearanceIds));
         }
 
         if (!await db.Faces.AnyAsync(face => face.Id == id, cancellationToken))
@@ -248,7 +251,7 @@ public partial class FacesController(
         // between the moves and the link would leave new faces behind that nobody was told about.
         var outcomes = new List<FaceMoveAppearancesOutcomeDto>();
         var anyMoved = false;
-        foreach (var (hostType, hostId, groupKeys) in moves)
+        foreach (var (hostType, hostId, groupKeys, appearanceIds) in moves)
         {
             FaceMoveAppearancesOutcomeDto Outcome(int? targetFaceId = null, bool createdNewFace = false, bool alreadyMoved = false, string? error = null)
                 => new(hostType, hostId, targetFaceId, createdNewFace, alreadyMoved, null, error);
@@ -258,6 +261,11 @@ public partial class FacesController(
                 FaceOccurrenceSplitResultDto? split = null;
                 if (groupKeys.Count > 0)
                 {
+                    if (appearanceIds is not null && !await StillNamedByAsync(id, hostType, hostId, groupKeys, appearanceIds))
+                    {
+                        outcomes.Add(Outcome(error: "The appearances here changed after you selected them. Clear them, then select them again."));
+                        continue;
+                    }
                     split = await editor.SplitAsync(id, hostType, hostId, groupKeys, CancellationToken.None);
                     if (!split.FaceFound)
                     {
@@ -355,11 +363,14 @@ public partial class FacesController(
         }
 
         // Naming one person for all of them says the new faces are the same person, so they become one face. The
-        // one kept is a face that was linked, so the face users see carries the link; one whose link failed still
-        // joins it.
-        if (createdFaceIds.Length > 1)
+        // one kept is the face an earlier part of this move created, or else one that was linked, so the face users
+        // see carries the link; one whose link failed still joins it.
+        var earlierFaceId = await FindEarlierMoveFaceAsync(request.CombineWithFaceId, performer.Id);
+        if (earlierFaceId is int joined)
+            Note(joined, outcome => outcome with { LinkedPerformerName = performer.Name });
+        if (createdFaceIds.Length > (earlierFaceId is null ? 1 : 0))
         {
-            var keptFaceId = linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0];
+            var keptFaceId = earlierFaceId ?? (linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0]);
             foreach (var otherFaceId in createdFaceIds.Where(faceId => faceId != keptFaceId))
             {
                 string? mergeError;
@@ -387,6 +398,32 @@ public partial class FacesController(
         return Ok(new FaceMoveAppearancesResultDto(outcomes));
     }
 
+    // The occurrence editor takes the keys in any case. A face that has nothing left on the host is for the editor to report.
+    private async Task<bool> StillNamedByAsync(int faceId, string hostType, int hostId, IReadOnlyList<string> groupKeys, IReadOnlyList<int> appearanceIds)
+    {
+        var type = hostType == "video" ? FaceAppearanceHostType.Video : FaceAppearanceHostType.Image;
+        var present = await db.FaceAppearances.AsNoTracking().Where(a => a.FaceId == faceId && a.HostType == type && a.HostId == hostId)
+            .Select(a => new { a.Id, a.GroupKey }).ToListAsync(CancellationToken.None);
+        return present.Count == 0 || present.Where(a => groupKeys.Contains(a.GroupKey, StringComparer.OrdinalIgnoreCase))
+            .Select(a => a.Id).ToHashSet().SetEquals(appearanceIds);
+    }
+
+    // A provider may have merged the face away since, and a user may have linked it to someone else.
+    private async Task<int?> FindEarlierMoveFaceAsync(int? faceId, int performerId)
+    {
+        for (var step = 0; faceId is int id && step < 8; step++)
+        {
+            var face = await db.Faces.AsNoTracking().Where(item => item.Id == id)
+                .Select(item => new { item.PerformerId, item.MergedIntoFaceId }).FirstOrDefaultAsync(CancellationToken.None);
+            if (face is null)
+                return null;
+            if (face.MergedIntoFaceId is null)
+                return face.PerformerId == performerId ? id : null;
+            faceId = face.MergedIntoFaceId;
+        }
+        return null;
+    }
+
     [HttpGet]
     public async Task<ActionResult<PaginatedResponse<FaceDto>>> List(
         [FromQuery] string? q = null,
@@ -406,6 +443,7 @@ public partial class FacesController(
         [FromQuery] string? pathModifier = null,
         [FromQuery] bool? hasCover = null,
         [FromQuery] bool? hasSuggestion = null,
+        [FromQuery] bool? suspicious = null,
         [FromQuery] int? detectionCount = null,
         [FromQuery] int? detectionCount2 = null,
         [FromQuery] string? detectionCountModifier = null,
@@ -457,6 +495,7 @@ public partial class FacesController(
             PathCriterion = pathCriterion,
             HasCoverCriterion = BuildBoolCriterion(hasCover),
             HasSuggestionCriterion = BuildBoolCriterion(hasSuggestion),
+            SuspiciousCriterion = BuildBoolCriterion(suspicious),
             DetectionCountCriterion = BuildIntCriterion(detectionCount, detectionCount2, detectionCountModifier),
             AppearanceCountCriterion = BuildIntCriterion(appearanceCount, appearanceCount2, appearanceCountModifier),
             FrameSampleCountCriterion = BuildIntCriterion(frameSampleCount, frameSampleCount2, frameSampleCountModifier),
@@ -477,12 +516,15 @@ public partial class FacesController(
             Page = page,
             PerPage = perPage,
         };
+        if (!CanListSuspicious(filter, findFilter))
+            return Forbid();
 
         return Ok(await FindFacePageAsync(filter, findFilter, cancellationToken));
     }
 
     /// <summary>POST-based filtered query supporting advanced criteria (JSON body).</summary>
     [HttpPost("find")]
+    [LeavesFacesUnchanged]
     public async Task<ActionResult<PaginatedResponse<FaceDto>>> FindPost([FromBody] FilteredQueryRequest<FaceFilter> req, CancellationToken cancellationToken)
     {
         var filter = req.ObjectFilter ?? new FaceFilter();
@@ -490,6 +532,8 @@ public partial class FacesController(
             return Forbid();
 
         var findFilter = req.FindFilter ?? new FindFilter();
+        if (!CanListSuspicious(filter, findFilter))
+            return Forbid();
         findFilter.Page = Math.Max(findFilter.Page, 1);
         // PerPage <= 0 is a count-only request; otherwise the page is capped like the GET list.
         if (findFilter.PerPage > 0)
@@ -1599,8 +1643,9 @@ public partial class FacesController(
         {
             if (ReviewEvidenceProvider() is null || principalAccessor?.Current?.UserId is not int reviewer)
                 return Forbid();
-            if (!await CurrentFindings(reviewer, face.PerformerId).AnyAsync(x => x.Id == findingId && x.FaceId == id
-                    && x.Concern != null, cancellationToken)
+            // Only a doubt about the face as a whole is a reason to relink all of it from the review.
+            if (!await SuspiciousFindings(reviewer, face.PerformerId, id).AnyAsync(x => x.Id == findingId
+                    && db.Set<FaceAssignmentSummary>().Any(s => s.FaceId == id && s.Concern != null), cancellationToken)
                 || dto.AssignmentVersion != (await AssignmentVersions([id], cancellationToken))[id])
                 return Conflict(new { error = "The face assignment changed. Refresh the review." });
         }

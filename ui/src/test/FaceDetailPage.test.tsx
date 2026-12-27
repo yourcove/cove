@@ -17,11 +17,12 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     similar: vi.fn(),
     review: vi.fn(),
     assignments: vi.fn(),
-    moveAssignment: vi.fn(),
+    suspiciousAppearances: vi.fn(),
+    similarAppearances: vi.fn(),
     held: vi.fn(),
     mergeHeld: vi.fn(),
     detectionCropUrl: (id: number) => "/crop/" + id,
-    keepAssignment: vi.fn(),
+    keepSuspiciousAppearances: vi.fn(),
     appearances: vi.fn(),
     appearanceGroups: vi.fn(),
     detections: vi.fn(),
@@ -1202,6 +1203,19 @@ describe("FaceDetailPage", () => {
     await waitFor(() => expect(mockFaces.mergeHeld).toHaveBeenCalledWith(12, 33, 7));
   });
 
+  const suspicious = (appearanceId: number, overrides: object = {}) => ({
+    appearanceId,
+    hostType: "video",
+    hostId: appearanceId,
+    title: "Video " + appearanceId,
+    seconds: 75,
+    detectionId: 1000 + appearanceId,
+    groupKey: "track-" + appearanceId,
+    similarity: -0.07,
+    supportingFiles: 0,
+    ...overrides,
+  });
+
   function showDisagreement(concern: "mixed" | "weakLink") {
     mockLinkedFaceWithSimilar([]);
     mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true, canEditOccurrences: true });
@@ -1216,42 +1230,50 @@ describe("FaceDetailPage", () => {
           performerName: "Jane Doe",
           concern,
           assignmentVersion: "revision",
-          ownDetectionId: 55,
-          sampleCount: 4,
-          fileCount: 2,
-          samples: [
-            {
-              appearanceId: 20,
-              detectionId: 44,
-              hostType: "video",
-              hostId: 5,
-              seconds: 75,
-              similarity: concern === "mixed" ? 0.69 : 0.1,
-            },
-            { appearanceId: 21, detectionId: 45, hostType: "image", hostId: 6, similarity: -0.07, flagged: true },
-          ],
+          referenceDetectionId: 55,
+          suspiciousCount: 99,
+          comparedCount: 1098,
+          preview: [suspicious(20), suspicious(21), suspicious(22, { hostType: "image", seconds: null })],
         },
       ],
     });
     window.history.replaceState(null, "", "/face/7?tab=review&searchMode=assignments");
-    renderPage();
+    return renderPage();
   }
 
-  it("shows a mixed face without an alternative and separates only selected examples after confirmation", async () => {
-    mockFaces.moveAssignment.mockResolvedValue({ outcomes: [{ createdNewFace: true }] });
-    showDisagreement("mixed");
-    expect(await screen.findByText(/Possible mixed identity/)).toBeInTheDocument();
-    expect(screen.getByText(/Compared 4 samples from 2 files/)).toBeInTheDocument();
-    expect(screen.getByAltText("Closest sample")).toHaveAttribute("src", "/crop/44");
-    expect(screen.getByAltText("Weakest sample")).toHaveAttribute("src", "/crop/45");
-    expect(screen.getByRole("link", { name: /1:15/ })).toHaveAttribute("href", "/video/5?t=75");
-    expect(screen.queryByText(/Move weakest/)).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select sample 1" }));
-    expect(screen.getByRole("button", { name: "Change performer for whole face" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Separate selected (1)" }));
-    expect(mockFaces.moveAssignment).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Separate selected" }));
-    await waitFor(() => expect(mockFaces.moveAssignment).toHaveBeenCalledWith(17, 33, true, [20]));
+  it("shows a face with many suspicious appearances once and leads to their review", async () => {
+    mockFaces.keepSuspiciousAppearances.mockResolvedValue({ keptCount: 99 });
+    const { onNavigate } = showDisagreement("mixed");
+    expect(await screen.findAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText(/Possible mixed identity/)).toBeInTheDocument();
+    expect(screen.getByText("99 suspicious of 1,098 compared")).toBeInTheDocument();
+    expect(screen.getByAltText("Reference")).toHaveAttribute("src", "/crop/55");
+    expect(screen.getAllByAltText("Similarity").map((image) => image.getAttribute("src"))).toEqual([
+      "/crop/1020",
+      "/crop/1021",
+      "/crop/1022",
+    ]);
+    // The previews only inform: three pictures cannot decide what happens to the others.
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Separate|Move/ })).toBeNull();
+
+    const review = screen.getByRole("link", { name: "Review 99 appearances" });
+    expect(review).toHaveAttribute("href", "/face/17?tab=appearances&show=suspicious");
+    fireEvent.click(review);
+    expect(onNavigate).toHaveBeenCalledWith({
+      page: "face",
+      id: 17,
+      detailTab: "appearances",
+      appearanceView: "suspicious",
+    });
+
+    // Keeping all of them hides many appearances nobody looked at, so it asks first.
+    fireEvent.click(screen.getByRole("button", { name: "Keep assignment" }));
+    expect(mockFaces.keepSuspiciousAppearances).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Keep assignment" }));
+    await waitFor(() =>
+      expect(mockFaces.keepSuspiciousAppearances).toHaveBeenCalledWith(17, { all: true, expectedCount: 99 }),
+    );
   });
 
   it("confirms a whole-face performer change separately from moving a track", async () => {
@@ -1281,21 +1303,26 @@ describe("FaceDetailPage", () => {
     const finding = {
       id: 33,
       faceId: 7,
-      hostType: "video",
-      hostId: 8,
       performerId: 12,
       performerName: "Jane Doe",
-      detectionId: 44,
-      ownDetectionId: 45,
-      otherDetectionId: 46,
-      otherPerformerId: 13,
-      otherName: "Other performer",
-      supportingFiles: 4,
+      suspiciousCount: 1,
+      comparedCount: 9,
+      referenceDetectionId: 45,
+      preview: [
+        suspicious(8, {
+          detectionId: 44,
+          otherDetectionId: 46,
+          otherPerformerId: 13,
+          otherName: "Other performer",
+          supportingFiles: 4,
+        }),
+      ],
     };
     let kept = false;
     mockFaces.assignments.mockImplementation(async () => ({ items: kept ? [] : [finding], totalCount: kept ? 0 : 1 }));
-    mockFaces.keepAssignment.mockImplementation(async () => {
+    mockFaces.keepSuspiciousAppearances.mockImplementation(async () => {
       kept = true;
+      return { keptCount: 1 };
     });
     window.history.replaceState(null, "", "/face/7?tab=review");
     renderPage();
@@ -1309,10 +1336,381 @@ describe("FaceDetailPage", () => {
     expect(screen.getByRole("link", { name: "Inspect source" })).toHaveAttribute("target", "_blank");
     expect(screen.queryByRole("region", { name: "Link faces to Jane Doe" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Keep assignment" }));
-    await waitFor(() => expect(mockFaces.keepAssignment).toHaveBeenCalledWith(12, 33));
+    await waitFor(() => expect(mockFaces.keepSuspiciousAppearances).toHaveBeenCalledWith(7, { appearanceIds: [8] }));
     expect(await screen.findByText(/Kept this assignment/)).toBeInTheDocument();
     expect(screen.queryByText("Suspicious Assignments")).toBeNull();
     expect(mockFaces.batchLink).not.toHaveBeenCalled();
+  });
+
+  it("moves a single suspicious appearance by name, to the performer it resembles", async () => {
+    showDisagreement("mixed");
+    mockFaces.assignments.mockResolvedValue({
+      totalCount: 1,
+      items: [
+        {
+          id: 33,
+          faceId: 17,
+          performerId: 12,
+          performerName: "Jane Doe",
+          suspiciousCount: 1,
+          comparedCount: 9,
+          preview: [suspicious(8, { otherPerformerId: 13, otherName: "Other performer", supportingFiles: 4 })],
+        },
+      ],
+    });
+    mockFaces.moveAppearances.mockResolvedValue({
+      outcomes: [
+        {
+          hostType: "video",
+          hostId: 8,
+          targetFaceId: 90,
+          createdNewFace: true,
+          alreadyMoved: false,
+          linkedPerformerName: "Other performer",
+        },
+      ],
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Move to Other performer" }));
+    expect(mockFaces.moveAppearances).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Move appearance" }));
+    await waitFor(() =>
+      expect(mockFaces.moveAppearances).toHaveBeenCalledWith(17, {
+        moves: [{ hostType: "video", hostId: 8, groupKeys: ["track-8"], appearanceIds: [8] }],
+        performerId: 13,
+        combineWithFaceId: undefined,
+      }),
+    );
+    expect(await screen.findByText("Moved to Other performer.")).toBeInTheDocument();
+  });
+
+  describe("suspicious appearances", () => {
+    const suspiciousPage = (items: object[], overrides: object = {}) => ({
+      items,
+      totalCount: items.length,
+      page: 1,
+      perPage: 60,
+      suspiciousCount: items.length,
+      lessSuspiciousCount: 0,
+      comparedCount: 1098,
+      notComparedCount: 0,
+      hasReference: true,
+      concern: "mixed",
+      referenceDetectionId: 55,
+      ...overrides,
+    });
+
+    function openSuspicious(url = "/face/7?tab=appearances&show=suspicious") {
+      mockLinkedFaceWithSimilar([]);
+      mockAuth.canWrite = true;
+      mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true, canEditOccurrences: true });
+      mockFaces.appearanceGroups.mockResolvedValue({ items: [], totalCount: 0, page: 1, perPage: 24 });
+      window.history.replaceState(null, "", url);
+      return renderPage();
+    }
+    const card = (name: string) =>
+      screen.findByRole("button", { name: new RegExp("^(Select|Clear|Deselect) .*" + name + "\\b") });
+    const moved = (hostId: number, overrides: object = {}) => ({
+      hostType: "video",
+      hostId,
+      targetFaceId: 90,
+      createdNewFace: true,
+      alreadyMoved: false,
+      ...overrides,
+    });
+    const confirmMove = async () => {
+      const button = await screen.findByRole("button", { name: "Move" });
+      await act(async () => {
+        fireEvent.click(button);
+      });
+    };
+
+    it("keeps the choice between all and suspicious in the URL, through a reload and Back", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)]));
+      const first = openSuspicious("/face/7?tab=appearances");
+      const choice = await screen.findByRole("group", { name: "Appearances to show" });
+      expect(within(choice).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+      expect(mockFaces.suspiciousAppearances).not.toHaveBeenCalled();
+      fireEvent.click(within(choice).getByRole("button", { name: "Suspicious" }));
+      expect(await screen.findByText("1 suspicious of 1,098 compared")).toBeInTheDocument();
+      expect(window.location.search).toBe("?tab=appearances&show=suspicious");
+      first.unmount();
+
+      renderPage();
+      expect(await screen.findByText("1 suspicious of 1,098 compared")).toBeInTheDocument();
+
+      act(() => {
+        window.history.replaceState(null, "", "/face/7?tab=appearances");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => expect(screen.queryByText("1 suspicious of 1,098 compared")).toBeNull());
+      expect(
+        within(screen.getByRole("group", { name: "Appearances to show" })).getByRole("button", { name: "All" }),
+      ).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("moves a selection made on two pages, always naming the appearances", async () => {
+      const second = suspicious(21, { hostId: 20, title: "Video 20", groupKey: "other-track", seconds: 90 });
+      mockFaces.suspiciousAppearances.mockImplementation(async (_id: number, { page }: { page: number }) =>
+        suspiciousPage(page === 1 ? [suspicious(20)] : [second], { totalCount: 61, suspiciousCount: 61 }),
+      );
+      openSuspicious();
+      fireEvent.click(await card("Video 20 at 1:15"));
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      await screen.findByText("Page 2 of 2");
+      fireEvent.click(await card("Video 20 at 1:30"));
+      expect(screen.getByText("2 appearances in 1 place selected")).toBeInTheDocument();
+
+      mockFaces.moveAppearances.mockResolvedValue({ outcomes: [moved(20)] });
+      fireEvent.click(screen.getByRole("button", { name: "Not this person" }));
+      expect(await screen.findByText(/Only the selected appearances move/)).toBeInTheDocument();
+      await confirmMove();
+      expect(await screen.findByRole("link", { name: "new face" })).toHaveAttribute("href", "/face/90");
+      await waitFor(() =>
+        expect(mockFaces.moveAppearances).toHaveBeenCalledWith(7, {
+          moves: [{ hostType: "video", hostId: 20, groupKeys: ["track-20", "other-track"], appearanceIds: [20, 21] }],
+          performerId: undefined,
+          combineWithFaceId: undefined,
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Selected appearances" })).toBeNull());
+    });
+
+    it("says that the last video also blocks the face when everything is selected", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)], { comparedCount: 1 }));
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      fireEvent.click(screen.getByRole("button", { name: "Not this person" }));
+      expect(await screen.findByText(/These are all appearances of this face/)).toBeInTheDocument();
+    });
+
+    it("sends a long move in parts that end up on one face, and keeps only what failed selected", async () => {
+      const items = Array.from({ length: 12 }, (_, index) => suspicious(20 + index));
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage(items));
+      mockPerformers.find.mockResolvedValue({ items: [{ id: 31, name: "John Smith" }] });
+      mockFaces.moveAppearances.mockImplementation(async (_id: number, { moves }: { moves: { hostId: number }[] }) => ({
+        outcomes: moves.map(({ hostId }) =>
+          hostId === 31
+            ? moved(hostId, { targetFaceId: null, createdNewFace: false, error: "The provider failed." })
+            : moved(hostId, { createdNewFace: hostId < 30, linkedPerformerName: "John Smith" }),
+        ),
+      }));
+      openSuspicious();
+      fireEvent.click(await screen.findByRole("button", { name: "Select all on this page" }));
+      fireEvent.click(screen.getByRole("button", { name: "This is..." }));
+      fireEvent.change(screen.getByLabelText("Search performers"), { target: { value: "john" } });
+      fireEvent.click(await screen.findByRole("button", { name: "John Smith" }));
+      await confirmMove();
+      expect(await screen.findByText(/The provider failed/)).toBeInTheDocument();
+      expect(mockFaces.moveAppearances).toHaveBeenCalledTimes(2);
+      const [first, later] = mockFaces.moveAppearances.mock.calls.map((call) => call[1]);
+      expect(first.moves).toHaveLength(10);
+      expect(first.combineWithFaceId).toBeUndefined();
+      expect(later).toEqual({
+        moves: [30, 31].map((id) => ({
+          hostType: "video",
+          hostId: id,
+          groupKeys: ["track-" + id],
+          appearanceIds: [id],
+        })),
+        performerId: 31,
+        combineWithFaceId: 90,
+      });
+      expect(await screen.findByText("1 appearance in 1 place selected")).toBeInTheDocument();
+      expect(await card("Video 31")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("adds similar appearances to the selection, marked and removable, and says when there are more", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20), suspicious(21)]));
+      mockFaces.similarAppearances.mockResolvedValue({
+        items: [suspicious(21), suspicious(70, { similarity: 0.41 })],
+        totalCount: 510,
+        selectionCompared: 1,
+      });
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      fireEvent.click(screen.getByRole("button", { name: "Select similar" }));
+      await waitFor(() => expect(mockFaces.similarAppearances).toHaveBeenCalledWith(7, [20]));
+      expect(await screen.findByText(/Added 2 of 510 similar appearances, the closest first/)).toBeInTheDocument();
+      expect(screen.getByText("3 appearances in 3 places selected")).toBeInTheDocument();
+      expect(screen.getAllByText("Added as similar", { selector: "span" })).toHaveLength(2);
+      const added = screen.getByRole("region", { name: "Added as similar" });
+      fireEvent.click(within(added).getByRole("button", { name: /Video 70/ }));
+      expect(screen.getByText("2 appearances in 2 places selected")).toBeInTheDocument();
+      expect(within(added).getByRole("button", { name: /Video 70/ })).toHaveAttribute("aria-pressed", "false");
+
+      // Cleared means "not this one": another search leaves it as it is, and says so.
+      fireEvent.click(screen.getByRole("button", { name: "Select similar" }));
+      expect(await screen.findByText(/1 appearance that you cleared before stays cleared/)).toBeInTheDocument();
+      expect(within(added).getByRole("button", { name: /Video 70/ })).toHaveAttribute("aria-pressed", "false");
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      expect(screen.queryByText("Added as similar")).toBeNull();
+    });
+
+    it("keeps the selection while the reviewer looks at all appearances", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)]));
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      const choice = screen.getByRole("group", { name: "Appearances to show" });
+      fireEvent.click(within(choice).getByRole("button", { name: "All" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Selected appearances" })).toBeNull());
+      fireEvent.click(within(choice).getByRole("button", { name: "Suspicious" }));
+      expect(await screen.findByText("1 appearance in 1 place selected")).toBeInTheDocument();
+    });
+
+    it("drops the selection when the whole face is linked to someone else", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)]));
+      const { queryClient } = openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      expect(screen.getByText("1 appearance in 1 place selected")).toBeInTheDocument();
+      mockFaces.get.mockResolvedValue({ ...linkedFace, performerId: 13, performerName: "Alex Sample" });
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["face", 7] });
+      });
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Selected appearances" })).toBeNull());
+      expect(await card("Video 20")).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("does not select an appearance again that was marked as correct", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20), suspicious(21)]));
+      mockFaces.keepSuspiciousAppearances.mockResolvedValue({ keptCount: 0 });
+      mockFaces.similarAppearances.mockResolvedValue({ items: [suspicious(21)], totalCount: 1, selectionCompared: 1 });
+      openSuspicious();
+      fireEvent.click(await card("Video 21"));
+      fireEvent.click(screen.getByRole("button", { name: "Correct" }));
+      expect(await screen.findByText(/Nothing to mark/)).toBeInTheDocument();
+      fireEvent.click(await card("Video 20"));
+      fireEvent.click(screen.getByRole("button", { name: "Select similar" }));
+      expect(await screen.findByText(/No other appearance on this face looks like/)).toBeInTheDocument();
+      expect(screen.getByText("1 appearance in 1 place selected")).toBeInTheDocument();
+    });
+
+    it("lets the reviewer clear one selected appearance that has left the list", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValueOnce(suspiciousPage([suspicious(20), suspicious(21)]));
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(21)]));
+      const { queryClient } = openSuspicious();
+      fireEvent.click(await screen.findByRole("button", { name: "Select all on this page" }));
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["face", 7, "suspicious-appearances"] });
+      });
+      expect(await screen.findByText("1 appearance selected outside this page")).toBeInTheDocument();
+      fireEvent.click(await card("Video 20"));
+      expect(screen.getByText("1 appearance in 1 place selected")).toBeInTheDocument();
+    });
+
+    it("cannot clear the selection while similar appearances are being looked up", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)]));
+      mockFaces.similarAppearances.mockReturnValue(new Promise(() => {}));
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      fireEvent.click(screen.getByRole("button", { name: "Select similar" }));
+      expect(await screen.findByRole("button", { name: "Comparing..." })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    });
+
+    it("marks every suspicious appearance as correct after a confirmation, and not with a selection", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValueOnce(
+        suspiciousPage([suspicious(20)], { totalCount: 74, suspiciousCount: 74 }),
+      );
+      // The refused attempt reads the page again, and the dialog then names the new number.
+      mockFaces.suspiciousAppearances.mockResolvedValueOnce(
+        suspiciousPage([suspicious(20)], { totalCount: 75, suspiciousCount: 75 }),
+      );
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([]));
+      mockFaces.keepSuspiciousAppearances.mockReset();
+      mockFaces.keepSuspiciousAppearances.mockRejectedValueOnce(new Error("Connection lost"));
+      mockFaces.keepSuspiciousAppearances.mockResolvedValue({ keptCount: 75 });
+      openSuspicious();
+      const all = await screen.findByRole("button", { name: "Mark all as correct" });
+      fireEvent.click(screen.getByRole("button", { name: /^Select the appearance/ }));
+      expect(all).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: /^Select the appearance/ }));
+      expect(all).toBeEnabled();
+
+      fireEvent.click(all);
+      expect(await screen.findByText("Mark 74 appearances as correct?")).toBeInTheDocument();
+      expect(screen.getByText(/also on the other pages/)).toBeInTheDocument();
+      expect(mockFaces.keepSuspiciousAppearances).not.toHaveBeenCalled();
+      const confirm = screen.getByRole("button", { name: "Mark as correct" });
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(await screen.findByText("Connection lost")).toBeInTheDocument();
+      expect(mockFaces.keepSuspiciousAppearances).toHaveBeenLastCalledWith(7, { all: true, expectedCount: 74 });
+      expect(await screen.findByText("Mark 75 appearances as correct?")).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(mockFaces.keepSuspiciousAppearances).toHaveBeenLastCalledWith(7, { all: true, expectedCount: 75 });
+      expect(await screen.findByText(/Marked 75 appearances as correct/)).toBeInTheDocument();
+      expect(await screen.findByText(/Nothing suspicious to review/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Mark all as correct" })).toBeNull();
+    });
+
+    it("shows a picture of the performer that an appearance resembles", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(
+        suspiciousPage([suspicious(20, { otherPerformerId: 13, otherName: "Maria Lopez", otherDetectionId: 77 })]),
+      );
+      openSuspicious();
+      expect(await screen.findByText("Possibly Maria Lopez")).toBeInTheDocument();
+      expect(screen.getByAltText("Reference for Maria Lopez")).toHaveAttribute("src", expect.stringContaining("77"));
+    });
+
+    it("does not load all appearances first when the page opens on the suspicious ones", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)]));
+      openSuspicious();
+      expect(await screen.findByText("1 suspicious of 1,098 compared")).toBeInTheDocument();
+      expect(mockFaces.appearanceGroups).not.toHaveBeenCalled();
+    });
+
+    it("says when the selection has nothing to compare with", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20)]));
+      mockFaces.similarAppearances.mockResolvedValue({ items: [], totalCount: 0, selectionCompared: 0 });
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      fireEvent.click(screen.getByRole("button", { name: "Select similar" }));
+      expect(await screen.findByText(/None of the selected appearances has a usable face sample/)).toBeInTheDocument();
+    });
+
+    it("hides appearances that are marked as correct", async () => {
+      mockFaces.suspiciousAppearances
+        .mockResolvedValueOnce(suspiciousPage([suspicious(20)]))
+        .mockResolvedValue(suspiciousPage([]));
+      mockFaces.keepSuspiciousAppearances.mockResolvedValue({ keptCount: 1 });
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      fireEvent.click(screen.getByRole("button", { name: "Correct" }));
+      await waitFor(() => expect(mockFaces.keepSuspiciousAppearances).toHaveBeenCalledWith(7, { appearanceIds: [20] }));
+      expect(await screen.findByText(/Marked 1 appearance as correct/)).toBeInTheDocument();
+      expect(await screen.findByText(/Nothing suspicious to review/)).toBeInTheDocument();
+    });
+
+    it("does not offer a move for an appearance that cannot be named", async () => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([suspicious(20, { groupKey: null })]));
+      openSuspicious();
+      fireEvent.click(await card("Video 20"));
+      expect(screen.getByRole("button", { name: "Not this person" })).toBeDisabled();
+      expect(screen.getByText(/cannot be told from another one/)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["nothing is suspicious", {}, /This does not mean that every appearance is correct/],
+      ["there is no reference", { hasReference: false }, /has no trusted reference for Jane Doe/],
+      [
+        "nothing could be compared",
+        { comparedCount: 0, notComparedCount: 3 },
+        /None of the appearances of this face could be compared/,
+      ],
+      ["some could not be compared", { notComparedCount: 3 }, /3 appearances could not be compared/],
+    ])("explains an empty list when %s", async (_case, overrides, message) => {
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage([], { concern: null, ...overrides }));
+      openSuspicious();
+      expect(
+        await screen.findByText(
+          (_text, element) => element?.tagName === "P" && message.test(element.textContent ?? ""),
+        ),
+      ).toBeInTheDocument();
+    });
   });
 
   it("previews ready matches, lets the reviewer remove exceptions and keeps faces that need a look individual", async () => {

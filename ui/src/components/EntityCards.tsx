@@ -125,7 +125,7 @@ interface EntityTileDragHandleProps {
 }
 
 interface EntityTileFrameProps {
-  route: { page: string; id: number; detailTab?: string };
+  route: { page: string; id: number; detailTab?: string; appearanceView?: "suspicious" };
   label: string;
   onClick: (options?: MultiSelectToggleOptions) => void;
   media: ReactNode;
@@ -3330,6 +3330,7 @@ export function FaceTile({
   face,
   onClick,
   detailTab,
+  appearanceView,
   selected,
   onSelect,
   selecting,
@@ -3345,6 +3346,8 @@ export function FaceTile({
   hideName?: boolean;
   /** The face page tab the tile opens; defaults to the page's first tab. */
   detailTab?: string;
+  /** Opens the face on its suspicious appearances instead. */
+  appearanceView?: "suspicious";
   selected?: boolean;
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
@@ -3354,7 +3357,7 @@ export function FaceTile({
 
   return (
     <EntityTileFrame
-      route={{ page: "face", id: face.id, detailTab }}
+      route={{ page: "face", id: face.id, detailTab: appearanceView ? "appearances" : detailTab, appearanceView }}
       label={`Open face ${title}`}
       onClick={onClick}
       selected={selected}

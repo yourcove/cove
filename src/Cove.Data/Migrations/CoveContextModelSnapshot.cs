@@ -5788,28 +5788,6 @@ namespace Cove.Data.Migrations
                     b.ToTable("video_urls", (string)null);
                 });
 
-            modelBuilder.Entity("Cove.Data.Services.AssignmentSample", b =>
-                {
-                    b.Property<int>("FindingId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("AppearanceId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("EmbeddingId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("EmbeddingUpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<float>("Similarity")
-                        .HasColumnType("real");
-
-                    b.HasKey("FindingId", "AppearanceId");
-
-                    b.ToTable("face_assignment_samples", (string)null);
-                });
-
             modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
                 {
                     b.Property<int>("Id")
@@ -5818,14 +5796,11 @@ namespace Cove.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("AppearanceId")
                         .HasColumnType("integer");
-
-                    b.Property<int>("ComparisonId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Concern")
-                        .HasColumnType("text");
 
                     b.Property<int>("EmbeddingId")
                         .HasColumnType("integer");
@@ -5834,9 +5809,6 @@ namespace Cove.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("FaceId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("FileCount")
                         .HasColumnType("integer");
 
                     b.Property<int>("HostId")
@@ -5857,8 +5829,8 @@ namespace Cove.Data.Migrations
                     b.Property<int>("PerformerId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("SampleCount")
-                        .HasColumnType("integer");
+                    b.Property<float>("Similarity")
+                        .HasColumnType("real");
 
                     b.Property<int>("SupportingFiles")
                         .HasColumnType("integer");
@@ -5867,18 +5839,47 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("AppearanceId");
 
-                    b.HasIndex("ComparisonId");
-
                     b.HasIndex("EmbeddingId");
 
                     b.HasIndex("OtherAppearanceId");
 
                     b.HasIndex("OtherPerformerId");
 
+                    b.HasIndex("FaceId", "Similarity");
+
                     b.HasIndex("PerformerId", "AppearanceId")
                         .IsUnique();
 
                     b.ToTable("face_assignment_findings", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentSummary", b =>
+                {
+                    b.Property<int>("FaceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ComparedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Concern")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("HasReference")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ReferenceAppearanceId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("FaceId");
+
+                    b.HasIndex("PerformerId");
+
+                    b.HasIndex("ReferenceAppearanceId");
+
+                    b.ToTable("face_assignment_summaries", (string)null);
                 });
 
             modelBuilder.Entity("Cove.Data.UnfilteredVideoPerformerLink", b =>
@@ -7428,26 +7429,11 @@ namespace Cove.Data.Migrations
                     b.Navigation("Video");
                 });
 
-            modelBuilder.Entity("Cove.Data.Services.AssignmentSample", b =>
-                {
-                    b.HasOne("Cove.Data.Services.FaceAssignmentFinding", null)
-                        .WithMany("Samples")
-                        .HasForeignKey("FindingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
                 {
                     b.HasOne("Cove.Core.Entities.FaceAppearance", null)
                         .WithMany()
                         .HasForeignKey("AppearanceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
-                        .WithMany()
-                        .HasForeignKey("ComparisonId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -7460,18 +7446,38 @@ namespace Cove.Data.Migrations
                     b.HasOne("Cove.Core.Entities.FaceAppearance", null)
                         .WithMany()
                         .HasForeignKey("OtherAppearanceId")
-                        .OnDelete(DeleteBehavior.Cascade);
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Cove.Core.Entities.Performer", null)
                         .WithMany()
                         .HasForeignKey("OtherPerformerId")
-                        .OnDelete(DeleteBehavior.Cascade);
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Cove.Core.Entities.Performer", null)
                         .WithMany()
                         .HasForeignKey("PerformerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentSummary", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Face", null)
+                        .WithMany()
+                        .HasForeignKey("FaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.Performer", null)
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
+                        .WithMany()
+                        .HasForeignKey("ReferenceAppearanceId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("face_assignment_confirmations", b =>
@@ -7899,11 +7905,6 @@ namespace Cove.Data.Migrations
                     b.Navigation("VideoPerformers");
 
                     b.Navigation("VideoTags");
-                });
-
-            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
-                {
-                    b.Navigation("Samples");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.VideoFile", b =>

@@ -52,6 +52,12 @@ public sealed class FaceFilter
     /// </summary>
     public BoolCriterion? HasSuggestionCriterion { get; init; }
     public BoolCriterion? IgnoredCriterion { get; init; }
+    /// <summary>
+    /// Whether the face has appearances that may show someone else than its linked performer, leaving out the ones
+    /// the current user marked correct. Reads the saved result of the last comparison. Callers must check that the
+    /// user may see suspicious appearances.
+    /// </summary>
+    public BoolCriterion? SuspiciousCriterion { get; init; }
     /// <summary>The linked performer.</summary>
     public MultiIdCriterion? PerformersCriterion { get; init; }
     /// <summary>The local performer of the face's materialized top suggestion (unlinked faces only).</summary>

@@ -271,6 +271,7 @@ public static class EntityListSortFilterCatalog
         new("faces", "video_count", "Video Count"),
         new("faces", "image_count", "Image Count"),
         new("faces", "cover_present", "Has Cover"),
+        new("faces", "suspicious_count", "Suspicious Appearances"),
         new("faces", "random", "Random"),
     ];
 

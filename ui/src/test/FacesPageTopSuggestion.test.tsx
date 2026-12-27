@@ -17,7 +17,7 @@ vi.mock("../components/VirtualizedEntityLayouts", () => ({
   VirtualizedEntityGrid: ({ items, renderItem }: { items: Face[]; renderItem: (face: Face) => React.ReactNode }) =>
     items.map((item) => <div key={item.id}>{renderItem(item)}</div>),
 }));
-vi.mock("../components/AssignmentReview", () => ({ AssignmentReview: () => null, useAssignmentCount: () => 0 }));
+vi.mock("../hooks/useSuspiciousFaceCount", () => ({ useSuspiciousFaceCount: () => 0 }));
 
 const suggestion = { performerId: 12, performerName: "Sample Person", confidence: 98 } as FaceTopSuggestion;
 const face = { id: 7, label: "face-0007", primarySourceKey: "face-0007", topSuggestion: suggestion } as Face;
