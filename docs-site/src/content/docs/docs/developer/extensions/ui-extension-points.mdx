@@ -360,7 +360,7 @@ The component receives exactly what Cove would give a `<video>` (`VideoEnginePro
 - implement the media properties and methods Cove uses, including `currentTime`, `paused`, `readyState`, `networkState`, `buffered`, `videoWidth`, `videoHeight`, `error`, `textTracks`, `play()`, `pause()`, and `load()`
 - dispatch the standard media events on itself, such as `loadedmetadata`, `play`, `timeupdate`, `seeked`, `waiting`, `ended`, and `error`
 - select its resource from the `<source>` children when `load()` is called: fire `error` on a `<source>` it cannot open, and end with `networkState` set to `NETWORK_NO_SOURCE` and `error` left `null` when no source remains
-- expose `<track>` children through `textTracks` and show the cues of tracks whose `mode` is `showing`
+- expose `<track>` children through `textTracks`, as the same objects as their `track` property, and show the cues of tracks whose `mode` is `showing`. Fire `load` or `error` on a `<track>` after an attempt to load it, so that Cove can show its state
 
 `VideoEngineCapabilities` decides where the engine is used:
 

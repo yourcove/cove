@@ -94,6 +94,7 @@ export const videoReference = defineMediaReference({
   capabilities: [
     { name: 'Playback', support: 'Built in', behavior: 'Uses an attached file or resolves the root parent file for a sub-video.' },
     { name: 'Sidecar captions', support: 'Built in', behavior: 'Discovered VTT and SRT tracks are associated with individual files and used by the player.' },
+    { name: 'Embedded subtitles', support: 'Built in', behavior: 'Text subtitle tracks inside a video file, such as mov_text, SubRip and ASS, are converted to WebVTT when a viewer chooses one. Picture formats such as PGS and VobSub are listed in File Info but cannot be shown.' },
     { name: 'Raw segments and segments', support: 'Supported', behavior: 'Timeline points and ranges can be stored and resolved through display profiles.' },
     { name: 'Sub-videos', support: 'Supported', behavior: 'A child video can present a bounded range of a parent source.' },
     { name: 'Similarity', support: 'Optional', behavior: 'Visual and audio similarity surfaces require corresponding configured services.' },
