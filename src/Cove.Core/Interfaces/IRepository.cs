@@ -108,6 +108,24 @@ public interface IGalleryRepository : IRepository<Gallery>
 {
     Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
     Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
+
+    // The overloads that take an expression are separate members with an implementation, so that an extension
+    // compiled against the shorter ones still finds them and its own implementation of this interface still loads.
+    /// <summary>
+    /// Finds as <see cref="FindAsync(GalleryFilter?, FindFilter?, CancellationToken)"/> does, keeping only the matches of
+    /// <paramref name="expression"/>. An implementation without support for expressions refuses one that has conditions.
+    /// </summary>
+    Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : FindAsync(filter, findFilter, ct);
+
+    /// <summary>Totals over the matches of the filter and <paramref name="expression"/>.</summary>
+    Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : AggregateAsync(filter, findFilter, ct);
+
     Task<Gallery?> GetByIdWithRelationsAsync(int id, CancellationToken ct = default);
 }
 
@@ -118,15 +136,41 @@ public interface IImageRepository : IRepository<Image>
     Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
     Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
 
+    // The overloads that take an expression are separate members with an implementation, so that an extension
+    // compiled against the shorter ones still finds them and its own implementation of this interface still loads.
+    /// <summary>
+    /// Finds as <see cref="FindAsync(ImageFilter?, FindFilter?, CancellationToken)"/> does, keeping only the matches of
+    /// <paramref name="expression"/>. An implementation without support for expressions refuses one that has conditions.
+    /// </summary>
+    Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : FindAsync(filter, findFilter, ct);
+
+    /// <summary>Totals over the matches of the filter and <paramref name="expression"/>.</summary>
+    Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : AggregateAsync(filter, findFilter, ct);
+
     /// <summary>
     /// Ids of every matching image in sort order, without loading entities or paging: the whole match is
     /// one projection query. Used where only membership matters, such as selecting every match of a
-    /// filter. The default implementation falls back to <see cref="FindAsync"/> and is for extensions'
+    /// filter. The default implementation falls back to <see cref="FindAsync(ImageFilter?, FindFilter?, CancellationToken)"/> and is for extensions'
     /// own implementations compiled before this member existed.
     /// </summary>
     async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
     {
         var (items, _) = await FindAsync(filter, findFilter, ct);
+        return items.Select(image => image.Id).ToList();
+    }
+
+    /// <summary>Ids of every image that matches the filter and <paramref name="expression"/>, in sort order.</summary>
+    async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
+    {
+        if (expression is not { Children.Count: > 0 })
+            return await FindIdsAsync(filter, findFilter, ct);
+        var (items, _) = await FindAsync(filter, findFilter, ct, expression);
         return items.Select(image => image.Id).ToList();
     }
 

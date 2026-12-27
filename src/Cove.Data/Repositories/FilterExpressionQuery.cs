@@ -351,6 +351,10 @@ public static class FilterExpressionQuery
                     && relatedProperty.Name == nameof(VideoFilter.PerformerFilterCriterion)
                 || typeof(TFilter) == typeof(AudioFilter)
                     && relatedProperty.Name == nameof(AudioFilter.PerformerFilterCriterion)
+                || typeof(TFilter) == typeof(ImageFilter)
+                    && relatedProperty.Name == nameof(ImageFilter.PerformerFilterCriterion)
+                || typeof(TFilter) == typeof(GalleryFilter)
+                    && relatedProperty.Name == nameof(GalleryFilter.PerformerFilterCriterion)
                 || typeof(TFilter) == typeof(PerformerFilter)
                     && relatedProperty.Name is nameof(PerformerFilter.AudioFilterCriterion) or nameof(PerformerFilter.VideoFilterCriterion);
             if (group.RelatedScope.MatchMode == RelatedScopeMatchMode.Distinct

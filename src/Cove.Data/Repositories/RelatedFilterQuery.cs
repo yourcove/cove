@@ -145,6 +145,44 @@ public static class RelatedFilterQuery
             Expression.Lambda<Func<AudioPerformer, bool>>(condition, link));
     }
 
+    /// <summary>Requires a different visible performer of the image for each of <paramref name="criteria"/>.</summary>
+    public static async Task<IQueryable<Image>> ApplyDistinctImagePerformersAsync(
+        CoveContext db,
+        IQueryable<Image> query,
+        IReadOnlyList<RelatedFilterCriterion<PerformerFilter>> criteria,
+        CancellationToken ct = default)
+    {
+        if (criteria.Count < 2) return query;
+        var matches = new List<Expression<Func<ImagePerformer, bool>>>(criteria.Count);
+        foreach (var criterion in criteria)
+        {
+            var performerIds = await MatchingPerformerIdsAsync(db, criterion, ct);
+            matches.Add(link => performerIds.Contains(link.PerformerId));
+        }
+        var image = Expression.Parameter(typeof(Image), "image");
+        var predicate = BuildDistinctLinkPredicate(Expression.Property(image, nameof(Image.ImagePerformers)), nameof(ImagePerformer.PerformerId), matches, 0, []);
+        return query.Where(Expression.Lambda<Func<Image, bool>>(predicate, image));
+    }
+
+    /// <summary>Requires a different visible performer of the gallery for each of <paramref name="criteria"/>.</summary>
+    public static async Task<IQueryable<Gallery>> ApplyDistinctGalleryPerformersAsync(
+        CoveContext db,
+        IQueryable<Gallery> query,
+        IReadOnlyList<RelatedFilterCriterion<PerformerFilter>> criteria,
+        CancellationToken ct = default)
+    {
+        if (criteria.Count < 2) return query;
+        var matches = new List<Expression<Func<GalleryPerformer, bool>>>(criteria.Count);
+        foreach (var criterion in criteria)
+        {
+            var performerIds = await MatchingPerformerIdsAsync(db, criterion, ct);
+            matches.Add(link => performerIds.Contains(link.PerformerId));
+        }
+        var gallery = Expression.Parameter(typeof(Gallery), "gallery");
+        var predicate = BuildDistinctLinkPredicate(Expression.Property(gallery, nameof(Gallery.GalleryPerformers)), nameof(GalleryPerformer.PerformerId), matches, 0, []);
+        return query.Where(Expression.Lambda<Func<Gallery, bool>>(predicate, gallery));
+    }
+
     public static async Task<IQueryable<Performer>> ApplyDistinctAudiosToPerformersAsync(
         CoveContext db,
         IQueryable<Performer> query,
@@ -200,13 +238,13 @@ public static class RelatedFilterQuery
         string mediaId)
     {
         var performer = Expression.Parameter(typeof(Performer), "performer");
-        var predicate = BuildDistinctMediaPredicate(Expression.Property(performer, navigation), mediaId, matches, 0, []);
+        var predicate = BuildDistinctLinkPredicate(Expression.Property(performer, navigation), mediaId, matches, 0, []);
         return query.Where(Expression.Lambda<Func<Performer, bool>>(predicate, performer));
     }
 
-    private static Expression BuildDistinctMediaPredicate<TLink>(
+    private static Expression BuildDistinctLinkPredicate<TLink>(
         Expression links,
-        string mediaId,
+        string linkedId,
         IReadOnlyList<Expression<Func<TLink, bool>>> matches,
         int index,
         IReadOnlyList<ParameterExpression> previousLinks)
@@ -215,9 +253,9 @@ public static class RelatedFilterQuery
         var condition = new ParameterReplacer(matches[index].Parameters[0], link).Visit(matches[index].Body)!;
         foreach (var previous in previousLinks)
             condition = Expression.AndAlso(condition,
-                Expression.NotEqual(Expression.Property(link, mediaId), Expression.Property(previous, mediaId)));
+                Expression.NotEqual(Expression.Property(link, linkedId), Expression.Property(previous, linkedId)));
         if (index + 1 < matches.Count)
-            condition = Expression.AndAlso(condition, BuildDistinctMediaPredicate(links, mediaId, matches, index + 1, [.. previousLinks, link]));
+            condition = Expression.AndAlso(condition, BuildDistinctLinkPredicate(links, linkedId, matches, index + 1, [.. previousLinks, link]));
         return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(TLink)],
             links,
             Expression.Lambda<Func<TLink, bool>>(condition, link));

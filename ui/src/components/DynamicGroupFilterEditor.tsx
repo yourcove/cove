@@ -396,7 +396,7 @@ export function DynamicGroupFilterEditor({ queryJson, onChange }: DynamicGroupFi
           onClose={() => setFilterOpenFor(null)}
           criteria={openCriteriaDefinitions}
           activeFilter={objectFilters[filterOpenFor] ?? {}}
-          supportsFilterExpressions={filterOpenFor === "video"}
+          supportsFilterExpressions={filterOpenFor === "video" || filterOpenFor === "image"}
           subjectLabel={`${filterOpenFor}s`}
           onApply={(next) => updateObjectFilter(filterOpenFor, next)}
         />

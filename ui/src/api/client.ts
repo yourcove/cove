@@ -1856,9 +1856,10 @@ export const studios = {
 export const galleries = {
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Gallery>>(`/galleries${buildQuery(filter, extra)}`),
-  findFiltered: (req: FilteredQueryRequest<GalleryFilterCriteria>) =>
+  findFiltered: (req: FilteredQueryRequest<GalleryFilterCriteria>, signal?: AbortSignal) =>
     request<PaginatedResponse<Gallery>>("/galleries/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   aggregate: (req: FilteredQueryRequest<GalleryFilterCriteria>) =>
@@ -1914,9 +1915,10 @@ export const galleries = {
 export const images = {
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Image>>(`/images${buildQuery(filter, extra)}`),
-  findFiltered: (req: FilteredQueryRequest<ImageFilterCriteria>) =>
+  findFiltered: (req: FilteredQueryRequest<ImageFilterCriteria>, signal?: AbortSignal) =>
     request<PaginatedResponse<Image>>("/images/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   /** The ids of every image a /find request matches, in its order. */

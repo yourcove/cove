@@ -60,9 +60,11 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
     [HttpPost("find")]
     public async Task<ActionResult<PaginatedResponse<GalleryDto>>> FindPost([FromBody] FilteredQueryRequest<GalleryFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new GalleryFilter();
-        var (items, totalCount) = await galleryRepo.FindAsync(filter, findFilter, ct);
+        var (items, totalCount) = await galleryRepo.FindAsync(filter, findFilter, ct, req.FilterExpression);
         var dtos = await MapListToDtos(items, ct);
         return Ok(new PaginatedResponse<GalleryDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage));
     }
@@ -70,9 +72,11 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
     [HttpPost("aggregate")]
     public async Task<ActionResult<GalleryAggregate>> Aggregate([FromBody] FilteredQueryRequest<GalleryFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var filter = req.ObjectFilter ?? new GalleryFilter();
         if (req.Ids is { Count: > 0 }) filter.Ids = req.Ids;
-        return Ok(await galleryRepo.AggregateAsync(filter, req.FindFilter, ct));
+        return Ok(await galleryRepo.AggregateAsync(filter, req.FindFilter, ct, req.FilterExpression));
     }
 
     [HttpGet("{id:int}")]

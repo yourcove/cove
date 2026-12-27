@@ -1555,10 +1555,8 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
       hasObjectFilter
         ? galleries.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(
-              objectFilter as GalleryFilterCriteria,
-              "performersCriterion",
-              performerId,
+            ...splitFilterExpression(
+              withRequiredMultiId(objectFilter as GalleryFilterCriteria, "performersCriterion", performerId),
             ),
           })
         : galleries.find(nextFilter, { performerIds: String(performerId) }),
@@ -1609,6 +1607,7 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
         />
       }
       criteriaDefinitions={GALLERY_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="galleries"
@@ -1684,7 +1683,9 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
       hasObjectFilter
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(objectFilter as ImageFilterCriteria, "performersCriterion", performerId),
+            ...splitFilterExpression(
+              withRequiredMultiId(objectFilter as ImageFilterCriteria, "performersCriterion", performerId),
+            ),
           })
         : images.find(nextFilter, { performerIds: String(performerId) }),
     [hasObjectFilter, objectFilter, performerId],
@@ -1750,6 +1751,7 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
         />
       }
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"

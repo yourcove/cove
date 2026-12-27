@@ -145,6 +145,7 @@ import {
 } from "./segments/derivedQueryCriterion";
 import { readMultiIdCriterionDepth, readMultiIdCriterionIds } from "./segments/segmentCriteriaDefinitions";
 import { isApiNotFoundError } from "../utils/queryLoadState";
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import {
   dashboardPageQueryKey,
   dashboardPrincipalKey,
@@ -2638,7 +2639,9 @@ function SavedFilterRecommendationRow({
 
   const queryImagePage = useCallback(
     (page: FindFilter) =>
-      hasObjectFilter ? images.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : images.find(page),
+      hasObjectFilter
+        ? images.findFiltered({ findFilter: page, ...splitFilterExpression(parsedObjectFilter) })
+        : images.find(page),
     [hasObjectFilter, parsedObjectFilter],
   );
 
@@ -2659,7 +2662,10 @@ function SavedFilterRecommendationRow({
         : (page: number) => tags.find({ ...findFilter, page }),
       galleries: hasObjectFilter
         ? (page: number) =>
-            galleries.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
+            galleries.findFiltered({
+              findFilter: { ...findFilter, page },
+              ...splitFilterExpression(parsedObjectFilter),
+            })
         : (page: number) => galleries.find({ ...findFilter, page }),
       groups: hasObjectFilter
         ? (page: number) =>

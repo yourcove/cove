@@ -30,6 +30,7 @@ import { CardSelectionToggle } from "../components/RouteCardLinkOverlay";
 import { useWallColumns } from "../hooks/useWallColumns";
 import { GALLERY_MULTI_SORT_KEYS, GALLERY_SORT_OPTIONS } from "../components/gallerySortOptions";
 import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import { WallMediaCard } from "../components/WallMediaCard";
 import { BatchDownloadOptionsDialog } from "../components/BatchDownloadOptionsDialog";
 import { GalleryDownloadDialog } from "../components/GalleryDownloadDialog";
@@ -92,7 +93,10 @@ export function GalleriesPage({ onNavigate }: Props) {
     chunkSize: defaultState.filter.perPage ?? 40,
     queryPage: (nextFilter) =>
       hasObjectFilter
-        ? galleries.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as GalleryFilterCriteria })
+        ? galleries.findFiltered({
+            findFilter: nextFilter,
+            ...splitFilterExpression(objectFilter as GalleryFilterCriteria),
+          })
         : galleries.find(nextFilter),
   });
 
@@ -123,7 +127,7 @@ export function GalleriesPage({ onNavigate }: Props) {
     queryFn: () =>
       galleries.aggregate({
         findFilter: aggregateFilter,
-        objectFilter: hasObjectFilter ? (objectFilter as GalleryFilterCriteria) : undefined,
+        ...(hasObjectFilter ? splitFilterExpression(objectFilter as GalleryFilterCriteria) : {}),
       }),
   });
   const selectedIdList = useMemo(() => [...selectedIds].map(Number).sort((left, right) => left - right), [selectedIds]);
@@ -246,6 +250,14 @@ export function GalleriesPage({ onNavigate }: Props) {
         selectAllMatchingLabel="Select shown"
         infiniteScroll={listData.infiniteScroll}
         criteriaDefinitions={GALLERY_CRITERIA}
+        supportsFilterExpressions
+        previewCount={async (draft, signal) => {
+          const result = await galleries.findFiltered(
+            { findFilter: { page: 1, perPage: 0, q: filter.q }, ...splitFilterExpression(draft) },
+            signal,
+          );
+          return result.totalCount;
+        }}
         objectFilter={objectFilter}
         onObjectFilterChange={setObjectFilter}
         onNew={canWriteGallery ? () => setShowCreate(true) : undefined}

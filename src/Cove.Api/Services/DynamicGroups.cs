@@ -612,7 +612,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         return entityConfig.EntityType switch
         {
             "video" => (await videoRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<VideoFilter>(entityConfig.ObjectFilter) ?? new VideoFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<VideoFilter>(entityConfig.ObjectFilter))).TotalCount,
-            "image" => (await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct)).TotalCount,
+            "image" => (await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<ImageFilter>(entityConfig.ObjectFilter))).TotalCount,
             "audio" => await CountAudiosAsync(entityConfig, findFilter, ct),
             "text" => await CountTextsAsync(entityConfig, findFilter, ct),
             "segment" => await CountSegmentsAsync(entityConfig, findFilter, ct),
@@ -665,7 +665,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
     private async Task<DynamicGroupResolveResult> ResolveImagesAsync(FilterEntityConfig entityConfig, FindFilter findFilter, int localOffset, int localLimit, CancellationToken ct)
     {
-        var (images, totalCount) = await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct);
+        var (images, totalCount) = await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<ImageFilter>(entityConfig.ObjectFilter));
         if (localLimit <= 0 || localOffset >= totalCount)
             return new DynamicGroupResolveResult([], totalCount);
 
