@@ -1446,7 +1446,15 @@ public record FaceNotPresentResultDto(
 /// Appearances of a face to move off it, and optionally the performer they really are. A host with no
 /// <see cref="FaceMoveAppearancesHostDto.GroupKeys"/> moves everything the face has there.
 /// </summary>
-public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null);
+public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null)
+{
+    /// <summary>
+    /// A face that an earlier part of the same move created and linked to <see cref="PerformerId"/>. A long move can be
+    /// sent in parts; the faces this part creates are combined into that one, so one person ends up with one new face.
+    /// Ignored when that face is no longer linked to the performer.
+    /// </summary>
+    public int? CombineWithFaceId { get; init; }
+}
 
 public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null)
 {

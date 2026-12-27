@@ -362,11 +362,14 @@ public partial class FacesController(
         }
 
         // Naming one person for all of them says the new faces are the same person, so they become one face. The
-        // one kept is a face that was linked, so the face users see carries the link; one whose link failed still
-        // joins it.
-        if (createdFaceIds.Length > 1)
+        // one kept is the face an earlier part of this move created, or else one that was linked, so the face users
+        // see carries the link; one whose link failed still joins it.
+        var earlierFaceId = await FindEarlierMoveFaceAsync(request.CombineWithFaceId, performer.Id);
+        if (earlierFaceId is int joined)
+            Note(joined, outcome => outcome with { LinkedPerformerName = performer.Name });
+        if (createdFaceIds.Length > (earlierFaceId is null ? 1 : 0))
         {
-            var keptFaceId = linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0];
+            var keptFaceId = earlierFaceId ?? (linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0]);
             foreach (var otherFaceId in createdFaceIds.Where(faceId => faceId != keptFaceId))
             {
                 string? mergeError;
@@ -402,6 +405,22 @@ public partial class FacesController(
             .Select(a => new { a.Id, a.GroupKey }).ToListAsync(CancellationToken.None);
         return present.Count == 0 || present.Where(a => groupKeys.Contains(a.GroupKey, StringComparer.OrdinalIgnoreCase))
             .Select(a => a.Id).ToHashSet().SetEquals(appearanceIds);
+    }
+
+    // A provider may have merged the face away since, and a user may have linked it to someone else.
+    private async Task<int?> FindEarlierMoveFaceAsync(int? faceId, int performerId)
+    {
+        for (var step = 0; faceId is int id && step < 8; step++)
+        {
+            var face = await db.Faces.AsNoTracking().Where(item => item.Id == id)
+                .Select(item => new { item.PerformerId, item.MergedIntoFaceId }).FirstOrDefaultAsync(CancellationToken.None);
+            if (face is null)
+                return null;
+            if (face.MergedIntoFaceId is null)
+                return face.PerformerId == performerId ? id : null;
+            faceId = face.MergedIntoFaceId;
+        }
+        return null;
     }
 
     [HttpGet]

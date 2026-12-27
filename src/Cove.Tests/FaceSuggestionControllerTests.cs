@@ -1676,6 +1676,49 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(1, announced.MergedFaceCount);
     }
 
+    // A long move is sent in parts, which must still leave one person on one face. A face that is no longer the
+    // performer's, for example because someone linked it elsewhere in the meantime, is not joined.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoveAppearances_CombinesALaterPartIntoTheFaceOfAnEarlierOne(bool stillLinkedToThePerformer)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Named Performer" };
+        var someoneElse = new Performer { Name = "Someone Else" };
+        var source = new Face { Label = "Mixed" };
+        var kept = new Face { Label = "Kept", Performer = stillLinkedToThePerformer ? performer : someoneElse };
+        var earlier = new Face { Label = "Created by the first part", Performer = kept.Performer, MergedIntoFace = kept };
+        context.AddRange(performer, someoneElse, source, kept, earlier);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        // The second file matches the face that the first part created.
+        var editor = new StubOccurrenceEditor(context, existingFaceIdByHostId: new() { [20] = kept.Id }, alreadyMovedHostIds: [], failingHostIds: []);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, new EventBus(), exchange);
+
+        var request = new FaceMoveAppearancesDto(
+            [new FaceMoveAppearancesHostDto("video", 10, ["track-a"]), new FaceMoveAppearancesHostDto("video", 20, ["track-b"])],
+            performer.Id)
+        { CombineWithFaceId = earlier.Id };
+        var ok = Assert.IsType<OkObjectResult>((await controller.MoveAppearances(source.Id, request, ct)).Result);
+        var outcomes = Assert.IsType<FaceMoveAppearancesResultDto>(ok.Value).Outcomes;
+
+        Assert.All(outcomes, outcome => Assert.Null(outcome.Error));
+        Assert.Equal(performer.Name, outcomes[0].LinkedPerformerName);
+        Assert.Equal(stillLinkedToThePerformer ? performer.Name : null, outcomes[1].LinkedPerformerName);
+        var created = await context.Faces.AsNoTracking().IgnoreQueryFilters().SingleAsync(face => face.Label == "New from 10", ct);
+        Assert.Equal(performer.Id, created.PerformerId);
+        Assert.Equal(stillLinkedToThePerformer ? kept.Id : null, created.MergedIntoFaceId);
+        Assert.Equal(stillLinkedToThePerformer ? kept.Id : created.Id, outcomes[0].TargetFaceId);
+    }
+
     // A group key is only a number within a file. After another analysis it can stand for someone else, and two
     // analyses can both have used it, so a move that names appearances takes nothing when the keys do not match them.
     [Fact]

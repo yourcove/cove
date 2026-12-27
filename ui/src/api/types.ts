@@ -2093,6 +2093,8 @@ export interface FaceMoveAppearancesRequest {
   }[];
   /** Who the appearances are: the faces the move creates are linked to this performer and combined. */
   performerId?: number;
+  /** A face that an earlier part of the same move created; the faces this part creates are combined into it. */
+  combineWithFaceId?: number;
 }
 
 export interface FaceMoveAppearancesResult {

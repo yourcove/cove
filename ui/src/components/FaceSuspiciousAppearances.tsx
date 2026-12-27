@@ -12,7 +12,7 @@ import {
   type FaceMoveOutcome,
   hostKeyOf,
   type MoveRequest,
-  moveFaceAppearances,
+  moveFaceAppearancesInGroups,
   SelectedAppearancesBar,
 } from "./faceAppearanceMoves";
 import { ListLoadError } from "./ListLoadError";
@@ -79,6 +79,7 @@ export function FaceSuspiciousAppearances({
   const [page, setPage] = useState(1);
   const { chosen, similar, declined } = selection;
   const [notice, setNotice] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
   const query = useQuery({
     queryKey: ["face", face.id, "suspicious-appearances", includeLess, page],
@@ -149,7 +150,13 @@ export function FaceSuspiciousAppearances({
         request.appearanceIds?.push(item.appearanceId);
         requests.set(key, request);
       }
-      return moveFaceAppearances(face.id, [...requests.values()], performer);
+      try {
+        return await moveFaceAppearancesInGroups(face.id, [...requests.values()], performer, (done) =>
+          setProgress({ done, total: requests.size }),
+        );
+      } finally {
+        setProgress(null);
+      }
     },
     onSuccess: (outcomes) => {
       const failed = new Set(outcomes.filter((o) => o.error && o.targetFaceId == null).map((o) => hostKeyOf(o.host)));
@@ -394,13 +401,16 @@ export function FaceSuspiciousAppearances({
           summary={summary}
           faceTitle={faceTitle}
           describeMove={(name) =>
-            (name
-              ? `They are taken off ${faceTitle}. Those that become new faces are combined into one face linked to ${name}. Those that match a face which already exists join it, and it is left as it is. `
-              : `They are taken off ${faceTitle} and put on the face they match, or on a new face. `) +
-            (everything
-              ? `These are all appearances of this face, so ${faceTitle} is also marked as not present in the last of these videos or images.`
-              : "Only the selected appearances move.") +
-            (places > 20 ? ` This takes a while for ${places.toLocaleString()} videos and images.` : "")
+            // The confirmation stays open over the page until the move is done.
+            progress
+              ? `Moving... ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} videos and images done. Keep this page open.`
+              : (name
+                  ? `They are taken off ${faceTitle}. Those that become new faces are combined into one face linked to ${name}. Those that match a face which already exists join it, and it is left as it is. `
+                  : `They are taken off ${faceTitle} and put on the face they match, or on a new face. `) +
+                (everything
+                  ? `These are all appearances of this face, so ${faceTitle} is also marked as not present in the last of these videos or images.`
+                  : "Only the selected appearances move.") +
+                (places > 20 ? ` This takes a while for ${places.toLocaleString()} videos and images.` : "")
           }
           onMove={canMove ? moveMutation.mutateAsync : undefined}
           isMoving={moveMutation.isPending}

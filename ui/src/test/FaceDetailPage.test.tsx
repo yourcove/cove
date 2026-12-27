@@ -1375,6 +1375,7 @@ describe("FaceDetailPage", () => {
       expect(mockFaces.moveAppearances).toHaveBeenCalledWith(17, {
         moves: [{ hostType: "video", hostId: 8, groupKeys: ["track-8"], appearanceIds: [8] }],
         performerId: 13,
+        combineWithFaceId: undefined,
       }),
     );
     expect(await screen.findByText("Moved to Other performer.")).toBeInTheDocument();
@@ -1466,6 +1467,7 @@ describe("FaceDetailPage", () => {
         expect(mockFaces.moveAppearances).toHaveBeenCalledWith(7, {
           moves: [{ hostType: "video", hostId: 20, groupKeys: ["track-20", "other-track"], appearanceIds: [20, 21] }],
           performerId: undefined,
+          combineWithFaceId: undefined,
         }),
       );
       await waitFor(() => expect(screen.queryByRole("region", { name: "Selected appearances" })).toBeNull());
@@ -1477,6 +1479,42 @@ describe("FaceDetailPage", () => {
       fireEvent.click(await card("Video 20"));
       fireEvent.click(screen.getByRole("button", { name: "Not this person" }));
       expect(await screen.findByText(/These are all appearances of this face/)).toBeInTheDocument();
+    });
+
+    it("sends a long move in parts that end up on one face, and keeps only what failed selected", async () => {
+      const items = Array.from({ length: 12 }, (_, index) => suspicious(20 + index));
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage(items));
+      mockPerformers.find.mockResolvedValue({ items: [{ id: 31, name: "John Smith" }] });
+      mockFaces.moveAppearances.mockImplementation(async (_id: number, { moves }: { moves: { hostId: number }[] }) => ({
+        outcomes: moves.map(({ hostId }) =>
+          hostId === 31
+            ? moved(hostId, { targetFaceId: null, createdNewFace: false, error: "The provider failed." })
+            : moved(hostId, { createdNewFace: hostId < 30, linkedPerformerName: "John Smith" }),
+        ),
+      }));
+      openSuspicious();
+      fireEvent.click(await screen.findByRole("button", { name: "Select all on this page" }));
+      fireEvent.click(screen.getByRole("button", { name: "This is..." }));
+      fireEvent.change(screen.getByLabelText("Search performers"), { target: { value: "john" } });
+      fireEvent.click(await screen.findByRole("button", { name: "John Smith" }));
+      await confirmMove();
+      expect(await screen.findByText(/The provider failed/)).toBeInTheDocument();
+      expect(mockFaces.moveAppearances).toHaveBeenCalledTimes(2);
+      const [first, later] = mockFaces.moveAppearances.mock.calls.map((call) => call[1]);
+      expect(first.moves).toHaveLength(10);
+      expect(first.combineWithFaceId).toBeUndefined();
+      expect(later).toEqual({
+        moves: [30, 31].map((id) => ({
+          hostType: "video",
+          hostId: id,
+          groupKeys: ["track-" + id],
+          appearanceIds: [id],
+        })),
+        performerId: 31,
+        combineWithFaceId: 90,
+      });
+      expect(await screen.findByText("1 appearance in 1 place selected")).toBeInTheDocument();
+      expect(await card("Video 31")).toHaveAttribute("aria-pressed", "true");
     });
 
     it("adds similar appearances to the selection, marked and removable, and says when there are more", async () => {

@@ -64,6 +64,7 @@ export async function moveFaceAppearances(
   faceId: number,
   requests: MoveRequest[],
   performer?: { id: number; name: string },
+  combineWithFaceId?: number,
 ): Promise<FaceMoveOutcome[]> {
   try {
     const result = await faces.moveAppearances(faceId, {
@@ -75,6 +76,7 @@ export async function moveFaceAppearances(
         appearanceIds: request.appearanceIds,
       })),
       performerId: performer?.id,
+      combineWithFaceId,
     });
     // Answered in the order asked, one outcome for each video or image.
     return requests.map((request, index): FaceMoveOutcome => {
@@ -97,6 +99,51 @@ export async function moveFaceAppearances(
       : apiErrorMessage(error);
     return requests.map((request) => ({ host: request.host, error: message }));
   }
+}
+
+/**
+ * Files in one request of a long move. A provider can take a second or more for each file, so a hundred of them
+ * in one request can outlast its timeout.
+ */
+const MOVE_GROUP_SIZE = 10;
+
+/**
+ * Moves appearances on many files as several requests, one after another, and reports how many files are done.
+ * New faces of one person are still combined into one: each part names the face an earlier part created. Stops
+ * when a whole part fails, because the next ones would most likely fail as well.
+ */
+export async function moveFaceAppearancesInGroups(
+  faceId: number,
+  requests: MoveRequest[],
+  performer: { id: number; name: string } | undefined,
+  onProgress: (done: number) => void,
+): Promise<FaceMoveOutcome[]> {
+  const outcomes: FaceMoveOutcome[] = [];
+  const created = new Set<number>();
+  let combineWithFaceId: number | undefined;
+  for (let start = 0; start < requests.length; start += MOVE_GROUP_SIZE) {
+    const group = requests.slice(start, start + MOVE_GROUP_SIZE);
+    onProgress(start);
+    const result = await moveFaceAppearances(faceId, group, performer, combineWithFaceId);
+    for (const outcome of result) {
+      if (outcome.createdNewFace && outcome.targetFaceId != null) created.add(outcome.targetFaceId);
+      if (performer && outcome.linkedPerformerName) combineWithFaceId = outcome.targetFaceId;
+    }
+    outcomes.push(...result);
+    if (result.every((outcome) => outcome.error && outcome.targetFaceId == null)) {
+      outcomes.push(
+        ...requests.slice(start + MOVE_GROUP_SIZE).map((request) => ({
+          host: request.host,
+          error: "Not started, because the files before it could not be moved.",
+        })),
+      );
+      break;
+    }
+  }
+  // To the server, a face that an earlier part created is one that already existed.
+  return outcomes.map((outcome) =>
+    outcome.targetFaceId != null && created.has(outcome.targetFaceId) ? { ...outcome, createdNewFace: true } : outcome,
+  );
 }
 
 /** One appearance of the face: its picture, which selects it, and where it is. */
