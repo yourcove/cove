@@ -117,6 +117,15 @@ cove-cli tags list --remote-id 3a1c7f0e-5b2d-4c8e-9f61-0d4b7a2e8c13
 
 `--remote-id` works on `videos`, `performers`, `studios`, and `tags`, in both `list` and `show`. The endpoint is the metadata server's GraphQL URL; a bare host such as `stashdb.org` stands for `https://stashdb.org/graphql`, and leaving out `endpoint=` matches the ID on any endpoint. `list` returns every match, including none. `show` fails with `PERFORMER_NOT_FOUND` (or `VIDEO_`, `STUDIO_`, `TAG_`) when nothing matches and `PERFORMER_AMBIGUOUS` with up to 10 candidate IDs when several records share the ID.
 
+List the items you saved for later:
+
+```sh
+cove-cli save-for-later list
+cove-cli save-for-later list --json
+```
+
+The API calls these records bookmarks, and `cove-cli bookmarks` is an alias for the same command.
+
 For endpoints without a dedicated command, `api` sends authenticated requests under `/api`:
 
 ```sh

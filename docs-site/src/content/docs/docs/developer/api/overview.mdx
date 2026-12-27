@@ -135,6 +135,18 @@ Resources with advanced filters commonly expose `POST /api/<resource>/find`. The
 
 Criteria can include modifiers such as `equals`, `notEquals`, `greaterThan`, `includes`, `includesAll`, `between`, or null checks, but each object-filter field supports only the operations implemented for that resource. JSON enum values are camel case. Read the generated OpenAPI schema and verify the endpoint implementation before persisting a filter payload.
 
+## Save for Later
+
+The API calls Save for Later items *bookmarks*. Each bookmark belongs to the user who sends the request.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/me/bookmarks` | Lists the items the user saved for later, newest first. |
+| `POST /api/me/bookmarks` | Saves one item, or removes it when `saved` is `false`. |
+| `POST /api/me/bookmarks/batch` | Reports which of the given items are saved. It changes nothing. |
+
+To list the same items with [Cove CLI](https://github.com/yourcove/cove/tree/main/cli), run `cove-cli save-for-later list`. See [Personal state](../../../reference/personal-state/) for the permissions these requests need.
+
 ## Common errors
 
 Authorization failures have stable top-level codes:

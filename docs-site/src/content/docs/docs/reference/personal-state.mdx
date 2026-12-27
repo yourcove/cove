@@ -3,7 +3,9 @@ title: Personal state
 description: Reference for the per-user data a read permission allows a principal to write.
 ---
 
-Personal state is the data a principal records about itself while using the library: bookmarks, favorites, ratings, likes, playback position and history, and interface preferences. It describes the viewer, not the record being viewed.
+Personal state is the data a principal records about itself while using the library: Save for Later items, favorites, ratings, likes, playback position and history, and interface preferences. It describes the viewer, not the record being viewed.
+
+The API calls Save for Later items *bookmarks*. The two terms mean the same records. See [Save for Later in the API](../../developer/api/overview/#save-for-later).
 
 Cove authorizes personal state separately from the records it refers to. A read permission on an entity kind allows both reading those entities and writing your own personal state about them. Changing the entities themselves requires the corresponding write permission.
 
@@ -13,7 +15,7 @@ Each protected operation falls into one of three tiers, and the tier decides whi
 
 **Library state** is the shared record: entity metadata, relationships, files, and generated media. Every principal sees the same values. Writing it requires the write or delete permission for that entity kind, and deleting an underlying file requires its own additional permission.
 
-**Personal state** is per-user and visible only to its owner. Writing it requires the *read* permission for the entity kind the state refers to. Recording a bookmark on a video requires the video read permission, not the video write permission.
+**Personal state** is per-user and visible only to its owner. Writing it requires the *read* permission for the entity kind the state refers to. Saving a video for later requires the video read permission, not the video write permission.
 
 **Account state** is the principal's own account: interface preferences, active sessions, external identity links, and password. It is governed by authentication rather than by a named permission, so any authenticated principal can act on its own account.
 
@@ -21,7 +23,7 @@ Each protected operation falls into one of three tiers, and the tier decides whi
 
 A principal holding only a read permission for an entity kind can, for entities of that kind it is allowed to see:
 
-- Add and remove bookmarks.
+- Add items to Save for Later and remove them.
 - Set and clear favorites.
 - Set and clear ratings, including per-aspect ratings.
 - Like and unlike videos, images, audios, and texts, add a backdated like, delete a like from its like history, and reset its likes.
@@ -34,17 +36,17 @@ This is deliberate. A role that grants only read permissions is still a usable a
 
 ## Scope of a personal-state write
 
-Personal-state writes are confined to the principal's own rows. A principal cannot read, alter, or clear another user's bookmarks, ratings, likes, playback history, or preferences, and no personal-state operation changes a library record, a file on disk, or a value another user sees.
+Personal-state writes are confined to the principal's own rows. A principal cannot read, alter, or clear another user's Save for Later items, ratings, likes, playback history, or preferences, and no personal-state operation changes a library record, a file on disk, or a value another user sees.
 
-The reset and wipe operations follow the same boundary. They clear the calling user's own recorded activity only, and they distinguish signals the user set deliberately from signals the system collected: a wipe of collected activity preserves ratings, likes, favorites, and bookmarks.
+The reset and wipe operations follow the same boundary. They clear the calling user's own recorded activity only, and they distinguish signals the user set deliberately from signals the system collected: a wipe of collected activity preserves ratings, likes, favorites, and Save for Later items.
 
 ## API tokens
 
 An API token carries its user's permissions, narrowed by the token's scope. The tiers apply to it unchanged, which has one consequence worth stating directly:
 
-**A token scoped to read permissions can still write the personal state of the user that owns it.** A read-scoped token can bookmark, favorite, rate, like, and record playback history for its owner, and can clear that owner's likes, plays, and recorded activity. It cannot change library records, and it cannot affect any other user.
+**A token scoped to read permissions can still write the personal state of the user that owns it.** A read-scoped token can save items for later, favorite, rate, like, and record playback history for its owner, and can clear that owner's likes, plays, and recorded activity. It cannot change library records, and it cannot affect any other user.
 
-Scoping a token to read permissions therefore protects the shared library, not the owner's personal state. An integration that must not disturb the owner's bookmarks, ratings, likes, or playback history should run as a dedicated local user created for that integration, so that whatever personal state it records belongs to that account rather than to a person's.
+Scoping a token to read permissions therefore protects the shared library, not the owner's personal state. An integration that must not disturb the owner's Save for Later items, ratings, likes, or playback history should run as a dedicated local user created for that integration, so that whatever personal state it records belongs to that account rather than to a person's.
 
 ## Related reference
 
