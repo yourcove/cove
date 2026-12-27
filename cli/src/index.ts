@@ -1464,7 +1464,7 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
     "cove-cli images list --page 2 --per-page 50 --sort-by date:desc --sort-by title:asc --json",
   ]);
   withSortFields(imageList, [
-    "updated_at", "rating", "like_counter", "created_at", "date", "file_mod_time", "file_size", "resolution", "path", "title", "performer_count", "tag_count",
+    "updated_at", "rating", "like_counter", "created_at", "date", "file_mod_time", "file_size", "resolution", "path", "title", "performer_count", "face_count", "tag_count",
   ]).action(async (options: EntityFilterOptions, command: Command) => {
     const global = globals(command);
     const volume = resultVolume(options);

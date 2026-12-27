@@ -371,6 +371,16 @@ describe("filter criteria definitions", () => {
     expect(performerCriteriaById.get("remoteId")?.type).toBe("remoteId");
   });
 
+  it("offers the image face count to users who can view faces", () => {
+    expect(IMAGE_CRITERIA.find((criterion) => criterion.id === "faceCount")).toMatchObject({
+      label: "Face Count",
+      type: "number",
+      filterKey: "faceCountCriterion",
+      modifiers: ["EQUALS", "NOT_EQUALS", "GREATER_THAN", "LESS_THAN", "BETWEEN", "NOT_BETWEEN"],
+      requiredPermission: "faces.read",
+    });
+  });
+
   it("keeps count-based tag, studio, gallery, image, and group criteria aligned with non-null backend semantics", () => {
     const tagCriteriaById = new Map(TAG_CRITERIA.map((criterion) => [criterion.id, criterion]));
     const studioCriteriaById = new Map(STUDIO_CRITERIA.map((criterion) => [criterion.id, criterion]));
