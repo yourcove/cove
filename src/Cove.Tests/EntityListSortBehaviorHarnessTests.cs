@@ -112,6 +112,14 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             fixture => QueryFilteredIdsAsync(fixture.Context, "images", new ImageFilter { PerformerCountCriterion = new IntCriterion { Modifier = CriterionModifier.GreaterThan, Value = 1 } }),
             _ => [502, 503])];
         yield return [new FilterProbe(
+            "filter:images:FaceCountCriterion/greater_than",
+            fixture => QueryFilteredIdsAsync(fixture.Context, "images", new ImageFilter { FaceCountCriterion = new IntCriterion { Modifier = CriterionModifier.GreaterThan, Value = 1 } }),
+            _ => [502])];
+        yield return [new FilterProbe(
+            "filter:images:FaceCountCriterion/equals_zero",
+            fixture => QueryFilteredIdsAsync(fixture.Context, "images", new ImageFilter { FaceCountCriterion = new IntCriterion { Modifier = CriterionModifier.Equals, Value = 0 } }),
+            _ => [501])];
+        yield return [new FilterProbe(
             "filter:images:FileSizeCriterion/less_than",
             fixture => QueryFilteredIdsAsync(fixture.Context, "images", new ImageFilter { FileSizeCriterion = new LongCriterion { Modifier = CriterionModifier.LessThan, Value = 1_900 } }),
             _ => [501])];
@@ -1149,6 +1157,8 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "rating" => Order(fixture.Images, image => fixture.Rating(RatingHostType.Image, image.Id), descending),
             "like_counter" => Order(fixture.Images, image => fixture.Affinity(AffinityHostType.Image, image.Id).LikeCount, descending),
             "performer_count" => Order(fixture.Images, image => image.ImagePerformers.Count, descending),
+            "face_count" => Order(fixture.Images, image => fixture.Faces
+                .Count(face => face.MergedIntoFaceId == null && face.Appearances.Any(appearance => appearance.HostType == FaceAppearanceHostType.Image && appearance.HostId == image.Id)), descending),
             "tag_count" => Order(fixture.Images, image => image.ImageTags.Count, descending),
             _ => throw new InvalidOperationException($"No image sort projection configured for '{sortKey}'."),
         };
@@ -2018,6 +2028,11 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             Context.Audios.AddRange(audios);
             Context.TextDocuments.AddRange(texts);
             Context.Segments.AddRange(segments);
+            // Image 501 only has the merged face, so it counts as having none.
+            faces[1].Appearances.Add(new FaceAppearance { Id = 1201, HostType = FaceAppearanceHostType.Image, HostId = 501, SourceKey = "source-b" });
+            faces[0].Appearances.Add(new FaceAppearance { Id = 1202, HostType = FaceAppearanceHostType.Image, HostId = 502, SourceKey = "source-c" });
+            faces[2].Appearances.Add(new FaceAppearance { Id = 1203, HostType = FaceAppearanceHostType.Image, HostId = 502, SourceKey = "source-a" });
+            faces[2].Appearances.Add(new FaceAppearance { Id = 1204, HostType = FaceAppearanceHostType.Image, HostId = 503, SourceKey = "source-a" });
             Context.Faces.AddRange(faces);
 
             var extensionScoreDefinition = new CustomFieldDefinition

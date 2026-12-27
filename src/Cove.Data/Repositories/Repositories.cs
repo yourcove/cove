@@ -2875,6 +2875,7 @@ public class ImageRepository : IImageRepository
         query = FilterHelpers.ApplyLong(query, filter.FileSizeCriterion, i => i.MaxFileSize);
         query = FilterHelpers.ApplyInt(query, filter.TagCountCriterion, i => i.TagCount);
         query = FilterHelpers.ApplyInt(query, filter.PerformerCountCriterion, i => i.ImagePerformers.Count);
+        query = ImageFaceCountQuery.ApplyCriterion(_db, query, filter.FaceCountCriterion);
 
         query = PerformerOccurrenceTagQuery.Apply(_db, query, AffinityHostType.Image, filter.PerformerTagsCriterion, GetIncludedPerformerIds(filter), performerTagGroups);
 
@@ -2950,6 +2951,7 @@ public class ImageRepository : IImageRepository
                 else compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath), desc);
             },
             ["performer_count"] = (compound, desc) => compound.Append(image => image.ImagePerformers.Count, desc),
+            ["face_count"] = (compound, desc) => compound.AppendHostCount(desc),
             ["tag_count"] = (compound, desc) => compound.Append(image => image.TagCount, desc),
         });
 
@@ -2959,7 +2961,11 @@ public class ImageRepository : IImageRepository
         var compound = CompoundSortQuery<Image>.Create(
             _db, query, userId, AffinityHostType.Image, RatingHostType.Image,
             includeAffinity: clauses.Any(clause => clause.Key.Equals("like_counter", StringComparison.OrdinalIgnoreCase)),
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            // The read scope can lift the face query filter from the whole query, so check the permission here.
+            hostCounts: _db.CanCountFaces && clauses.Any(clause => clause.Key.Equals("face_count", StringComparison.OrdinalIgnoreCase))
+                ? ImageFaceCountQuery.Counts(_db)
+                : null);
         registry.Apply(compound, clauses);
 
         return compound.Finish(image => image.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
@@ -2982,6 +2988,7 @@ public class ImageRepository : IImageRepository
             "resolution" => desc ? query.OrderByDescending(i => i.MaxResolution).ThenByDescending(i => i.Id) : query.OrderBy(i => i.MaxResolution).ThenBy(i => i.Id),
             "path" => ApplyPathSort(query, desc),
             "tag_count" => desc ? query.OrderByDescending(i => i.TagCount).ThenByDescending(i => i.Id) : query.OrderBy(i => i.TagCount).ThenBy(i => i.Id),
+            "face_count" => ApplyImageMultiSort(query, [new SortClause("face_count", desc ? Core.Enums.SortDirection.Desc : Core.Enums.SortDirection.Asc)], CreateImageMultiSortRegistry()),
             "performer_count" => desc ? query.OrderByDescending(i => i.ImagePerformers.Count).ThenByDescending(i => i.Id) : query.OrderBy(i => i.ImagePerformers.Count).ThenBy(i => i.Id),
             "created_at" => desc ? query.OrderByDescending(i => i.CreatedAt).ThenByDescending(i => i.Id) : query.OrderBy(i => i.CreatedAt).ThenBy(i => i.Id),
             _ => desc ? query.OrderByDescending(i => i.UpdatedAt).ThenByDescending(i => i.Id) : query.OrderBy(i => i.UpdatedAt).ThenBy(i => i.Id),
