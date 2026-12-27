@@ -77,19 +77,75 @@ The API still accepts `visual` for neighbors without an active suggestion. Revie
 
 ### Suspicious assignments
 
-Open **Faces → Suspicious assignments** to see all pending findings. The button appears when there are findings for you. Open **Review Faces → Potential Issues → Suspicious Assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
+Open **Faces → Suspicious assignments** to see every linked face with appearances that may not show its performer. The button appears when there is something for you to review. Open **Review Faces → Potential Issues → Suspicious Assignments** on a face or performer to limit the list to that performer. These checks require the same access and provider availability as the evidence groups.
 
-**Possible mixed identity** highlights a face with both strong and weak matches to the linked performer. **Possibly incorrect link** highlights a face with consistently weak matches and similar appearances on different files. These findings do not need an alternative performer. Review the reference and the highest and lowest scoring samples. Higher similarity means a closer match. The counts cover only searchable samples. Open a time or image to inspect its source, or open the face to review all appearances.
+The list has one entry for each face. Mixed faces come first, then the faces with the most suspicious appearances. An entry shows a reference picture of the performer, up to three of the weakest appearances and a count, such as "99 suspicious of 1,098 compared". The count covers only appearances with a usable face vector.
 
-Select one or more samples and choose **Separate selected** to move them off the face. If an alternative is shown, it applies only to the flagged sample. **Change performer for whole face** asks you to choose and confirm a performer for every appearance, including ones outside the card. Separate any different people first. Cove checks for changed appearances and vectors before applying the new link.
+| Entry | Meaning |
+| --- | --- |
+| **Possible mixed identity** | Some appearances match the performer closely. Others look very different. |
+| **Possibly incorrect link** | All appearances match the performer weakly, and they resemble one another. |
+| **Possible other performers** | Several appearances look more like another performer. |
+| A comparison of single pictures | One appearance is suspicious. You can decide about it in the list. |
 
-On a single-appearance finding, compare the flagged appearance in the middle with examples of the assigned performer and a possible alternative. **Inspect source** opens the original image or video in another tab. **Keep assignment** dismisses this finding for you. When the provider supports editing, you can separate the appearance or move it to the suggested performer. Review the confirmation before proceeding. The provider can also move related appearances or reuse an existing face.
+| Action in the list | Result |
+| --- | --- |
+| **Review N appearances** | Opens the suspicious appearances of the face. |
+| **Keep assignment** | Hides all current suspicious appearances of the face for you. A new suspicious appearance brings the face back. |
+| **Change performer for whole face** | Changes the link of the face, including appearances that the entry does not show. Separate different people first. Cove checks for changed appearances and vectors before it applies the new link. |
 
-The [review runner](../../src/Cove.Data/Services/FaceAssignmentReviewRunner.cs) does not poll. Link changes, AI runs over a file and face edits mark the findings out of date, and the next read of the findings brings them up to date first, recomputing only the performers whose linked tracks changed. The review matches linked appearances to embeddings by source, run, asset and track, then compares each observation with the remaining samples for that performer. It requires a consistent majority and support from at least three other media items for an alternative. It skips close ties. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
+#### Correct a mixed face
 
-For face-level checks the worker uses the linked face with the most distinct files. A majority of those files must supply a consistent sample, with at least three files contributing. The comparison excludes the sample’s own file from the reference. A mixed finding needs similarity of at least 0.55 and at most 0.10 on different files. A weak link needs a low of at most 0.10, a high of at most 0.25 and mutual similarity of at least 0.40 across two files. These are review thresholds. Cove stores at most six sample references per card.
+For example, a face linked to Jane Doe also contains 50 appearances of Maria Lopez and 25 of John Smith.
 
-The [assignment endpoints](../../src/Cove.Api/Controllers/FacesController.Assignments.cs) serve saved findings separately from unlinked candidates. They check the current links and source evidence again before a decision. A move requires an unambiguous track key on that face and host.
+1. Select **Review 75 appearances** on the entry. Cove opens **Appears In → Suspicious** on the face, with the weakest matches first.
+2. Select one appearance of Maria. To check the source, open its title. Cove opens the video at that time, or the image, in a new tab.
+3. Select **Select similar**. Cove selects the other appearances on this face that look like the selected one, and marks them **Added as similar**.
+4. Clear each appearance that shows someone else. If you search again, Cove keeps these cleared.
+5. Select **This is...** and choose Maria. If you do not know the person, select **Not this person**.
+6. Check the number of appearances in the confirmation, then select **Move**.
+7. Repeat the steps for John.
+8. Check the result list. It has a link to each face that received appearances. Failed items stay selected, so that you can try again.
+
+If a selected appearance does show Jane, select **Correct**. Cove no longer shows it to you as suspicious. Other reviewers have their own decisions.
+
+**Also show less suspicious** adds appearances that match the performer weakly, but not weakly enough to count. **All** shows every appearance of the face. The address of the page keeps these choices.
+
+An empty **Suspicious** view does not show that every appearance is correct. The view tells you when the performer has no trusted reference and when appearances could not be compared. Check those appearances under **All**.
+
+#### What a move changes
+
+From **Suspicious**, Cove always names the selected tracks with `groupKeys`, so the provider moves only those. It also sends the `appearanceIds`. A group key is only a number within a file, and a later analysis can give it to another person. If the keys no longer name exactly these appearances, Cove moves nothing on that file and asks you to select them again. If two appearances of the face on one file have the same key, Cove cannot name one of them, and the move is not available for it.
+
+If the move removes the last appearances of the face, Cove also marks the face as **Not present** on the last file. The confirmation tells you when the selection contains every appearance of the face.
+
+The interface sends a long move in groups of 10 files. A later group names the face that an earlier group created in `combineWithFaceId`, so one person does not get several new faces. If a whole group fails, the interface does not start the next one.
+
+#### How Cove finds suspicious appearances
+
+The [review runner](../../src/Cove.Data/Services/FaceAssignmentReviewRunner.cs) does not poll. Link changes, AI runs over a file and face edits mark the findings out of date, and the next read of the findings brings them up to date first, recomputing only the performers whose linked tracks changed. The review matches linked appearances to embeddings by source, run, asset and track. Sparse or missing evidence can leave an incorrect link unflagged. The worker never changes links.
+
+The worker stores one row for each weak appearance and one summary for each compared face. If a move replaces a sample before the worker saves, the worker reads the changed performers again, up to three times. An appearance is suspicious in these cases:
+
+- It looks more like another performer. The comparison requires a consistent majority for the linked performer and support from at least three other media items for the alternative. It skips close ties.
+- Its face is a possible mixed identity, and its similarity to the performer is at most 0.10.
+- Its face is a possibly incorrect link.
+
+To judge a face as a whole, the worker takes the linked face with the most distinct files as the reference. A majority of those files must supply a consistent sample, with at least three files contributing. The comparison excludes the sample's own file from the reference.
+
+| Limit | Value | Use |
+| --- | --- | --- |
+| Suspicious | 0.10 | Highest similarity of a suspicious appearance on a mixed face |
+| Stored | 0.25 | Highest similarity of a less suspicious appearance, and of the best match on a weak link |
+| Strong match | 0.55 | A mixed face needs one appearance with at least this similarity, on another file |
+| Same person | 0.40 | A weak link needs two files with at least this similarity to each other |
+| Corroborated | 0.65 | A weak appearance is left out if a trusted sample on another file is this similar to it |
+| Similar | 0.50 | **Select similar** adds appearances with at least this similarity to a selected one |
+| Similar margin | 0.05 | A similar appearance must match the selection better than the performer by at least this value |
+
+These are review thresholds, not probabilities. [FaceAssignmentLimits](../../src/Cove.Data/Services/FaceAssignmentFinding.cs) defines them.
+
+**Select similar** compares every appearance of the face with each selected appearance and uses the closest match. A selection can therefore show several people. It adds at most the 500 closest appearances and tells you when there are more. The [assignment endpoints](../../src/Cove.Api/Controllers/FacesController.Assignments.cs) check the current links and source evidence again on every read and decision.
 
 ## Review a group of faces
 
@@ -181,15 +237,15 @@ After the request, Cove re-scores only the unlinked faces whose stored suggestio
 | Condition | Action |
 | --- | --- |
 | The performer link is incorrect. | Correct the link on the face. Check the affected media. |
-| Only some appearances belong to a different person. | Open **Appears In**. Move the incorrect appearances or split the applicable tracks. |
+| Only some appearances belong to a different person. | Open **Appears In → Suspicious**. Use the [procedure for a mixed face](#correct-a-mixed-face). For other appearances, use **All**. |
 | The face does not occur in a source. | Use **Not present** for that source. This action corrects the occurrence on the source. |
 | A merge combined different people. | Use the procedure below. |
 
-**Caution.** A provider can move appearances on additional hosts or select an existing destination face. Check the affected hosts and performer links after the move.
+**Caution.** A provider can select an existing destination face. When you move everything on a host from **All**, it can also move appearances on additional hosts. Check the affected hosts and performer links after the move.
 
 The [occurrence editor](../../src/Cove.Core/Interfaces/IFaceOccurrenceEditor.cs) supplies the track operations. Without an editor, the occurrence endpoints can return HTTP 501. A move can link and combine newly created faces in one request. Cove preserves the identity of an existing destination face.
 
-In a move request, omit `groupKeys` to move all occurrences on a host. Cove rejects an empty list. With specific keys, Cove first requests a split. If the split removes all source appearances, Cove uses **Not present** instead. It also uses **Not present** when the request omits the keys.
+In a move request, omit `groupKeys` to move all occurrences on a host. Cove rejects an empty list. With specific keys, Cove first requests a split. Add `appearanceIds` to refuse the move on a host where the keys no longer name exactly those appearances. If the split removes all source appearances, Cove uses **Not present** instead. It also uses **Not present** when the request omits the keys. Set `combineWithFaceId` to combine the new faces into a face that an earlier request of the same move created. Cove ignores it if that face no longer has the same performer.
 
 ### Undo a merge
 
@@ -221,9 +277,10 @@ All paths below start with `/api/faces`. Use the source face ID for undo and the
 | --- | --- |
 | `GET /capabilities` | Check the available suggestion, comparison and occurrence operations. |
 | `GET /{id}/similar` | Search from one face. |
-| `GET /review/assignments` | Read library or performer findings and sample evidence. |
-| `POST /review/performer/{performerId}/assignments/{findingId}/keep` | Dismiss a finding for this reviewer. |
-| `POST /{id}/assignments/{findingId}/move` | Separate selected tracks with repeated `appearanceIds` query parameters or move the flagged sample to its suggested performer. |
+| `GET /review/assignments` | List the faces with suspicious appearances, in the library or for one performer. |
+| `GET /{id}/suspicious-appearances` | List the suspicious appearances of a face. Use `includeLess=true` to include the less suspicious ones. |
+| `POST /{id}/suspicious-appearances/keep` | Hide the `appearanceIds`, or `all`, for this reviewer. |
+| `POST /{id}/similar-appearances` | Find appearances of the face that look like the `appearanceIds`. |
 | `GET /review/performer/{performerId}` | Get a review list by category. |
 | `GET /{id}/suggestions` | Check current evidence. |
 | `POST /{id}/suggestions/decision` | Record a decision about a suggestion. |
@@ -241,4 +298,4 @@ All paths below start with `/api/faces`. Use the source face ID for undo and the
 | `GET /{id}/merged-faces` | List the merged sources and the available undo actions. |
 | `POST /{id}/undo-merge` | Restore a merged source when a record permits restoration. |
 
-For the category queries, see [FacesController.Review.cs](../../src/Cove.Api/Controllers/FacesController.Review.cs). For regression tests, see [FaceSuggestionControllerTests.cs](../../src/Cove.Tests/FaceSuggestionControllerTests.cs) and [FaceDetailPage.test.tsx](../../ui/src/test/FaceDetailPage.test.tsx).
+For the category queries, see [FacesController.Review.cs](../../src/Cove.Api/Controllers/FacesController.Review.cs). For regression tests, see [FaceSuggestionControllerTests.cs](../../src/Cove.Tests/FaceSuggestionControllerTests.cs), [FaceAssignmentReviewTests.cs](../../src/Cove.Tests/FaceAssignmentReviewTests.cs) and [FaceDetailPage.test.tsx](../../ui/src/test/FaceDetailPage.test.tsx).
