@@ -1797,9 +1797,32 @@ public class GalleryRepository : IGalleryRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Galleries.CountAsync(ct);
 
-    private async Task<IQueryable<Gallery>> BuildFilteredQueryAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct)
+    private async Task<IQueryable<Gallery>> BuildFilteredQueryAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression = null)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
+        var root = _db.Galleries.AsQueryable();
+        var galleryBase = await ApplyGalleryFiltersAsync(root, filter, ct);
+        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q);
+        var query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, findFilter?.Q,
+            tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
+            performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
+        // Path search: match the gallery's own folder path as well as its (zip) file paths, since
+        // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
+        query = FullTextSearchHelpers.ApplyNameMatches(query, galleryBase, findFilter?.Q?.Replace('\\', '/'),
+            g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
+
+        query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
+
+        return await FilterExpressionQuery.ApplyAsync(root, query, expression,
+            async (source, leaf) => await RelatedFilterQuery.ApplyToGalleriesAsync(
+                _db, await ApplyGalleryFiltersAsync(source, leaf, ct), leaf.PerformerFilterCriterion, ct),
+            (source, _, leaves) => RelatedFilterQuery.ApplyDistinctGalleryPerformersAsync(
+                _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
+    }
+
+    /// <summary>Applies every condition of <paramref name="filter"/> except the related performers.</summary>
+    private async Task<IQueryable<Gallery>> ApplyGalleryFiltersAsync(IQueryable<Gallery> query, GalleryFilter? filter, CancellationToken ct)
+    {
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -1819,7 +1842,6 @@ public class GalleryRepository : IGalleryRepository
             filter.PerformerTagsCriterion = expandedPerformerTags.Criterion;
         }
 
-        var query = _db.Galleries.AsQueryable();
         var currentUserId = EngagementQueryHelpers.CurrentUserId(_db) ?? -1;
         if (filter != null)
         {
@@ -1937,25 +1959,16 @@ public class GalleryRepository : IGalleryRepository
 
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Gallery, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
-        var galleryBase = query;
-        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q);
-        query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, findFilter?.Q,
-            tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
-            performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
-        // Path search: match the gallery's own folder path as well as its (zip) file paths, since
-        // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
-        query = FullTextSearchHelpers.ApplyNameMatches(query, galleryBase, findFilter?.Q?.Replace('\\', '/'),
-            g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
-
-        query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
-
         return query;
     }
 
-    public async Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => AggregateAsync(filter, findFilter, ct, null);
+
+    public async Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct, expression);
         return await query
             .GroupBy(_ => 1)
             .Select(group => new GalleryAggregate(
@@ -1973,10 +1986,13 @@ public class GalleryRepository : IGalleryRepository
         return query;
     }
 
-    public async Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => FindAsync(filter, findFilter, ct, null);
+
+    public async Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct, expression);
         var currentUserId = EngagementQueryHelpers.CurrentUserId(_db) ?? -1;
         var totalCount = await query.CountAsync(ct);
         var multiSortRegistry = CreateGalleryMultiSortRegistry(currentUserId);
@@ -2594,10 +2610,57 @@ public class ImageRepository : IImageRepository
         => _db.ImageFiles.Where(file => file.ImageId != null)
             .Where(FullTextSearchHelpers.On<ImageFile>(file => file.Path, FullTextSearchHelpers.PathMatches(search.Terms, search.Phrases)));
 
-    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex, bool? MatchesMany)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, bool forTotals = false)
+    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex, bool? MatchesMany)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, bool forTotals = false, FilterExpression<ImageFilter>? expression = null)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
         var findsMatchesByIndex = false;
+        var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
+        var hasExpression = expression is { Children.Count: > 0 };
+        var readScopePlan = filter?.PerformerFilterCriterion != null
+            || FilterExpressionQuery.Contains(expression, leaf => leaf.PerformerFilterCriterion != null)
+            ? null
+            : await ReadScopeListOptimization.TryBuildPlanAsync<Image>(
+                _db,
+                EntityKinds.Image,
+                currentPrincipal?.Has(PermissionKeys.ImagesRead) == true,
+                currentPrincipal?.ReadGrantedEntityKinds.Contains(EntityKinds.Image) == true,
+                ct);
+
+        // Build filter query once (lightweight, no includes)
+        var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
+        // Any of, None of and Just one branches start here, so each names only its own conditions.
+        var expressionRoot = filterQuery;
+        filterQuery = await ApplyFilterWithHierarchiesAsync(filterQuery, filter, ct);
+        var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && filter?.PerformerFilterCriterion == null && !hasExpression;
+        (filterQuery, var isLargeFolder) = await ApplyFolderCriterionAsync(filterQuery, filter?.PathCriterion, readsImageRows: !forTotals || !onlyFolder, ct);
+        // Only what the folder tells about the matches of the whole query: other conditions or access rules can leave few.
+        bool? matchesMany = filter?.PathCriterion?.Modifier != CriterionModifier.UnderPath ? null
+            : isLargeFolder == false ? false
+            : isLargeFolder == true && onlyFolder && !ReadsOnlySomeImages(currentPrincipal) ? true
+            : null;
+        (filterQuery, findsMatchesByIndex) = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
+
+        filterQuery = await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct);
+        filterQuery = await FilterExpressionQuery.ApplyAsync(expressionRoot, filterQuery, expression,
+            async (source, leaf) =>
+            {
+                var matches = await ApplyFilterWithHierarchiesAsync(source, leaf, ct);
+                // Testing the paths of a large folder on the image row lets several folders share one read of the images.
+                (matches, _) = await ApplyFolderCriterionAsync(matches, leaf.PathCriterion, readsImageRows: true, ct);
+                return await RelatedFilterQuery.ApplyToImagesAsync(_db, matches, leaf.PerformerFilterCriterion, ct);
+            },
+            (source, _, leaves) => RelatedFilterQuery.ApplyDistinctImagePerformersAsync(
+                _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
+
+        return (filterQuery, findsMatchesByIndex, matchesMany);
+    }
+
+    /// <summary>
+    /// Applies the conditions of <paramref name="filter"/> with the sub-tags and sub-studios it asks for. The folder
+    /// condition and the related performers are left to the caller.
+    /// </summary>
+    private async Task<IQueryable<Image>> ApplyFilterWithHierarchiesAsync(IQueryable<Image> query, ImageFilter? filter, CancellationToken ct)
+    {
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -2617,35 +2680,16 @@ public class ImageRepository : IImageRepository
             filter.PerformerTagsCriterion = expandedPerformerTags.Criterion;
         }
 
-        var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
-        var readScopePlan = filter?.PerformerFilterCriterion != null
-            ? null
-            : await ReadScopeListOptimization.TryBuildPlanAsync<Image>(
-                _db,
-                EntityKinds.Image,
-                currentPrincipal?.Has(PermissionKeys.ImagesRead) == true,
-                currentPrincipal?.ReadGrantedEntityKinds.Contains(EntityKinds.Image) == true,
-                ct);
-
-        // Build filter query once (lightweight, no includes)
-        var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
-        filterQuery = ApplyImageFilters(filterQuery, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
-        var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && filter?.PerformerFilterCriterion == null;
-        (filterQuery, var isLargeFolder) = await ApplyFolderCriterionAsync(filterQuery, filter?.PathCriterion, readsImageRows: !forTotals || !onlyFolder, ct);
-        // Only what the folder tells about the matches of the whole query: other conditions or access rules can leave few.
-        bool? matchesMany = filter?.PathCriterion?.Modifier != CriterionModifier.UnderPath ? null
-            : isLargeFolder == false ? false
-            : isLargeFolder == true && onlyFolder && !ReadsOnlySomeImages(currentPrincipal) ? true
-            : null;
-        (filterQuery, findsMatchesByIndex) = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
-
-        return (await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct), findsMatchesByIndex, matchesMany);
+        return ApplyImageFilters(query, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
     }
 
-    public async Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => FindAsync(filter, findFilter, ct, null);
+
+    public async Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var (filterQuery, findsMatchesByIndex, matchesMany) = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, findsMatchesByIndex, matchesMany) = await BuildFilteredQueryAsync(filter, findFilter, ct, expression: expression);
 
         var perPage = findFilter?.PerPage ?? 25;
 
@@ -2668,8 +2712,9 @@ public class ImageRepository : IImageRepository
         int? matchCount = null;
         // A search needs this in every sort: PostgreSQL cannot tell a rare word from a common one, and walks the
         // sort's index through the whole library looking for the few images that match.
+        // A combined filter needs it as well: its few matches, such as those of several small folders, are just as hard to foresee.
         // A folder that was resolved to its few images is cheap to sort in any order, and a large one needs no check.
-        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || !string.IsNullOrWhiteSpace(findFilter?.Q)))
+        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || expression is { Children.Count: > 0 } || !string.IsNullOrWhiteSpace(findFilter?.Q)))
         {
             var limit = findsMatchesByIndex ? Math.Max(FilterFirstLimit, PathSubqueryThreshold) : FilterFirstLimit;
             // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
@@ -2766,12 +2811,15 @@ public class ImageRepository : IImageRepository
         return estimates.Count == 1 && skip < estimates[0] * 0.4;
     }
 
-    public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => FindIdsAsync(filter, findFilter, ct, null);
+
+    public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
         // Same filtering and ordering as FindAsync, but the ids never leave the lightweight query: no count,
         // no offset and no entity load, so selecting every match costs one projection instead of N pages.
-        var (filterQuery, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct, expression: expression);
 
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2792,10 +2840,13 @@ public class ImageRepository : IImageRepository
             .ToListAsync(ct);
     }
 
-    public async Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => AggregateAsync(filter, findFilter, ct, null);
+
+    public async Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var (query, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct, forTotals: true);
+        var (query, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct, forTotals: true, expression);
 
         return await query.AsNoTracking()
             .GroupBy(_ => 1)

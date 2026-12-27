@@ -65,9 +65,11 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     [HttpPost("find")]
     public async Task<ActionResult<PaginatedResponse<ImageDto>>> FindPost([FromBody] FilteredQueryRequest<ImageFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new ImageFilter();
-        var (items, totalCount) = await imageRepo.FindAsync(filter, findFilter, ct);
+        var (items, totalCount) = await imageRepo.FindAsync(filter, findFilter, ct, req.FilterExpression);
         var dtos = await MapListToDtos(items, ct);
         return Ok(new PaginatedResponse<ImageDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage));
     }
@@ -80,17 +82,21 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     [HttpPost("find-ids")]
     public async Task<ActionResult<ImageIdsDto>> FindIds([FromBody] FilteredQueryRequest<ImageFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var filter = req.ObjectFilter ?? new ImageFilter();
         var findFilter = req.FindFilter ?? new FindFilter();
-        return Ok(new ImageIdsDto(await imageRepo.FindIdsAsync(filter, findFilter, ct)));
+        return Ok(new ImageIdsDto(await imageRepo.FindIdsAsync(filter, findFilter, ct, req.FilterExpression)));
     }
 
     [HttpPost("aggregate")]
     public async Task<ActionResult<ImageAggregate>> Aggregate([FromBody] FilteredQueryRequest<ImageFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var filter = req.ObjectFilter ?? new ImageFilter();
         if (req.Ids is { Count: > 0 }) filter.Ids = req.Ids;
-        return Ok(await imageRepo.AggregateAsync(filter, req.FindFilter, ct));
+        return Ok(await imageRepo.AggregateAsync(filter, req.FindFilter, ct, req.FilterExpression));
     }
 
     [HttpGet("{id:int}")]
