@@ -99,6 +99,7 @@ function VideoQuickView({ id, onClose, onNavigate }: Omit<VideoQuickViewProps, "
             videoCodec={file.videoCodec}
             audioCodec={file.audioCodec}
             audioTracks={file.probe?.audioTracks}
+            subtitleTracks={file.probe?.subtitleTracks}
             sourceDetails={file}
             duration={duration}
             clip={

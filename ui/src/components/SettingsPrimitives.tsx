@@ -50,6 +50,8 @@ const fieldDescriptionFallbacks: Record<string, string> = {
   "Excluded gallery patterns":
     "Gallery-specific path fragments or glob patterns. Filename globs apply at any depth; use * within one folder, ** across folders, or ? for one character.",
   "Create galleries from folders": "Treat image folders as gallery entities when scans discover grouped image sets.",
+  "Update details of existing videos after an upgrade":
+    "When a new Cove release reads more from video files, the next scan reads the videos you already have again. Turn this off for a very large library. Those videos then lack the new details, such as audio and subtitle tracks, until you rescan them or turn this on again.",
   "Write image thumbnails": "Generate thumbnail files for images while scanning or generating assets.",
   "Create image clips from videos": "Allow scans to create still-image clip records derived from video files.",
   "Delete file default": "Default state for delete dialogs that can also remove source media files.",

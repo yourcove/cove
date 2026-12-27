@@ -218,22 +218,24 @@ internal static class ScanExistingFileIndex
                 file.Duration,
                 // Null only for a row written by a release that predates the column after its migration ran.
                 ProbeVersion = (int?)file.ProbeMetadata.ProbeVersion ?? 0,
+                file.ProbeMetadata.SubtitleTracks,
                 file.VideoId,
             })
             .ToListAsync(ct);
 
         foreach (var row in rows)
         {
+            var probeVersion = ScanVideoProcessor.EffectiveProbeVersion(row.ProbeVersion, row.SubtitleTracks);
             index[row.Path] = new ExistingFileScanInfo(
                 row.Path,
                 row.Id,
                 ExistingFileKind.Video,
                 row.Size,
                 row.ModTime,
-                ScanVideoProcessor.NeedsMetadataProbe(row.Width, row.Height, row.Duration, row.ProbeVersion),
+                ScanVideoProcessor.NeedsMetadataProbe(row.Width, row.Height, row.Duration, probeVersion),
                 row.VideoId,
                 ScanVideoProcessor.HasCoreMetadata(row.Width, row.Height, row.Duration)
-                    && row.ProbeVersion < ScanVideoProcessor.CurrentProbeVersion);
+                    && probeVersion < ScanVideoProcessor.CurrentProbeVersion);
         }
     }
 

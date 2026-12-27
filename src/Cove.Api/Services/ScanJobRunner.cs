@@ -227,7 +227,8 @@ internal sealed class ScanJobRunner(
                             // A file that is only due for a newer probe, such as an incomplete download, was already refused in this very state. It keeps
                             // the metadata it was imported with and counts as unchanged. Its probe version stays outdated, so it is still
                             // re-probed once it changes or its rejection no longer stands.
-                            if (onlyProbeVersionOutdated && unchangedRejection)
+                            // The same goes for every such file when the library is set not to update details after an upgrade.
+                            if (onlyProbeVersionOutdated && (unchangedRejection || !directoryScanContext.UpdateOutdatedVideos))
                                 changeReason = ScanFileChangeReason.Unchanged;
                             // An imported file that was rejected in another state and is now back as the library knows it, for
                             // example restored from a backup with its original time: nothing says the restored bytes are good, and

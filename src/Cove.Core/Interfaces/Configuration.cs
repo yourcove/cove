@@ -47,6 +47,12 @@ public class CoveConfiguration
     // file of that existing entity rather than creating a separate one. Only matches byte-identical files;
     // disable to force every new path to be treated as a brand-new entity.
     public bool EnableMoveDetection { get; set; } = true;
+    /// <summary>
+    /// Whether a scan reads the technical details of an unchanged video again when a new release reads more of
+    /// them or reads them better. A very large library can turn this off. The videos keep the version of their
+    /// details, so they catch up at the first scan after it is turned on again.
+    /// </summary>
+    public bool UpdateVideoDetailsAfterUpgrade { get; set; } = true;
     public List<string> VideoExtensions { get; set; } = [".m4v", ".mp4", ".mov", ".wmv", ".avi", ".mpg", ".mpeg", ".rmvb", ".rm", ".flv", ".asf", ".mkv", ".webm", ".f4v"];
     public List<string> ImageExtensions { get; set; } = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"];
     public List<string> GalleryExtensions { get; set; } = [".zip", ".cbz"];

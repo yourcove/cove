@@ -845,6 +845,8 @@ export const videos = {
   previewStatusUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/preview/status`),
   captionUrl: (videoId: number, captionId: number, format?: "vtt") =>
     buildMediaUrl(`/stream/video/${videoId}/caption/${captionId}`, undefined, undefined, { format }),
+  subtitleTrackUrl: (videoId: number, track: number, fileId?: number) =>
+    buildMediaUrl(`/stream/video/${videoId}/subtitles/${track}`, undefined, undefined, { fileId }),
   transcodeUrl: (id: number, resolution?: string, start?: number, fileId?: number, audioTrack?: number) =>
     buildMediaUrl(`/stream/video/${id}/transcode`, undefined, undefined, { resolution, start, fileId, audioTrack }),
   hlsMasterUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/hls/master.m3u8`),

@@ -1845,6 +1845,8 @@ public record CoveConfigDto
     public List<string> ExcludeImagePatterns { get; init; } = [];
     public List<string> ExcludeGalleryPatterns { get; init; } = [];
     public bool CreateGalleriesFromFolders { get; init; }
+    /// <summary>Whether a scan reads the technical details of unchanged videos again when a new release needs it. Omit it to keep the current choice.</summary>
+    public bool? UpdateVideoDetailsAfterUpgrade { get; init; }
     public bool WriteImageThumbnails { get; init; }
     public bool CreateImageClipsFromVideos { get; init; }
     public string GalleryCoverRegex { get; init; } = "(poster|cover|folder|board)\\.[^\\.]+$";

@@ -1238,6 +1238,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               videoCodec={file.videoCodec}
               audioCodec={file.audioCodec}
               audioTracks={file.probe?.audioTracks}
+              subtitleTracks={file.probe?.subtitleTracks}
               sourceDetails={file}
               resumeTime={alternateFileId == null ? effectiveVideoResumeTime : undefined}
               resumeTimeLoaded={videoEngagementLoaded}

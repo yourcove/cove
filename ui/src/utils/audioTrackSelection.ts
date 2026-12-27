@@ -1,4 +1,5 @@
 import type { VideoFileAudioTrack } from "../api/types";
+import { distinctTrackLabels, languageName } from "./trackLabels";
 import { describeTrackPurpose } from "./videoStreamDetails";
 
 // The server hides the other audio tracks of these containers while it streams the file as it is. In any
@@ -29,24 +30,11 @@ export function withAudioTrack(url: string, audioTrack: number | undefined): str
   return `${url}${url.includes("?") ? "&" : "?"}audioTrack=${audioTrack}`;
 }
 
-function languageName(language: string | null | undefined): string | null {
-  const code = language?.trim();
-  if (!code || code.toLowerCase() === "und") return null;
-  try {
-    return new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code;
-  } catch {
-    // Not a language tag, so show what the file says.
-    return code;
-  }
-}
-
-/** A name for each track from its language, title and purpose. Tracks that would read the same are numbered. */
+/** A name for each track from its language, title and purpose. */
 export function audioTrackLabels(tracks: readonly VideoFileAudioTrack[]): string[] {
-  const names = tracks.map((track) =>
-    [languageName(track.language), track.title?.trim(), ...describeTrackPurpose(track)].filter(Boolean).join(" · "),
+  return distinctTrackLabels(
+    tracks.map((track) =>
+      [languageName(track.language), track.title?.trim(), ...describeTrackPurpose(track)].filter(Boolean).join(" · "),
+    ),
   );
-  return names.map((name, index) => {
-    if (!name) return `Track ${index + 1}`;
-    return names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} (track ${index + 1})`;
-  });
 }

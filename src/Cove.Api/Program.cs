@@ -436,6 +436,7 @@ try
     builder.Services.AddScoped<IVideoFileMaintenanceService, VideoFileMaintenanceService>();
     builder.Services.AddScoped<VideoTimelineDependencyService>();
     builder.Services.AddSingleton<ITranscodeService, TranscodeService>();
+    builder.Services.AddSingleton<SubtitleTrackService>();
     builder.Services.AddScoped<StashMigrationService>();
     builder.Services.AddScoped<ITagProvenanceService, TagProvenanceService>();
     builder.Services.AddScoped<ImageDeletionService>();

@@ -191,7 +191,7 @@ public class VideoEngagementControllerTests
             Duration = 60,
             ProbeMetadata = new VideoFileProbeMetadata
             {
-                ProbeVersion = 2,
+                ProbeVersion = 3,
                 VideoCodecTag = "hvc1",
                 VideoProfile = "Main",
                 VideoLevel = 183,
@@ -211,13 +211,22 @@ public class VideoEngagementControllerTests
         var dto = Assert.IsType<VideoDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
         var probe = Assert.Single(dto.Files).Probe;
         Assert.NotNull(probe);
-        Assert.Equal((2, "hvc1", "Main", 183, 8, true), (probe.ProbeVersion, probe.VideoCodecTag, probe.VideoProfile, probe.VideoLevel, probe.BitDepth, probe.IndexAtStart));
+        Assert.Equal((3, "hvc1", "Main", 183, 8, true), (probe.ProbeVersion, probe.VideoCodecTag, probe.VideoProfile, probe.VideoLevel, probe.BitDepth, probe.IndexAtStart));
         var track = Assert.Single(probe.AudioTracks!);
         Assert.Equal(("aac", 2, "eng", true), (track.Codec, track.Channels, track.Language, track.IsDefault));
         Assert.Equal((false, false, true, false, true), (track.IsCommentary, track.IsDub, track.IsOriginal, track.IsHearingImpaired, track.IsVisualImpaired));
         var subtitle = Assert.Single(probe.SubtitleTracks!);
         Assert.Equal(("mov_text", false, true), (subtitle.Codec, subtitle.IsDefault, subtitle.IsForced));
         Assert.Equal((true, true, false, true, false), (subtitle.IsCommentary, subtitle.IsDub, subtitle.IsOriginal, subtitle.IsHearingImpaired, subtitle.IsVisualImpaired));
+
+        // Version 2 could take a chapter list for a subtitle track, so its mov_text lists are not shown.
+        var stored = await context.VideoFiles.SingleAsync(TestContext.Current.CancellationToken);
+        stored.ProbeMetadata.ProbeVersion = 2;
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.ChangeTracker.Clear();
+        result = await CreateVideosController(context, scope.PrincipalAccessor).GetById(video.Id, CancellationToken.None);
+        dto = Assert.IsType<VideoDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Null(Assert.Single(dto.Files).Probe!.SubtitleTracks);
     }
 
     [Fact]

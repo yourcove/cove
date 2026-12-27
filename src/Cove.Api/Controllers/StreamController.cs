@@ -323,6 +323,26 @@ public class StreamController(IStreamService streamService, IThumbnailService th
         return Ok(captions);
     }
 
+    /// <summary>A subtitle track inside the video file, as WebVTT. The first request for a large file can take minutes.</summary>
+    /// <param name="track">Zero-based position among the file's subtitle tracks. A track that holds pictures answers 422.</param>
+    [HttpGet("video/{videoId:int}/subtitles/{track:int}")]
+    public async Task<IActionResult> GetSubtitleTrack(int videoId, int track, [FromServices] SubtitleTrackService subtitles, CancellationToken ct, [FromQuery] int? fileId = null)
+    {
+        var file = await GetVideoFileAsync(videoId, fileId, ct);
+        if (file == null) return NotFound();
+        var path = FilesystemPaths.ToNativePath(file.Path);
+        if (!System.IO.File.Exists(path)) return NotFound();
+
+        var (status, webVtt) = await subtitles.GetWebVttAsync(file, path, track, ct);
+        if (status == SubtitleTrackStatus.NoSuchTrack) return BadRequest($"The file has no subtitle track {track}");
+        if (status == SubtitleTrackStatus.NotText) return UnprocessableEntity("The subtitle track holds pictures, not text");
+        var stream = webVtt == null ? null : FileReadRace.TryOpenRead(webVtt, bufferSize: 8192, pathWasObserved: true);
+        if (stream == null) return StatusCode(503, "The subtitles could not be read — check the server log");
+
+        MediaCache.Replaceable(Response);
+        return File(stream, "text/vtt; charset=utf-8");
+    }
+
     // ===== Transcoding / HLS =====
 
     [HttpGet("video/{videoId:int}/transcode")]

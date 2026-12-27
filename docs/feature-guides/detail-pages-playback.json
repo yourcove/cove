@@ -47,11 +47,19 @@
     },
     {
       "id": "sidecar-captions",
-      "title": "Watch with captions",
+      "title": "Watch with subtitles",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Place an SRT subtitle file beside the video with the same base name, then scan the folder. Choose Show captions in the player. Cove converts SRT to WebVTT for playback and keeps the original available for download."
+          "text": "Place an SRT subtitle file beside the video with the same base name, then scan the folder. Select Subtitles in the player and choose a language. On a small screen, open the player options first. Cove converts SRT to WebVTT for playback and keeps the original available for download."
+        },
+        {
+          "type": "paragraph",
+          "text": "The menu also lists the subtitle tracks inside the video file. Cove reads such a track when you choose it for the first time. This can take some minutes for a large MKV file, and the video continues to play. To check the result, point at Subtitles: its tooltip shows the chosen track. To hide the subtitles, choose Off. The next video in a queue uses the same language if it has it."
+        },
+        {
+          "type": "paragraph",
+          "text": "If a track is missing from the menu, scan the folder of the video so that Cove can read its tracks. If a large file fails the first time, wait some minutes and choose the track again: a reverse proxy can end the first request while Cove still reads the file. Cove cannot show subtitles that are stored as pictures, such as PGS from a Blu-ray disc. File Info lists all tracks."
         },
         {
           "type": "image",

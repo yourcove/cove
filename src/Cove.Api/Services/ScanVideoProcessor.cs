@@ -319,9 +319,32 @@ internal sealed partial class ScanVideoProcessor(
     /// <see cref="VideoFileProbeMetadata.ProbeVersion"/> is older, without refreshing fingerprints or assets.
     /// Version 1 chooses the frame rate from the average rate instead of trusting the nominal rate. Version 2
     /// reads the codec tag, profile, level, pixel format and bit depth, colour transfer and primaries, video
-    /// stream bit rate, field order, index position and audio and subtitle tracks.
+    /// stream bit rate, field order, index position and audio and subtitle tracks. Version 3 no longer takes
+    /// the chapter list of an MP4 or QuickTime file for a subtitle track.
     /// </summary>
-    internal const int CurrentProbeVersion = 2;
+    internal const int CurrentProbeVersion = 3;
+
+    /// <summary>
+    /// The version whose result the stored details equal. Version 3 differs from version 2 only for files with a
+    /// <c>mov_text</c> track, the codec under which chapter lists were stored, so version 2 details without one are
+    /// as good as version 3 and a large library does not have to be probed again for the few files that have one.
+    /// </summary>
+    internal static int EffectiveProbeVersion(int probeVersion, IEnumerable<VideoFileSubtitleTrack>? subtitleTracks)
+        => probeVersion == 2 && subtitleTracks?.Any(track => track.Codec == MovTextCodec) != true ? 3 : probeVersion;
+
+    /// <summary>Whether the stored subtitle tracks are free of chapter lists, and so have their right positions.</summary>
+    internal static bool HasReliableSubtitleTracks(VideoFileProbeMetadata metadata)
+        => EffectiveProbeVersion(metadata.ProbeVersion, metadata.SubtitleTracks) >= 3;
+
+    private const string MovTextCodec = "mov_text";
+
+    /// <summary>
+    /// Whether an ffprobe stream is a subtitle track. The probe ignores chapters, and ffprobe then reports the
+    /// text track that holds the chapter titles of an MP4 as a subtitle. Its tag is <c>text</c>; subtitles use <c>tx3g</c>.
+    /// </summary>
+    internal static bool IsSubtitleStream(JsonElement stream)
+        => ReadKnownString(stream, "codec_type") == "subtitle"
+           && !(ReadKnownString(stream, "codec_name") == MovTextCodec && ReadKnownString(stream, "codec_tag_string") == "text");
 
     // ffprobe's nominal rate is sometimes the container timebase (16000, 12800, 90000) rather than a frame
     // rate. Nothing a library holds plays this fast; Matroska reports exactly 1000 for its millisecond timebase.
@@ -331,10 +354,11 @@ internal sealed partial class ScanVideoProcessor(
     private const double NominalFrameRateTolerance = 0.02;
 
     internal static bool NeedsMetadataProbe(VideoFile videoFile)
-        => NeedsMetadataProbe(videoFile.Width, videoFile.Height, videoFile.Duration, videoFile.ProbeMetadata.ProbeVersion);
+        => NeedsMetadataProbe(videoFile.Width, videoFile.Height, videoFile.Duration,
+            EffectiveProbeVersion(videoFile.ProbeMetadata.ProbeVersion, videoFile.ProbeMetadata.SubtitleTracks));
 
-    internal static bool NeedsMetadataProbe(int width, int height, double duration, int probeVersion)
-        => !HasCoreMetadata(width, height, duration) || probeVersion < CurrentProbeVersion;
+    internal static bool NeedsMetadataProbe(int width, int height, double duration, int effectiveProbeVersion)
+        => !HasCoreMetadata(width, height, duration) || effectiveProbeVersion < CurrentProbeVersion;
 
     internal static bool HasCoreMetadata(int width, int height, double duration)
         => width > 0 && height > 0 && duration > 0;
@@ -386,7 +410,7 @@ internal sealed partial class ScanVideoProcessor(
                 var codecType = stream.TryGetProperty("codec_type", out var ct2) ? ct2.GetString() : null;
                 if (codecType == "audio")
                     metadata.AudioTracks.Add(ReadAudioTrack(stream));
-                else if (codecType == "subtitle")
+                else if (IsSubtitleStream(stream))
                     metadata.SubtitleTracks.Add(ReadSubtitleTrack(stream));
 
                 if (codecType == "video" && !sawVideoStream)
