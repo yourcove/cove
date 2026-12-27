@@ -1001,6 +1001,9 @@ export function AudioPlayer({
               >
                 <SkipBack className="h-4 w-4" />
               </button>
+            ) : onNext ? (
+              // Holds the place of the missing button, so that Play stays centered.
+              <span className="h-9 w-9" aria-hidden="true" />
             ) : null}
             <button
               type="button"
@@ -1039,6 +1042,8 @@ export function AudioPlayer({
               >
                 <SkipForward className="h-4 w-4" />
               </button>
+            ) : onPrev ? (
+              <span className="h-9 w-9" aria-hidden="true" />
             ) : null}
           </div>
 
