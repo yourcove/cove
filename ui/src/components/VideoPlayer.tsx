@@ -82,6 +82,8 @@ const SEEK_PREVIEW_BOX = { width: 160, height: 90 };
 const SEEK_PREVIEW_COMPACT_BOX = { width: 120, height: 68 };
 /** Vertical space the preview needs besides its tile: margin above the bar, time label and border. */
 const SEEK_PREVIEW_CHROME_PX = 30;
+/** Width of the time label when there is no tile to show; fits hours, minutes and seconds. */
+const SEEK_TIME_LABEL_WIDTH = 56;
 // The long skip (Shift+Up/Down), for jumping through a long video faster than the 10 s skip.
 const LONG_SKIP_SECONDS = 60;
 const SOURCE_PROBE_TIMEOUT_MS = 5_000;
@@ -1939,7 +1941,7 @@ export function VideoPlayer({
 
   const updateSeekHover = (event: React.PointerEvent<HTMLDivElement>) => {
     // Touch has no hover; a tap seeks straight away.
-    if (!seekPreviewSprites || event.pointerType === "touch") return;
+    if (event.pointerType === "touch") return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
     const playerTop = containerRef.current?.getBoundingClientRect().top ?? 0;
@@ -2318,19 +2320,28 @@ export function VideoPlayer({
       : `${m}:${sec.toString().padStart(2, "0")}`;
   };
 
-  // clamp() keeps the preview (tile plus 1px border) inside the seek bar near either end.
+  // Without sprites, or in a player too short for a useful tile, the preview is only the time.
+  const showSeekPreviewTile = seekPreviewWidth >= 32;
+  const seekPreviewContentWidth = showSeekPreviewTile ? seekPreviewWidth : SEEK_TIME_LABEL_WIDTH;
+  // clamp() keeps the preview (content plus 1px border) inside the seek bar near either end. A timeline of 0.001 s
+  // is the placeholder for a duration that is not known yet.
   const seekPreview =
-    seekPreviewSprites && seekPreviewEntry && seekHover && seekPreviewWidth >= 32 ? (
+    seekHover && timelineDuration > 0.001 ? (
       <div
         className="pointer-events-none absolute bottom-full mb-2 -translate-x-1/2 overflow-hidden rounded border border-white/30 bg-black shadow-lg"
         style={{
-          left: `clamp(${seekPreviewWidth / 2 + 1}px, ${seekHover.fraction * 100}%, calc(100% - ${seekPreviewWidth / 2 + 1}px))`,
+          left: `clamp(${seekPreviewContentWidth / 2 + 1}px, ${seekHover.fraction * 100}%, calc(100% - ${seekPreviewContentWidth / 2 + 1}px))`,
         }}
         aria-hidden="true"
         data-testid="seek-preview"
       >
-        <div style={spriteTileStyle(seekPreviewSprites, seekPreviewEntry, seekPreviewWidth)} />
-        <div className="bg-black/80 py-0.5 text-center text-[11px] font-medium text-white tabular-nums">
+        {showSeekPreviewTile && seekPreviewSprites && seekPreviewEntry ? (
+          <div style={spriteTileStyle(seekPreviewSprites, seekPreviewEntry, seekPreviewWidth)} />
+        ) : null}
+        <div
+          className="bg-black/80 py-0.5 text-center text-[11px] font-medium text-white tabular-nums"
+          style={{ minWidth: seekPreviewContentWidth }}
+        >
           {fmtTime(seekHover.fraction * timelineDuration)}
         </div>
       </div>

@@ -73,6 +73,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 - Fixed: a scan no longer rejects a complete MP4 or QuickTime file that has XMP metadata text after its last box. Before, File Health reported such a file as a truncated container, although it plays normally. The next scan imports files that were rejected for this reason; you do not need **Force rescan (ignore mtime)**. A file that is really cut short is still rejected.
 - Added: the **Studios**, **Tags** and **Groups** pages now have a **Has Image** filter, as the **Performers** page does. Set it to **False** to find the items that still need an image. For a group, only its own front image counts. A group without one can still show a picture from one of its items on its card.
 - Security: too many wrong passwords for an account no longer sign its user out. During the 15-minute lockout, sessions, API tokens and linked external sign-in continue to work, and only signing in with the password and changing it are refused. Before, anyone who knew a username could keep that user and their scripts out of Cove.
+- Hovering the seek bar of the video player now always shows the time at that point. Before, it showed the time only on the page of a video with a sprite sheet.
 
 ## [1.9.0] - 2026-12-20
 
