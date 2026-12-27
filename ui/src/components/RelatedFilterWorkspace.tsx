@@ -7,6 +7,7 @@ import type { RelatedFilterChipFacet } from "./ActiveObjectFilterChips";
 import { getRelatedCriteria } from "./filterCriteriaCatalogs";
 import { RelatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
 import { useSfwMode } from "../state/AppConfigContext";
+import { useCanBookmarkHostType } from "../state/bookmarkStates";
 import {
   getCriterionFilterValue,
   isCriterionValueValid,
@@ -49,6 +50,7 @@ export function RelatedFilterWorkspace({
   // A related segment matches only by its own conditions: it has no saved filters in this shape and no text search.
   const supportsSavedFiltersAndSearch = entityType !== "segments";
   const sfwMode = useSfwMode();
+  const canBookmarkHostType = useCanBookmarkHostType();
   const nestedCriteria = useMemo(
     () => [
       ...(criterion.relatedContextCriteria ?? []),
@@ -185,9 +187,13 @@ export function RelatedFilterWorkspace({
   const activeCriteria = filteredCriteria.filter((candidate) =>
     isCriterionValueValid(getNestedValue(candidate), candidate),
   );
-  // SFW mode stops offering adult-oriented criteria; an already active one stays listed above.
+  // SFW mode stops offering adult-oriented criteria, and Save for Later is offered only to users who can save;
+  // an already active one stays listed above.
   const inactiveCriteria = filteredCriteria.filter(
-    (candidate) => !activeCriteria.includes(candidate) && !(sfwMode && candidate.hiddenInSfwMode),
+    (candidate) =>
+      !activeCriteria.includes(candidate) &&
+      !(sfwMode && candidate.hiddenInSfwMode) &&
+      (!candidate.bookmarkHostType || canBookmarkHostType(candidate.bookmarkHostType)),
   );
   const activeConditionCount =
     nestedCriteria.filter((candidate) => isCriterionValueValid(getNestedValue(candidate), candidate)).length +

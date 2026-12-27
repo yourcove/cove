@@ -3795,6 +3795,7 @@ export interface VideoFilterCriteria {
   ratingCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   durationCriterion?: IntCriterion;
   resolutionCriterion?: IntCriterion;
   playCountCriterion?: IntCriterion;
@@ -3888,6 +3889,7 @@ export interface PerformerFilterCriteria {
   ethnicityCriterion?: StringCriterion;
   countryCriterion?: CountryCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
   studiosCriterion?: MultiIdCriterion;
   videoCountCriterion?: IntCriterion;
@@ -3941,6 +3943,7 @@ export interface TagFilterCriteria {
   favorite?: boolean;
   rating?: number;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   /** Whether the tag has a stored image or an image override. */
   hasImageCriterion?: BoolCriterion;
   ratingCriterion?: IntCriterion;
@@ -3992,6 +3995,7 @@ export interface StudioFilterCriteria {
   tagIds?: number[];
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   /** Whether the studio has a stored image or an image override. */
   hasImageCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
@@ -4033,6 +4037,7 @@ export interface GalleryFilterCriteria {
   imageCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   lastLikedAtCriterion?: TimestampCriterion;
   titleCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
@@ -4075,6 +4080,7 @@ export interface ImageFilterCriteria {
   titleCriterion?: StringCriterion;
   likeCounterCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   resolutionCriterion?: IntCriterion;
   pathCriterion?: StringCriterion;
   fingerprintCriterion?: FingerprintCriterion;
@@ -4105,6 +4111,7 @@ export interface ImageFilterCriteria {
 export interface AudioFilterCriteria {
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   titleCriterion?: StringCriterion;
   codeCriterion?: StringCriterion;
   detailsCriterion?: StringCriterion;
@@ -4146,6 +4153,7 @@ export interface AudioFilterCriteria {
 export interface TextFilterCriteria {
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   titleCriterion?: StringCriterion;
   codeCriterion?: StringCriterion;
   detailsCriterion?: StringCriterion;
@@ -4185,6 +4193,7 @@ export interface GroupFilterCriteria {
   nameCriterion?: StringCriterion;
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   /** Whether the group has its own front image. A picture borrowed from one of its items does not count. */
   hasImageCriterion?: BoolCriterion;
   durationCriterion?: IntCriterion;
