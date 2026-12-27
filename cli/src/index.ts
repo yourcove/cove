@@ -1299,9 +1299,9 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
       process.stdout.write(`Downloaded${result.contentLength === undefined ? "" : ` ${result.contentLength} bytes`} to ${options.file}\n`);
     });
 
-  const readFamilies = [
+  const readFamilies: { command: string; alias?: string; path: string; label: string; helpGroup?: string; detail: boolean }[] = [
     { command: "custom-fields", path: "custom-fields", label: "Custom fields", detail: true },
-    { command: "bookmarks", path: "me/bookmarks", label: "Bookmarks", detail: false },
+    { command: "save-for-later", alias: "bookmarks", path: "me/bookmarks", label: "Items saved for later", helpGroup: "Account:", detail: false },
     { command: "share-links", path: "share-links", label: "Share links", detail: false },
     { command: "ai-runs", path: "ai-runs", label: "AI runs", detail: true },
     { command: "audit", path: "audit", label: "Audit events", detail: false },
@@ -1309,8 +1309,10 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
     { command: "roles", path: "roles", label: "Roles", detail: true },
   ];
   for (const family of readFamilies) {
-    const parent = program.command(family.command).description(`Browse Cove ${family.label.toLowerCase()}`).helpGroup("Catalog:");
-    parent.command("list").description(`List ${family.label.toLowerCase()}`).option("--param <name=value>", "append a server query parameter (repeatable)", queryPair, [])
+    const items = family.label.toLowerCase();
+    const parent = program.command(family.command).description(`Browse Cove ${items}`).helpGroup(family.helpGroup ?? "Catalog:");
+    if (family.alias) parent.alias(family.alias);
+    parent.command("list").description(`List ${items}`).option("--param <name=value>", "append a server query parameter (repeatable)", queryPair, [])
       .action(async (options: { param: string[] }, command: Command) => {
         const global = globals(command);
         const { client } = await clientFor(store, global);
