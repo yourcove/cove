@@ -278,6 +278,33 @@ public sealed class ConfigServiceTests
         }
     }
 
+    [Fact]
+    public async Task UpdateVideoDetailsAfterUpgrade_IsSaved_AndKeptWhenAClientDoesNotKnowIt()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempRoot, "cove-config.json");
+        var configuration = new CoveConfiguration();
+        var service = new ConfigService(configuration, NullLogger<ConfigService>.Instance, configPath);
+
+        try
+        {
+            Assert.True(configuration.UpdateVideoDetailsAfterUpgrade);
+            await service.UpdateConfigAsync(config => config with { UpdateVideoDetailsAfterUpgrade = false });
+            await service.UpdateConfigAsync(config => config with { UpdateVideoDetailsAfterUpgrade = null });
+
+            var persisted = JsonSerializer.Deserialize<CoveConfigDto>(
+                await File.ReadAllTextAsync(configPath, TestContext.Current.CancellationToken),
+                JsonOptions);
+            Assert.False(configuration.UpdateVideoDetailsAfterUpgrade);
+            Assert.Equal(false, persisted?.UpdateVideoDetailsAfterUpgrade);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },

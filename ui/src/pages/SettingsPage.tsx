@@ -3112,6 +3112,13 @@ export function SettingsPage() {
                       }
                     />
                     <CheckboxLabel
+                      label="Update details of existing videos after an upgrade"
+                      checked={draft.updateVideoDetailsAfterUpgrade}
+                      onChange={(checked) =>
+                        updateDraft((current) => ({ ...current, updateVideoDetailsAfterUpgrade: checked }))
+                      }
+                    />
+                    <CheckboxLabel
                       label="Write image thumbnails"
                       checked={draft.writeImageThumbnails}
                       onChange={(checked) => updateDraft((current) => ({ ...current, writeImageThumbnails: checked }))}

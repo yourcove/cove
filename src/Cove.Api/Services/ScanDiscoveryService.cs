@@ -36,7 +36,10 @@ internal sealed class ScanDiscoveryService(
         var scanTargets = ResolveScanTargets(config, options.Paths);
         var scanStartedAt = DateTime.UtcNow;
         var directorySkippingEnabled = !RequiresFullFileDiscovery(options);
-        var directoryScanSignature = ComputeDirectoryScanSignature(config, scanTargets, ScanVideoProcessor.CurrentProbeVersion);
+        // Read once: when the setting changes during a scan, its folders must not be verified under the wrong signature.
+        var updateOutdatedVideos = config.UpdateVideoDetailsAfterUpgrade;
+        // Version 0 stands for no updates: no new version reopens the folders then, and turning updates on again does.
+        var directoryScanSignature = ComputeDirectoryScanSignature(config, scanTargets, updateOutdatedVideos ? ScanVideoProcessor.CurrentProbeVersion : 0);
         var directoryScanStates = new Dictionary<string, DirectoryScanState>(FilesystemPaths.PathComparer);
 
         if (directorySkippingEnabled && scanTargets.Count > 0)
@@ -56,7 +59,8 @@ internal sealed class ScanDiscoveryService(
             directorySkippingEnabled,
             scanStartedAt,
             directoryScanSignature,
-            directoryScanStates);
+            directoryScanStates,
+            updateOutdatedVideos);
 
         // A forced rescan validates every file again, whatever earlier scans made of it.
         ScanRejectedFileIndex rejectedFiles;
@@ -1190,7 +1194,8 @@ internal sealed class DirectoryScanContext(
     bool enabled,
     DateTime scanStartedAt,
     string signature,
-    IReadOnlyDictionary<string, DirectoryScanState> states)
+    IReadOnlyDictionary<string, DirectoryScanState> states,
+    bool updateOutdatedVideos)
 {
     private readonly ConcurrentDictionary<string, DirectoryScanObservation> _observations =
         new(FilesystemPaths.PathComparer);
@@ -1198,6 +1203,8 @@ internal sealed class DirectoryScanContext(
     public bool Enabled { get; } = enabled;
     public DateTime ScanStartedAt { get; } = scanStartedAt;
     public string Signature { get; } = signature;
+    /// <summary>Whether this scan probes unchanged videos again when their stored details are of an older version.</summary>
+    public bool UpdateOutdatedVideos { get; } = updateOutdatedVideos;
     public IEnumerable<DirectoryScanObservation> Observations => _observations.Values;
 
     public bool WasFullyEnumerated(string storedFolderPath)

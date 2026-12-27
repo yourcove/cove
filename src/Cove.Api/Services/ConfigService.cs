@@ -167,6 +167,7 @@ public class ConfigService
             ExcludeImagePatterns = cfg.ExcludeImagePatterns,
             ExcludeGalleryPatterns = cfg.ExcludeGalleryPatterns,
             CreateGalleriesFromFolders = cfg.CreateGalleriesFromFolders,
+            UpdateVideoDetailsAfterUpgrade = cfg.UpdateVideoDetailsAfterUpgrade,
             WriteImageThumbnails = cfg.WriteImageThumbnails,
             CreateImageClipsFromVideos = cfg.CreateImageClipsFromVideos,
             GalleryCoverRegex = cfg.GalleryCoverRegex,
@@ -608,6 +609,7 @@ public class ConfigService
         cfg.ExcludeImagePatterns = dto.ExcludeImagePatterns;
         cfg.ExcludeGalleryPatterns = dto.ExcludeGalleryPatterns;
         cfg.CreateGalleriesFromFolders = dto.CreateGalleriesFromFolders;
+        cfg.UpdateVideoDetailsAfterUpgrade = dto.UpdateVideoDetailsAfterUpgrade ?? cfg.UpdateVideoDetailsAfterUpgrade;
         cfg.WriteImageThumbnails = dto.WriteImageThumbnails;
         cfg.CreateImageClipsFromVideos = dto.CreateImageClipsFromVideos;
         cfg.GalleryCoverRegex = string.IsNullOrWhiteSpace(dto.GalleryCoverRegex) ? cfg.GalleryCoverRegex : dto.GalleryCoverRegex.Trim();

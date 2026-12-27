@@ -10,6 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- You can now prevent the first scan after an upgrade from reading all your existing videos again. Cove does this when a new release reads more details from video files, such as audio and subtitle tracks, and it can take long for a very large library. Clear **Update details of existing videos after an upgrade** under **Settings → Library → Scanning & Assets** before that scan. Videos with old details keep playing, but lack the new features until you rescan them. If you select the setting again, the next scan updates all of them.
 - You can now show the subtitles inside a video file, such as an MP4 or MKV with several languages. Select **Subtitles** in the player, or open the player options on a small screen. The menu also lists the subtitle files beside the video and replaces the **Show captions** button. The next video in a queue keeps the language. Scan your library once so that Cove can read the subtitle tracks. The first time you choose a track of a large MKV file, Cove can take some minutes to read it. Subtitles stored as pictures, such as PGS, cannot be shown.
 - Fixed: a video with several subtitle files beside it no longer shows all of them at the same time.
 - Fixed: **File Info** no longer lists the chapters of an MP4 file as a subtitle track. The next scan corrects videos that are already in the library.

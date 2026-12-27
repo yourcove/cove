@@ -2870,6 +2870,7 @@ export interface CoveConfig {
   excludeImagePatterns: string[];
   excludeGalleryPatterns: string[];
   createGalleriesFromFolders: boolean;
+  updateVideoDetailsAfterUpgrade: boolean;
   writeImageThumbnails: boolean;
   createImageClipsFromVideos: boolean;
   galleryCoverRegex: string;
