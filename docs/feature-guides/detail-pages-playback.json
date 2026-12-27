@@ -61,6 +61,24 @@
       ]
     },
     {
+      "id": "audio-tracks",
+      "title": "Choose an audio track",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Some videos have more than one audio track, such as a French and an English track or a commentary. Select Audio track in the player and choose a track. On a small screen, open the player options first. Playback continues from the same position. To check the result, point at Audio track: its tooltip shows the track that plays. If Audio track is missing for a video with several tracks, scan its folder so that Cove can read them."
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove shows the names from the file. If a file gives the wrong language, the menu shows it too. The choice applies until you open another video or file."
+        },
+        {
+          "type": "paragraph",
+          "text": "MP4 and MOV files keep their original quality when you change the track. For other files, such as MKV, and for audio that your browser cannot play, Cove converts the video during playback. If you then choose Direct as the quality of an MKV file, the first track plays again."
+        }
+      ]
+    },
+    {
       "id": "queue-deletion",
       "title": "Continue through a queue",
       "blocks": [
