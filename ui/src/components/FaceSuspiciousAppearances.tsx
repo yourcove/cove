@@ -1,8 +1,8 @@
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ThumbsUp } from "lucide-react";
+import { ThumbsUp, WandSparkles } from "lucide-react";
 import { faces } from "../api/client";
-import type { Face, FaceAppearance, SuspiciousAppearance } from "../api/types";
+import type { Face, FaceAppearance, SimilarAppearances, SuspiciousAppearance } from "../api/types";
 import { buildRouteUrl } from "../router/location";
 import { normalizeQueryError } from "../utils/queryLoadState";
 import {
@@ -37,12 +37,16 @@ export function appearanceSourceUrl(item: SuspiciousAppearance) {
 export interface SuspiciousSelection {
   /** Kept whole, so appearances selected on another page are still counted and moved. */
   chosen: Record<number, SuspiciousAppearance>;
+  /** Found by Select similar, also those that were cleared again. */
+  similar: SuspiciousAppearance[];
+  /** Cleared one by one. Another search for similar ones does not select these again. */
+  declined: ReadonlySet<number>;
 }
-export const NOTHING_SELECTED: SuspiciousSelection = { chosen: {} };
+export const NOTHING_SELECTED: SuspiciousSelection = { chosen: {}, similar: [], declined: new Set() };
 
 /**
  * The appearances of one face that may show someone else, weakest match with the performer first. Here a reviewer
- * selects what does not belong, across pages, and moves exactly that.
+ * selects what does not belong, across pages and with help from the comparison, and moves exactly that.
  */
 export function FaceSuspiciousAppearances({
   face,
@@ -73,7 +77,7 @@ export function FaceSuspiciousAppearances({
   const queryClient = useQueryClient();
   const performerName = face.performerName || "the linked performer";
   const [page, setPage] = useState(1);
-  const { chosen } = selection;
+  const { chosen, similar, declined } = selection;
   const [notice, setNotice] = useState<string | null>(null);
 
   const query = useQuery({
@@ -88,11 +92,17 @@ export function FaceSuspiciousAppearances({
   if (data && !query.isPlaceholderData && page > pageCount) setPage(pageCount);
 
   const items = useMemo(() => data?.items ?? [], [data]);
+  const similarIds = useMemo(() => new Set(similar.map((item) => item.appearanceId)), [similar]);
+  // The ones on this page stay in their place; the others have nowhere else to be seen.
+  const addedElsewhere = useMemo(() => {
+    const onPage = new Set(items.map((item) => item.appearanceId));
+    return similar.filter((item) => !onPage.has(item.appearanceId));
+  }, [items, similar]);
   // Also reaches a selected appearance that has left the list, for example after another analysis of its file.
   const selectedElsewhere = useMemo(() => {
     const onPage = new Set(items.map((item) => item.appearanceId));
-    return Object.values(chosen).filter((item) => !onPage.has(item.appearanceId));
-  }, [items, chosen]);
+    return Object.values(chosen).filter((item) => !onPage.has(item.appearanceId) && !similarIds.has(item.appearanceId));
+  }, [items, chosen, similarIds]);
 
   const selected = Object.values(chosen);
   const places = new Set(selected.map(hostKeyOf)).size;
@@ -103,13 +113,22 @@ export function FaceSuspiciousAppearances({
 
   const forget = (gone: ReadonlySet<number>) =>
     setSelection((current) => ({
+      ...current,
       chosen: Object.fromEntries(Object.entries(current.chosen).filter(([id]) => !gone.has(Number(id)))),
+      similar: current.similar.filter((item) => !gone.has(item.appearanceId)),
     }));
   const toggle = (item: SuspiciousAppearance) => {
     setNotice(null);
     setSelection((current) => {
       const { [item.appearanceId]: known, ...others } = current.chosen;
-      return { chosen: known ? others : { ...current.chosen, [item.appearanceId]: item } };
+      const cleared = new Set(current.declined);
+      if (known) cleared.add(item.appearanceId);
+      else cleared.delete(item.appearanceId);
+      return {
+        ...current,
+        chosen: known ? others : { ...current.chosen, [item.appearanceId]: item },
+        declined: cleared,
+      };
     });
   };
 
@@ -134,6 +153,7 @@ export function FaceSuspiciousAppearances({
     },
     onSuccess: (outcomes) => {
       const failed = new Set(outcomes.filter((o) => o.error && o.targetFaceId == null).map((o) => hostKeyOf(o.host)));
+      // What was cleared stays in view: it is still on this face.
       forget(new Set(selected.filter((item) => !failed.has(hostKeyOf(item))).map((item) => item.appearanceId)));
       onMoved(outcomes);
       if (outcomes.some((outcome) => outcome.linkedPerformerName)) {
@@ -149,6 +169,8 @@ export function FaceSuspiciousAppearances({
     mutationFn: (ids: number[]) => faces.keepSuspiciousAppearances(face.id, { appearanceIds: ids }),
     onSuccess: ({ keptCount }, ids) => {
       forget(new Set(ids));
+      // A search for similar ones must not bring back what the reviewer just called correct.
+      setSelection((current) => ({ ...current, declined: new Set([...current.declined, ...ids]) }));
       setNotice(
         keptCount === 0
           ? "Nothing to mark: these appearances do not count as suspicious."
@@ -160,17 +182,35 @@ export function FaceSuspiciousAppearances({
     },
   });
 
-  const working = moveMutation.isPending || keepMutation.isPending;
+  const similarMutation = useMutation({
+    meta: { suppressGlobalError: true },
+    mutationFn: (ids: number[]) => faces.similarAppearances(face.id, ids),
+    onSuccess: (found) => {
+      const added = found.items.filter((item) => !declined.has(item.appearanceId));
+      setSelection((current) => {
+        const known = new Set(current.similar.map((item) => item.appearanceId));
+        return {
+          ...current,
+          chosen: { ...Object.fromEntries(added.map((item) => [item.appearanceId, item])), ...current.chosen },
+          similar: [...current.similar, ...added.filter((item) => !known.has(item.appearanceId))],
+        };
+      });
+      setNotice(describeSimilar(found, added.length));
+    },
+  });
+
+  const working = moveMutation.isPending || keepMutation.isPending || similarMutation.isPending;
   const busy = selected.length > 0 || working;
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
-  const actionError = keepMutation.error;
+  const actionError = keepMutation.error ?? similarMutation.error;
   const act = (action: (ids: number[]) => void) => () => {
     setNotice(null);
     keepMutation.reset();
+    similarMutation.reset();
     action(selected.map((item) => item.appearanceId));
   };
 
@@ -179,6 +219,7 @@ export function FaceSuspiciousAppearances({
       key={item.appearanceId}
       item={item}
       isSelected={chosen[item.appearanceId] != null}
+      isAdded={similarIds.has(item.appearanceId)}
       canMove={canMove}
       onToggle={working ? undefined : () => toggle(item)}
     />
@@ -258,6 +299,7 @@ export function FaceSuspiciousAppearances({
                   ),
                 );
                 return {
+                  ...current,
                   chosen: allOnPageSelected
                     ? others
                     : { ...others, ...Object.fromEntries(items.map((item) => [item.appearanceId, item])) },
@@ -315,8 +357,18 @@ export function FaceSuspiciousAppearances({
         </details>
       ) : null}
 
+      {addedElsewhere.length > 0 ? (
+        <section aria-label="Added as similar" className="space-y-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            Added as similar ({addedElsewhere.length.toLocaleString()})
+          </h3>
+          <ul className={GRID_CLASS}>{addedElsewhere.map(card)}</ul>
+        </section>
+      ) : null}
+
       {items.length > 0 ? (
         <section aria-label="Suspicious appearances" className="space-y-2" aria-busy={query.isPlaceholderData}>
+          {addedElsewhere.length > 0 ? <h3 className="text-sm font-semibold text-foreground">Suspicious</h3> : null}
           <ul className={GRID_CLASS}>{items.map(card)}</ul>
         </section>
       ) : (
@@ -352,7 +404,7 @@ export function FaceSuspiciousAppearances({
           }
           onMove={canMove ? moveMutation.mutateAsync : undefined}
           isMoving={moveMutation.isPending}
-          moveBlocked={inseparable > 0 || keepMutation.isPending}
+          moveBlocked={inseparable > 0 || keepMutation.isPending || similarMutation.isPending}
           clearBlocked={working}
           onClear={() => {
             setNotice(null);
@@ -379,6 +431,16 @@ export function FaceSuspiciousAppearances({
             type="button"
             className={ACTION_BUTTON_CLASS}
             disabled={working}
+            onClick={act(similarMutation.mutate)}
+            title="Also select the other appearances of this face that look like the selected ones"
+          >
+            <WandSparkles className="h-3.5 w-3.5" />
+            {similarMutation.isPending ? "Comparing..." : "Select similar"}
+          </button>
+          <button
+            type="button"
+            className={ACTION_BUTTON_CLASS}
+            disabled={working}
             onClick={act(keepMutation.mutate)}
             title={`These do show ${performerName}`}
           >
@@ -395,14 +457,28 @@ export function FaceSuspiciousAppearances({
   );
 }
 
+function describeSimilar({ items, totalCount, selectionCompared }: SimilarAppearances, added: number) {
+  if (selectionCompared === 0)
+    return "None of the selected appearances has a usable face sample, so there is nothing to compare the others with.";
+  const cleared = items.length - added;
+  const rest =
+    cleared > 0 ? ` ${appearances(cleared)} that you cleared before ${cleared === 1 ? "stays" : "stay"} cleared.` : "";
+  if (added === 0) return `No other appearance on this face looks like the selected ones.${rest}`;
+  return items.length < totalCount
+    ? `Added ${added.toLocaleString()} of ${totalCount.toLocaleString()} similar appearances, the closest first. Move these, then select similar ones again for the rest.${rest}`
+    : `Added ${appearances(added)}. Clear any that ${added === 1 ? "shows" : "show"} someone else.${rest}`;
+}
+
 function SuspiciousCard({
   item,
   isSelected,
+  isAdded,
   canMove,
   onToggle,
 }: {
   item: SuspiciousAppearance;
   isSelected: boolean;
+  isAdded: boolean;
   canMove: boolean;
   onToggle?: () => void;
 }) {
@@ -418,7 +494,10 @@ function SuspiciousCard({
       choosingCover={false}
       note={
         <>
-          <span className="block">Similarity {item.similarity.toFixed(2)}</span>
+          <span className="block">
+            Similarity {item.similarity.toFixed(2)}
+            {isAdded ? <span className="block font-semibold text-accent">Added as similar</span> : null}
+          </span>
           {item.otherName ? <span className="block break-words">Possibly {item.otherName}</span> : null}
           {canMove && !item.groupKey ? <span className="block">Cannot be moved on its own</span> : null}
         </>

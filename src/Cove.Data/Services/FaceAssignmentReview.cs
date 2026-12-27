@@ -34,6 +34,10 @@ internal sealed class FaceAssignmentReview
         }
     }
 
+    /// <summary>The references of a performer from the last review, one for each face model.</summary>
+    public IReadOnlyList<Reference> ReferencesFor(int performerId) =>
+        profiles.TryGetValue(performerId, out var found) ? found.Select(p => p.Reference).ToArray() : [];
+
     private readonly Dictionary<int, Track[]> inputs = [];
     private readonly Dictionary<int, Profile[]> profiles = [];
 

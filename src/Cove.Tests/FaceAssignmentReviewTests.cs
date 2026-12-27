@@ -140,7 +140,7 @@ public sealed class FaceAssignmentReviewTests
         await world.AddAsync(clear, 5, 4, Alex);
         // Two samples are too few to be a reference, but they can be compared.
         var few = await world.AddFaceAsync("Lee Few");
-        await world.AddAsync(few, 9, 2, Sam);
+        var pair = await world.AddAsync(few, 9, 2, Sam);
         var empty = await world.AddFaceAsync("Sam Test");
         await world.SaveAsync();
 
@@ -150,6 +150,7 @@ public sealed class FaceAssignmentReviewTests
         Assert.Equal((true, 0, 4), (page.HasReference, page.SuspiciousCount, page.ComparedCount));
         page = await world.PageAsync(few);
         Assert.Equal((false, 0, 2, 0), (page.HasReference, page.SuspiciousCount, page.ComparedCount, page.NotComparedCount));
+        Assert.Equal(1, (await world.SimilarAsync(few, pair[0].Id)).SelectionCompared);
         page = await world.PageAsync(empty);
         Assert.Equal((false, 0, 0), (page.HasReference, page.SuspiciousCount, page.ComparedCount));
         Assert.Empty((await world.ListAsync()).Items);
@@ -237,7 +238,7 @@ public sealed class FaceAssignmentReviewTests
     [Fact]
     public async Task OnlyRequestsThatChangeFaces_AskForAnotherReview()
     {
-        string[] unchanged = [nameof(FacesController.KeepSuspiciousAppearances)];
+        string[] unchanged = [nameof(FacesController.FindSimilarAppearances), nameof(FacesController.KeepSuspiciousAppearances)];
         var filter = new FaceLinkSuggestionRefreshFilter(NullLogger<FaceLinkSuggestionRefreshFilter>.Instance);
         foreach (var action in unchanged.Append(nameof(FacesController.MoveAppearances)))
         {
@@ -341,6 +342,41 @@ public sealed class FaceAssignmentReviewTests
     }
 
     [Fact]
+    public async Task SelectSimilar_ComparesWithEachSelectedAppearance()
+    {
+        await using var world = await World.CreateAsync();
+        var face = await world.AddFaceAsync("Jane Example");
+        await world.AddAsync(face, 101, 30, Jane);
+        var alex = await world.AddAsync(face, 7, 4, Alex);
+        // Similar to Alex, but closer to Jane.
+        var between = Assert.Single(await world.AddAsync(face, 11, 1, [.8f, .6f, 0, 0]));
+        var sam = await world.AddAsync(face, 12, 3, Sam);
+        var bare = new FaceAppearance { FaceId = face.Id, HostType = FaceAppearanceHostType.Video, HostId = 15, SourceKey = "test", SourceRunId = "run", GroupKey = "no-vector" };
+        world.Db.Add(bare);
+        await world.SaveAsync();
+        var before = await world.Db.FaceAppearances.AsNoTracking().Where(a => a.FaceId == face.Id).CountAsync(world.Ct);
+
+        var one = await world.SimilarAsync(face, alex[0].Id);
+        Assert.Equal(alex[1..].Select(a => a.Id), one.Items.Select(i => i.AppearanceId).Order());
+        Assert.All(one.Items, i => Assert.Equal(1f, i.Match!.Value, 3));
+        Assert.DoesNotContain(one.Items, i => i.AppearanceId == between.Id);
+
+        // The average of two people looks like neither.
+        var two = await world.SimilarAsync(face, alex[0].Id, sam[0].Id);
+        Assert.Equal(alex[1..].Concat(sam[1..]).Select(a => a.Id), two.Items.Select(i => i.AppearanceId).Order());
+
+        var none = await world.SimilarAsync(face, bare.Id);
+        Assert.Equal((0, 0, 0), (none.Items.Count, none.TotalCount, none.SelectionCompared));
+        Assert.Equal(1, (await world.SimilarAsync(face, bare.Id, sam[0].Id)).SelectionCompared);
+
+        // What the user marked correct is not offered again.
+        Assert.Equal(1, await world.KeepAsync(face, alex[1].Id));
+        Assert.Equal(alex[2..].Select(a => a.Id), (await world.SimilarAsync(face, alex[0].Id)).Items.Select(i => i.AppearanceId).Order());
+        Assert.Equal(before, await world.Db.FaceAppearances.CountAsync(a => a.FaceId == face.Id, world.Ct));
+        Assert.IsType<BadRequestObjectResult>((await world.Controller.FindSimilarAppearances(face.Id, new([]), world.Ct)).Result);
+    }
+
+    [Fact]
     public async Task AppearancesThatAMoveCannotTellApart_HaveNoGroupKey()
     {
         await using var world = await World.CreateAsync();
@@ -354,6 +390,7 @@ public sealed class FaceAssignmentReviewTests
         var keys = (await world.PageAsync(face)).Items.ToDictionary(i => i.AppearanceId, i => i.GroupKey);
         Assert.Null(keys[wrong[1].Id]);
         Assert.Equal(wrong[0].GroupKey, keys[wrong[0].Id]);
+        Assert.Equal([wrong[2].Id], (await world.SimilarAsync(face, wrong[0].Id)).Items.Select(i => i.AppearanceId));
     }
 
     [Fact]
@@ -380,6 +417,7 @@ public sealed class FaceAssignmentReviewTests
         {
             Assert.IsType<ForbidResult>((await world.Controller.GetAssignments(null, ct: world.Ct)).Result);
             Assert.IsType<ForbidResult>((await world.Controller.GetSuspiciousAppearances(face.Id, ct: world.Ct)).Result);
+            Assert.IsType<ForbidResult>((await world.Controller.FindSimilarAppearances(face.Id, new([wrong[1].Id]), world.Ct)).Result);
             Assert.IsType<ForbidResult>((await world.Controller.KeepSuspiciousAppearances(face.Id, new(All: true), world.Ct)).Result);
         }
     }
@@ -669,6 +707,9 @@ public sealed class FaceAssignmentReviewTests
 
         public async Task<FacesController.SuspiciousAppearancePage> PageAsync(Face face, bool includeLess = false, int page = 1, int perPage = 60)
             => Ok(await Controller.GetSuspiciousAppearances(face.Id, includeLess, page, perPage, Ct));
+
+        public async Task<FacesController.SimilarAppearances> SimilarAsync(Face face, params int[] ids)
+            => Ok(await Controller.FindSimilarAppearances(face.Id, new(ids), Ct));
 
         public async Task<int> KeepAsync(Face face, params int[] ids)
             => Ok(await Controller.KeepSuspiciousAppearances(face.Id, new(ids), Ct)).KeptCount;

@@ -13,6 +13,7 @@ public sealed class FaceReviewAndSimilarityApiTests(
     [CoversEndpoint("GET", "/api/faces/review/assignments")]
     [CoversEndpoint("GET", "/api/faces/{id:int}/suspicious-appearances")]
     [CoversEndpoint("POST", "/api/faces/{id:int}/suspicious-appearances/keep")]
+    [CoversEndpoint("POST", "/api/faces/{id:int}/similar-appearances")]
     [CoversEndpoint("GET", "/api/faces/review/performer/{performerId:int}/held")]
     [CoversEndpoint("POST", "/api/faces/{id:int}/review/performer/{performerId:int}/merge-held/{mainFaceId:int}")]
     public async Task AssignmentReview_WithoutEvidenceProvider_BlocksReadsAndDecisions()
@@ -31,6 +32,8 @@ public sealed class FaceReviewAndSimilarityApiTests(
         (await client.SendStatusAsync(HttpMethod.Get, $"/api/faces/{face.Id}/suspicious-appearances", null, ct))
             .Should().Be(HttpStatusCode.Forbidden);
         (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/{face.Id}/suspicious-appearances/keep", new { all = true }, ct))
+            .Should().Be(HttpStatusCode.Forbidden);
+        (await client.SendStatusAsync(HttpMethod.Post, $"/api/faces/{face.Id}/similar-appearances", new { appearanceIds = new[] { 1 } }, ct))
             .Should().Be(HttpStatusCode.Forbidden);
     }
 

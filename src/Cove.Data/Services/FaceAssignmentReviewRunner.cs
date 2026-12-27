@@ -25,6 +25,20 @@ public sealed class FaceAssignmentReviewRunner(ILogger<FaceAssignmentReviewRunne
     /// <summary>How often a change was reported.</summary>
     internal long ChangeCount => Interlocked.Read(ref _changes);
 
+    /// <summary>What the last review compared a performer's appearances with. Waits for a review that is running.</summary>
+    internal async Task<IReadOnlyList<FaceAssignmentReview.Reference>> ReferencesForAsync(int performerId, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return _review.ReferencesFor(performerId);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Reviews the changes recorded since the last review, if any.</summary>
     public async Task EnsureCurrentAsync(CoveContext db)
     {

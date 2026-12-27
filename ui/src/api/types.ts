@@ -1935,6 +1935,8 @@ export interface SuspiciousAppearance {
   otherName?: string | null;
   otherDetectionId?: number | null;
   supportingFiles: number;
+  /** How closely it matches a selected appearance, in the answer to a search for similar ones. */
+  match?: number | null;
 }
 
 /** A face in the list of suspicious assignments. */
@@ -1963,6 +1965,14 @@ export interface SuspiciousAppearancePage extends PaginatedResponse<SuspiciousAp
   hasReference: boolean;
   concern?: FaceAssignmentConcern | null;
   referenceDetectionId?: number | null;
+}
+
+export interface SimilarAppearances {
+  /** The closest first, up to a limit. */
+  items: SuspiciousAppearance[];
+  totalCount: number;
+  /** How many of the selected appearances have a face vector to compare with. */
+  selectionCompared: number;
 }
 
 export type FaceReviewCategory =

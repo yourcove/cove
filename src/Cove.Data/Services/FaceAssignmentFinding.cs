@@ -18,6 +18,10 @@ internal static class FaceAssignmentLimits
     public const float SamePerson = .4f;
     /// <summary>A match this close with a trusted sample of the performer explains a weak appearance.</summary>
     public const float Corroborated = .65f;
+    /// <summary>An appearance is similar to a selected one from this similarity.</summary>
+    public const float Similar = .50f;
+    /// <summary>And it must be this much closer to the selected one than to the performer.</summary>
+    public const float SimilarMargin = .05f;
 }
 
 internal static class FaceAssignmentConcerns

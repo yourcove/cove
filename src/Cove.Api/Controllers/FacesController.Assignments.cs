@@ -12,6 +12,8 @@ namespace Cove.Api.Controllers;
 public partial class FacesController
 {
     private const int AssignmentPreviewSize = 3;
+    private const int MaxSimilarAppearances = 500;
+    private const int MaxSelectedAppearances = 5000;
 
     /// <summary>One face in the list of suspicious assignments, with its weakest appearances as a preview.</summary>
     /// <param name="Id">The finding that a change of the whole face's performer refers to.</param>
@@ -20,15 +22,21 @@ public partial class FacesController
         IReadOnlyList<SuspiciousAppearance> Preview, string? AssignmentVersion);
 
     /// <param name="GroupKey">Names the appearance in a move. Null when it cannot be told from another one on the same file.</param>
+    /// <param name="Match">How closely it matches a selected appearance, in the answer to a search for similar ones.</param>
     public sealed record SuspiciousAppearance(int AppearanceId, string HostType, int HostId, string? Title, double? Seconds,
         int? DetectionId, string? GroupKey, float Similarity, int? OtherPerformerId, string? OtherName,
-        int? OtherDetectionId, int SupportingFiles);
+        int? OtherDetectionId, int SupportingFiles, float? Match = null);
 
     /// <param name="TotalCount">The appearances the pages run over: the suspicious ones, with the less suspicious when asked for.</param>
     /// <param name="NotComparedCount">Appearances without a usable face vector, about which the review says nothing.</param>
     public sealed record SuspiciousAppearancePage(IReadOnlyList<SuspiciousAppearance> Items, int TotalCount, int Page, int PerPage,
         int SuspiciousCount, int LessSuspiciousCount, int ComparedCount, int NotComparedCount, bool HasReference, string? Concern,
         int? ReferenceDetectionId);
+
+    public sealed record SimilarAppearancesRequest(IReadOnlyList<int>? AppearanceIds);
+
+    /// <param name="SelectionCompared">How many of the selected appearances have a face vector to compare with.</param>
+    public sealed record SimilarAppearances(IReadOnlyList<SuspiciousAppearance> Items, int TotalCount, int SelectionCompared);
 
     /// <summary>Which suspicious appearances are correct: the named ones, or with <paramref name="All"/> every one the face has now.</summary>
     public sealed record KeepAppearancesRequest(IReadOnlyList<int>? AppearanceIds = null, bool All = false);
@@ -170,6 +178,44 @@ public partial class FacesController
         return Ok(new SuspiciousAppearancePage(await DescribeAsync(rows, ct), total, page, perPage, suspiciousCount,
             storedCount - suspiciousCount, summary?.ComparedCount ?? 0, Math.Max(0, appearances - (summary?.ComparedCount ?? 0)),
             summary?.HasReference ?? false, summary?.Concern, reference));
+    }
+
+    /// <summary>
+    /// Finds appearances of the same face that look like any of the selected ones, closest first. Changes nothing.
+    /// </summary>
+    [HttpPost("{id:int}/similar-appearances")]
+    [LeavesFacesUnchanged]
+    [RequiresPermission(Permissions.FacesWrite, Permissions.PerformersRead)]
+    [RequiresEntityAccess(EntityKinds.Face, Permissions.FacesWrite)]
+    [ResponseCache(NoStore = true)]
+    public async Task<ActionResult<SimilarAppearances>> FindSimilarAppearances(
+        int id, [FromBody] SimilarAppearancesRequest request, CancellationToken ct)
+    {
+        if (ReviewEvidenceProvider() is null || principalAccessor?.Current?.UserId is not int reviewer || AssignmentRunner() is not { } runner)
+            return Forbid();
+        var selected = request?.AppearanceIds?.Distinct().ToArray() ?? [];
+        if (selected.Length is 0 or > MaxSelectedAppearances)
+            return BadRequest(new { error = $"Select between 1 and {MaxSelectedAppearances} appearances of this face." });
+        var performerId = await ActiveFaces().Where(f => f.Id == id && f.PerformerId != null && db.Performers.Any(p => p.Id == f.PerformerId))
+            .Select(f => f.PerformerId).FirstOrDefaultAsync(ct);
+        if (performerId is null)
+            return NotFound();
+
+        await runner.EnsureCurrentAsync(db);
+        var found = await FaceAppearanceSimilarity.FindAsync(db, id, selected, await runner.ReferencesForAsync(performerId.Value, ct), ct);
+        var ids = found.Matches.Select(m => m.AppearanceId).ToArray();
+        // Leave out what this user marked correct, and what a move could not tell from another appearance.
+        var excluded = (await db.Set<FaceAssignmentFinding>().Where(x => x.FaceId == id && ids.Contains(x.AppearanceId)
+            && x.KeptBy.Any(u => u.Id == reviewer)).Select(x => x.AppearanceId).ToListAsync(ct)).ToHashSet();
+        excluded.UnionWith(await AmbiguousAppearances(ids).ToListAsync(ct));
+        var matches = found.Matches.Where(m => !excluded.Contains(m.AppearanceId)).ToArray();
+        var closest = matches.Take(MaxSimilarAppearances).ToArray();
+        var items = await DescribeAsync(closest.Select(m => new FaceAssignmentFinding
+        {
+            FaceId = id, AppearanceId = m.AppearanceId, Similarity = m.Similarity,
+        }).ToList(), ct);
+        return Ok(new SimilarAppearances(items.Zip(closest, (item, match) => item with { Match = match.Match }).ToList(),
+            matches.Length, found.SelectionCompared));
     }
 
     /// <summary>Records for the current user that suspicious appearances do show the linked performer.</summary>

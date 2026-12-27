@@ -122,6 +122,7 @@ import type {
   FaceAppearanceGroupItem,
   FaceMoveAppearancesRequest,
   FaceMoveAppearancesResult,
+  SimilarAppearances,
   SuspiciousAppearancePage,
   SuspiciousFace,
   FaceNotPresentResult,
@@ -1176,6 +1177,7 @@ export const faces: {
     id: number,
     opts: { includeLess: boolean; page: number; perPage: number },
   ) => Promise<SuspiciousAppearancePage>;
+  similarAppearances: (id: number, appearanceIds: number[]) => Promise<SimilarAppearances>;
   /** Marks suspicious appearances as correct for this user: the named ones, or all the face has now. */
   keepSuspiciousAppearances: (
     id: number,
@@ -1424,6 +1426,12 @@ export const faces: {
       `/faces/${id}/suspicious-appearances${buildQuery({ page, perPage }, { includeLess })}`,
       REVIEW_REQUEST,
     ),
+  similarAppearances: (id, appearanceIds) =>
+    request<SimilarAppearances>(`/faces/${id}/similar-appearances`, {
+      method: "POST",
+      body: JSON.stringify({ appearanceIds }),
+      ...REVIEW_REQUEST,
+    }),
   keepSuspiciousAppearances: (id, data) =>
     request<{ keptCount: number }>(`/faces/${id}/suspicious-appearances/keep`, {
       method: "POST",
