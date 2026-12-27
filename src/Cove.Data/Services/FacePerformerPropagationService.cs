@@ -199,7 +199,7 @@ public sealed class FacePerformerPropagationService(
                     .Select(faceRows => faceRows.OrderByDescending(row => row.TopConfidence ?? -1f).First())
                     .ToArray());
 
-        var assignments = await LoadAssignmentsAsync(cancellationToken);
+        var assignments = await LoadAssignmentsAsync(cancellationToken, hostRefs);
         var desiredPerformerIds = appearanceRows.Select(row => row.PerformerId).ToHashSet();
         var presentLinks = await LoadPresentLinksAsync(hostRefs, desiredPerformerIds, cancellationToken);
         var pendingDeletes = PendingHostLinkDeletes(desiredPerformerIds);
@@ -408,7 +408,7 @@ public sealed class FacePerformerPropagationService(
         }
         else
         {
-            // A new link only needs owners on its hosts. FacePerformerAssignmentData.BuildKey puts
+            // Linking and reconciling only need owners on their hosts. FacePerformerAssignmentData.BuildKey puts
             // the host ID last. Keep all performers for provenance and distinguish images from videos
             // in AssignmentSet. Compare as text so malformed extension keys cannot break a link.
             var hostIds = hosts.Select(host => host.HostId.ToString(System.Globalization.CultureInfo.InvariantCulture)).Distinct().ToArray();
