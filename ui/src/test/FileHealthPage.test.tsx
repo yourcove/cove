@@ -9,6 +9,7 @@ import type {
   FileHealthSettings,
   FileHealthSummary,
 } from "../api/types";
+import { FileHealthDiagnoseDialog } from "../components/health/FileHealthDiagnoseDialog";
 import { fixIntersection, automaticFixes, describeProbeEstimate } from "../components/health/healthModel";
 import { FileHealthPage } from "../pages/FileHealthPage";
 
@@ -533,6 +534,33 @@ describe("FileHealthPage", () => {
     await waitFor(() => expect(mocks.diagnostics).toHaveBeenLastCalledWith(7, true));
     expect(await within(dialog).findByText("### report holiday.mp4")).toBeInTheDocument();
   });
+  it("stops the timer that resets the copied state when the dialog goes away", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    });
+    mocks.diagnostics.mockResolvedValue({ report: { file: { exists: false } }, markdown: "### report" });
+    const setTimer = vi.spyOn(window, "setTimeout");
+    const clearTimer = vi.spyOn(window, "clearTimeout");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <FileHealthDiagnoseDialog issue={issue({ id: 7 })} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const copy = screen.getByRole("button", { name: /Copy report/ });
+    await waitFor(() => expect(copy).toBeEnabled());
+    fireEvent.click(copy);
+    await waitFor(() => expect(setTimer.mock.calls.some(([, delay]) => delay === 2000)).toBe(true));
+    const timer = setTimer.mock.results[setTimer.mock.calls.findIndex(([, delay]) => delay === 2000)].value;
+
+    unmount();
+
+    expect(clearTimer).toHaveBeenCalledWith(timer);
+    setTimer.mockRestore();
+    clearTimer.mockRestore();
+  });
+
   it("says so when the clipboard is unavailable", async () => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     mocks.listIssues.mockResolvedValue(
