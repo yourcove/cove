@@ -1797,7 +1797,7 @@ public class GalleryRepository : IGalleryRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Galleries.CountAsync(ct);
 
-    private async Task<IQueryable<Gallery>> BuildFilteredQueryAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression = null)
+    internal async Task<IQueryable<Gallery>> BuildFilteredQueryAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression = null)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
         var root = _db.Galleries.AsQueryable();
@@ -2616,8 +2616,8 @@ public class ImageRepository : IImageRepository
         var findsMatchesByIndex = false;
         var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
         var hasExpression = expression is { Children.Count: > 0 };
-        var readScopePlan = filter?.PerformerFilterCriterion != null
-            || FilterExpressionQuery.Contains(expression, leaf => leaf.PerformerFilterCriterion != null)
+        // The plan lifts the access rules from the whole query, but related performers and galleries still need theirs.
+        var readScopePlan = HasRelatedFilter(filter) || FilterExpressionQuery.Contains(expression, HasRelatedFilter)
             ? null
             : await ReadScopeListOptimization.TryBuildPlanAsync<Image>(
                 _db,
@@ -2631,7 +2631,7 @@ public class ImageRepository : IImageRepository
         // Any of, None of and Just one branches start here, so each names only its own conditions.
         var expressionRoot = filterQuery;
         filterQuery = await ApplyFilterWithHierarchiesAsync(filterQuery, filter, ct);
-        var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && filter?.PerformerFilterCriterion == null && !hasExpression;
+        var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && !HasRelatedFilter(filter) && !hasExpression;
         (filterQuery, var isLargeFolder) = await ApplyFolderCriterionAsync(filterQuery, filter?.PathCriterion, readsImageRows: !forTotals || !onlyFolder, ct);
         // Only what the folder tells about the matches of the whole query: other conditions or access rules can leave few.
         bool? matchesMany = filter?.PathCriterion?.Modifier != CriterionModifier.UnderPath ? null
@@ -2640,14 +2640,14 @@ public class ImageRepository : IImageRepository
             : null;
         (filterQuery, findsMatchesByIndex) = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
 
-        filterQuery = await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct);
+        filterQuery = await ApplyRelatedFiltersAsync(filterQuery, filter, ct);
         filterQuery = await FilterExpressionQuery.ApplyAsync(expressionRoot, filterQuery, expression,
             async (source, leaf) =>
             {
                 var matches = await ApplyFilterWithHierarchiesAsync(source, leaf, ct);
                 // Testing the paths of a large folder on the image row lets several folders share one read of the images.
                 (matches, _) = await ApplyFolderCriterionAsync(matches, leaf.PathCriterion, readsImageRows: true, ct);
-                return await RelatedFilterQuery.ApplyToImagesAsync(_db, matches, leaf.PerformerFilterCriterion, ct);
+                return await ApplyRelatedFiltersAsync(matches, leaf, ct);
             },
             (source, _, leaves) => RelatedFilterQuery.ApplyDistinctImagePerformersAsync(
                 _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
@@ -2655,9 +2655,18 @@ public class ImageRepository : IImageRepository
         return (filterQuery, findsMatchesByIndex, matchesMany);
     }
 
+    private static bool HasRelatedFilter(ImageFilter? filter)
+        => filter?.PerformerFilterCriterion != null || filter?.GalleryFilterCriterion != null;
+
+    private async Task<IQueryable<Image>> ApplyRelatedFiltersAsync(IQueryable<Image> query, ImageFilter? filter, CancellationToken ct)
+    {
+        query = await RelatedFilterQuery.ApplyToImagesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
+        return await RelatedFilterQuery.ApplyGalleriesToImagesAsync(_db, query, filter?.GalleryFilterCriterion, ct);
+    }
+
     /// <summary>
     /// Applies the conditions of <paramref name="filter"/> with the sub-tags and sub-studios it asks for. The folder
-    /// condition and the related performers are left to the caller.
+    /// condition and the related performers and galleries are left to the caller.
     /// </summary>
     private async Task<IQueryable<Image>> ApplyFilterWithHierarchiesAsync(IQueryable<Image> query, ImageFilter? filter, CancellationToken ct)
     {
@@ -2713,8 +2722,9 @@ public class ImageRepository : IImageRepository
         // A search needs this in every sort: PostgreSQL cannot tell a rare word from a common one, and walks the
         // sort's index through the whole library looking for the few images that match.
         // A combined filter needs it as well: its few matches, such as those of several small folders, are just as hard to foresee.
+        // So does a condition on related galleries, which is costly to test on one image after another.
         // A folder that was resolved to its few images is cheap to sort in any order, and a large one needs no check.
-        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || expression is { Children.Count: > 0 } || !string.IsNullOrWhiteSpace(findFilter?.Q)))
+        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || expression is { Children.Count: > 0 } || filter?.GalleryFilterCriterion != null || !string.IsNullOrWhiteSpace(findFilter?.Q)))
         {
             var limit = findsMatchesByIndex ? Math.Max(FilterFirstLimit, PathSubqueryThreshold) : FilterFirstLimit;
             // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.

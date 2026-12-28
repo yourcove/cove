@@ -528,6 +528,66 @@ public static class RelatedFilterQuery
         };
     }
 
+    /// <summary>
+    /// Matches images by the galleries that contain them, reading the gallery filter as the gallery list does.
+    /// A filter without conditions matches every gallery, so "at least one" means the image is in a gallery.
+    /// Only galleries the reader may see count.
+    /// </summary>
+    public static async Task<IQueryable<Image>> ApplyGalleriesToImagesAsync(
+        CoveContext db,
+        IQueryable<Image> query,
+        RelatedFilterCriterion<GalleryFilter>? criterion,
+        CancellationToken ct = default)
+    {
+        if (criterion == null) return query;
+        var galleryIds = await MatchingGalleryIdsAsync(db, criterion, ct);
+        var visibleGalleryIds = db.Galleries.Select(gallery => gallery.Id);
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.Every => query.Where(image => image.ImageGalleries.Any(link => visibleGalleryIds.Contains(link.GalleryId))
+                && !image.ImageGalleries.Any(link => visibleGalleryIds.Contains(link.GalleryId) && !galleryIds.Contains(link.GalleryId))),
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(image => image.ImageGalleries.Any(link => visibleGalleryIds.Contains(link.GalleryId))
+                && !image.ImageGalleries.Any(link => galleryIds.Contains(link.GalleryId))),
+            RelatedFilterMode.None => query.Where(image => !image.ImageGalleries.Any(link => galleryIds.Contains(link.GalleryId))),
+            _ => query.Where(image => image.ImageGalleries.Any(link => galleryIds.Contains(link.GalleryId))),
+        };
+    }
+
+    private static async Task<IQueryable<int>> MatchingGalleryIdsAsync(
+        CoveContext db,
+        RelatedFilterCriterion<GalleryFilter> criterion,
+        CancellationToken ct)
+    {
+        var repository = new GalleryRepository(db);
+        async Task<IQueryable<int>> IdsAsync(GalleryFilter? filter, FindFilter? findFilter)
+            => (await repository.BuildFilteredQueryAsync(filter, findFilter, ct)).Select(gallery => gallery.Id);
+
+        if (criterion.ConditionOperator != RelatedFilterConditionOperator.Or || !HasEntityCondition(criterion))
+            return await IdsAsync(criterion.ObjectFilter, criterion.FindFilter);
+
+        IQueryable<int>? union = null;
+        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
+            union = await IdsAsync(null, criterion.FindFilter);
+        if (criterion.ObjectFilter is { } filter)
+        {
+            foreach (var property in typeof(GalleryFilter).GetProperties())
+            {
+                var value = property.GetValue(filter);
+                if (!HasFilterValue(value)) continue;
+                if (property.Name == nameof(GalleryFilter.CustomFieldCriteria))
+                {
+                    foreach (var customField in filter.CustomFieldCriteria)
+                        union = Union(union, await IdsAsync(new GalleryFilter { CustomFieldCriteria = [customField] }, null));
+                    continue;
+                }
+                var branch = new GalleryFilter();
+                property.SetValue(branch, value);
+                union = Union(union, await IdsAsync(branch, null));
+            }
+        }
+        return union!;
+    }
+
     public static async Task<IQueryable<Gallery>> ApplyToGalleriesAsync(
         CoveContext db,
         IQueryable<Gallery> query,

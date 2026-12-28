@@ -836,6 +836,16 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
     relatedResultLabel: "images",
   },
   {
+    id: "relatedGalleries",
+    label: "Related Galleries",
+    type: "related",
+    entityType: "galleries",
+    filterKey: "galleryFilterCriterion",
+    category: "related",
+    relatedCriteria: () => getRelatedCriteria("galleries"),
+    relatedResultLabel: "images",
+  },
+  {
     id: "fileCount",
     label: "File Count",
     type: "number",
@@ -1422,6 +1432,8 @@ export function getRelatedCriteria(entityType: RelatedEntityType | undefined): C
           ? AUDIO_CRITERIA
           : entityType === "segments"
             ? SEGMENT_RELATED_CRITERIA
-            : [];
+            : entityType === "galleries"
+              ? GALLERY_CRITERIA
+              : [];
   return criteria.filter((criterion) => criterion.type !== "related");
 }

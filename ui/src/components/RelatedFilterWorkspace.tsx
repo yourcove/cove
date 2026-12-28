@@ -5,7 +5,7 @@ import { savedFilters as savedFiltersApi } from "../api/client";
 import type { RelatedFilterCriterion } from "../api/types";
 import type { RelatedFilterChipFacet } from "./ActiveObjectFilterChips";
 import { getRelatedCriteria } from "./filterCriteriaCatalogs";
-import { RelatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
+import { RelatedEntityIcon, relatedEntityNoun, relatedEntityPluralNoun } from "./relatedEntityDisplay";
 import { useSfwMode } from "../state/AppConfigContext";
 import {
   getCriterionFilterValue,
@@ -43,7 +43,7 @@ export function RelatedFilterWorkspace({
 }) {
   const entityType = criterion.entityType!;
   const singular = relatedEntityNoun(entityType) ?? "video";
-  const plural = `${singular}s`;
+  const plural = relatedEntityPluralNoun(entityType) ?? "videos";
   const resultPlural = criterion.relatedResultLabel ?? (entityType === "performers" ? "videos" : "performers");
   const relativePronoun = entityType === "performers" ? "who" : "that";
   // A related segment matches only by its own conditions: it has no saved filters in this shape and no text search.

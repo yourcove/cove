@@ -182,6 +182,26 @@ describe("filter criteria definitions", () => {
     );
   });
 
+  it("lets images filter by the galleries that contain them", () => {
+    const relatedGalleries = IMAGE_CRITERIA.find((criterion) => criterion.id === "relatedGalleries")!;
+    expect(relatedGalleries).toMatchObject({
+      label: "Related Galleries",
+      type: "related",
+      entityType: "galleries",
+      filterKey: "galleryFilterCriterion",
+      category: "related",
+    });
+    expect(relatedGalleries.relatedCriteria!().map((criterion) => criterion.id)).toEqual(
+      GALLERY_CRITERIA.filter((criterion) => criterion.type !== "related").map((criterion) => criterion.id),
+    );
+
+    const filter = {
+      performerCountCriterion: { value: 0, modifier: "EQUALS" },
+      galleryFilterCriterion: { objectFilter: { performerCountCriterion: { value: 0, modifier: "GREATER_THAN" } } },
+    };
+    expect(sanitizeFilterCriteria(filter, IMAGE_CRITERIA)).toEqual(filter);
+  });
+
   it("lets performers filter related media by their own appearance in it", () => {
     const relatedVideos = PERFORMER_CRITERIA.find((criterion) => criterion.id === "relatedVideos")!;
     const relatedAudios = PERFORMER_CRITERIA.find((criterion) => criterion.id === "relatedAudios")!;

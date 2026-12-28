@@ -247,6 +247,7 @@ public class RelativeDateExpressionTests
     [InlineData("{\"dateCriterion\":{\"modifier\":\"EQUALS\",\"value\":\"-6h\"}}")]
     [InlineData("{\"objectFilter\":{\"productionDateCriterion\":{\"modifier\":\"EQUALS\",\"value\":\"-6h\"}}}")]
     [InlineData("{\"objectFilter\":{\"aiAnalysisCriterion\":{\"analysedAtCriterion\":{\"modifier\":\"LESS_THAN\",\"value\":\"1y+3m\"}}}}")]
+    [InlineData("{\"objectFilter\":{\"galleryFilterCriterion\":{\"objectFilter\":{\"dateCriterion\":{\"modifier\":\"EQUALS\",\"value\":\"1y+3m\"}}}}}")]
     public void InvalidSavedRulesAreRejected(string json) => Assert.Throws<RelativeDateFilterException>(() => RelativeDateFilterJson.Validate(json));
 
     [Fact]

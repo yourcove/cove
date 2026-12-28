@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import recipes from "../../../docs/feature-guides/search-recipes.json";
-import { AUDIO_CRITERIA, PERFORMER_CRITERIA, VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
+import {
+  AUDIO_CRITERIA,
+  IMAGE_CRITERIA,
+  PERFORMER_CRITERIA,
+  VIDEO_CRITERIA,
+} from "../components/filterCriteriaCatalogs";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { extensionFilterKey } from "../extensions/extensionListFilters";
 import {
@@ -465,6 +470,7 @@ describe("portable saved filters: conditions without a portable form", () => {
 describe("documented search recipes", () => {
   it.each([
     ["videos", VIDEO_CRITERIA],
+    ["images", IMAGE_CRITERIA],
     ["audios", AUDIO_CRITERIA],
     ["performers", PERFORMER_CRITERIA],
   ] as const)("imports every %s recipe without losing conditions", (mode, definitions) => {

@@ -1,4 +1,4 @@
-import { Film, Headphones, SquareDashed, Users, type LucideIcon } from "lucide-react";
+import { Film, Headphones, Images, SquareDashed, Users, type LucideIcon } from "lucide-react";
 import type { RelatedEntityType } from "./filterCriteriaTypes";
 
 const RELATED_ENTITY_NOUNS: Partial<Record<RelatedEntityType, string>> = {
@@ -6,6 +6,7 @@ const RELATED_ENTITY_NOUNS: Partial<Record<RelatedEntityType, string>> = {
   videos: "video",
   audios: "audio",
   segments: "segment",
+  galleries: "gallery",
 };
 
 /** The singular noun for the items a related criterion matches, such as "performer"; undefined for other types. */
@@ -13,11 +14,18 @@ export function relatedEntityNoun(entityType: RelatedEntityType | undefined): st
   return entityType ? RELATED_ENTITY_NOUNS[entityType] : undefined;
 }
 
+/** The plural of relatedEntityNoun, such as "galleries". */
+export function relatedEntityPluralNoun(entityType: RelatedEntityType | undefined): string | undefined {
+  // Every related entity type is spelled as the plural of its noun.
+  return relatedEntityNoun(entityType) && entityType;
+}
+
 /** The icon for the items a related criterion matches; videos and unknown types use the film icon. */
 export function relatedEntityIcon(entityType: RelatedEntityType | undefined): LucideIcon {
   if (entityType === "performers") return Users;
   if (entityType === "audios") return Headphones;
   if (entityType === "segments") return SquareDashed;
+  if (entityType === "galleries") return Images;
   return Film;
 }
 
@@ -32,5 +40,6 @@ export function RelatedEntityIcon({
   if (entityType === "performers") return <Users className={className} />;
   if (entityType === "audios") return <Headphones className={className} />;
   if (entityType === "segments") return <SquareDashed className={className} />;
+  if (entityType === "galleries") return <Images className={className} />;
   return <Film className={className} />;
 }
