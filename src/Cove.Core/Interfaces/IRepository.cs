@@ -517,6 +517,8 @@ public class PerformerFilter
     public IntCriterion? StudioCountCriterion { get; set; }
     public IntCriterion? ImageCountCriterion { get; set; }
     public IntCriterion? GalleryCountCriterion { get; set; }
+    /// <summary>Number of faces linked to the performer, without faces that were merged into another.</summary>
+    public IntCriterion? FaceCountCriterion { get; set; }
     public DateCriterion? BirthdateCriterion { get; set; }
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }

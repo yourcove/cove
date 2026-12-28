@@ -6,6 +6,7 @@ import type { RelatedFilterCriterion } from "../api/types";
 import type { RelatedFilterChipFacet } from "./ActiveObjectFilterChips";
 import { getRelatedCriteria } from "./filterCriteriaCatalogs";
 import { RelatedEntityIcon, relatedEntityNoun, relatedEntityPluralNoun } from "./relatedEntityDisplay";
+import { useOptionalAuth } from "../auth/optionalAuth";
 import { useSfwMode } from "../state/AppConfigContext";
 import { useCanBookmarkHostType } from "../state/bookmarkStates";
 import {
@@ -51,6 +52,7 @@ export function RelatedFilterWorkspace({
   const supportsSavedFiltersAndSearch = entityType !== "segments";
   const sfwMode = useSfwMode();
   const canBookmarkHostType = useCanBookmarkHostType();
+  const auth = useOptionalAuth();
   const nestedCriteria = useMemo(
     () => [
       ...(criterion.relatedContextCriteria ?? []),
@@ -187,11 +189,12 @@ export function RelatedFilterWorkspace({
   const activeCriteria = filteredCriteria.filter((candidate) =>
     isCriterionValueValid(getNestedValue(candidate), candidate),
   );
-  // SFW mode stops offering adult-oriented criteria, and Save for Later is offered only to users who can save;
-  // an already active one stays listed above.
+  // A criterion the user may not use, or that SFW mode hides, is not offered, and Save for Later is offered only to
+  // users who can save; an already active one stays listed above.
   const inactiveCriteria = filteredCriteria.filter(
     (candidate) =>
       !activeCriteria.includes(candidate) &&
+      (!candidate.requiredPermission || !auth || auth.hasPermission(candidate.requiredPermission)) &&
       !(sfwMode && candidate.hiddenInSfwMode) &&
       (!candidate.bookmarkHostType || canBookmarkHostType(candidate.bookmarkHostType)),
   );

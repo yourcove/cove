@@ -68,6 +68,7 @@ import { DetectionBoxes } from "../components/DetectionBoxes";
 import { useImageFaceBoxes } from "../hooks/useImageFaceBoxes";
 import { useImageXray } from "../hooks/useImageXray";
 import { usePictureRect } from "../hooks/usePictureRect";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 const ImageDownloadDialog = lazy(() =>
   import("../components/ImageDownloadDialog").then((module) => ({ default: module.ImageDownloadDialog })),
@@ -172,6 +173,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
     queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
     queryClient.invalidateQueries({ queryKey: ["image", id, "detections"] });
     queryClient.invalidateQueries({ queryKey: ["face"] });
+    markPerformerListsStale(queryClient);
   };
   const imageFacesLoadError = getLoadError(imageFacesData, imageFacesError);
   const imageFaces = imageFacesData ?? [];

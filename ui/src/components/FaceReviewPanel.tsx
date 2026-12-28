@@ -23,6 +23,7 @@ import { DetailListToolbar, DetailListPagination } from "./DetailListToolbar";
 import { ListQueryState } from "./ListQueryState";
 import { FACE_PATH_CRITERION, FACE_PATH_MODIFIERS } from "./faceFilterCriteria";
 import { FaceMatchesView, isReviewCandidate, type FaceReviewTarget } from "./FaceMatchesView";
+import { markPerformerListsStale } from "./performerListInvalidation";
 
 const categories = {
   ready: {
@@ -151,6 +152,7 @@ export function FaceReviewPanel({
       for (const id of [...request.faceIds, ...(request.rejectFaceIds ?? []), ...(request.overrideRejectFaceIds ?? [])])
         void client.invalidateQueries({ queryKey: ["face", id] });
       void client.invalidateQueries({ queryKey: ["performer", performerId] });
+      markPerformerListsStale(client);
       await client.invalidateQueries({
         predicate: (q) => q.queryKey[0] === "faces" || (q.queryKey[0] === "face" && q.queryKey[2] === "similar"),
       });

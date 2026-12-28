@@ -13,6 +13,7 @@ describe("PERFORMER_SORT_OPTIONS", () => {
     expect(sortByValue.get("play_count")).toBe("Play Count");
     expect(sortByValue.get("audio_count")).toBe("Audio Count");
     expect(sortByValue.get("text_count")).toBe("Text Count");
+    expect(sortByValue.get("face_count")).toBe("Face Count");
     expect(sortByValue.get("random")).toBe("Random");
     expect(sortByValue.size).toBe(PERFORMER_SORT_OPTIONS.length);
   });
@@ -27,6 +28,7 @@ describe("PERFORMER_SORT_OPTIONS", () => {
         "last_played_at",
         "audio_count",
         "text_count",
+        "face_count",
       ]),
     );
   });

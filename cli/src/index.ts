@@ -1624,7 +1624,7 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
     "cove-cli performers list --remote-id stashdb.org=3a1c7f0e-5b2d-4c8e-9f61-0d4b7a2e8c13 --json",
     "cove-cli performers list --page 2 --per-page 50 --sort-by video_count:desc --json",
   ]);
-  withSortFields(performerList, ["name", "rating", "created_at", "updated_at", "birthdate", "video_count", "image_count", "gallery_count", "latest_video_date", "total_file_size", "height", "weight", "tag_count", "like_counter", "play_count", "last_like_at", "last_played_at"])
+  withSortFields(performerList, ["name", "rating", "created_at", "updated_at", "birthdate", "video_count", "image_count", "gallery_count", "face_count", "latest_video_date", "total_file_size", "height", "weight", "tag_count", "like_counter", "play_count", "last_like_at", "last_played_at"])
     .action(async (options: TagFilterOptions, command: Command) => {
       const global = globals(command);
       const volume = resultVolume(options);

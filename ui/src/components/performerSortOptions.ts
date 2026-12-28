@@ -6,6 +6,7 @@ export const PERFORMER_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "text_count", label: "Text Count" },
   { value: "image_count", label: "Image Count" },
   { value: "gallery_count", label: "Gallery Count" },
+  { value: "face_count", label: "Face Count" },
   { value: "latest_video_date", label: "Latest Video Date" },
   { value: "total_file_size", label: "Total File Size" },
   { value: "tag_count", label: "Tag Count" },

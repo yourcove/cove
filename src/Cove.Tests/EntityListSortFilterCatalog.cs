@@ -210,6 +210,7 @@ public static class EntityListSortFilterCatalog
         new("performers", "text_count", "Text Count"),
         new("performers", "image_count", "Image Count"),
         new("performers", "gallery_count", "Gallery Count"),
+        new("performers", "face_count", "Face Count"),
         new("performers", "latest_video_date", "Latest Video Date"),
         new("performers", "total_file_size", "Total File Size"),
         new("performers", "tag_count", "Tag Count"),
