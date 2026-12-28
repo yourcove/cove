@@ -187,6 +187,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
     allTabs: studioTabs,
     renderExtensionTab,
     extensionCounts,
+    isAwaitingExtensionTab,
   } = useExtensionTabs(
     "studio",
     orderDetailTabsByMenuItems(
@@ -282,10 +283,11 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
   );
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(activeTab)) return;
     if (visibleStudioTabs.length > 0 && !visibleStudioTabs.some((tab) => tab.key === activeTab)) {
       setActiveTab(visibleStudioTabs[0].key as TabKey);
     }
-  }, [activeTab, setActiveTab, visibleStudioTabs]);
+  }, [activeTab, isAwaitingExtensionTab, setActiveTab, visibleStudioTabs]);
 
   const deleteMut = useMutation({
     mutationFn: () => studios.delete(id),

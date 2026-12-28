@@ -1,9 +1,10 @@
-import { render, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useExtensionTabs } from "../components/useExtensionTabs";
 
-const { fetchCount, extensionTabs } = vi.hoisted(() => ({
+const { fetchCount, extensionTabs, loading } = vi.hoisted(() => ({
   fetchCount: vi.fn(),
+  loading: { loaded: true, settled: true },
   extensionTabs: {
     current: [{ key: "missing-videos", label: "Missing Videos", countEndpoint: "/counts/{entityId}" }] as Record<
       string,
@@ -16,7 +17,9 @@ vi.mock("../extensions/ExtensionLoader", () => ({
     getTabsForPage: () => extensionTabs.current,
     getExtensionRevision: () => 0,
     resolveComponent: () => null,
+    loaded: loading.loaded,
   }),
+  useExtensionRuntimeSettled: () => loading.settled,
 }));
 vi.mock("../state/serverAvailability", () => ({ serverAwareFetch: fetchCount }));
 
@@ -38,6 +41,32 @@ describe("extension counts", () => {
     const { result } = renderHook(() => useExtensionTabs("performer", [], 1));
     await waitFor(() => expect(result.current.allTabs[0].count).toBe(0));
     expect(result.current.extensionCounts[0].count).toBe(0);
+  });
+});
+
+describe("an extension tab that is opened before extensions load", () => {
+  function TabContent({ tab }: { tab: string }) {
+    return <>{useExtensionTabs("performer", []).renderExtensionTab(tab, 1)}</>;
+  }
+
+  afterEach(() => {
+    loading.loaded = true;
+    loading.settled = true;
+  });
+
+  it("shows a spinner, then a message when loading takes too long, and nothing when no extension has the tab", () => {
+    loading.loaded = false;
+    loading.settled = false;
+    const { container, rerender } = render(<TabContent tab="ext:cuts" />);
+    expect(screen.getByRole("status", { name: "Loading tab" })).toBeInTheDocument();
+
+    loading.settled = true;
+    rerender(<TabContent tab="ext:cuts" />);
+    expect(screen.getByRole("status")).toHaveTextContent("This tab is not available yet");
+
+    loading.loaded = true;
+    rerender(<TabContent tab="ext:cuts" />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 

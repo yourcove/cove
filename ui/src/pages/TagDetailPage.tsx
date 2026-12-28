@@ -193,6 +193,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
     allTabs: tagTabs,
     renderExtensionTab,
     extensionCounts,
+    isAwaitingExtensionTab,
   } = useExtensionTabs(
     "tag",
     orderDetailTabsByMenuItems(
@@ -277,10 +278,11 @@ export function TagDetailPage({ id, onNavigate }: Props) {
   );
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(activeTab)) return;
     if (visibleTagTabs.length > 0 && !visibleTagTabs.some((tab) => tab.key === activeTab)) {
       setActiveTab(visibleTagTabs[0].key as TabKey);
     }
-  }, [activeTab, setActiveTab, visibleTagTabs]);
+  }, [activeTab, isAwaitingExtensionTab, setActiveTab, visibleTagTabs]);
 
   useEffect(() => {
     if (!showOpsMenu) return;

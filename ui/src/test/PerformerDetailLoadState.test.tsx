@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { videos, images, galleries, audios, texts, faces } from "../api/client";
+import type { ExtensionTabContribution } from "../api/types";
 import { PerformerDetailPage } from "../pages/PerformerDetailPage";
+
+const extensionState = vi.hoisted(() => ({ loaded: true, tabs: [] as ExtensionTabContribution[] }));
 
 const { mockConfig, mockSfwMode, mockPerformers, mockPageState } = vi.hoisted(() => ({
   mockConfig: { current: { ui: {} } as Record<string, unknown> },
@@ -54,13 +57,18 @@ vi.mock("../state/AppConfigContext", () => ({
   useOptionalAppConfig: () => ({ config: { ui: {} } }),
 }));
 
-vi.mock("../components/useExtensionTabs", () => ({
-  useExtensionTabs: (_entityType: string, tabs: unknown[]) => ({
-    allTabs: tabs,
-    renderExtensionTab: () => null,
-    extensionCounts: [],
-  }),
-}));
+vi.mock("../extensions/ExtensionLoader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../extensions/ExtensionLoader")>();
+  return {
+    ...actual,
+    useExtensions: () => ({
+      ...actual.useExtensions(),
+      loaded: extensionState.loaded,
+      getTabsForPage: () => extensionState.tabs,
+      resolveComponent: () => () => <p>Extension tab content</p>,
+    }),
+  };
+});
 
 vi.mock("../hooks/useDetailListUrlState", () => ({
   useDetailTabUrlState: (defaultTab: string) => ({
@@ -163,6 +171,8 @@ function renderPage() {
 
 describe("PerformerDetailPage load state", () => {
   afterEach(() => {
+    extensionState.loaded = true;
+    extensionState.tabs = [];
     vi.clearAllMocks();
     mockPerformers.get.mockReset();
     mockConfig.current = { ui: {} };
@@ -377,5 +387,38 @@ describe("PerformerDetailPage load state", () => {
     renderPage();
 
     expect(await screen.findByRole("tab", { name: "Images" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps an extension tab from the URL while extensions are still loading", async () => {
+    mockPageState.activeTab = "ext:cuts";
+    mockPerformers.get.mockResolvedValue(buildPerformer());
+    extensionState.loaded = false;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => (
+      <QueryClientProvider client={queryClient}>
+        <PerformerDetailPage id={17} onNavigate={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(page());
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    expect(screen.queryByRole("tab", { name: "Cuts" })).not.toBeInTheDocument();
+    expect(mockPageState.setActiveTab).not.toHaveBeenCalled();
+
+    extensionState.loaded = true;
+    extensionState.tabs = [
+      {
+        key: "cuts",
+        label: "Cuts",
+        pageType: "performer",
+        extensionId: "test",
+        componentName: "Cuts",
+      } as ExtensionTabContribution,
+    ];
+    rerender(page());
+
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Extension tab content")).toBeInTheDocument();
+    expect(mockPageState.setActiveTab).not.toHaveBeenCalled();
   });
 });
