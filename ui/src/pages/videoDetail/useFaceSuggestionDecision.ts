@@ -40,6 +40,7 @@ export function useFaceSuggestionDecision(videoId: number, onNavigate: (route: a
       }
       queryClient.invalidateQueries({ queryKey: ["face", faceId] });
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      queryClient.invalidateQueries({ queryKey: ["performers"] });
       queryClient.invalidateQueries({ queryKey: ["video", videoId] });
     },
   });

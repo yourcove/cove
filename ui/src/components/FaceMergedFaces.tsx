@@ -67,6 +67,7 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
       void queryClient.invalidateQueries({ queryKey: ["face", face.id] });
       void queryClient.invalidateQueries({ queryKey: ["faces"] });
       void queryClient.invalidateQueries({ queryKey: ["performer"] });
+      void queryClient.invalidateQueries({ queryKey: ["performers"] });
       onBusyChange?.(false);
     },
   });

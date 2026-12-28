@@ -61,6 +61,7 @@ export function useSegmentFace(segment: SegmentRecord | undefined, canReadFaces:
     onSuccess: (_face, { faceId: decidedFaceId, segmentId }) => {
       queryClient.invalidateQueries({ queryKey: ["face", decidedFaceId] });
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      queryClient.invalidateQueries({ queryKey: ["performers"] });
       queryClient.invalidateQueries({ queryKey: ["segment", segmentId] });
     },
   });

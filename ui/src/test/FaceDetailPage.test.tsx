@@ -719,7 +719,9 @@ describe("FaceDetailPage", () => {
     ]);
     mockFaces.batchLink.mockResolvedValue({ linked: [17, 20], rejected: [], skipped: [], failed: [] });
 
-    renderPage();
+    const { queryClient } = renderPage();
+    // A performer list can be filtered and sorted by the number of linked faces.
+    queryClient.setQueryData(["performers", "list"], { items: [] });
     await screen.findByRole("heading", { name: "Jane Doe" });
     fireEvent.click(screen.getByRole("tab", { name: /Review Faces/i }));
     const bar = await screen.findByRole("region", { name: "Link faces to Jane Doe" });
@@ -740,6 +742,7 @@ describe("FaceDetailPage", () => {
         overrideRejectFaceIds: [],
       }),
     );
+    await waitFor(() => expect(queryClient.getQueryState(["performers", "list"])?.isInvalidated).toBe(true));
   });
 
   it("selects a range with Shift, and inverts and clears the selection", async () => {

@@ -151,6 +151,7 @@ export function FaceReviewPanel({
       for (const id of [...request.faceIds, ...(request.rejectFaceIds ?? []), ...(request.overrideRejectFaceIds ?? [])])
         void client.invalidateQueries({ queryKey: ["face", id] });
       void client.invalidateQueries({ queryKey: ["performer", performerId] });
+      void client.invalidateQueries({ queryKey: ["performers"] });
       await client.invalidateQueries({
         predicate: (q) => q.queryKey[0] === "faces" || (q.queryKey[0] === "face" && q.queryKey[2] === "similar"),
       });

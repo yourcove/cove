@@ -550,6 +550,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     queryClient.invalidateQueries({ queryKey: ["face", id, "suggestions"] });
     queryClient.invalidateQueries({ queryKey: ["face", id, "similar"] });
     queryClient.invalidateQueries({ queryKey: ["faces"] });
+    queryClient.invalidateQueries({ queryKey: ["performers"] });
     if (updated?.performerId != null) {
       queryClient.invalidateQueries({ queryKey: ["performer", updated.performerId] });
     }
@@ -612,6 +613,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const refreshAfterAppearanceEdit = (hostType: FaceAppearance["hostType"]) => {
     queryClient.invalidateQueries({ queryKey: ["face"] });
     queryClient.invalidateQueries({ queryKey: ["faces"] });
+    queryClient.invalidateQueries({ queryKey: ["performers"] });
     queryClient.invalidateQueries({ queryKey: [hostType] });
   };
   const markNotPresentMutation = useMutation({
@@ -637,6 +639,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     mutationFn: () => faces.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      queryClient.invalidateQueries({ queryKey: ["performers"] });
       goToOrigin();
     },
   });

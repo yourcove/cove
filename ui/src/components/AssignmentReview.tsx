@@ -345,6 +345,7 @@ export function AssignmentReview({
       } else {
         void client.invalidateQueries({ queryKey: ["face"] });
         void client.invalidateQueries({ queryKey: ["performer"] });
+        void client.invalidateQueries({ queryKey: ["performers"] });
         for (const host of row.preview) void client.invalidateQueries({ queryKey: [host.hostType, host.hostId] });
       }
       await client.invalidateQueries({ queryKey: ["faces"] });
