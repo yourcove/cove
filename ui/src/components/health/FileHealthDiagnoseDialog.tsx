@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Download, ExternalLink, Loader2 } from "lucide-react";
 import { fileHealth } from "../../api/client";
@@ -22,6 +22,13 @@ export function FileHealthDiagnoseDialog({ issue, onClose }: { issue: FileHealth
   });
   const data = query.data;
 
+  // An effect, so that closing the dialog also stops the timer.
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   const copy = async () => {
     if (!data) return;
     setCopyError(null);
@@ -30,7 +37,6 @@ export function FileHealthDiagnoseDialog({ issue, onClose }: { issue: FileHealth
       if (!navigator.clipboard) throw new Error("no clipboard");
       await navigator.clipboard.writeText(data.markdown);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
       setCopyError("Could not reach the clipboard. Select the report below and copy it, or use Download.");
