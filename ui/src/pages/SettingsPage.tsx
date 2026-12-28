@@ -1397,6 +1397,8 @@ export function SettingsPage() {
       .map((page) => ({ value: page.route, label: page.label })),
   ];
   const canWriteSystemSettings = hasPermission("system.settings.write");
+  // While authentication is off, every request runs as the owner.
+  const canChangeTrust = hasPermission("*");
   const canShutdownSystem = hasPermission("system.shutdown");
   const askConfirmation = useConfirmation(canShutdownSystem);
   const canReadSegments = hasPermission("segments.read");
@@ -4017,7 +4019,7 @@ export function SettingsPage() {
                 <CheckboxLabel
                   label="Authentication required"
                   checked={draft.security.enabled}
-                  disabled={ownerFormSaving}
+                  disabled={ownerFormSaving || !canChangeTrust}
                   onChange={(checked) => {
                     void (async () => {
                       // Turning authentication on while the owner has no password would leave nobody
@@ -4041,6 +4043,11 @@ export function SettingsPage() {
                     })();
                   }}
                 />
+                {!canChangeTrust ? (
+                  <div className="text-sm text-secondary">
+                    Only an owner can turn authentication on or off, or change the trusted hosts.
+                  </div>
+                ) : null}
                 {ownerSignInSetupOpen ? (
                   <OwnerSignInSetup
                     onCancel={() => setOwnerSignInSetupOpen(false)}
@@ -4090,7 +4097,10 @@ export function SettingsPage() {
                     <strong> before</strong> disabling authentication.
                   </div>
                 ) : null}
-                <div className="rounded-lg border border-border bg-background px-3 py-3">
+                <fieldset
+                  disabled={!canChangeTrust}
+                  className="rounded-lg border border-border bg-background px-3 py-3"
+                >
                   <div className="font-medium text-foreground">Trusted hosts</div>
                   <div className="mt-1 text-sm text-secondary">
                     Hostnames listed here are treated as trusted even when authentication is disabled, so the outside-IP
@@ -4118,7 +4128,7 @@ export function SettingsPage() {
                               },
                             }))
                           }
-                          className="flex-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
+                          className="flex-1 disabled:opacity-60 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
                         />
                         <button
                           type="button"
@@ -4133,7 +4143,7 @@ export function SettingsPage() {
                               },
                             }))
                           }
-                          className="inline-flex justify-center rounded-lg border border-red-500/50 px-3 py-2 text-sm font-medium text-red-300 hover:bg-red-500/10"
+                          className="inline-flex disabled:opacity-60 justify-center rounded-lg border border-red-500/50 px-3 py-2 text-sm font-medium text-red-300 hover:bg-red-500/10"
                         >
                           Remove
                         </button>
@@ -4150,12 +4160,12 @@ export function SettingsPage() {
                           },
                         }))
                       }
-                      className="inline-flex justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:border-accent hover:text-accent"
+                      className="inline-flex disabled:opacity-60 justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:border-accent hover:text-accent"
                     >
                       Add trusted host
                     </button>
                   </div>
-                </div>
+                </fieldset>
                 <CheckboxLabel
                   label="Allow anonymous share links"
                   checked={draft.security.allowAnonymousShareLinks}

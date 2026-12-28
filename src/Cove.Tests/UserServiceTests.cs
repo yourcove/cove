@@ -862,6 +862,30 @@ public class UserServiceTests
         await db.SaveChangesAsync();
     }
 
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_role_that_already_bypasses_every_check_keeps_doing_so_but_no_other_role_can_start()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        db.Permissions.Add(new Permission { Key = Permissions.All, Category = "System", Description = "All", Source = "core", RegisteredAt = DateTime.UtcNow });
+        var older = new Role { Name = "Older", Source = "core", Permissions = [new RolePermission { PermissionKey = Permissions.All }] };
+        var other = new Role { Name = "Other", Source = "core" };
+        db.Roles.AddRange(older, other);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        var roles = new RoleService(db, new PermissionRegistry(), new NoopAudit());
+
+        var updated = await roles.UpdateAsync(older.Id, new UpdateRoleRequest("Described", [Permissions.All]), null, ct);
+
+        Assert.Equal([Permissions.All], updated.Permissions);
+        await Assert.ThrowsAsync<SuperuserRoleException>(
+            () => roles.UpdateAsync(other.Id, new UpdateRoleRequest(null, [Permissions.All]), null, ct));
+        await Assert.ThrowsAsync<SuperuserRoleException>(
+            () => roles.CreateAsync(new CreateRoleRequest("New", null, [Permissions.All]), null, ct));
+    }
+
     private sealed class NoopAudit : IAuditService
     {
         public Task LogAsync(string action, string outcome, CovePrincipal? actor = null,

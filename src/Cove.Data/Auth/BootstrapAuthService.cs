@@ -233,6 +233,9 @@ public sealed class BootstrapAuthService : IHostedService
 
         // Owner: always has *, even after upgrades.
         EnsurePermissions(db, owner, ["*"]);
+        // Before the additions below: they would make a new role look like one that was already set up.
+        if (admin.Permissions.Count == 0)
+            EnsurePermissions(db, admin, Permissions.AdminDefaults().ToArray());
         EnsurePermissions(db, admin, [Permissions.ApiTokensWrite, Permissions.ShareLinksWrite, Permissions.AiDataRead, Permissions.AiDataClear]);
         EnsurePermissions(db, admin, livePermissions
             .Where(definition => definition.GrantToAdminsByDefault)
@@ -241,8 +244,6 @@ public sealed class BootstrapAuthService : IHostedService
 
         // For Admin/Member/Viewer/Guest, only seed if currently empty (we don't want to
         // stomp admin customizations on every boot).
-        if (admin.Permissions.Count == 0)
-            EnsurePermissions(db, admin, Permissions.AdminDefaults().ToArray());
         if (member.Permissions.Count == 0)
             EnsurePermissions(db, member, Permissions.MemberDefaults);
         if (viewer.Permissions.Count == 0)

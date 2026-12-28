@@ -647,6 +647,17 @@ public sealed class TokenService : ITokenService, IExistingUserPrincipalResolver
             }
         }
 
+        else if (actor is { Kind: PrincipalKind.ApiToken, TokenId: { } creatorId })
+        {
+            // A token made with a limited token gets the same limit, or it would have all of its user's permissions.
+            var creatorScope = await _db.ApiTokens.AsNoTracking()
+                .Where(token => token.Id == creatorId)
+                .Select(token => token.ScopePermissions)
+                .FirstOrDefaultAsync(ct);
+            if (!string.IsNullOrEmpty(creatorScope))
+                scopeList = JsonSerializer.Deserialize<List<string>>(creatorScope);
+        }
+
         var (plain, hash) = NewOpaqueToken();
         var id = Guid.NewGuid();
         var prefix = plain[..4];

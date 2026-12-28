@@ -50,8 +50,23 @@ public static class OwnerAccounts
     /// that locking an owner out can never reopen anonymous owner setup.
     /// </summary>
     public static Task<bool> ClaimedOwnerExistsAsync(CoveContext db, CancellationToken ct = default)
-        => db.Users.AnyAsync(user => user.PasswordHash != ""
+        => ClaimedOwnerExistsAsync(db.Users, ct);
+
+    private static Task<bool> ClaimedOwnerExistsAsync(IQueryable<User> users, CancellationToken ct)
+        => users.AnyAsync(user => user.PasswordHash != ""
             && (user.IsSystem || user.Roles.Any(assignment => assignment.Role!.Name == BuiltinRoles.Owner)), ct);
+
+    /// <summary>
+    /// Refuses when the user is the only owner with a password. Without them, owner setup would be open
+    /// to anyone again.
+    /// </summary>
+    public static async Task RequireAnotherClaimedOwnerAsync(CoveContext db, int userId, CancellationToken ct = default)
+    {
+        var others = db.Users.Where(user => user.Id != userId);
+        if (await ClaimedOwnerExistsAsync(db.Users.Where(user => user.Id == userId), ct)
+            && !await ClaimedOwnerExistsAsync(others, ct))
+            throw new LastOwnerException();
+    }
 
     /// <summary>Returns the owner, creating the unclaimed owner when the instance has none.</summary>
     public static async Task<OwnerAccountRef> EnsureAsync(
@@ -201,6 +216,20 @@ public sealed class OwnerAlreadyClaimedException() : InvalidOperationException("
 
 /// <summary>The username chosen for the owner belongs to another user.</summary>
 public sealed class UsernameInUseException() : InvalidOperationException("Username already in use.");
+
+/// <summary>The only owner with a password was about to be deleted or to lose the Owner role.</summary>
+public sealed class LastOwnerException() : InvalidOperationException(
+    "This is the only owner with a password. Set a password for another owner first. Otherwise, anyone could set up a new owner.");
+
+/// <summary>A role other than Owner was given the permission that bypasses every check.</summary>
+public sealed class SuperuserRoleException() : InvalidOperationException("Only the Owner role can have the permission '*'.");
+
+/// <summary>
+/// A built-in role was about to lose all of its permissions. The next start fills an empty one with its
+/// defaults, so whoever empties and holds it would gain permissions they do not have.
+/// </summary>
+public sealed class EmptyBuiltinRoleException() : InvalidOperationException(
+    "A built-in role must keep at least one permission. Cove would give an empty one its default permissions at the next start.");
 
 /// <summary>A request named roles that do not exist.</summary>
 public sealed class UnknownRoleException(IEnumerable<string> roleNames)

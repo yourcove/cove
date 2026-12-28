@@ -82,7 +82,7 @@ public class BackupServiceIntegrationTests
                 Port = cfg.Port + 1,
             });
 
-            var action = await controller.RestoreConfig(new RestoreBackupRequestDto(backupPath), ct);
+            var action = await controller.RestoreConfig(new RestoreBackupRequestDto(backupPath), null!, null!, ct);
 
             var ok = Assert.IsType<OkObjectResult>(action);
             var response = Assert.IsType<RestoreConfigResultDto>(ok.Value);
@@ -128,7 +128,7 @@ public class BackupServiceIntegrationTests
             var backupPath = Path.Combine(dataRoot, "not-a-config.json");
             await File.WriteAllTextAsync(backupPath, "not json", ct);
 
-            var action = await controller.RestoreConfig(new RestoreBackupRequestDto(backupPath), ct);
+            var action = await controller.RestoreConfig(new RestoreBackupRequestDto(backupPath), null!, null!, ct);
 
             Assert.IsType<BadRequestObjectResult>(action);
             Assert.Equal(before, await File.ReadAllTextAsync(configPath, ct));

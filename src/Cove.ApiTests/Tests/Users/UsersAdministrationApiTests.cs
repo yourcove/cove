@@ -200,11 +200,11 @@ public sealed class UsersAdministrationApiTests(
     }
 
     [Fact]
-    public async Task GivenUserManagerWithRoleWrite_WhenAccountsAreRequestedWithRole_ThenTheyAreAllowed()
+    public async Task GivenManagerWithAllAdminPermissions_WhenAccountsAreRequestedWithRole_ThenTheyAreAllowed()
     {
         var owner = AsUser();
         var (_, managerSession) = await CreateManagerSessionAsync(
-            owner, Permissions.UsersWrite, Permissions.UsersInvite, Permissions.RolesWrite);
+            owner, Permissions.AdminDefaults().ToArray());
         using var manager = managerSession;
 
         var created = await manager.Client.CreateUserAsync(new CreateUserRequest(

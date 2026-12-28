@@ -341,7 +341,11 @@ public class DatabaseController(
 
     [HttpPost("config/restore")]
     [RequiresPermission(Permissions.SystemRestore)]
-    public async Task<IActionResult> RestoreConfig([FromBody] RestoreBackupRequestDto request, CancellationToken ct)
+    public async Task<IActionResult> RestoreConfig(
+        [FromBody] RestoreBackupRequestDto request,
+        [FromServices] ICurrentPrincipalAccessor principals,
+        [FromServices] IAuditService audit,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.BackupPath))
             return BadRequest(new { message = "Config backup path is required." });
@@ -362,6 +366,8 @@ public class DatabaseController(
         {
             return BadRequest(new { message = ex.Message });
         }
+
+        await this.DenyTrustChangeUnlessOwnerAsync(configService, restored.Security, principals, audit, ct);
 
         await backupService.RestoreConfigBackupAsync(request.BackupPath, ct);
         // Apply to the running process the same way startup applies cove-config.json, so the restore

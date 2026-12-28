@@ -97,6 +97,8 @@ public class AuthController : ControllerBase
         try
         {
             var user = await _users.RedeemSetupTokenAsync(request.Token, request.Password, request.Username, CovePrincipal.Anonymous(ip, ua), ct);
+            // The password has changed: the old sessions must end even if the caller has gone away.
+            await _tokens.RevokeAllForUserAsync(user.Id, CancellationToken.None);
             var pair = await _tokens.IssueForUserAsync(user.Id, ip, ua, ct);
             WriteAccessCookie(pair.AccessToken, pair.AccessExpires);
             return Ok(ToLoginResponse(pair));
@@ -126,6 +128,8 @@ public class AuthController : ControllerBase
         try
         {
             var user = await _users.RedeemInviteAsync(request.Token, request.Password, request.Username, CovePrincipal.Anonymous(ip, ua), ct);
+            // The password has changed: the old sessions must end even if the caller has gone away.
+            await _tokens.RevokeAllForUserAsync(user.Id, CancellationToken.None);
             var pair = await _tokens.IssueForUserAsync(user.Id, ip, ua, ct);
             WriteAccessCookie(pair.AccessToken, pair.AccessExpires);
             return Ok(ToLoginResponse(pair));
@@ -533,8 +537,8 @@ public class AuthController : ControllerBase
         }
         await _users.ChangePasswordAsync(userId, req.NewPassword, p, ct);
         // The current password was right, so clear earlier wrong ones as a sign-in does.
-        await _users.RecordLoginSuccessAsync(userId, GetRequestIp(), ct);
-        await _tokens.RevokeAllForUserAsync(userId, ct);
+        await _users.RecordLoginSuccessAsync(userId, GetRequestIp(), CancellationToken.None);
+        await _tokens.RevokeAllForUserAsync(userId, CancellationToken.None);
         ClearAccessCookie();
         return Ok(new { message = "Password changed; please log in again." });
     }
