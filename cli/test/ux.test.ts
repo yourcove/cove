@@ -111,6 +111,13 @@ test("visual and raw AI artifacts are not exposed as first-class CLI commands", 
   }
 });
 
+test("completion offers command aliases and completes subcommands after them", async () => {
+  expect(await bashCompletions(["cove-cli", "save"])).toEqual(["save-for-later"]);
+  expect(await bashCompletions(["cove-cli", "book"])).toEqual(["bookmarks"]);
+  for (const name of ["save-for-later", "bookmarks"]) expect(await bashCompletions(["cove-cli", name, "li"])).toEqual(["list"]);
+  for (const shell of ["zsh", "fish"]) expect((await runCli(["completion", shell])).stdout).toContain("Alias for save-for-later");
+});
+
 test("completion generates shell-native scripts from the command tree", async () => {
   const markers = { bash: "# bash completion", zsh: "#compdef cove-cli", fish: "# fish completion" } as const;
   for (const shell of ["bash", "zsh", "fish"] as const) {
