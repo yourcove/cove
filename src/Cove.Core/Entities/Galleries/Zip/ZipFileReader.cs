@@ -23,6 +23,10 @@ public class ZipFileReader : IZipFileReader
     // instead of getting U+FFFD mojibake from a mistaken UTF-8 decode.
     private static readonly Encoding RawByteEncoding = Encoding.Latin1;
 
+    // The archive states the size of an entry, and it can be wrong. This limits how much memory is allocated
+    // before any data has been read; larger entries still load, into a buffer that grows.
+    private const int MaxInitialBufferSize = 64 * 1024 * 1024;
+
     // Preferred legacy (DBCS) code page to try when an entry name is not valid UTF-8. Defaults to 949
     // (Korean UHC) — the reported failing case. Configurable so libraries dominated by another legacy
     // encoding (932 Shift-JIS, 936 GBK, 950 Big5, 1251 Cyrillic, …) can override it.
@@ -127,7 +131,9 @@ public class ZipFileReader : IZipFileReader
         // We can't return the entry.Open() stream directly because it depends on
         // the ZipArchive remaining open, but we're disposing it at the end of this method.
         // So we copy the data to a MemoryStream that the caller can use independently.
-        var memoryStream = new MemoryStream();
+        // Starting at the size of the entry avoids the discarded buffers of a stream that grows, which can
+        // add up to almost twice the size of the entry.
+        var memoryStream = new MemoryStream((int)Math.Clamp(entry.Length, 0, MaxInitialBufferSize));
 
         // Open the entry's data stream and copy to memory
         await using (var entryStream = entry.Open())
