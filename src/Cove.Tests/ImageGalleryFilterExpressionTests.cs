@@ -135,6 +135,145 @@ public sealed class ImageGalleryFilterExpressionTests
     }
 
     [Fact]
+    public async Task RelatedGalleries_FindImagesWithoutPerformersInGalleriesThatHaveThem()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = database.CreateContext();
+        AddImagesInGalleries(context);
+        await context.SaveChangesAsync(Ct);
+        var repository = new ImageRepository(context);
+        var some = new IntCriterion { Value = 0, Modifier = CriterionModifier.GreaterThan };
+        var none = new IntCriterion { Value = 0, Modifier = CriterionModifier.Equals };
+        ImageFilter Untagged(GalleryFilter galleries) => new()
+        {
+            PerformerCountCriterion = none,
+            GalleryFilterCriterion = new RelatedFilterCriterion<GalleryFilter> { ObjectFilter = galleries },
+        };
+
+        async Task ExpectAsync(string expected, ImageFilter filter, FilterExpression<ImageFilter>? expression = null)
+        {
+            var titles = expected.Split('|');
+            var (items, total) = await repository.FindAsync(filter, new FindFilter { Sort = "title" }, Ct, expression);
+            Assert.Equal(titles, items.Select(image => image.Title));
+            Assert.Equal(titles.Length, total);
+            Assert.Equal(titles.Length, (await repository.FindIdsAsync(filter, null, Ct, expression)).Count);
+            Assert.Equal(titles.Length, (await repository.AggregateAsync(filter, null, Ct, expression)).Count);
+        }
+
+        await ExpectAsync("both|cast", Untagged(new GalleryFilter { PerformerCountCriterion = some }));
+        await ExpectAsync("both|cast", Untagged(new GalleryFilter { PerformersCriterion = new MultiIdCriterion { Modifier = CriterionModifier.NotNull } }));
+        // The gallery filter may itself ask for a related performer.
+        await ExpectAsync("both|cast", Untagged(new GalleryFilter
+        {
+            PerformerFilterCriterion = new() { ObjectFilter = new PerformerFilter { NameCriterion = Text("Alpha", CriterionModifier.Includes) } },
+        }));
+        await ExpectAsync("both|cast", new ImageFilter { PerformerCountCriterion = none }, Group(FilterExpressionOperator.And,
+            new FilterExpressionNode<ImageFilter> { Filter = new ImageFilter { GalleryFilterCriterion = new() { ObjectFilter = new GalleryFilter { PerformerCountCriterion = some } } } }));
+        await ExpectAsync("both|empty|loose", new ImageFilter(), Group(FilterExpressionOperator.Not,
+            new FilterExpressionNode<ImageFilter> { Filter = new ImageFilter { GalleryFilterCriterion = new() { Mode = RelatedFilterMode.Every, ObjectFilter = new GalleryFilter { PerformerCountCriterion = some } } } }));
+    }
+
+    [Theory]
+    [InlineData(RelatedFilterMode.AtLeastOne, false, "both|cast|tagged")]
+    [InlineData(RelatedFilterMode.Every, false, "cast|tagged")]
+    [InlineData(RelatedFilterMode.None, false, "empty")]
+    [InlineData(RelatedFilterMode.AtLeastOne, true, "empty|loose")]
+    public async Task RelatedGalleries_ApplyTheRelationshipMode(RelatedFilterMode mode, bool exclude, string expected)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = database.CreateContext();
+        AddImagesInGalleries(context);
+        await context.SaveChangesAsync(Ct);
+
+        var (items, _) = await new ImageRepository(context).FindAsync(new ImageFilter
+        {
+            GalleryFilterCriterion = new() { Mode = mode, Exclude = exclude, ObjectFilter = new GalleryFilter { TitleCriterion = Text("with cast", CriterionModifier.Equals) } },
+        }, new FindFilter { Sort = "title" }, Ct);
+
+        Assert.Equal(expected.Split('|'), items.Select(image => image.Title));
+    }
+
+    [Fact]
+    public async Task RelatedGalleries_CombineTheirConditionsAndSearch()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = database.CreateContext();
+        AddImagesInGalleries(context);
+        await context.SaveChangesAsync(Ct);
+
+        async Task ExpectAsync(string expected, RelatedFilterCriterion<GalleryFilter> galleries)
+        {
+            var (items, _) = await new ImageRepository(context).FindAsync(new ImageFilter { GalleryFilterCriterion = galleries }, new FindFilter { Sort = "title" }, Ct);
+            Assert.Equal(expected.Split('|', StringSplitOptions.RemoveEmptyEntries), items.Select(image => image.Title));
+        }
+        GalleryFilter Conditions() => new()
+        {
+            TitleCriterion = Text("without cast", CriterionModifier.Equals),
+            PerformerCountCriterion = new IntCriterion { Value = 0, Modifier = CriterionModifier.GreaterThan },
+        };
+
+        // "both" is in one gallery of each kind, but no single gallery meets both conditions.
+        await ExpectAsync("", new() { ObjectFilter = Conditions() });
+        await ExpectAsync("both|cast|empty|tagged", new() { ObjectFilter = Conditions(), ConditionOperator = RelatedFilterConditionOperator.Or });
+        await ExpectAsync("both|empty", new() { FindFilter = new FindFilter { Q = "without" } });
+        await ExpectAsync("both|cast|empty|tagged", new()
+        {
+            FindFilter = new FindFilter { Q = "without" },
+            ObjectFilter = new GalleryFilter { TitleCriterion = Text("with cast", CriterionModifier.Equals) },
+            ConditionOperator = RelatedFilterConditionOperator.Or,
+        });
+        await ExpectAsync("both|cast|empty|tagged", new());
+        await ExpectAsync("both|cast|empty|tagged", new() { ConditionOperator = RelatedFilterConditionOperator.Or });
+    }
+
+    [Theory]
+    [InlineData(RelatedFilterMode.AtLeastOne, false, "")]
+    [InlineData(RelatedFilterMode.Every, false, "")]
+    [InlineData(RelatedFilterMode.None, false, "both|empty")]
+    [InlineData(RelatedFilterMode.AtLeastOne, true, "both|cast|empty|loose|tagged")]
+    public async Task RelatedGalleries_IgnoreGalleriesTheReaderMayNotSee(RelatedFilterMode mode, bool exclude, string expected)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using (var seed = database.CreateContext())
+        {
+            var role = new Role { Name = "restricted" };
+            seed.Add(role);
+            AddImagesInGalleries(seed);
+            seed.Images.Add(new Image { Title = "denied" });
+            await seed.SaveChangesAsync(Ct);
+            var denied = new[]
+            {
+                (EntityKinds.Gallery, seed.Galleries.Single(gallery => gallery.Title == "with cast").Id),
+                (EntityKinds.Image, seed.Images.Single(image => image.Title == "denied").Id),
+            };
+            foreach (var (kind, id) in denied)
+                seed.RoleEntityOverrides.Add(new RoleEntityOverride { RoleId = role.Id, EntityKind = kind, EntityId = id.ToString(System.Globalization.CultureInfo.InvariantCulture), Effect = "deny", AppliesTo = "read" });
+            await seed.SaveChangesAsync(Ct);
+        }
+        var reader = new CurrentPrincipalAccessor();
+        reader.Set(new CovePrincipal
+        {
+            UserId = 1,
+            Username = "restricted",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string> { "restricted" },
+            Permissions = new HashSet<string> { Permissions.ImagesRead, Permissions.GalleriesRead, Permissions.PerformersRead },
+            ReadRestrictedEntityKinds = new HashSet<string> { EntityKinds.Image, EntityKinds.Gallery },
+        });
+        await using var context = new CoveContext(database.CreateOptions(), reader);
+        var galleries = new RelatedFilterCriterion<GalleryFilter> { Mode = mode, Exclude = exclude, ObjectFilter = new GalleryFilter { TitleCriterion = Text("with cast", CriterionModifier.Equals) } };
+        var titles = expected.Split('|', StringSplitOptions.RemoveEmptyEntries);
+        var images = new ImageRepository(context);
+
+        var direct = await images.FindAsync(new ImageFilter { GalleryFilterCriterion = galleries }, new FindFilter { Sort = "title" }, Ct);
+        var combined = await images.FindAsync(null, new FindFilter { Sort = "title" }, Ct,
+            Group(FilterExpressionOperator.And, new FilterExpressionNode<ImageFilter> { Filter = new ImageFilter { GalleryFilterCriterion = galleries } }));
+
+        Assert.Equal(titles, direct.Items.Select(image => image.Title));
+        Assert.Equal(titles, combined.Items.Select(image => image.Title));
+    }
+
+    [Fact]
     public async Task AnyOfLargeFolders_ReadsTheImagesOnceWithoutTheirFiles()
     {
         var commands = new CommandRecorder();
@@ -248,6 +387,19 @@ public sealed class ImageGalleryFilterExpressionTests
 
         var ids = page.Items.Select(item => item.HostId).ToHashSet();
         Assert.Equal(["ab", "b", "c"], context.Images.Where(image => ids.Contains(image.Id)).OrderBy(image => image.Title).Select(image => image.Title!).ToArray());
+    }
+
+    // "both" is in a gallery with a performer and in one without; "loose" is in no gallery. Only "tagged" has a performer itself.
+    private static void AddImagesInGalleries(CoveContext context)
+    {
+        var performer = new Performer { Name = "Alpha" };
+        Image[] images = [.. new[] { "both", "cast", "empty", "loose" }.Select(title => new Image { Title = title }),
+            new Image { Title = "tagged", ImagePerformers = [new ImagePerformer { Performer = performer }] }];
+        ImageGallery[] Links(params string[] titles) => [.. titles.Select(title => new ImageGallery { Image = images.Single(image => image.Title == title) })];
+        context.Images.AddRange(images);
+        context.Galleries.AddRange(
+            new Gallery { Title = "with cast", PerformerCount = 1, GalleryPerformers = [new GalleryPerformer { Performer = performer }], ImageGalleries = Links("both", "cast", "tagged") },
+            new Gallery { Title = "without cast", ImageGalleries = Links("both", "empty") });
     }
 
     // "ab" has a file in both folders; "no-file" has none.

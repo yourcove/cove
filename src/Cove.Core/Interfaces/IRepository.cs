@@ -731,6 +731,8 @@ public class ImageFilter
     public AiAnalysisCriterion? AiAnalysisCriterion { get; set; }
     public MultiIdCriterion? PerformerTagsCriterion { get; set; }
     public RelatedFilterCriterion<PerformerFilter>? PerformerFilterCriterion { get; set; }
+    /// <summary>Matches by the galleries that contain the image, reading the gallery filter as the gallery list does.</summary>
+    public RelatedFilterCriterion<GalleryFilter>? GalleryFilterCriterion { get; set; }
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
 }
