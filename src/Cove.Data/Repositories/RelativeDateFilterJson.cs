@@ -49,7 +49,7 @@ public static class RelativeDateFilterJson
     private static readonly HashSet<string> ContainerKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "objectFilter", "filterExpression", "_filterExpression", "children", "filter", "group",
-        "performerFilterCriterion", "videoFilterCriterion", "audioFilterCriterion", "rawSegmentFilters",
+        "performerFilterCriterion", "videoFilterCriterion", "audioFilterCriterion", "galleryFilterCriterion", "rawSegmentFilters",
         "aiAnalysisCriterion",
     };
 
