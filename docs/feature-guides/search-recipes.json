@@ -4,7 +4,7 @@
   "id": "search-recipes",
   "title": "Search recipes",
   "parentTopicId": "search-and-filters",
-  "description": "Import a saved filter for Videos, Audios, or Performers. These recipes use your own favorites and play history and need no library-specific names or IDs.",
+  "description": "Import a saved filter for Videos, Images, Audios, or Performers. These recipes use the data in your own library and need no library-specific names or IDs.",
   "order": 45,
   "pages": ["search"],
   "sections": [
@@ -199,6 +199,63 @@
                     "                }",
                     "              }",
                     "            ]",
+                    "          }",
+                    "        }",
+                    "      ]",
+                    "    }",
+                    "  }",
+                    "}"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "images",
+      "title": "Images",
+      "blocks": [
+        {
+          "type": "recipes",
+          "items": [
+            {
+              "id": "images-missing-performers",
+              "title": "Images missing performers",
+              "description": "Find images that have no performers but are in a gallery that has at least one. Add the performers of the gallery to the images that show them.",
+              "blocks": [
+                {
+                  "type": "code",
+                  "language": "json",
+                  "lines": [
+                    "{",
+                    "  \"format\": \"cove.savedFilter\",",
+                    "  \"version\": 1,",
+                    "  \"mode\": \"images\",",
+                    "  \"name\": \"Images missing performers\",",
+                    "  \"objectFilter\": {",
+                    "    \"_filterExpression\": {",
+                    "      \"operator\": \"AND\",",
+                    "      \"children\": [",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"performerCountCriterion\": {",
+                    "              \"value\": 0,",
+                    "              \"modifier\": \"EQUALS\"",
+                    "            }",
+                    "          }",
+                    "        },",
+                    "        {",
+                    "          \"filter\": {",
+                    "            \"galleryFilterCriterion\": {",
+                    "              \"objectFilter\": {",
+                    "                \"performerCountCriterion\": {",
+                    "                  \"value\": 0,",
+                    "                  \"modifier\": \"GREATER_THAN\"",
+                    "                }",
+                    "              }",
+                    "            }",
                     "          }",
                     "        }",
                     "      ]",

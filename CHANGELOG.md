@@ -10,6 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- You can now filter images by the galleries that contain them. On **Images**, open **Filters** and select **Related Galleries**, then set conditions as on the **Galleries** page or choose a saved gallery filter. For example, set **Performer Count** to equal 0, and in **Related Galleries** set **Performer Count** to greater than 0. This finds images without performers in galleries that have them. You can require at least one, every or no gallery to match. For API authors: the image filter accepts `galleryFilterCriterion`.
 - Fixed: the lists that open when you point at a count on a card, such as the videos of a performer, no longer show garbled characters after **Loading** on a slow connection.
 - Fixed: a search that you type in the video **Tagger**, such as `01 – Example title`, now tries the title without the number when the full text finds nothing. Before, this worked with a hyphen but not with a long dash.
 - You can now prevent the first scan after an upgrade from reading all your existing videos again. Cove does this when a new release reads more details from video files, such as audio and subtitle tracks, and it can take long for a very large library. Clear **Update details of existing videos after an upgrade** under **Settings → Library → Scanning & Assets** before that scan. Videos with old details keep playing, but lack the new features until you rescan them. If you select the setting again, the next scan updates all of them.
