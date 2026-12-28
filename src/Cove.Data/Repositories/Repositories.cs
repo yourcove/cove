@@ -455,6 +455,7 @@ public class PerformerRepository : IPerformerRepository
 
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, p => p.ImagePerformers.Count);
             query = FilterHelpers.ApplyInt(query, filter.GalleryCountCriterion, p => p.GalleryPerformers.Count);
+            query = PerformerFaceCountQuery.ApplyCriterion(_db, query, filter.FaceCountCriterion);
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, p => p.RemoteIds.Count);
             query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, p =>
                 (p.ImageBlobId != null && p.ImageBlobId != string.Empty)
@@ -783,6 +784,7 @@ public class PerformerRepository : IPerformerRepository
                 : query.OrderBy(p => p.TextPerformers.Count).ThenBy(p => p.Id),
             "image_count" => desc ? query.OrderByDescending(p => p.ImagePerformers.Count).ThenByDescending(p => p.Id) : query.OrderBy(p => p.ImagePerformers.Count).ThenBy(p => p.Id),
             "gallery_count" => desc ? query.OrderByDescending(p => p.GalleryPerformers.Count).ThenByDescending(p => p.Id) : query.OrderBy(p => p.GalleryPerformers.Count).ThenBy(p => p.Id),
+            "face_count" => ApplyPerformerMultiSort(query, [new SortClause("face_count", desc ? Core.Enums.SortDirection.Desc : Core.Enums.SortDirection.Asc)], multiSortRegistry),
             "latest_video_date" => desc ? query.OrderByDescending(p => p.VideoPerformers.Max(sp => sp.Video!.Date)).ThenByDescending(p => p.Id) : query.OrderBy(p => p.VideoPerformers.Max(sp => sp.Video!.Date)).ThenBy(p => p.Id),
             "total_file_size" => desc ? query.OrderByDescending(p => p.VideoPerformers.Sum(sp => (long?)sp.Video!.MaxFileSize) ?? 0L).ThenByDescending(p => p.Id) : query.OrderBy(p => p.VideoPerformers.Sum(sp => (long?)sp.Video!.MaxFileSize) ?? 0L).ThenBy(p => p.Id),
             "career_length" => ApplyCareerLengthSort(query, desc),
@@ -851,6 +853,7 @@ public class PerformerRepository : IPerformerRepository
             ["text_count"] = (compound, desc) => compound.Append(performer => performer.TextPerformers.Count, desc),
             ["image_count"] = (compound, desc) => compound.Append(performer => performer.ImagePerformers.Count, desc),
             ["gallery_count"] = (compound, desc) => compound.Append(performer => performer.GalleryPerformers.Count, desc),
+            ["face_count"] = (compound, desc) => compound.AppendHostCount(desc),
             ["latest_video_date"] = (compound, desc) => compound.Append(performer => performer.VideoPerformers.Max(link => link.Video!.Date), desc),
             ["total_file_size"] = (compound, desc) => compound.Append(performer => performer.VideoPerformers.Sum(link => (long?)link.Video!.MaxFileSize) ?? 0L, desc),
             ["height"] = (compound, desc) => compound.Append(performer => performer.HeightCm, desc),
@@ -901,7 +904,11 @@ public class PerformerRepository : IPerformerRepository
         var compound = CompoundSortQuery<Performer>.Create(
             _db, query, userId, AffinityHostType.Performer, RatingHostType.Performer,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            // The read scope can lift the face query filter from the whole query, so check the permission here.
+            hostCounts: _db.CanCountFaces && clauses.Any(clause => clause.Key.Equals("face_count", StringComparison.OrdinalIgnoreCase))
+                ? PerformerFaceCountQuery.Counts(_db)
+                : null);
         registry.Apply(compound, clauses);
 
         return compound.Finish(performer => performer.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);

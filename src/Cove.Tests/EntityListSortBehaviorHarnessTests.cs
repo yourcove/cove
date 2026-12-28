@@ -289,6 +289,15 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "filter:performers:ImageCountCriterion/greater_than",
             fixture => QueryFilteredIdsAsync(fixture.Context, "performers", new PerformerFilter { ImageCountCriterion = new IntCriterion { Modifier = CriterionModifier.GreaterThan, Value = 1 } }),
             _ => [301, 302])];
+        yield return [new FilterProbe(
+            "filter:performers:FaceCountCriterion/greater_than",
+            fixture => QueryFilteredIdsAsync(fixture.Context, "performers", new PerformerFilter { FaceCountCriterion = new IntCriterion { Modifier = CriterionModifier.GreaterThan, Value = 0 } }),
+            _ => [301, 303])];
+        // Performer 302 only has the merged face, so it counts as having none.
+        yield return [new FilterProbe(
+            "filter:performers:FaceCountCriterion/equals_zero",
+            fixture => QueryFilteredIdsAsync(fixture.Context, "performers", new PerformerFilter { FaceCountCriterion = new IntCriterion { Modifier = CriterionModifier.Equals, Value = 0 } }),
+            _ => [302])];
 
         yield return [new FilterProbe(
             "filter:studios:NameCriterion/includes",
@@ -1308,6 +1317,8 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "text_count" => OrderWithDirectionalIdTieBreaker(fixture.Performers, performer => fixture.Texts.Count(text => text.TextPerformers.Any(link => link.PerformerId == performer.Id)), descending),
             "image_count" => Order(fixture.Performers, performer => performer.ImagePerformers.Count, descending),
             "gallery_count" => Order(fixture.Performers, performer => performer.GalleryPerformers.Count, descending),
+            "face_count" => OrderWithDirectionalIdTieBreaker(fixture.Performers, performer => fixture.Faces
+                .Count(face => face.MergedIntoFaceId == null && face.Performer?.Id == performer.Id), descending),
             "latest_video_date" => Order(fixture.Performers, performer => performer.VideoPerformers.Max(link => link.Video!.Date), descending),
             "total_file_size" => Order(fixture.Performers, performer => performer.VideoPerformers.Sum(link => link.Video!.MaxFileSize), descending),
             "tag_count" => Order(fixture.Performers, performer => performer.PerformerTags.Count, descending),
