@@ -122,6 +122,10 @@ An empty **Suspicious** view does not show that every appearance is correct. The
 
 From **Suspicious**, Cove always names the selected tracks with `groupKeys`, so the provider moves only those. It also sends the `appearanceIds`. A group key is only a number within a file, and a later analysis can give it to another person. If the keys no longer name exactly these appearances, Cove moves nothing on that file and asks you to select them again. If two appearances of the face on one file have the same key, Cove cannot name one of them, and the move is not available for it.
 
+If you choose a performer, Cove tells the provider who it is in `FaceOccurrenceTarget`. The appearances join the face of that performer that matches them best. If none matches, they go to one new face, and later files of the same move use that face too. They never join a face of someone else or an unlinked face, even if it is more similar. The provider then compares only the samples of the two performers. A provider that does not read the target chooses among all faces, and Cove leaves an existing face as it is.
+
+If you select **Not this person**, the provider searches all faces, because nobody has said who it is. This is much slower in a large library.
+
 If the move removes the last appearances of the face, Cove also marks the face as **Not present** on the last file. The confirmation tells you when the selection contains every appearance of the face.
 
 The interface sends a long move in groups of 10 files. A later group names the face that an earlier group created in `combineWithFaceId`, so one person does not get several new faces. If a whole group fails, the interface does not start the next one.

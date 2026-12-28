@@ -120,7 +120,9 @@ export async function moveFaceAppearancesInGroups(
     const result = await moveFaceAppearances(faceId, group, performer, combineWithFaceId);
     for (const outcome of result) {
       if (outcome.createdNewFace && outcome.targetFaceId != null) created.add(outcome.targetFaceId);
-      if (performer && outcome.linkedPerformerName) combineWithFaceId = outcome.targetFaceId;
+      // Only a face this move created: one the performer already had must not absorb the new ones.
+      if (outcome.linkedPerformerName && outcome.targetFaceId != null && created.has(outcome.targetFaceId))
+        combineWithFaceId = outcome.targetFaceId;
     }
     outcomes.push(...result);
     if (result.every((outcome) => outcome.error && outcome.targetFaceId == null)) {

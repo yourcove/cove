@@ -202,8 +202,9 @@ public partial class FacesController(
 
     /// <summary>
     /// Moves selected appearances off a face, one video or image at a time, and optionally says who they are: the
-    /// faces the move created are linked to that performer and combined into one. A face that already existed and
-    /// took some of the appearances is someone's own cluster, so it is neither relabelled nor folded in. Doing all
+    /// faces the move created are linked to that performer and combined into one. The provider is told who it is, so
+    /// that appearances join a face of that performer or a new one. A provider that ignores this can still pick
+    /// another face; a face that already existed is neither relabelled nor folded in. Doing all
     /// of it in one request means the link is announced to face providers only once the new faces are combined,
     /// so a provider that reacts to the link never works on faces this request is still changing.
     /// </summary>
@@ -251,8 +252,14 @@ public partial class FacesController(
         // between the moves and the link would leave new faces behind that nobody was told about.
         var outcomes = new List<FaceMoveAppearancesOutcomeDto>();
         var anyMoved = false;
+
+        // Naming a person sends the appearances to a face of that person, and every file that matches none of
+        // them to the same new face.
+        var newFaceId = performer is null ? null : await FindEarlierMoveFaceAsync(request.CombineWithFaceId, performer.Id);
         foreach (var (hostType, hostId, groupKeys, appearanceIds) in moves)
         {
+            var target = performer is null ? null : new FaceOccurrenceTarget { PerformerId = performer.Id, NewFaceId = newFaceId };
+
             FaceMoveAppearancesOutcomeDto Outcome(int? targetFaceId = null, bool createdNewFace = false, bool alreadyMoved = false, string? error = null)
                 => new(hostType, hostId, targetFaceId, createdNewFace, alreadyMoved, null, error);
 
@@ -266,7 +273,9 @@ public partial class FacesController(
                         outcomes.Add(Outcome(error: "The appearances here changed after you selected them. Clear them, then select them again."));
                         continue;
                     }
-                    split = await editor.SplitAsync(id, hostType, hostId, groupKeys, CancellationToken.None);
+                    split = target is null
+                        ? await editor.SplitAsync(id, hostType, hostId, groupKeys, CancellationToken.None)
+                        : await editor.SplitAsync(id, hostType, hostId, groupKeys, target, CancellationToken.None);
                     if (!split.FaceFound)
                     {
                         outcomes.Add(Outcome(error: "Face was not found."));
@@ -287,7 +296,9 @@ public partial class FacesController(
                 // No appearances named, or the ones named turned out to be everything the face has there.
                 if (split is null || split.WouldEmptyFace)
                 {
-                    var notPresent = await editor.MarkNotPresentAsync(id, hostType, hostId, CancellationToken.None);
+                    var notPresent = target is null
+                        ? await editor.MarkNotPresentAsync(id, hostType, hostId, CancellationToken.None)
+                        : await editor.MarkNotPresentAsync(id, hostType, hostId, target, CancellationToken.None);
                     if (!notPresent.FaceFound)
                         outcomes.Add(Outcome(error: "Face was not found."));
                     else if (!notPresent.HostHadFace)
@@ -295,12 +306,16 @@ public partial class FacesController(
                     else
                     {
                         anyMoved = true;
+                        if (notPresent.CreatedNewFace)
+                            newFaceId ??= notPresent.TargetFaceId;
                         outcomes.Add(Outcome(notPresent.TargetFaceId, notPresent.CreatedNewFace));
                     }
                     continue;
                 }
 
                 anyMoved = true;
+                if (split.CreatedNewFace)
+                    newFaceId ??= split.TargetFaceId;
                 outcomes.Add(Outcome(split.TargetFaceId, split.CreatedNewFace));
             }
             catch (Exception ex)
@@ -331,6 +346,10 @@ public partial class FacesController(
             .Distinct()
             .ToArray();
         var linkedFaceIds = new List<int>();
+
+        // A later file that joined a face this move had just created landed on a new face as well.
+        foreach (var createdFaceId in createdFaceIds)
+            Note(createdFaceId, outcome => outcome with { CreatedNewFace = true });
 
         // Every new face is linked before any is combined: a merged face keeps its own detections and segments, and
         // those are named after the performer of the face they refer to.
@@ -368,6 +387,11 @@ public partial class FacesController(
         var earlierFaceId = await FindEarlierMoveFaceAsync(request.CombineWithFaceId, performer.Id);
         if (earlierFaceId is int joined)
             Note(joined, outcome => outcome with { LinkedPerformerName = performer.Name });
+
+        // Appearances that joined a face the performer already had are where the user said they belong.
+        var targetFaceIds = outcomes.Where(outcome => outcome.TargetFaceId is not null).Select(outcome => outcome.TargetFaceId!.Value).Distinct().ToArray();
+        foreach (var joinedFaceId in await db.Faces.AsNoTracking().Where(face => targetFaceIds.Contains(face.Id) && face.PerformerId == performer.Id).Select(face => face.Id).ToListAsync(CancellationToken.None))
+            Note(joinedFaceId, outcome => outcome with { LinkedPerformerName = performer.Name });
         if (createdFaceIds.Length > (earlierFaceId is null ? 1 : 0))
         {
             var keptFaceId = earlierFaceId ?? (linkedFaceIds.Count > 0 ? linkedFaceIds[0] : createdFaceIds[0]);
