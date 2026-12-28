@@ -784,7 +784,7 @@ export function VideosPopoverContent({ filter }: { filter: Record<string, string
     queryKey: ["videos-popover", filter],
     queryFn: () => videos.find({ perPage: 10, sort: "date", direction: "desc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No videos</p>;
   return (
@@ -819,7 +819,7 @@ export function ImagesPopoverContent({ filter }: { filter: Record<string, string
     queryKey: ["images-popover", filter],
     queryFn: () => images.find({ perPage: 10, sort: "created_at", direction: "desc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No images</p>;
   return (
@@ -907,7 +907,7 @@ export function PerformersPopoverContent({ filter }: { filter: Record<string, st
     queryKey: ["performers-popover", filter],
     queryFn: () => performers.find({ perPage: 10, sort: "name", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No performers</p>;
   return <PerformerPreviewGrid performers={items} />;
@@ -926,7 +926,7 @@ export function GalleriesPopoverContent({
     queryKey: ["galleries-popover", filter],
     queryFn: () => galleries.find({ perPage: 10, sort: "title", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No galleries</p>;
   return <GalleryPreviewList galleries={items} onNavigate={onNavigate} />;
@@ -939,7 +939,7 @@ export function StudiosPopoverContent({ filter }: { filter: Record<string, strin
     queryKey: ["studios-popover", filter],
     queryFn: () => studios.find({ perPage: 10, sort: "name", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No studios</p>;
   return (
@@ -985,7 +985,7 @@ export function GroupsPopoverContent({ filter }: { filter: Record<string, string
     queryKey: ["groups-popover", filter],
     queryFn: () => groups.find({ perPage: 10, sort: "name", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No groups</p>;
   return (
