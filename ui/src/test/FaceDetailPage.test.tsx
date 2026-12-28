@@ -1518,6 +1518,25 @@ describe("FaceDetailPage", () => {
       expect(await screen.findByText(/These are all appearances of this face/)).toBeInTheDocument();
     });
 
+    it("does not combine new faces into a face the performer already had", async () => {
+      const items = Array.from({ length: 12 }, (_, index) => suspicious(20 + index));
+      mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage(items));
+      mockPerformers.find.mockResolvedValue({ items: [{ id: 31, name: "John Smith" }] });
+      mockFaces.moveAppearances.mockImplementation(async (_id: number, { moves }: { moves: { hostId: number }[] }) => ({
+        outcomes: moves.map(({ hostId }) =>
+          moved(hostId, { targetFaceId: 55, createdNewFace: false, linkedPerformerName: "John Smith" }),
+        ),
+      }));
+      openSuspicious();
+      fireEvent.click(await screen.findByRole("button", { name: "Select all on this page" }));
+      fireEvent.click(screen.getByRole("button", { name: "This is..." }));
+      fireEvent.change(screen.getByLabelText("Search performers"), { target: { value: "john" } });
+      fireEvent.click(await screen.findByRole("option", { name: "John Smith" }));
+      await confirmMove();
+      await waitFor(() => expect(mockFaces.moveAppearances).toHaveBeenCalledTimes(2));
+      expect(mockFaces.moveAppearances.mock.calls[1][1].combineWithFaceId).toBeUndefined();
+    });
+
     it("sends a long move in parts that end up on one face, and keeps only what failed selected", async () => {
       const items = Array.from({ length: 12 }, (_, index) => suspicious(20 + index));
       mockFaces.suspiciousAppearances.mockResolvedValue(suspiciousPage(items));

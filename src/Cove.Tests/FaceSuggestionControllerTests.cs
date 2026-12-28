@@ -1719,6 +1719,60 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(stillLinkedToThePerformer ? kept.Id : created.Id, outcomes[0].TargetFaceId);
     }
 
+    // Naming a person tells the provider where to put the appearances. Later files, and later parts of a long move,
+    // are offered the new face the move already made, so there is nothing to combine afterwards.
+    [Fact]
+    public async Task MoveAppearances_TellsTheProviderWhoItIsAndReusesTheNewFace()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Named Performer" };
+        var current = new Performer { Name = "Current Performer" };
+        var source = new Face { Label = "Mixed", Performer = current };
+        var own = new Face { Label = "The performer's own face", Performer = performer };
+        context.AddRange(performer, current, source, own);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var editor = new StubTargetingEditor(context);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceOccurrenceEditor>("test", editor);
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = CreateController(context, scope.PrincipalAccessor, new EventBus(), exchange);
+        async Task<IReadOnlyList<FaceMoveAppearancesOutcomeDto>> MoveAsync(int performerId, int? combineWith, params FaceMoveAppearancesHostDto[] moves)
+        {
+            var response = await controller.MoveAppearances(source.Id, new FaceMoveAppearancesDto(moves, performerId) { CombineWithFaceId = combineWith }, ct);
+            return Assert.IsType<FaceMoveAppearancesResultDto>(Assert.IsType<OkObjectResult>(response.Result).Value).Outcomes;
+        }
+
+        var first = await MoveAsync(performer.Id, null, new("video", 10, ["track-a"]), new("video", 20, ["track-b"]), new("image", 30));
+        var newFaceId = Assert.IsType<int>(first[0].TargetFaceId);
+        Assert.All(first, outcome => Assert.Equal((newFaceId, true, performer.Name, null), (outcome.TargetFaceId, outcome.CreatedNewFace, outcome.LinkedPerformerName, outcome.Error)));
+        Assert.Equal([(performer.Id, null), (performer.Id, newFaceId), (performer.Id, (int?)newFaceId)], editor.Targets);
+
+        editor.Targets.Clear();
+        var second = await MoveAsync(performer.Id, newFaceId, new FaceMoveAppearancesHostDto("video", 40, ["track-a"]));
+        Assert.Equal([(performer.Id, (int?)newFaceId)], editor.Targets);
+        Assert.Equal((newFaceId, performer.Name), (second[0].TargetFaceId, second[0].LinkedPerformerName));
+
+        var faces = await context.Faces.AsNoTracking().IgnoreQueryFilters().ToListAsync(ct);
+        Assert.Equal(3, faces.Count);
+        Assert.Equal(performer.Id, faces.Single(face => face.Id == newFaceId).PerformerId);
+
+        // A face the performer already had takes them: the result says whose face that is, and that it is not new.
+        editor.MatchingFaceId = own.Id;
+        var joined = Assert.Single(await MoveAsync(performer.Id, null, new FaceMoveAppearancesHostDto("video", 45, ["track-a"])));
+        Assert.Equal((own.Id, false, performer.Name), (joined.TargetFaceId, joined.CreatedNewFace, joined.LinkedPerformerName));
+        editor.MatchingFaceId = null;
+
+        // Naming the performer the face already has must not hand the appearances to someone else either.
+        editor.Targets.Clear();
+        await MoveAsync(current.Id, null, new FaceMoveAppearancesHostDto("video", 50, ["track-a"]));
+        Assert.Equal([(current.Id, (int?)null)], editor.Targets);
+    }
+
     // A group key is only a number within a file. After another analysis it can stand for someone else, and two
     // analyses can both have used it, so a move that names appearances takes nothing when the keys do not match them.
     [Fact]
@@ -1757,6 +1811,49 @@ public sealed class FaceSuggestionControllerTests
 
         var unnamed = new FaceMoveAppearancesDto([new FaceMoveAppearancesHostDto("video", 10) { AppearanceIds = [current.Id] }]);
         Assert.IsType<BadRequestObjectResult>((await controller.MoveAppearances(source.Id, unnamed, ct)).Result);
+    }
+
+    // A provider that follows the target: nothing matches, so it uses the offered new face or makes one.
+    private sealed class StubTargetingEditor(CoveContext context) : IFaceOccurrenceEditor
+    {
+        public List<(int PerformerId, int? NewFaceId)> Targets { get; } = [];
+        public int? MatchingFaceId { get; set; }
+
+        public Task<IReadOnlyList<FaceHostTrackDto>> GetHostTracksAsync(int faceId, string hostType, int hostId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<FaceHostTrackDto>>([]);
+
+        public Task<FaceOccurrenceSplitResultDto> SplitAsync(int faceId, string hostType, int hostId, IReadOnlyList<string> groupKeys, CancellationToken cancellationToken = default)
+            => SplitCoreAsync(null, cancellationToken);
+
+        public Task<FaceOccurrenceSplitResultDto> SplitAsync(int faceId, string hostType, int hostId, IReadOnlyList<string> groupKeys, FaceOccurrenceTarget target, CancellationToken cancellationToken = default)
+            => SplitCoreAsync(target, cancellationToken);
+
+        public Task<FaceNotPresentResultDto> MarkNotPresentAsync(int faceId, string hostType, int hostId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("The target was not passed on.");
+
+        public async Task<FaceNotPresentResultDto> MarkNotPresentAsync(int faceId, string hostType, int hostId, FaceOccurrenceTarget target, CancellationToken cancellationToken = default)
+        {
+            var (id, created) = await ResolveAsync(target, cancellationToken);
+            return new FaceNotPresentResultDto(true, true, 1, id, created, !created, false);
+        }
+
+        private async Task<FaceOccurrenceSplitResultDto> SplitCoreAsync(FaceOccurrenceTarget? target, CancellationToken cancellationToken)
+        {
+            var (id, created) = await ResolveAsync(target, cancellationToken);
+            return new FaceOccurrenceSplitResultDto(true, true, true, false, 1, 0, 0, 0, id, created, !created);
+        }
+
+        private async Task<(int FaceId, bool Created)> ResolveAsync(FaceOccurrenceTarget? target, CancellationToken cancellationToken)
+        {
+            if (target is not null)
+                Targets.Add((target.PerformerId, target.NewFaceId));
+            if ((MatchingFaceId ?? target?.NewFaceId) is int existing)
+                return (existing, false);
+            var face = new Face { Label = "New" };
+            context.Faces.Add(face);
+            await context.SaveChangesAsync(cancellationToken);
+            return (face.Id, true);
+        }
     }
 
     // Stands in for the extension that owns face occurrences: every move lands on a new face unless the host is

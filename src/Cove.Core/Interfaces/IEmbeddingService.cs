@@ -9,6 +9,8 @@ public sealed class EmbeddingSearchOptions
     public int? HostId { get; init; }
     /// <summary>Exclude every observation of the source host before limiting the neighbor list.</summary>
     public int? ExcludeHostId { get; init; }
+    /// <summary>Search only these hosts, for example the faces of one performer. An empty list finds nothing.</summary>
+    public IReadOnlyList<int>? HostIds { get; init; }
     public string? Kind { get; init; }
     public string? KindFamily { get; init; }
     public EmbeddingModality? Modality { get; init; }

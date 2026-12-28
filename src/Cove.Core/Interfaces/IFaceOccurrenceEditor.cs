@@ -3,6 +3,22 @@ using Cove.Core.DTOs;
 namespace Cove.Core.Interfaces;
 
 /// <summary>
+/// Who a user says some appearances really are. Naming a person decides where the appearances go: never to a
+/// face of anyone else, however similar it is.
+/// </summary>
+public sealed class FaceOccurrenceTarget
+{
+    /// <summary>The performer the appearances show. They join the face of this performer that matches them best.</summary>
+    public required int PerformerId { get; init; }
+
+    /// <summary>
+    /// The face to use when no face of the performer matches, instead of creating another. An earlier step of
+    /// the same move created it, and it may not be linked to the performer yet.
+    /// </summary>
+    public int? NewFaceId { get; init; }
+}
+
+/// <summary>
 /// Corrects which face a host's detected occurrences belong to.
 ///
 /// Cove records that a face appears on a video or image, but the evidence behind that — per-track
@@ -41,6 +57,19 @@ public interface IFaceOccurrenceEditor
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Like the overload without a target, for appearances of a known performer. A provider that does not
+    /// implement this ignores the target and chooses among all faces.
+    /// </summary>
+    Task<FaceOccurrenceSplitResultDto> SplitAsync(
+        int faceId,
+        string hostType,
+        int hostId,
+        IReadOnlyList<string> groupKeys,
+        FaceOccurrenceTarget target,
+        CancellationToken cancellationToken = default)
+        => SplitAsync(faceId, hostType, hostId, groupKeys, cancellationToken);
+
+    /// <summary>
     /// Records that a face is not really present on a host, re-homing its occurrences there (and any
     /// elsewhere that clearly match them) onto the correct face, and suppressing re-attachment on a
     /// future re-analysis.
@@ -50,4 +79,16 @@ public interface IFaceOccurrenceEditor
         string hostType,
         int hostId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Like the overload without a target, for occurrences of a known performer. A provider that does not
+    /// implement this ignores the target and chooses among all faces.
+    /// </summary>
+    Task<FaceNotPresentResultDto> MarkNotPresentAsync(
+        int faceId,
+        string hostType,
+        int hostId,
+        FaceOccurrenceTarget target,
+        CancellationToken cancellationToken = default)
+        => MarkNotPresentAsync(faceId, hostType, hostId, cancellationToken);
 }

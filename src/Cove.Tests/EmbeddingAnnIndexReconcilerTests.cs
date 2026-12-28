@@ -244,6 +244,58 @@ public sealed class EmbeddingAnnIndexReconcilerTests
     }
 
     [Fact]
+    public async Task KnnAsync_SearchesOnlyTheGivenHosts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await AddAsync(database, ct,
+            Asset(EmbeddingModality.Face, "face.embed.v1", "face.v1", 1, 1f, 0f),
+            Asset(EmbeddingModality.Face, "face.embed.v1", "face.v1", 2, 1f, 1f),
+            Asset(EmbeddingModality.Face, "face.embed.v1", "face.v1", 3, 0f, 1f));
+        var failures = new FailedCommands();
+        await using var search = database.CreateContext(builder => builder.AddInterceptors(failures));
+        async Task<int[]> NearestAsync(params int[] hostIds)
+        {
+            var results = await new EmbeddingService(search, []).KnnAsync(
+                new Vector(new[] { 1f, 0f }), 5, new EmbeddingSearchOptions { Modality = EmbeddingModality.Face, HostIds = hostIds }, ct);
+            return results.Select(result => result.Embedding.HostId).ToArray();
+        }
+
+        var nearest = await NearestAsync(3, 2);
+        Assert.Equal([2, 3], nearest);
+        Assert.Empty(await NearestAsync());
+        // The search hides a failed query by running another one without the index.
+        Assert.Empty(failures.Messages);
+    }
+
+    private sealed class FailedCommands : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public List<string> Messages { get; } = [];
+
+        public override Task CommandFailedAsync(System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandErrorEventData eventData, CancellationToken cancellationToken = default)
+        {
+            Messages.Add(eventData.Exception.Message);
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task FindFacesAsync_ReturnsOnlyTheFacesOfThePerformer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var context = database.CreateContext();
+        var performer = new Performer { Name = "Wanted" };
+        var own = new Face { Label = "Own", Performer = performer };
+        context.AddRange(own, new Face { Label = "Other", Performer = new Performer { Name = "Other" } }, new Face { Label = "Unlinked" });
+        await context.SaveChangesAsync(ct);
+
+        var found = await new Cove.Data.Repositories.FaceRepository(context).FindFacesAsync(new FaceFilter { PerformerId = performer.Id }, ct: ct);
+
+        Assert.Equal(own.Id, Assert.Single(found).Id);
+    }
+
+    [Fact]
     public async Task KnnAsync_UsesTheBuiltIndex()
     {
         var ct = TestContext.Current.CancellationToken;
