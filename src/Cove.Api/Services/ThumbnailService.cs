@@ -844,32 +844,17 @@ public class ThumbnailService(
     internal static async Task WriteImageThumbnailAsync(IImageCodec codec, Stream sourceStream, Stream outputStream, int maxDimension, ImageOutput output, CancellationToken ct)
     {
         var box = new PixelSize(maxDimension, maxDimension);
-        PixelSize? fullSize = null;
-        ImageLoadOptions options = default;
         if (sourceStream.CanSeek)
-        {
             sourceStream.Position = 0;
-            // The codec can decode a JPEG at a reduced size, which takes much less memory and time than
-            // decoding all pixels of a large photo to throw most of them away. It cannot do so for other
-            // formats, and reading the header of a GIF or WebP reads the whole file.
-            if (await DetectImageContentTypeAsync(sourceStream, ct) == "image/jpeg")
-            {
-                var header = codec.Identify(sourceStream);
-                sourceStream.Position = 0;
-                fullSize = header.DisplaySize;
-                if (header.Width > maxDimension || header.Height > maxDimension)
-                {
-                    // The codec compares the target with the pixels as they are stored, before AutoOrient turns them.
-                    var fitted = ImageGeometry.FitWithin(fullSize.Value, box);
-                    options = new ImageLoadOptions(header.SwapsAxes ? new PixelSize(fitted.Height, fitted.Width) : fitted);
-                }
-            }
-        }
+        var header = await ReducedDecode.ReadHeaderAsync(codec, sourceStream, ct);
+        ImageLoadOptions options = header is not null && (header.Width > maxDimension || header.Height > maxDimension)
+            ? ReducedDecode.ToFit(header, ImageGeometry.FitWithin(header.DisplaySize, box))
+            : default;
 
         using var image = await codec.LoadAsync(sourceStream, options, ct);
         image.AutoOrient();
         // A reduced decode rounds its size, so fitting that instead could change the thumbnail by a pixel.
-        var size = fullSize ?? new PixelSize(image.Width, image.Height);
+        var size = header?.DisplaySize ?? new PixelSize(image.Width, image.Height);
         if (size.Width > maxDimension || size.Height > maxDimension)
             image.Resize(ImageGeometry.FitWithin(size, box));
 
