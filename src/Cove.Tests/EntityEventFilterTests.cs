@@ -50,7 +50,7 @@ public class EntityEventFilterTests
             result: new OkObjectResult(new BulkUpdateResult([4])),
             actionArguments: new Dictionary<string, object?>
             {
-                ["dto"] = new BulkVideoUpdateDto { Ids = [4, 4, 999] },
+                ["dto"] = new BulkVideoUpdateDto { Ids = [4, 4, 999], Organized = true },
             });
 
         Assert.Equal([4], published.Select(evt => evt.EntityId).ToArray());
@@ -103,6 +103,83 @@ public class EntityEventFilterTests
             });
 
         Assert.Empty(published);
+    }
+
+    // The parameter of every real bulk edit action, so a new field or a new bulk edit endpoint is covered here.
+    private static IEnumerable<(string Controller, Type Request)> BulkUpdateActions()
+        => typeof(EntityEventFilter).Assembly.GetTypes()
+            .Where(type => typeof(ControllerBase).IsAssignableFrom(type))
+            .Select(type => (Controller: type.Name[..^"Controller".Length], Action: type.GetMethod("BulkUpdate")))
+            .Where(item => item.Action != null)
+            .Select(item => (item.Controller, item.Action!.GetParameters()[0].ParameterType));
+
+    public static TheoryData<string, string, bool> BulkUpdateFields()
+    {
+        string[] perUser = ["Rating", "Favorite", "SaveForLater"];
+        var data = new TheoryData<string, string, bool>();
+        foreach (var (controller, request) in BulkUpdateActions())
+            foreach (var property in request.GetProperties().Where(property => property.Name != "Ids" && property.PropertyType != typeof(BulkUpdateMode)))
+                data.Add(controller, property.Name, !perUser.Contains(property.Name));
+        return data;
+    }
+
+    [Fact]
+    public void EveryLibraryTypeHasABulkUpdateAction()
+        => Assert.Equal(
+            ["Audios", "Galleries", "Groups", "Images", "Performers", "Studios", "Tags", "Texts", "Videos"],
+            BulkUpdateActions().Select(item => item.Controller).Order());
+
+    // Everything that is not known to belong to the current user announces the items, also a field added later.
+    [Theory]
+    [MemberData(nameof(BulkUpdateFields))]
+    public async Task BulkUpdateOfOneFieldPublishesUnlessTheFieldBelongsToTheCurrentUser(string controller, string field, bool publishes)
+    {
+        var requestType = BulkUpdateActions().Single(item => item.Controller == controller).Request;
+        var request = Activator.CreateInstance(requestType)!;
+        requestType.GetProperty("Ids")!.SetValue(request, new List<int> { 4 });
+        var property = requestType.GetProperty(field)!;
+        property.SetValue(request, SampleValue(property.PropertyType));
+
+        Assert.Equal(publishes ? [4] : [], await BulkUpdatedIdsAsync(controller, request));
+    }
+
+    [Fact]
+    public async Task BulkUpdateModeAloneAndEmptyClearFieldsDoNotChangeTheItems()
+    {
+        Assert.Empty(await BulkUpdatedIdsAsync("Videos", new BulkVideoUpdateDto
+        {
+            Ids = [4],
+            Favorite = true,
+            TagMode = BulkUpdateMode.Set,
+            ClearFields = [],
+        }));
+        Assert.Empty(await BulkUpdatedIdsAsync("Videos", new BulkVideoUpdateDto { Ids = [4] }));
+    }
+
+    [Fact]
+    public async Task BulkUpdateThatEmptiesAListPublishes()
+        => Assert.Equal([4], await BulkUpdatedIdsAsync("Videos", new BulkVideoUpdateDto { Ids = [4], TagIds = [], TagMode = BulkUpdateMode.Set }));
+
+    [Fact]
+    public async Task BulkUpdateWithAnUnknownRequestShapePublishes()
+        => Assert.Equal([4], await BulkUpdatedIdsAsync("Videos", new { Other = true }));
+
+    private static async Task<List<int>> BulkUpdatedIdsAsync(string controller, object request)
+        => (await ExecuteAsync(
+            controller,
+            action: "BulkUpdate",
+            result: new OkObjectResult(new BulkUpdateResult([4])),
+            actionArguments: new Dictionary<string, object?> { ["dto"] = request, ["ct"] = CancellationToken.None }))
+            .Select(evt => evt.EntityId).ToList();
+
+    private static object SampleValue(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (type == typeof(string))
+            return "value";
+        if (type == typeof(List<string>))
+            return new List<string> { "date" };
+        return Activator.CreateInstance(type)!;
     }
 
     private static async Task<IReadOnlyList<EntityEvent>> ExecuteAsync(

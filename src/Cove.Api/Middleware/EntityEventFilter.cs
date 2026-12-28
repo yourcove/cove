@@ -1,3 +1,4 @@
+using System.Reflection;
 using Cove.Core.Events;
 using Cove.Core.DTOs;
 using Microsoft.AspNetCore.Mvc;
@@ -26,6 +27,15 @@ public sealed class EntityEventFilter : IAsyncActionFilter
         ["Texts"] = "text",
     };
 
+    // The bulk edit fields that belong to the current user instead of the item. Any other field, also one that is
+    // added later, counts as a change to the item, so a forgotten entry here costs an extra event, never a missing one.
+    private static readonly HashSet<string> PerUserBulkFields =
+    [
+        nameof(BulkVideoUpdateDto.Rating),
+        nameof(BulkVideoUpdateDto.Favorite),
+        nameof(BulkVideoUpdateDto.SaveForLater),
+    ];
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var result = await next();
@@ -50,6 +60,10 @@ public sealed class EntityEventFilter : IAsyncActionFilter
         var (eventType, entityId) = DetermineEvent(actionName, entityType, context, result);
         if (eventType == null) return;
 
+        // Rating, favorite and Save for Later are the current user's own. The single-item endpoints for them do not
+        // announce the item as updated, so a bulk edit of only those does not either. A rating has its own event.
+        if (actionName == "bulkupdate" && !ChangesItems(context)) return;
+
         if (actionName is "bulkupdate" or "bulkdelete" or "destroybatch")
         {
             var ids = result.Result switch
@@ -69,6 +83,23 @@ public sealed class EntityEventFilter : IAsyncActionFilter
     private static bool IsSuccessful(IActionResult? result) => result switch
     {
         IStatusCodeActionResult { StatusCode: int statusCode } => statusCode is >= 200 and < 300,
+        _ => true,
+    };
+
+    private static bool ChangesItems(ActionExecutingContext context)
+    {
+        var request = context.ActionArguments.Values.FirstOrDefault(argument => argument?.GetType().GetProperty("Ids") != null);
+        return request == null || request.GetType().GetProperties().Any(property => ChangesItems(property, property.GetValue(request)));
+    }
+
+    private static bool ChangesItems(PropertyInfo property, object? value) => value switch
+    {
+        null => false,
+        // A mode only says how to apply the list next to it.
+        BulkUpdateMode => false,
+        _ when property.Name == "Ids" || PerUserBulkFields.Contains(property.Name) => false,
+        // An empty list of values is a change, because it can clear them. An empty list of fields to clear is not.
+        List<string> { Count: 0 } when property.Name == nameof(BulkVideoUpdateDto.ClearFields) => false,
         _ => true,
     };
 
