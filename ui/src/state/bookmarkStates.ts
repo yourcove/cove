@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { bookmarks } from "../api/client";
 import type { AffinityHostType, BookmarkState } from "../api/types";
@@ -41,8 +41,17 @@ export function invalidateSaveForLaterGroupViews(queryClient: QueryClient) {
 }
 
 /**
- * After a bulk edit that saved or removed a selection for later, refreshes the cards' states for the host type
- * and the Save for Later group's views. Does nothing when the edit did not touch Save for Later.
+ * Refetches the lists, counts and widgets whose own filter, or a filter nested in it, tests Save for Later. A list
+ * filtered by a dynamic group that does so names only the group in its key, so it keeps its items until its next refetch.
+ */
+export function invalidateSaveForLaterFilteredQueries(queryClient: QueryClient) {
+  // Such queries carry their filter in their key, whether as an object or already serialized.
+  return queryClient.invalidateQueries({ predicate: (query) => query.queryHash.includes("saveForLaterCriterion") });
+}
+
+/**
+ * After a bulk edit that saved or removed a selection for later, refreshes the cards' states for the host type,
+ * the Save for Later group's views and the lists filtered by Save for Later. Does nothing when the edit did not touch Save for Later.
  */
 export function invalidateAfterBulkSaveForLater(
   queryClient: QueryClient,
@@ -52,6 +61,7 @@ export function invalidateAfterBulkSaveForLater(
   if (values.saveForLater === undefined) return;
   void invalidateBookmarkStates(queryClient, hostType);
   invalidateSaveForLaterGroupViews(queryClient);
+  void invalidateSaveForLaterFilteredQueries(queryClient);
 }
 
 // Large infinite pages are split so one request body stays a reasonable size.
@@ -100,7 +110,10 @@ export function useCanBookmark() {
 export function useCanBookmarkHostType() {
   const auth = useOptionalAuth();
   const canBookmark = useCanBookmark();
-  return (hostType: AffinityHostType) => canBookmark && (!auth || canReadEntity(hostType, auth.hasPermission));
+  return useCallback(
+    (hostType: AffinityHostType) => canBookmark && (!auth || canReadEntity(hostType, auth.hasPermission)),
+    [auth, canBookmark],
+  );
 }
 
 // Host types whose cards carry a Save for Later button; prefetching any other type would be wasted.

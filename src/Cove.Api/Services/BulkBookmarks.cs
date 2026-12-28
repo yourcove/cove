@@ -51,6 +51,9 @@ public static class BulkBookmarks
         if (ids.Length == 0)
             return;
 
+        // A raw statement bypasses SaveChanges, so its own transaction is what tells short-lived list caches that the
+        // library changed. Inside a caller's transaction, the caller's commit does.
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var type = (int)hostType;
         var now = DateTime.UtcNow;
         if (saved)
@@ -81,5 +84,7 @@ public static class BulkBookmarks
                 WHERE "UserId" = {userId} AND "HostType" = {type} AND "HostId" = ANY({ids}) AND "IsBookmarked"
                 """, ct);
         }
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
     }
 }

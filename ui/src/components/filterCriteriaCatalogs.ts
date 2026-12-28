@@ -1,4 +1,5 @@
 import type {
+  AffinityHostType,
   CriterionModifier,
   VideoFilterCriteria,
   PerformerFilterCriteria,
@@ -42,6 +43,18 @@ const VISUAL_HASH_OPTIONS = [
   { value: "md5", label: "MD5" },
   { value: "phash", label: "pHash" },
 ] as const;
+
+// Saved items are the current user's own, so the choice is offered only to users who can save that type.
+function saveForLaterCriterion(hostType: AffinityHostType) {
+  return {
+    id: "saveForLater",
+    label: "Save for Later",
+    type: "bool",
+    filterKey: "saveForLaterCriterion",
+    bookmarkHostType: hostType,
+    searchTerms: ["saved", "bookmark", "bookmarked"],
+  } as const satisfies CriterionDefinition;
+}
 
 export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
@@ -88,6 +101,7 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "likeCounter", label: "Likes", type: "number", filterKey: "likeCounterCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("video"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   { id: "isVr", label: "VR", type: "bool", filterKey: "isVrCriterion" },
   { id: "hasSegments", label: "Has Segments", type: "bool", filterKey: "hasSegmentsCriterion" },
@@ -286,6 +300,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("performer"),
   { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   {
     id: "relatedVideos",
@@ -506,6 +521,7 @@ export const TAG_CRITERIA: CriteriaDefinitionList<TagFilterCriteria> = [
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("tag"),
   { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   {
     id: "videoCount",
@@ -612,6 +628,7 @@ export const STUDIO_CRITERIA: CriteriaDefinitionList<StudioFilterCriteria> = [
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("studio"),
   { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
@@ -696,6 +713,7 @@ export const GALLERY_CRITERIA: CriteriaDefinitionList<GalleryFilterCriteria> = [
   { id: "url", label: "URL", type: "string", filterKey: "urlCriterion" },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("gallery"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
@@ -791,6 +809,7 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
   { id: "url", label: "URL", type: "string", filterKey: "urlCriterion" },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("image"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   {
     id: "likeCounter",
@@ -916,6 +935,7 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
 export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("audio"),
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
   { id: "code", label: "Code", type: "string", filterKey: "codeCriterion" },
   { id: "details", label: "Details", type: "string", filterKey: "detailsCriterion" },
@@ -1063,6 +1083,7 @@ export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
 export const TEXT_CRITERIA: CriteriaDefinitionList<TextFilterCriteria> = [
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("text"),
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
   { id: "code", label: "Code", type: "string", filterKey: "codeCriterion" },
   { id: "details", label: "Details", type: "string", filterKey: "detailsCriterion" },
@@ -1219,6 +1240,7 @@ export const GROUP_CRITERIA: CriteriaDefinitionList<GroupFilterCriteria> = [
   },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("group"),
   { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   { id: "director", label: "Director", type: "string", filterKey: "directorCriterion" },
   { id: "description", label: "Description", type: "string", filterKey: "synopsisCriterion" },

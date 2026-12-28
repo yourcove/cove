@@ -3,7 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Loader2 } from "lucide-react";
 import { bookmarks } from "../api/client";
 import type { AffinityHostType } from "../api/types";
-import { bookmarkStateQueryOptions, invalidateSaveForLaterGroupViews, useCanBookmark } from "../state/bookmarkStates";
+import {
+  bookmarkStateQueryOptions,
+  invalidateSaveForLaterFilteredQueries,
+  invalidateSaveForLaterGroupViews,
+  useCanBookmark,
+} from "../state/bookmarkStates";
 
 interface Props {
   hostType: AffinityHostType;
@@ -42,6 +47,7 @@ export function BookmarkButton({ hostType, hostId, className = "", compact = fal
     onSuccess: (state) => {
       queryClient.setQueryData(queryKey, state);
       invalidateSaveForLaterGroupViews(queryClient);
+      void invalidateSaveForLaterFilteredQueries(queryClient);
     },
   });
   const busy = mutation.isPending || resolvingClick;

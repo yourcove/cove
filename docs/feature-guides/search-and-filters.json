@@ -104,6 +104,15 @@
         {
           "type": "heading",
           "level": 3,
+          "text": "Items you saved for later"
+        },
+        {
+          "type": "paragraph",
+          "text": "Use the Save for Later filter to find items by whether you saved them. For example, on Videos, set Save for Later to True and Organized to False. The list shows the videos that you saved and that are not organized yet. Choose False to find the items that you did not save. Other users have their own saved items, which do not change your results."
+        },
+        {
+          "type": "heading",
+          "level": 3,
           "text": "Remote ID filters"
         },
         {

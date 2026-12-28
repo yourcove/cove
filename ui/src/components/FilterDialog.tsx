@@ -12,6 +12,7 @@ import {
 import { pushOverlay } from "../utils/overlayState";
 import { useOptionalAuth } from "../auth/optionalAuth";
 import { useSfwMode } from "../state/AppConfigContext";
+import { useCanBookmarkHostType } from "../state/bookmarkStates";
 import {
   FILTER_EXPRESSION_STATE_KEY,
   countFilterExpressionConditions,
@@ -142,6 +143,7 @@ export function FilterDialog({
   const backdropPointerDownRef = useRef(false);
   const [search, setSearch] = useState("");
   const auth = useOptionalAuth();
+  const canBookmarkHostType = useCanBookmarkHostType();
   const sfwMode = useSfwMode();
   const [expandedCriterion, setExpandedCriterion] = useState<string | null>(null);
   const [relatedWorkspaceSelection, setRelatedWorkspaceSelection] = useState<{
@@ -221,6 +223,7 @@ export function FilterDialog({
         .filter(
           (criterion) =>
             ((!criterion.requiredPermission || !auth || auth.hasPermission(criterion.requiredPermission)) &&
+              (!criterion.bookmarkHostType || canBookmarkHostType(criterion.bookmarkHostType)) &&
               !(sfwMode && criterion.hiddenInSfwMode)) ||
             isCriterionValueValid(getCriterionFilterValue(editFilter, criterion), criterion) ||
             expressionHasActiveCriterion(
@@ -236,7 +239,7 @@ export function FilterDialog({
           return a.label.localeCompare(b.label);
         })
     );
-  }, [auth, conditionDraft, criteria, editFilter, search, sfwMode]);
+  }, [auth, canBookmarkHostType, conditionDraft, criteria, editFilter, search, sfwMode]);
 
   const activeCriterionCount = useMemo(() => {
     const criteriaCount = criteria.filter((criterion) =>

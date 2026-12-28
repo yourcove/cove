@@ -482,25 +482,31 @@ describe("fetchBookmarkState", () => {
 });
 
 describe("invalidateAfterBulkSaveForLater", () => {
+  const savedVideos = ["videos", { page: 1 }, { saveForLaterCriterion: { value: true } }];
   function seededClient() {
     const queryClient = new QueryClient();
     queryClient.setQueryData(["bookmark-state", "video", 1], { hostType: "video", hostId: 1, saved: false });
     queryClient.setQueryData(["bookmark-state", "image", 1], { hostType: "image", hostId: 1, saved: false });
     queryClient.setQueryData(["group-items", 3], []);
+    queryClient.setQueryData(savedVideos, { items: [] });
     return queryClient;
   }
   const invalidated = (queryClient: QueryClient, queryKey: unknown[]) =>
     queryClient.getQueryState(queryKey)?.isInvalidated;
 
-  it.each([true, false])("refreshes the type's card states and the group views after saveForLater: %s", (saved) => {
-    const queryClient = seededClient();
+  it.each([true, false])(
+    "refreshes the type's card states, the group views and filtered lists after saveForLater: %s",
+    (saved) => {
+      const queryClient = seededClient();
 
-    invalidateAfterBulkSaveForLater(queryClient, "video", { saveForLater: saved });
+      invalidateAfterBulkSaveForLater(queryClient, "video", { saveForLater: saved });
 
-    expect(invalidated(queryClient, ["bookmark-state", "video", 1])).toBe(true);
-    expect(invalidated(queryClient, ["group-items", 3])).toBe(true);
-    expect(invalidated(queryClient, ["bookmark-state", "image", 1])).toBe(false);
-  });
+      expect(invalidated(queryClient, ["bookmark-state", "video", 1])).toBe(true);
+      expect(invalidated(queryClient, ["group-items", 3])).toBe(true);
+      expect(invalidated(queryClient, savedVideos)).toBe(true);
+      expect(invalidated(queryClient, ["bookmark-state", "image", 1])).toBe(false);
+    },
+  );
 
   it("leaves everything alone when the edit did not touch Save for Later", () => {
     const queryClient = seededClient();
@@ -509,5 +515,6 @@ describe("invalidateAfterBulkSaveForLater", () => {
 
     expect(invalidated(queryClient, ["bookmark-state", "video", 1])).toBe(false);
     expect(invalidated(queryClient, ["group-items", 3])).toBe(false);
+    expect(invalidated(queryClient, savedVideos)).toBe(false);
   });
 });
