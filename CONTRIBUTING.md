@@ -120,7 +120,7 @@ Feature and improvement issues move through these stages:
 
 ## Getting paid for contributions
 
-##NOTE: We currently are not paying for contributions due to not having enough donations to support it. We hope to use this design below once we reach enough to donations for this to be sustainable.
+## NOTE: We currently are not paying for contributions due to not having enough donations to support it. We hope to use this design below once we reach enough to donations for this to be sustainable.
 
 Cove shares donations with the people who build it.
 
