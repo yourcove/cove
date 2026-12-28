@@ -10,6 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- Fixed: the Docker images no longer keep gigabytes of memory after Cove makes thumbnails of many large photos. Cove also uses less memory while it reads an image file that is not in a zip archive. If you run Cove on Linux without Docker, set the environment variables `MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_` to `131072` to get the same result.
 - You can now filter images by the galleries that contain them. On **Images**, open **Filters** and select **Related Galleries**, then set conditions as on the **Galleries** page or choose a saved gallery filter. For example, set **Performer Count** to equal 0, and in **Related Galleries** set **Performer Count** to greater than 0. This finds images without performers in galleries that have them. You can require at least one, every or no gallery to match. For API authors: the image filter accepts `galleryFilterCriterion`.
 - Fixed: the lists that open when you point at a count on a card, such as the videos of a performer, no longer show garbled characters after **Loading** on a slow connection.
 - Fixed: a search that you type in the video **Tagger**, such as `01 – Example title`, now tries the title without the number when the full text finds nothing. Before, this worked with a hyphen but not with a long dash.

@@ -57,6 +57,16 @@ Cove downloads Debian packages only on Debian or Ubuntu and their derivatives.
 
 Every instance has its own home directory, database, configuration, generated assets, backups, and logs. The manager shows each instance's home path. Start and stop the instance from the manager instead of launching `Cove` yourself.
 
+## Limit memory use with large images
+
+On Linux, Cove can keep several gigabytes of memory after it processes many large images. To prevent this, set two environment variables when you start the manager:
+
+```bash
+MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072 ./Cove.InstanceManager
+```
+
+The underscore at the end is part of each name. The instances that you start from this manager use the same values.
+
 ## Verify the native installation
 
 Keep Cove Instance Manager open and check that **Default** stays **Running**. If the instance stops during first startup, open its logs from the manager and follow [startup troubleshooting](../../troubleshooting/#startup-or-browser-problems).
