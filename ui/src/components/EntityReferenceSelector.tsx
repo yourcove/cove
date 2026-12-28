@@ -26,6 +26,8 @@ import { toPerformerOption } from "../utils/performers";
 import { AutocompleteDropdown } from "./AutocompleteDropdown";
 import { useAutocomplete, type AutocompleteItem } from "../hooks/useAutocomplete";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
+import { normalizeQueryError } from "../utils/queryLoadState";
+import { ListLoadError } from "./ListLoadError";
 
 export type EntityReferenceType =
   | Extract<CustomFieldType, "tag" | "performer" | "studio" | "video" | "gallery" | "image" | "group">
@@ -247,6 +249,7 @@ export function EntityReferenceSelector({
   selectedLabel,
   allowCreate = true,
   dropdownPortalContainer,
+  autoFocus = false,
 }: {
   entityType: EntityReferenceType;
   value?: number;
@@ -267,6 +270,8 @@ export function EntityReferenceSelector({
   allowCreate?: boolean;
   /** Keeps the portalled results inside an interaction surface such as an extension dialog. */
   dropdownPortalContainer?: HTMLElement | null;
+  /** Focuses the search input when it appears, for a selector opened by a button. */
+  autoFocus?: boolean;
 }) {
   const [searchText, setSearchText] = useState("");
   const trimmedSearch = searchText.trim();
@@ -275,8 +280,13 @@ export function EntityReferenceSelector({
 
   const {
     data: searchResults,
-    isLoading,
+    isPending,
     isPlaceholderData,
+    isError,
+    isFetching,
+    error: searchError,
+    errorUpdateCount,
+    refetch,
   } = useQuery({
     queryKey: ["entity-reference-selector", entityType, trimmedSearch],
     queryFn: () => searchEntityReferences(entityType, trimmedSearch),
@@ -284,6 +294,12 @@ export function EntityReferenceSelector({
     staleTime: 60_000,
     placeholderData: (previousData) => previousData,
   });
+
+  const searchFailed = isError && !isFetching;
+  // The current text has no answer yet, also when the request is paused offline, so nothing is reported as missing.
+  const searchUnanswered = isPending || isPlaceholderData || isError;
+  // Create stays in place while typing goes on, but not after this very search failed: the name may exist.
+  const createBlocked = isPending || isError || (isPlaceholderData && errorUpdateCount > 0);
 
   // Always searched on the server: a list of every entity already in the cache (the filter chips' first 5,000
   // by name, say) may hold only part of the library.
@@ -348,7 +364,8 @@ export function EntityReferenceSelector({
 
   // Tied to the name it was for, so the reason goes away once the search changes or is cleared.
   const createFailed = createMutation.isError && createMutation.variables === trimmedSearch;
-  const showCreateOption = trimmedSearch && !isLoading && creatable && canCreate && !exactMatchExists && !createFailed;
+  const showCreateOption =
+    trimmedSearch && !createBlocked && creatable && canCreate && !exactMatchExists && !createFailed;
   const autocompleteItems = useMemo(
     () =>
       buildReferenceAutocompleteItems(
@@ -376,6 +393,10 @@ export function EntityReferenceSelector({
       setSearchText("");
     },
   });
+
+  const nothingToShow = visibleResults.length === 0 && !showCreateOption && !selectedMatch && !createFailed;
+  // A failed search without results shows only its error, which is outside the list.
+  const showDropdown = Boolean(trimmedSearch) && isOpen && !(searchFailed && nothingToShow);
 
   return (
     <div className="relative flex min-w-0 flex-col gap-2">
@@ -410,8 +431,11 @@ export function EntityReferenceSelector({
         <input
           ref={inputRef}
           {...inputProps}
+          aria-expanded={showDropdown}
+          aria-controls={showDropdown ? inputProps["aria-controls"] : undefined}
           id={inputId}
           type="text"
+          autoFocus={autoFocus}
           value={showSelectedInInput ? selectedInputLabel : searchText}
           onFocus={(event) => {
             inputProps.onFocus(event);
@@ -444,7 +468,20 @@ export function EntityReferenceSelector({
         ) : null}
       </div>
 
-      {trimmedSearch && isOpen ? (
+      {trimmedSearch && searchFailed ? (
+        <ListLoadError
+          error={normalizeQueryError(searchError) ?? new Error("Search failed")}
+          onRetry={() => {
+            // The button goes away with the error, so the focus returns to the search.
+            inputRef.current?.focus();
+            void refetch();
+          }}
+          title={`Could not search ${labels.plural}`}
+          className=""
+        />
+      ) : null}
+
+      {showDropdown ? (
         <AutocompleteDropdown
           anchorRef={inputRef}
           containerRef={listboxRef}
@@ -453,11 +490,12 @@ export function EntityReferenceSelector({
           className="rounded border border-border bg-surface"
           {...listboxProps}
         >
-          {isLoading ? <div className="px-3 py-2 text-sm text-muted">Loading...</div> : null}
-          {!isLoading && selectedMatch ? <AlreadySelectedNotice option={selectedMatch} typed={trimmedSearch} /> : null}
-          {!isLoading && visibleResults.length === 0 && !showCreateOption && !selectedMatch && !createFailed ? (
-            <div className="px-3 py-2 text-sm text-muted">No {labels.plural} found</div>
+          {nothingToShow ? (
+            <div className="px-3 py-2 text-sm text-muted">
+              {searchUnanswered ? "Loading..." : `No ${labels.plural} found`}
+            </div>
           ) : null}
+          {selectedMatch ? <AlreadySelectedNotice option={selectedMatch} typed={trimmedSearch} /> : null}
           {visibleResults.map((option, index) => (
             <button
               key={option.id}
