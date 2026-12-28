@@ -3898,6 +3898,7 @@ export interface PerformerFilterCriteria {
   studioCountCriterion?: IntCriterion;
   imageCountCriterion?: IntCriterion;
   galleryCountCriterion?: IntCriterion;
+  faceCountCriterion?: IntCriterion;
   birthdateCriterion?: DateCriterion;
   createdAtCriterion?: TimestampCriterion;
   updatedAtCriterion?: TimestampCriterion;

@@ -391,8 +391,11 @@ describe("filter criteria definitions", () => {
     expect(performerCriteriaById.get("remoteId")?.type).toBe("remoteId");
   });
 
-  it("offers the image face count to users who can view faces", () => {
-    expect(IMAGE_CRITERIA.find((criterion) => criterion.id === "faceCount")).toMatchObject({
+  it.each([
+    ["image", IMAGE_CRITERIA],
+    ["performer", PERFORMER_CRITERIA],
+  ])("offers the %s face count to users who can view faces", (_entity, criteria) => {
+    expect(criteria.find((criterion) => criterion.id === "faceCount")).toMatchObject({
       label: "Face Count",
       type: "number",
       filterKey: "faceCountCriterion",
