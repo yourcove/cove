@@ -115,6 +115,11 @@ public sealed class EmbeddingService(
             conditions.Add($"\"HostId\" <> {{{args.Count}}}");
             args.Add(excluded);
         }
+        if (options.HostIds is { } hostIds)
+        {
+            conditions.Add($"\"HostId\" = ANY({{{args.Count}}})");
+            args.Add(hostIds.ToArray());
+        }
         if (!string.IsNullOrWhiteSpace(options.Kind)) Add("Kind", options.Kind!);
         if (options.IsSemantic.HasValue) Add("IsSemantic", options.IsSemantic.Value);
         if (!string.IsNullOrWhiteSpace(options.SourceKey)) Add("SourceKey", options.SourceKey!);
@@ -176,6 +181,8 @@ public sealed class EmbeddingService(
             query = query.Where(embedding => embedding.HostId == options.HostId.Value);
         if (options.ExcludeHostId.HasValue)
             query = query.Where(embedding => embedding.HostId != options.ExcludeHostId.Value);
+        if (options.HostIds is { } hostIds)
+            query = query.Where(embedding => hostIds.Contains(embedding.HostId));
 
         if (!string.IsNullOrWhiteSpace(options.Kind))
             query = query.Where(embedding => embedding.Kind == options.Kind);

@@ -27,7 +27,7 @@ public sealed class FaceFilter
 
     // ── List criteria (IFaceRepository.FindAsync) ────────────────────────────
 
-    /// <summary>Only faces linked to this performer.</summary>
+    /// <summary>Only faces linked to this performer. Also honored by <see cref="IFaceRepository.FindFacesAsync"/>.</summary>
     public int? PerformerId { get; init; }
     /// <summary>
     /// Accepted for parity with the faces list's <c>mergedIntoFaceId</c> parameter. Not applied by

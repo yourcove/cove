@@ -345,6 +345,8 @@ public class FaceRepository : IFaceRepository
             query = filter.HasPerformer.Value
                 ? query.Where(f => f.PerformerId != null)
                 : query.Where(f => f.PerformerId == null);
+        if (filter.PerformerId is int performerId)
+            query = query.Where(f => f.PerformerId == performerId);
         if (filter.Ignored.HasValue)
             query = query.Where(f => f.Ignored == filter.Ignored.Value);
         if (filter.IsMerged.HasValue)
