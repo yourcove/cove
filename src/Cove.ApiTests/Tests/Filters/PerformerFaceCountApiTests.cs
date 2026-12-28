@@ -48,10 +48,12 @@ public sealed class PerformerFaceCountApiTests(
             (CriterionModifier.Between, 2, 3, [two, three]),
             (CriterionModifier.Between, -2, 1, [none, one]),
             (CriterionModifier.Between, -2, -1, []),
+            (CriterionModifier.Between, 3, 1, []),
             (CriterionModifier.NotBetween, 0, 1, [two, three]),
             (CriterionModifier.NotBetween, 1, 2, [none, three]),
             (CriterionModifier.NotBetween, -2, 0, [one, two, three]),
             (CriterionModifier.NotBetween, -2, -1, all),
+            (CriterionModifier.NotBetween, 3, 1, all),
         };
         foreach (var (modifier, value, value2, expected) in cases)
         {
@@ -129,7 +131,15 @@ public sealed class PerformerFaceCountApiTests(
         {
             ObjectFilter = new PerformerFilter { FaceCountCriterion = criterion },
         }, ct)).Should().Be(HttpStatusCode.Forbidden);
-        // A filter on related performers must not become a way around it.
+        // Neither a condition inside a filter expression nor a filter on related performers is a way around it.
+        (await reader.Client.SendStatusAsync(HttpMethod.Post, "/api/performers/find", new FilteredQueryRequest<PerformerFilter>
+        {
+            FilterExpression = new FilterExpression<PerformerFilter>
+            {
+                Operator = FilterExpressionOperator.Not,
+                Children = [new FilterExpressionNode<PerformerFilter> { Filter = new PerformerFilter { FaceCountCriterion = criterion } }],
+            },
+        }, ct)).Should().Be(HttpStatusCode.Forbidden);
         (await reader.Client.SendStatusAsync(HttpMethod.Post, "/api/videos/find", new FilteredQueryRequest<VideoFilter>
         {
             ObjectFilter = new VideoFilter
@@ -145,6 +155,12 @@ public sealed class PerformerFaceCountApiTests(
         int[] all = [none, one, two, three];
         (await FindIdsAsync(reader.Client, all, null, new FindFilter { PerPage = 50, Sort = "face_count", Direction = SortDirection.Desc }))
             .Should().Equal(all.OrderDescending());
+        // In a combined sort the count is skipped too: the name decides, not the number of faces.
+        (await FindIdsAsync(reader.Client, all, null, new FindFilter
+        {
+            PerPage = 50,
+            Sorts = [new SortClause("face_count", SortDirection.Desc), new SortClause("name", SortDirection.Asc)],
+        })).Should().Equal(none, one, three, two);
     }
 
     [Theory]
