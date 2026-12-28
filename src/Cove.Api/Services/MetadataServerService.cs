@@ -33,7 +33,7 @@ public enum VideoMetadataSearchStrategy
 
 public partial class MetadataServerService : IMetadataServerService
 {
-    private static readonly Regex LeadingVideoIndexRegex = new(@"^\s*(?:video\s+)?(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+)\s*(?:[-â€“â€”:._)\]]\s*)+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LeadingVideoIndexRegex = new(@"^\s*(?:video\s+)?(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+)\s*(?:[-\u2013\u2014:._)\]]\s*)+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
     // Scene production dates arrived in stash-box at the end of 2024; an older or stash-box-like server rejects the
     // whole query over the unknown field. Endpoints that did so are queried without it from then on.
@@ -2323,7 +2323,7 @@ query Me {
             }
             else
             {
-                _logger.LogWarning("Performer {Name} has ImageBlobId {BlobId} but file is missing â€” re-downloading", performer.Name, performer.ImageBlobId);
+                _logger.LogWarning("Performer {Name} has ImageBlobId {BlobId} but file is missing — re-downloading", performer.Name, performer.ImageBlobId);
             }
             performer.ImageBlobId = null;
         }
@@ -2363,8 +2363,8 @@ query Me {
             }
             else
             {
-                // Blob ID set but file missing on disk â€” clear it and re-download
-                _logger.LogWarning("Studio {Name} has ImageBlobId {BlobId} but file is missing â€” re-downloading", studio.Name, studio.ImageBlobId);
+                // Blob ID set but file missing on disk — clear it and re-download
+                _logger.LogWarning("Studio {Name} has ImageBlobId {BlobId} but file is missing — re-downloading", studio.Name, studio.ImageBlobId);
             }
             studio.ImageBlobId = null;
         }

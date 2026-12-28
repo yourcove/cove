@@ -236,7 +236,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
     {
         var filterQuery = await BuildFilteredQueryAsync(filter, findFilter, ct: ct, expression: expression);
 
-        // COUNT runs on the lightweight query â€” no JOINs from Includes
+        // COUNT runs on the lightweight query — no JOINs from Includes
         var perPage = findFilter?.PerPage ?? 25;
 
         // Short-circuit for count-only requests (perPage <= 0)
