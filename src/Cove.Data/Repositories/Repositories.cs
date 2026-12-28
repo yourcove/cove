@@ -2722,8 +2722,9 @@ public class ImageRepository : IImageRepository
         // A search needs this in every sort: PostgreSQL cannot tell a rare word from a common one, and walks the
         // sort's index through the whole library looking for the few images that match.
         // A combined filter needs it as well: its few matches, such as those of several small folders, are just as hard to foresee.
+        // So does a condition on related galleries, which is costly to test on one image after another.
         // A folder that was resolved to its few images is cheap to sort in any order, and a large one needs no check.
-        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || expression is { Children.Count: > 0 } || !string.IsNullOrWhiteSpace(findFilter?.Q)))
+        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || expression is { Children.Count: > 0 } || filter?.GalleryFilterCriterion != null || !string.IsNullOrWhiteSpace(findFilter?.Q)))
         {
             var limit = findsMatchesByIndex ? Math.Max(FilterFirstLimit, PathSubqueryThreshold) : FilterFirstLimit;
             // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.

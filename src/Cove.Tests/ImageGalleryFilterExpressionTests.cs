@@ -274,6 +274,28 @@ public sealed class ImageGalleryFilterExpressionTests
     }
 
     [Fact]
+    public async Task RelatedGalleries_FindTheirFewMatchesBeforeSortingByUpdatedAt()
+    {
+        var commands = new CommandRecorder();
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = database.CreateContext(options => options.AddInterceptors(commands));
+        AddImagesInGalleries(context);
+        await context.SaveChangesAsync(Ct);
+        commands.Texts.Clear();
+
+        var (items, total) = await new ImageRepository(context).FindAsync(new ImageFilter
+        {
+            GalleryFilterCriterion = new() { ObjectFilter = new GalleryFilter { TitleCriterion = Text("without cast", CriterionModifier.Equals) } },
+        }, new FindFilter { Sort = "updated_at" }, Ct);
+
+        Assert.Equal(["both", "empty"], items.Select(image => image.Title).Order(StringComparer.Ordinal));
+        Assert.Equal(2, total);
+        // Walking the sort's index and testing the galleries of each image takes minutes in a large library.
+        var sorted = Assert.Single(commands.Texts, text => text.Split('\n').Any(line => line.Contains("ORDER BY", StringComparison.Ordinal) && line.Contains("\"UpdatedAt\"", StringComparison.Ordinal)));
+        Assert.DoesNotContain("image_galleries", sorted, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnyOfLargeFolders_ReadsTheImagesOnceWithoutTheirFiles()
     {
         var commands = new CommandRecorder();
