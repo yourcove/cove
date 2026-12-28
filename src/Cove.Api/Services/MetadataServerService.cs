@@ -33,7 +33,7 @@ public enum VideoMetadataSearchStrategy
 
 public partial class MetadataServerService : IMetadataServerService
 {
-    private static readonly Regex LeadingVideoIndexRegex = new(@"^\s*(?:video\s+)?(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+)\s*(?:[-â€“â€”:._)\]]\s*)+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LeadingVideoIndexRegex = new(@"^\s*(?:video\s+)?(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+)\s*(?:[-\u2013\u2014:._)\]]\s*)+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
     // Scene production dates arrived in stash-box at the end of 2024; an older or stash-box-like server rejects the
     // whole query over the unknown field. Endpoints that did so are queried without it from then on.

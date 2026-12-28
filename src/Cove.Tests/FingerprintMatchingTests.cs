@@ -96,6 +96,17 @@ public class FingerprintMatchingTests
         Assert.Contains("Two Dragon Cumshots For Boosette", result);
     }
 
+    [Theory]
+    [InlineData("01 - Example title")]
+    [InlineData("01 \u2013 Example title")] // en dash
+    [InlineData("01 \u2014 Example title")] // em dash
+    public void VideoSearchTerms_StripLeadingNumberBeforeAnyDash(string term)
+    {
+        var result = InvokeVideoSearchTerms(term);
+
+        Assert.Equal([term, "Example title"], result);
+    }
+
     [Fact]
     public void VideoSearchTerms_DoNotDuplicateEquivalentTerms()
     {
