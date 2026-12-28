@@ -140,6 +140,7 @@ import {
   describeVideoCodec,
   isInterlaced,
 } from "../utils/videoStreamDetails";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 function directorVideosRoute(director: string) {
   return {
@@ -576,6 +577,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       queryClient.invalidateQueries({ queryKey: ["video", id, "segments"] });
       queryClient.invalidateQueries({ queryKey: ["video", id] });
       queryClient.invalidateQueries({ queryKey: ["face"] });
+      markPerformerListsStale(queryClient);
     },
   });
 
@@ -587,6 +589,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     queryClient.invalidateQueries({ queryKey: ["video", id, "segments"] });
     queryClient.invalidateQueries({ queryKey: ["video", id] });
     queryClient.invalidateQueries({ queryKey: ["face"] });
+    markPerformerListsStale(queryClient);
   };
 
   // "This detection is wrong": drop the AI's host-level applications for one tag so the wrongly-derived

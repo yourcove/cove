@@ -60,6 +60,7 @@ import {
 } from "../components/faceFilterCriteria";
 import { sanitizeFilterCriteria } from "../components/filterCriterionState";
 import { LoadedImage } from "../components/LoadedImage";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 interface Props {
   onNavigate: (r: any) => void;
@@ -627,7 +628,7 @@ export function FacesPage({ onNavigate }: Props) {
   const invalidateFace = useCallback(
     (faceId: number) => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
-      queryClient.invalidateQueries({ queryKey: ["performers"] });
+      markPerformerListsStale(queryClient);
       queryClient.invalidateQueries({ queryKey: ["face", faceId] });
       queryClient.invalidateQueries({ queryKey: ["face", faceId, "suggestions"] });
     },
@@ -692,7 +693,7 @@ export function FacesPage({ onNavigate }: Props) {
       setBatchLinkOutcome(result.skipped.length > 0 || result.failed.length > 0 ? result : null);
       selectNone();
       queryClient.invalidateQueries({ queryKey: ["faces"] });
-      queryClient.invalidateQueries({ queryKey: ["performers"] });
+      markPerformerListsStale(queryClient);
     },
   });
 
@@ -742,7 +743,7 @@ export function FacesPage({ onNavigate }: Props) {
     mutationFn: (faceId: number) => faces.delete(faceId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
-      queryClient.invalidateQueries({ queryKey: ["performers"] });
+      markPerformerListsStale(queryClient);
     },
   });
 

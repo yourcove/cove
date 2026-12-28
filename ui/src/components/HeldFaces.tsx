@@ -6,6 +6,7 @@ import type { HeldFaceReviewRow } from "../api/types";
 import { buildRouteUrl } from "../router/location";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoadedImage } from "./LoadedImage";
+import { markPerformerListsStale } from "./performerListInvalidation";
 
 const reasons = {
   direction: "The held face would replace the main face, so this merge is unavailable.",
@@ -51,6 +52,7 @@ export function HeldFaces({ performerId, initiallyOpen }: { performerId: number;
     mutationFn: (row: HeldFaceReviewRow) => faces.mergeHeld(performerId, row.evidence.faceId, row.evidence.mainFaceId!),
     onSettled: async () => {
       setSelected(null);
+      markPerformerListsStale(client);
       await Promise.all(["face", "faces", "performer"].map((key) => client.invalidateQueries({ queryKey: [key] })));
     },
   });

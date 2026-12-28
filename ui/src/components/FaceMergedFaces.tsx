@@ -8,6 +8,7 @@ import { getLoadError } from "../utils/queryLoadState";
 import { createRouteLinkProps } from "./cardNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ListLoadError } from "./ListLoadError";
+import { markPerformerListsStale } from "./performerListInvalidation";
 
 interface Props {
   faceId: number;
@@ -67,7 +68,7 @@ export function FaceMergedFaces({ faceId, canWrite, onNavigate, onBusyChange }: 
       void queryClient.invalidateQueries({ queryKey: ["face", face.id] });
       void queryClient.invalidateQueries({ queryKey: ["faces"] });
       void queryClient.invalidateQueries({ queryKey: ["performer"] });
-      void queryClient.invalidateQueries({ queryKey: ["performers"] });
+      markPerformerListsStale(queryClient);
       onBusyChange?.(false);
     },
   });

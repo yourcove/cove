@@ -11,6 +11,7 @@ import { appearanceSourceUrl } from "./FaceSuspiciousAppearances";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoadedImage } from "./LoadedImage";
 import { formatDuration } from "./shared";
+import { markPerformerListsStale } from "./performerListInvalidation";
 
 const button = "rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-card-hover disabled:opacity-50";
 const pageSize = 8;
@@ -345,7 +346,7 @@ export function AssignmentReview({
       } else {
         void client.invalidateQueries({ queryKey: ["face"] });
         void client.invalidateQueries({ queryKey: ["performer"] });
-        void client.invalidateQueries({ queryKey: ["performers"] });
+        markPerformerListsStale(client);
         for (const host of row.preview) void client.invalidateQueries({ queryKey: [host.hostType, host.hostId] });
       }
       await client.invalidateQueries({ queryKey: ["faces"] });

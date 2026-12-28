@@ -82,6 +82,7 @@ import {
 } from "../utils/queryLoadState";
 import { LoadedImage } from "../components/LoadedImage";
 import { buildCurrentUrl, buildRoutePath, emitLocationChange, navigateToUrl } from "../router/location";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 interface Props {
   id: number;
@@ -550,7 +551,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     queryClient.invalidateQueries({ queryKey: ["face", id, "suggestions"] });
     queryClient.invalidateQueries({ queryKey: ["face", id, "similar"] });
     queryClient.invalidateQueries({ queryKey: ["faces"] });
-    queryClient.invalidateQueries({ queryKey: ["performers"] });
+    markPerformerListsStale(queryClient);
     if (updated?.performerId != null) {
       queryClient.invalidateQueries({ queryKey: ["performer", updated.performerId] });
     }
@@ -613,7 +614,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const refreshAfterAppearanceEdit = (hostType: FaceAppearance["hostType"]) => {
     queryClient.invalidateQueries({ queryKey: ["face"] });
     queryClient.invalidateQueries({ queryKey: ["faces"] });
-    queryClient.invalidateQueries({ queryKey: ["performers"] });
+    markPerformerListsStale(queryClient);
     queryClient.invalidateQueries({ queryKey: [hostType] });
   };
   const markNotPresentMutation = useMutation({
@@ -639,7 +640,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     mutationFn: () => faces.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
-      queryClient.invalidateQueries({ queryKey: ["performers"] });
+      markPerformerListsStale(queryClient);
       goToOrigin();
     },
   });
