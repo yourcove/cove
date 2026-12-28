@@ -1096,3 +1096,74 @@ describe("a create the server rejects", () => {
     },
   );
 });
+
+describe("EntityReferenceSelector search failure", () => {
+  it("does not report the next search as empty before it is answered", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mocks.performersFind.mockImplementation(({ q }: { q: string }) =>
+      q === "John"
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve({ items: [] }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EntityReferenceSelector entityType="performer" onChange={vi.fn()} creatable={false} />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Joh" } });
+    expect(await screen.findByText("No performers found")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "John" } });
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByText("No performers found")).not.toBeInTheDocument();
+
+    await act(async () => answer({ items: [] }));
+    expect(await screen.findByText("No performers found")).toBeInTheDocument();
+  });
+
+  it("keeps retry reachable and does not offer Create until the failed search is answered", async () => {
+    let answerRetry: (value: unknown) => void = () => {};
+    let tagAttempts = 0;
+    mocks.tagsFind.mockImplementation(({ q }: { q: string }) => {
+      if (q !== "Tag") return Promise.resolve({ items: [] });
+      tagAttempts += 1;
+      return tagAttempts === 1
+        ? Promise.reject(new Error("API Error 502: Bad Gateway"))
+        : new Promise((resolve) => {
+            answerRetry = resolve;
+          });
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EntityReferenceSelector entityType="tag" onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByRole("combobox");
+    // An earlier empty answer is kept as placeholder data while the next search runs.
+    fireEvent.change(input, { target: { value: "Ta" } });
+    expect(await screen.findByRole("option", { name: "Create “Ta”" })).toBeInTheDocument();
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "Tag" } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not search tags");
+    expect(screen.queryByRole("option", { name: /Create/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("No tags found")).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(input).not.toHaveAttribute("aria-controls");
+
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(input).toHaveFocus();
+    expect(await screen.findByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Create/ })).not.toBeInTheDocument();
+
+    await act(async () => answerRetry({ items: [{ id: 1, name: "Tag" }] }));
+    expect(await screen.findByRole("option", { name: "Tag" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+});

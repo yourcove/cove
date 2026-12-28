@@ -1,13 +1,11 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Check, Fingerprint, Search, Star, UserCheck, UserX, X } from "lucide-react";
-import { faces, performers } from "../api/client";
+import { Check, Fingerprint, Star, UserCheck, UserX, X } from "lucide-react";
+import { faces } from "../api/client";
 import type { FaceAppearance } from "../api/types";
 import type { Route } from "../router/location";
-import { getSearchResultState, normalizeQueryError } from "../utils/queryLoadState";
 import { createRouteLinkProps } from "./cardNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { ListLoadError } from "./ListLoadError";
+import { EntityReferenceSelector } from "./EntityReferenceSelector";
 import { LoadedImage } from "./LoadedImage";
 
 export type AppearanceHost = Pick<FaceAppearance, "hostType" | "hostId" | "title">;
@@ -34,11 +32,6 @@ export interface MoveRequest {
 
 export const ACTION_BUTTON_CLASS =
   "inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50";
-
-// Search results are disabled only while they answer text already typed past; dimming them then would make the
-// list blink on every keystroke.
-const RESULT_BUTTON_CLASS =
-  "inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-accent disabled:cursor-wait";
 
 export const hostKeyOf = (host: Pick<FaceAppearance, "hostType" | "hostId">) => `${host.hostType}:${host.hostId}`;
 
@@ -239,59 +232,19 @@ export function AppearanceCard({
 const COLLAPSED_OUTCOME_LIMIT = 10;
 
 export function PerformerChoice({ onChoose }: { onChoose: (performer: { id: number; name: string }) => void }) {
-  const [search, setSearch] = useState("");
-  const term = search.trim();
-  const query = useQuery({
-    queryKey: ["performers", "face-appearance-move", term],
-    queryFn: () => performers.find({ q: term, page: 1, perPage: 6 }),
-    enabled: term.length >= 2,
-    // Keep the last results on screen while the next keystroke searches, instead of flashing to a loading
-    // line on every key; they are disabled meanwhile because they answer the previous text.
-    placeholderData: keepPreviousData,
-  });
-  const matches = query.data?.items ?? [];
-  const searchState = getSearchResultState(query, matches.length);
-
   return (
-    <div className="mt-3 space-y-2">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-        <input
-          type="text"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Who is this? Search performers"
-          aria-label="Search performers"
-          autoFocus
-          className="w-full rounded-lg border border-border bg-input py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
-        />
-      </div>
-      {term.length < 2 ? null : searchState === "error" ? (
-        <ListLoadError
-          error={normalizeQueryError(query.error) ?? new Error("Search failed")}
-          onRetry={() => void query.refetch()}
-          title="Could not search performers"
-          className="mt-1"
-        />
-      ) : searchState === "searching" ? (
-        <p className="text-sm text-secondary">Searching performers...</p>
-      ) : searchState === "empty" ? (
-        <p className="text-sm text-secondary">No performers matched that search.</p>
-      ) : (
-        <div className="flex flex-wrap gap-2" aria-busy={query.isPlaceholderData || undefined}>
-          {matches.map((performer) => (
-            <button
-              key={performer.id}
-              type="button"
-              disabled={query.isPlaceholderData}
-              className={RESULT_BUTTON_CLASS}
-              onClick={() => onChoose({ id: performer.id, name: performer.name })}
-            >
-              {performer.name}
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="mt-3">
+      <EntityReferenceSelector
+        entityType="performer"
+        onChange={(id, option) => {
+          if (id != null && option) onChoose({ id, name: option.label });
+        }}
+        placeholder="Who is this? Search performers"
+        inputAriaLabel="Search performers"
+        // Creating would save a performer before the move is confirmed.
+        creatable={false}
+        autoFocus
+      />
     </div>
   );
 }
