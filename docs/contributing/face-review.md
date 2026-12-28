@@ -8,6 +8,7 @@ This reference describes how Cove shows candidates, saves performer links and re
 | How can I inspect the source before I link a face? | [Review procedure](#review-a-group-of-faces) |
 | Why did Cove skip a face? | [Save checks](#checks-during-a-save) |
 | Why are two faces still separate after a link? | [Automatic checks](#automatic-checks-after-a-link) |
+| Can I add a vector index to make face searches faster? | [Exact face searches](#keep-face-searches-exact) |
 | How can I correct an error? | [Corrections and undo](#correct-a-face-or-a-merge) |
 
 ## Design priorities
@@ -193,6 +194,29 @@ The capabilities response sets `canGroupSuggestions` when the access checks pass
 | `SharesMedia` | An indication that the candidate shares media with another relevant face |
 
 The provider defines the model, comparison method and thresholds. The group check is read-only. Cove requests weaker matches with `limitedOnly=true`. For strong matches, Cove uses `SharesMedia` to select the correct group.
+
+## Keep face searches exact
+
+Do not add an approximate index (HNSW or IVFFlat) for the face vectors in `embeddings`. A slow face search is not a sufficient reason.
+
+An approximate index can miss the nearest face and gives no warning when it does. Cove uses the results to decide which face receives a moved appearance and which performers to show as similar. A missed neighbor can put an appearance on the wrong face, or hide the correct one. This conflicts with the first [design priority](#design-priorities).
+
+A trial in December 2026 used an HNSW index on about 354,000 face vectors with 512 dimensions. It compared 40 random searches for 20 neighbors with the exact results.
+
+| Search | Same nearest face | Same 20 neighbors, average | Time |
+| --- | --- | --- | --- |
+| Exact, with parallel workers | 40 of 40 | 100% | About 500 ms |
+| HNSW, `hnsw.ef_search` = 100 | 36 of 40 | 80.5% | 20 ms |
+| HNSW, `hnsw.ef_search` = 400 | 40 of 40 | 90.3% | 28 ms |
+| HNSW, `hnsw.ef_search` = 1000 | 40 of 40 | 92.8% | 30 ms |
+
+A higher `hnsw.ef_search` decreases the number of errors but does not remove them. The 40 correct results are a small sample, not a guarantee.
+
+PostgreSQL uses a matching index automatically, so an index that you add by hand also makes these searches approximate. [EmbeddingAnnIndexReconciler](../../src/Cove.Data/Services/EmbeddingAnnIndexReconciler.cs) builds indexes only for the visual and audio families. A different order is acceptable there, because the results are only suggestions of similar media.
+
+To make a face search faster, keep the result the same. For example, run fewer searches, read fewer rows with an exact filter, or let PostgreSQL use parallel workers.
+
+This rule applies to the face vectors that Cove stores. A provider selects its own search method. AI Faces uses an HNSW index on its own table of face snapshots for identity matching and local suggestions.
 
 ## Checks during a save
 

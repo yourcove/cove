@@ -94,7 +94,9 @@ public sealed class EmbeddingService(
     // KNN via raw SQL with an explicit vector(N) cast on both column and parameter, so the planner can
     // use a matching partial HNSW index (the Vector column is untyped, so EF's "Vector" <=> q can't).
     // ef_search is set per query (transaction-scoped) to cover the requested k plus the host-type/section
-    // post-filter. Returns identical results to the EF path; just much faster when an index matches.
+    // post-filter. Without a matching index the results are the same as on the EF path. With one they are
+    // approximate and can miss a nearest neighbor, so face embeddings must not get an index: see "Keep face
+    // searches exact" in docs/contributing/face-review.md.
     private async Task<IReadOnlyList<EmbeddingSearchResult>> NpgsqlKnnAsync(
         Vector query, int k, EmbeddingSearchOptions options, int dimensions, CancellationToken cancellationToken)
     {

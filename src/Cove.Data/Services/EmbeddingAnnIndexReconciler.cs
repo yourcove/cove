@@ -41,6 +41,10 @@ internal sealed partial class EmbeddingAnnIndexReconciler
     /// The embedding families core owns the ANN indexes for, with the name stems V1_0 used. There is no
     /// <see cref="EmbeddingKinds"/> constant for the audio family; it is the value V1_0 indexes.
     /// </summary>
+    /// <remarks>
+    /// Do not add the face family. HNSW can miss the nearest face, and face searches decide where a moved
+    /// appearance goes. See "Keep face searches exact" in docs/contributing/face-review.md.
+    /// </remarks>
     internal static readonly IReadOnlyList<EmbeddingAnnFamily> Families =
     [
         new(EmbeddingModality.Visual, EmbeddingKinds.VisualSemanticFamily, "visual_semantic"),
