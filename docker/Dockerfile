@@ -237,6 +237,12 @@ ENV COVE_HOME=/config \
     PGDATA=/var/lib/postgresql/cove-data \
     S6_KEEP_ENV=1
 
+# glibc raises these two limits when a large block is freed, up to 32 MB and 64 MB. After that it keeps
+# almost all memory that image processing frees, separately in each of up to 8 arenas per CPU core,
+# which can add up to many gigabytes. Setting them, here to their initial values, keeps them fixed.
+ENV MALLOC_MMAP_THRESHOLD_=131072 \
+    MALLOC_TRIM_THRESHOLD_=131072
+
 # Tells Cove it runs in a container: it shows the update notice with `docker compose pull`
 # instructions and never tries to replace its own files.
 ENV COVE_INSTALL_KIND=docker

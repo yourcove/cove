@@ -140,6 +140,10 @@ All Cove configuration can be overridden via environment variables using the `CO
 
 Except for the FFmpeg and FFprobe paths, saved settings take precedence: once Cove has written `cove-config.json` to `/config`, the values in that file replace those of the environment variables for every setting it contains.
 
+### Memory
+
+Both images set `MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_` to `131072`. With these values, Cove returns memory to the system after it processes large images. Do not remove them. If you run Cove on Linux without Docker, set both variables in the environment that starts Cove. The underscore at the end is part of each name.
+
 ### Reverse proxies
 
 Configure the reverse proxy to set `X-Forwarded-For` or add to it, so that Cove can tell clients apart in the sign-in rate limit and the audit log. In nginx, use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
