@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
 import { X, Search, Pin, PinOff, Plus, ArrowLeft, Workflow, ChevronDown, ChevronUp } from "lucide-react";
 import type { RelatedFilterCriterion, FilterExpression } from "../api/types";
-import { RelatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
+import { RelatedEntityIcon, relatedEntityNoun, relatedEntityPluralNoun } from "./relatedEntityDisplay";
 import {
   ActiveObjectFilterChips,
   getFilterChipTargetKey,
@@ -368,7 +368,8 @@ export function FilterDialog({
       ? selectedItem.criterion
       : undefined;
   const relatedWorkspaceNoun = relatedEntityNoun(relatedWorkspaceCriterion?.entityType) ?? "video";
-  const relatedWorkspaceTitle = `${relatedWorkspaceNoun.charAt(0).toUpperCase()}${relatedWorkspaceNoun.slice(1)}s`;
+  const relatedWorkspacePlural = relatedEntityPluralNoun(relatedWorkspaceCriterion?.entityType) ?? "videos";
+  const relatedWorkspaceTitle = `${relatedWorkspacePlural.charAt(0).toUpperCase()}${relatedWorkspacePlural.slice(1)}`;
   const relatedExpressionInstances = useMemo(
     () =>
       relatedWorkspaceCriterion

@@ -239,6 +239,40 @@ describe("FilterDialog", () => {
     });
   });
 
+  it("finds images without performers in galleries that have them", async () => {
+    savedFiltersList.mockResolvedValue([]);
+    const onApply = vi.fn();
+    const user = userEvent.setup();
+    const imagesWithoutPerformers = { performerCountCriterion: { value: 0, modifier: "EQUALS" } };
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={IMAGE_CRITERIA}
+        activeFilter={imagesWithoutPerformers}
+        onApply={onApply}
+      />,
+    );
+
+    await user.click(screen.getByText("Related Galleries"));
+    expect(screen.getByLabelText("Galleries")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Find images by gallery" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Every gallery matches" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Text search" }));
+    expect(screen.getByRole("searchbox", { name: "Search related galleries" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Performer Count" }));
+    await user.click(screen.getByRole("button", { name: ">" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "0" } });
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(savedFiltersList).toHaveBeenCalledWith("galleries");
+    expect(onApply).toHaveBeenCalledWith({
+      ...imagesWithoutPerformers,
+      galleryFilterCriterion: { objectFilter: { performerCountCriterion: { value: 0, modifier: "GREATER_THAN" } } },
+    });
+  });
+
   it("binds an exact performer and occurrence tags inside a related performer condition", async () => {
     performersFind.mockResolvedValue({ items: [{ id: 11, name: "Sample Performer" }] });
     tagsFind.mockResolvedValue({ items: [{ id: 21, name: "Sample Occurrence" }] });

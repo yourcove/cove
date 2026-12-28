@@ -4098,6 +4098,8 @@ export interface ImageFilterCriteria {
   orientationCriterion?: StringCriterion;
   performerTagsCriterion?: MultiIdCriterion;
   performerFilterCriterion?: RelatedFilterCriterion<PerformerFilterCriteria>;
+  /** Matches by the galleries that contain the image; the gallery filter applies as on the Galleries page. */
+  galleryFilterCriterion?: RelatedFilterCriterion<GalleryFilterCriteria>;
   customFieldCriterion?: CustomFieldCriterion;
   customFieldCriteria?: CustomFieldCriterion[];
 }
