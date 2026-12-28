@@ -1315,7 +1315,7 @@ describe("FaceDetailPage", () => {
     expect(await screen.findByText(/Possibly incorrect link/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change performer for whole face" }));
     fireEvent.change(screen.getByLabelText("Search performers"), { target: { value: "another" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Another performer" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Another performer" }));
     expect(await screen.findByText(/All appearances on face #17/)).toBeInTheDocument();
     expect(mockFaces.link).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Change performer" }));
@@ -1530,7 +1530,7 @@ describe("FaceDetailPage", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Select all on this page" }));
       fireEvent.click(screen.getByRole("button", { name: "This is..." }));
       fireEvent.change(screen.getByLabelText("Search performers"), { target: { value: "john" } });
-      fireEvent.click(await screen.findByRole("button", { name: "John Smith" }));
+      fireEvent.click(await screen.findByRole("option", { name: "John Smith" }));
       await confirmMove();
       expect(await screen.findByText(/The provider failed/)).toBeInTheDocument();
       expect(mockFaces.moveAppearances).toHaveBeenCalledTimes(2);

@@ -280,8 +280,8 @@ describe("FaceAppearanceBreakdown", () => {
     select(/Select the appearance in First video at 30:44/);
     select(/Select the appearance in Second video/);
     fireEvent.click(screen.getByRole("button", { name: /This is/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search performers" }), { target: { value: "Right" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Right Person" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Search performers" }), { target: { value: "Right" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Right Person" }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
     await waitFor(() =>
@@ -315,23 +315,23 @@ describe("FaceAppearanceBreakdown", () => {
     await screen.findByRole("button", { name: /Select the appearance in Second video/ });
     select(/Select the appearance in Second video/);
     fireEvent.click(screen.getByRole("button", { name: /This is/ }));
-    const input = screen.getByRole("textbox", { name: "Search performers" });
+    const input = screen.getByRole("combobox", { name: "Search performers" });
     fireEvent.change(input, { target: { value: "Right" } });
-    const firstResult = await screen.findByRole("button", { name: "Right Person" });
+    const firstResult = await screen.findByRole("option", { name: "Right Person" });
 
     fireEvent.change(input, { target: { value: "Rightm" } });
 
     // The earlier results stay mounted instead of flashing to a loading line, but cannot be picked: they
     // answer a search the reviewer has already typed past.
-    expect(screen.queryByText("Searching performers...")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Right Person" })).toBe(firstResult);
-    expect(firstResult).toBeDisabled();
-    expect(firstResult.parentElement).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Right Person" })).toBe(firstResult);
+    expect(firstResult).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("listbox")).toHaveAttribute("aria-busy", "true");
     // Nor do they dim, or the list blinks on every keystroke.
     expect(firstResult.className).not.toMatch(/opacity/);
 
     finishSearch();
-    expect(await screen.findByRole("button", { name: "Rightmost Person" })).toBeEnabled();
+    expect(await screen.findByRole("option", { name: "Rightmost Person" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("says a failed performer search failed and offers a retry, rather than reporting no matches", async () => {
@@ -346,15 +346,35 @@ describe("FaceAppearanceBreakdown", () => {
     await screen.findByRole("button", { name: /Select the appearance in Second video/ });
     select(/Select the appearance in Second video/);
     fireEvent.click(screen.getByRole("button", { name: /This is/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search performers" }), { target: { value: "Right" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Search performers" }), { target: { value: "Right" } });
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not search performers");
-    expect(screen.queryByText("No performers matched that search.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No performers found")).not.toBeInTheDocument();
 
     failing = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "Right Person" })).toBeEnabled();
+    expect(await screen.findByRole("option", { name: "Right Person" })).toBeInTheDocument();
+  });
+
+  it("picks a performer with the keyboard, from the focused search", async () => {
+    api.findPerformers.mockResolvedValue({ items: [{ id: 9, name: "Right Person", disambiguation: "Actor" }] });
+    renderBreakdown();
+
+    await screen.findByRole("button", { name: /Select the appearance in Second video/ });
+    select(/Select the appearance in Second video/);
+    fireEvent.click(screen.getByRole("button", { name: /This is/ }));
+    const input = screen.getByRole("combobox", { name: "Search performers" });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: "Right" } });
+    expect(await screen.findByRole("option", { name: /Right Person.*\(Actor\)/ })).toBeInTheDocument();
+    // Nothing is saved before the move is confirmed.
+    expect(screen.queryByRole("option", { name: /Create/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByText(/^Move .* to Right Person\?$/)).toBeInTheDocument();
+    expect(api.moveAppearances).not.toHaveBeenCalled();
   });
 
   it("shows the new faces made by naming one person as the single face the server combined them into", async () => {
@@ -385,8 +405,8 @@ describe("FaceAppearanceBreakdown", () => {
     select(/Select the appearance in First video at 10:00/);
     select(/Select the appearance in Second video/);
     fireEvent.click(screen.getByRole("button", { name: /This is/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search performers" }), { target: { value: "Right" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Right Person" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Search performers" }), { target: { value: "Right" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Right Person" }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
     const moved = await screen.findByRole("status", { name: "Moved appearances" });
