@@ -187,6 +187,12 @@ public sealed class PerformerFaceCountApiTests(
         int[] visible = [none, one, three];
         (await FindIdsAsync(reader.Client, all, null, new FindFilter { PerPage = 50, Sort = "face_count", Direction = SortDirection.Desc }))
             .Should().Equal(canReadFaces ? [three, one, none] : visible.OrderDescending());
+        // The same goes for a combined sort: without the permission only the name decides.
+        (await FindIdsAsync(reader.Client, all, null, new FindFilter
+        {
+            PerPage = 50,
+            Sorts = [new SortClause("face_count", SortDirection.Desc), new SortClause("name", SortDirection.Asc)],
+        })).Should().Equal(canReadFaces ? [three, one, none] : visible);
 
         if (canReadFaces)
         {
