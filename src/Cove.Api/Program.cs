@@ -658,7 +658,7 @@ try
     });
     builder.Services.AddSingleton<Cove.Api.Http.OpenApiDocumentCache>();
 
-    // Response compression â€” reduces 22KB video lists to ~2KB
+    // Response compression — reduces 22KB video lists to ~2KB
     builder.Services.AddResponseCompression(options =>
     {
         options.EnableForHttps = true;
@@ -776,7 +776,7 @@ try
     }
 
     // Middleware pipeline
-    // UseSerilogRequestLogging removed â€” adds 3-5ms per request overhead
+    // UseSerilogRequestLogging removed — adds 3-5ms per request overhead
     app.UseMiddleware<Cove.Api.Middleware.OperationLogContextMiddleware>();
     app.UseMiddleware<Cove.Api.Middleware.CompoundSortValidationMiddleware>();
     app.UseMiddleware<Cove.Api.Middleware.DatabaseUnavailableMiddleware>();

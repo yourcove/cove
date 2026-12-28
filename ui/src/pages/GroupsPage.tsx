@@ -331,7 +331,7 @@ export function GroupsPage({ onNavigate }: Props) {
   );
 }
 
-/* â”€â”€ Group Create Modal â”€â”€ */
+/* ── Group Create Modal ── */
 function GroupCreateModal({
   open,
   initialName = "",

@@ -2323,7 +2323,7 @@ query Me {
             }
             else
             {
-                _logger.LogWarning("Performer {Name} has ImageBlobId {BlobId} but file is missing â€” re-downloading", performer.Name, performer.ImageBlobId);
+                _logger.LogWarning("Performer {Name} has ImageBlobId {BlobId} but file is missing — re-downloading", performer.Name, performer.ImageBlobId);
             }
             performer.ImageBlobId = null;
         }
@@ -2363,8 +2363,8 @@ query Me {
             }
             else
             {
-                // Blob ID set but file missing on disk â€” clear it and re-download
-                _logger.LogWarning("Studio {Name} has ImageBlobId {BlobId} but file is missing â€” re-downloading", studio.Name, studio.ImageBlobId);
+                // Blob ID set but file missing on disk — clear it and re-download
+                _logger.LogWarning("Studio {Name} has ImageBlobId {BlobId} but file is missing — re-downloading", studio.Name, studio.ImageBlobId);
             }
             studio.ImageBlobId = null;
         }

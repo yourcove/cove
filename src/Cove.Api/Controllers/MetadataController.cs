@@ -872,7 +872,7 @@ public class MetadataController(
             }
             while (fetched < totalVideos);
 
-            logger.LogInformation("Fetched {Count} oshashâ†’phash mappings from source instance", oshashToPhash.Count);
+            logger.LogInformation("Fetched {Count} oshash→phash mappings from source instance", oshashToPhash.Count);
 
             // Step 2: Load all files with fingerprints from our DB
             progress.Report(0.5, "Loading local video fingerprints...");

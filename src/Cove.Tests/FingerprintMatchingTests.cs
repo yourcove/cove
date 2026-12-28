@@ -14,8 +14,8 @@ public class FingerprintMatchingTests
 {
     /// <summary>
     /// Validates that oshash formatting matches the standard format (zero-padded 16-char hex).
-    /// Go uses: fmt.Sprintf("%016x", result) â†’ always 16 characters, zero-padded
-    /// C# must use: ToString("x16") â†’ 16-char zero-padded
+    /// Go uses: fmt.Sprintf("%016x", result) → always 16 characters, zero-padded
+    /// C# must use: ToString("x16") → 16-char zero-padded
     /// </summary>
     [Theory]
     [InlineData(0x123456789abcdef0UL, "123456789abcdef0")]
