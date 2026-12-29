@@ -602,6 +602,7 @@ describe("FaceDetailPage", () => {
     expect(mockFaces.review).toHaveBeenCalledWith(
       12,
       expect.objectContaining({ category: "review", sort: "confidence" }),
+      { signal: expect.any(AbortSignal) },
     );
     expect(window.location.search).toContain("tab=review");
     expect(selectButton("Fragment")).toBeInTheDocument();
@@ -1160,7 +1161,9 @@ describe("FaceDetailPage", () => {
 
     renderPage();
     const bar = await screen.findByRole("region", { name: "Link faces to Jane Doe" });
-    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "review" }));
+    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "review" }), {
+      signal: expect.any(AbortSignal),
+    });
     fireEvent.click(within(bar).getByRole("button", { name: "Select all 1 unlinked" }));
     fireEvent.click(within(bar).getByRole("button", { name: "Link 1 face to Jane Doe" }));
 
@@ -1192,7 +1195,32 @@ describe("FaceDetailPage", () => {
     expect(mockFaces.review).toHaveBeenCalledWith(
       12,
       expect.objectContaining({ category: "conflicts", sort: "distance" }),
+      { signal: expect.any(AbortSignal) },
     );
+  });
+
+  it.each([
+    ["paged", ""],
+    ["endless", "&perPage=0"],
+  ])("stops a %s comparison when the reviewer changes group or leaves the review", async (_mode, search) => {
+    mockLinkedFaceWithSimilar([]);
+    const signals: AbortSignal[] = [];
+    mockFaces.review.mockImplementation((_id, _options, { signal }: { signal: AbortSignal }) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    });
+    window.history.replaceState(null, "", "/face/7?tab=review" + search);
+    renderPage();
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0].aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Conflicts" }));
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Similar Performers/ }));
+    await waitFor(() => expect(signals[1].aborted).toBe(true));
+    expect(signals).toHaveLength(2);
   });
 
   it("shows failed conflict checks and lets the reviewer retry", async () => {
@@ -1767,6 +1795,113 @@ describe("FaceDetailPage", () => {
     });
   });
 
+  describe("while the face capabilities load", () => {
+    const reviewedCategories = () => mockFaces.review.mock.calls.map(([, options]) => options.category);
+
+    function openWithPendingCapabilities(search = "") {
+      mockLinkedFaceWithSimilar([similarFace({ id: 17, label: "Candidate" })]);
+      let answer!: (capabilities: object) => void;
+      let fail!: (error: Error) => void;
+      mockFaces.capabilities.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            answer = resolve;
+            fail = reject;
+          }),
+      );
+      window.history.replaceState(null, "", "/face/7?tab=review" + search);
+      renderPage();
+      return {
+        answer: (capabilities: object) => act(async () => answer(capabilities)),
+        fail: () => act(async () => fail(new Error("API Error 500: Example"))),
+      };
+    }
+
+    it("waits, then loads only the ready faces", async () => {
+      const capabilities = openWithPendingCapabilities();
+      expect(await screen.findByText("Loading faces for review...")).toBeInTheDocument();
+      expect(mockFaces.review).not.toHaveBeenCalled();
+
+      await capabilities.answer({ canGroupSuggestions: true });
+      expect(await findSelectButton("Candidate")).toBeInTheDocument();
+      expect(reviewedCategories()).toEqual(["ready"]);
+    });
+
+    it.each(["has no provider", "fails"])("falls back to every suggestion when the check %s", async (outcome) => {
+      const capabilities = openWithPendingCapabilities();
+      expect(await screen.findByText("Loading faces for review...")).toBeInTheDocument();
+      expect(mockFaces.review).not.toHaveBeenCalled();
+
+      if (outcome === "fails") await capabilities.fail();
+      else await capabilities.answer({ canGroupSuggestions: false });
+      expect(await findSelectButton("Candidate")).toBeInTheDocument();
+      expect(reviewedCategories()).toEqual(["review"]);
+      expect(screen.queryByRole("button", { name: "Ready to link" })).toBeNull();
+    });
+
+    it("loads a group that does not depend on them at once", async () => {
+      openWithPendingCapabilities("&searchMode=rejected");
+      expect(await findSelectButton("Candidate")).toBeInTheDocument();
+      expect(reviewedCategories()).toEqual(["rejected"]);
+    });
+
+    it("lets the reviewer choose Needs a look without waiting", async () => {
+      openWithPendingCapabilities();
+      fireEvent.click(await screen.findByRole("button", { name: "Needs a look" }));
+      expect(await findSelectButton("Candidate")).toBeInTheDocument();
+      expect(reviewedCategories()).toEqual(["review"]);
+    });
+
+    it("keeps Needs a look individual until the check shows that bulk selection is safe", async () => {
+      const capabilities = openWithPendingCapabilities();
+      const items = [17, 18, 19].map((id) => similarFace({ id, label: "Candidate " + id }));
+      mockFaces.review.mockResolvedValue({ items, totalCount: 3, page: 1, perPage: 18 });
+      fireEvent.click(await screen.findByRole("button", { name: "Needs a look" }));
+      const first = await findSelectButton("Candidate 17");
+      expect(screen.queryByRole("button", { name: /Select all/ })).toBeNull();
+
+      fireEvent.click(first);
+      fireEvent.click(await findSelectButton("Candidate 19"), { shiftKey: true });
+      expect(screen.getByText("2 selected")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Select all|^Invert$/ })).toBeNull();
+
+      await capabilities.answer({ canGroupSuggestions: false });
+      expect(await screen.findByRole("button", { name: "Select all" })).toBeInTheDocument();
+    });
+  });
+
+  it("keeps the list and a failed face's selection while a failed capabilities check runs again", async () => {
+    mockLinkedFaceWithSimilar([similarFace({ id: 17, label: "Candidate" })]);
+    mockFaces.capabilities.mockRejectedValue(new Error("API Error 500: Example"));
+    mockFaces.batchLink.mockResolvedValue({
+      linked: [],
+      rejected: [],
+      skipped: [],
+      failed: [{ faceId: 17, error: "Example" }],
+    });
+    window.history.replaceState(null, "", "/face/7?tab=review");
+    renderPage();
+    fireEvent.click(await findSelectButton("Candidate"));
+    const checksBefore = mockFaces.capabilities.mock.calls.length;
+    // The refresh after a batch covers the capabilities too. Hold this check to see the review meanwhile.
+    let fail!: (error: Error) => void;
+    mockFaces.capabilities.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Link 1 face to Jane Doe" }));
+
+    await waitFor(() => expect(mockFaces.capabilities.mock.calls.length).toBeGreaterThan(checksBefore));
+    expect(await screen.findByText(/1 face could not be linked/)).toBeInTheDocument();
+    expect(selectButton("Candidate")).toHaveAttribute("aria-pressed", "true");
+
+    await act(async () => fail(new Error("API Error 500: Example")));
+    expect(await screen.findByRole("button", { name: "Link 1 face to Jane Doe" })).toBeEnabled();
+    expect(selectButton("Candidate")).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("previews ready matches, lets the reviewer remove exceptions and keeps faces that need a look individual", async () => {
     mockLinkedFaceWithSimilar([]);
     mockFaces.capabilities.mockResolvedValue({ canGroupSuggestions: true });
@@ -1786,7 +1921,9 @@ describe("FaceDetailPage", () => {
     window.history.replaceState(null, "", "/face/7?tab=review");
     renderPage();
     expect(await screen.findAllByText(/5 supporting files/)).toHaveLength(2);
-    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "ready", sort: "support" }));
+    expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "ready", sort: "support" }), {
+      signal: expect.any(AbortSignal),
+    });
     expect(screen.queryByText(/selected$/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Select all 2 unlinked" }));
     fireEvent.click(await findSelectButton("Candidate 18"));
@@ -1801,7 +1938,9 @@ describe("FaceDetailPage", () => {
     await waitFor(() => expect(needsLook).toBeEnabled());
     fireEvent.click(needsLook);
     await waitFor(() =>
-      expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "review" })),
+      expect(mockFaces.review).toHaveBeenCalledWith(12, expect.objectContaining({ category: "review" }), {
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(await screen.findAllByText(/1 supporting file ·/)).toHaveLength(3);
     expect(screen.getAllByText(/Shared media ·/)).toHaveLength(3);

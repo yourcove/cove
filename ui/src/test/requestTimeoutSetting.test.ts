@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { database, segmentSpans, system } from "../api/client";
+import { database, faces, segmentSpans, system } from "../api/client";
 import { extensionFetch } from "../extensions/extension-api";
 import { resetServerAvailabilityForTests } from "../state/serverAvailability";
 
@@ -38,6 +38,7 @@ async function secondsUntilTimeout(send: () => Promise<unknown>): Promise<number
 
 const normalRequest = () => system.getConfig();
 const slowRequest = () => segmentSpans.search({});
+const faceReviewRequest = () => faces.review(1, { category: "ready" }, { signal: new AbortController().signal });
 
 it.each([
   { setting: undefined, normal: 15, slow: 120 },
@@ -51,6 +52,14 @@ it.each([
 
   expect(await secondsUntilTimeout(normalRequest)).toBe(normal);
   expect(await secondsUntilTimeout(slowRequest)).toBe(slow);
+  expect(await secondsUntilTimeout(faceReviewRequest)).toBe(slow);
+});
+
+it("stops a performer face review when its caller cancels it", async () => {
+  const controller = new AbortController();
+  const review = faces.review(1, { category: "ready" }, { signal: controller.signal });
+  controller.abort(new Error("Left the review"));
+  await expect(review).rejects.toThrow("Left the review");
 });
 
 it("applies a lowered setting to the requests after it", async () => {
