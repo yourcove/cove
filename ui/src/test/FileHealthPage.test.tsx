@@ -328,6 +328,66 @@ describe("FileHealthPage", () => {
     expect(screen.getByLabelText("Select Holiday clip")).not.toBeChecked();
   });
 
+  it("falls back to the last page that still has issues when the requested page is past the end", async () => {
+    window.history.replaceState(null, "", "/file-health?check=missing-files&page=9");
+    let releaseLastPage = () => {};
+    const lastPageRequested = new Promise<void>((resolve) => (releaseLastPage = resolve));
+    mocks.listIssues.mockImplementation(async (options: { page: number }) => {
+      if (options.page === 2) await lastPageRequested;
+      return { ...page(options.page === 2 ? [issues[0]] : []), totalCount: 51, page: options.page };
+    });
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    try {
+      renderPage();
+      await waitFor(() => expect(mocks.listIssues).toHaveBeenCalledWith(expect.objectContaining({ page: 2 })));
+      // The empty page says nothing about the one being loaded.
+      expect(screen.getByText("Loading issues…")).toBeInTheDocument();
+      expect(screen.queryByText(/No open issues/)).not.toBeInTheDocument();
+
+      releaseLastPage();
+      expect(await screen.findByText("Holiday clip")).toBeInTheDocument();
+      expect(window.location.search).toBe("?check=missing-files&page=2");
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
+  it("moves to the last page with issues once every issue on the last page is handled", async () => {
+    window.history.replaceState(null, "", "/file-health?page=2");
+    let handled = false;
+    mocks.applyFix.mockImplementation(async () => {
+      handled = true;
+      return { queued: 0, applied: 1, skipped: [] };
+    });
+    mocks.listIssues.mockImplementation(async (options: { page: number }) => ({
+      ...page(options.page === 1 ? [issues[1]] : handled ? [] : [issues[0]]),
+      totalCount: handled ? 50 : 51,
+      page: options.page,
+    }));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    try {
+      const { client } = renderPage();
+      const row = (await screen.findByText("Holiday clip")).closest<HTMLElement>("[data-testid=health-issue]")!;
+      fireEvent.click(within(row).getByRole("button", { name: "Ignore" }));
+
+      expect(await screen.findByText("Old dangling row")).toBeInTheDocument();
+      expect(screen.queryByText("Holiday clip")).not.toBeInTheDocument();
+      expect(window.location.search).toBe("");
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+
+      // The page can fill again, for example when a run finds a new issue, and then it opens as usual.
+      handled = false;
+      await client.refetchQueries({ queryKey: ["file-health", "issues"], type: "active" });
+      const pager = await screen.findByRole("navigation", { name: "Issue pages" });
+      fireEvent.click(within(pager).getByRole("button", { name: "Next page" }));
+      expect(await screen.findByText("Holiday clip")).toBeInTheDocument();
+      expect(window.location.search).toBe("?page=2");
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
   it("requires an acknowledgement before a destructive fix is applied", async () => {
     renderPage();
     const rows = await screen.findAllByTestId("health-issue");
