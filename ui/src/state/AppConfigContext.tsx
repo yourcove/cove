@@ -22,6 +22,7 @@ const defaultIdentifyDefaults = {
   createTags: true,
   createPerformers: true,
   createStudios: true,
+  markOrganized: false,
   autoApplyMinConfidence: 95,
   multipleServers: "fill-gaps" as const,
 };
@@ -154,6 +155,7 @@ function normalizeConfig(config: CoveConfig, userKeybindingOverrides?: Record<st
         createTags: identifyDefaults.createTags ?? true,
         createPerformers: identifyDefaults.createPerformers ?? true,
         createStudios: identifyDefaults.createStudios ?? true,
+        markOrganized: identifyDefaults.markOrganized ?? false,
         autoApplyMinConfidence: identifyDefaults.autoApplyMinConfidence ?? 95,
         multipleServers: identifyDefaults.multipleServers ?? "fill-gaps",
       },

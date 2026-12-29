@@ -10,6 +10,8 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- You can now have Research mark videos as organized by default. Turn on **Mark researched videos as organized** under **Settings → Data Sources & Data → Research & Batch Defaults**. It is off until you turn it on, and it also applies to Research that an extension starts, for example after a scan. The Research window keeps the choice from your last run in that browser.
+- For extension authors: a Research run that does not set `IdentifyOptionsDto.MarkOrganized` now follows this default. Set it to `true` or `false` to choose for the run.
 - Fixed: a saved link to a tab that an extension adds to a performer, studio, tag or gallery page now opens that tab. The same applies when you reload one of these pages, or a video that you moved to in a queue. Before, Cove often opened the first tab instead, because the page was ready before the extension.
 - Fixed: the recent searches in Duplicate Finder now show how many groups are left in a **Files on one video** search. Before, they showed "all reviewed" and **Open** instead of **Continue**, even when no group was reviewed.
 - Fixed: **Review Faces** no longer stops with a timeout after 15 seconds when Cove needs longer to compare the faces of a performer. It now waits up to two minutes, or longer if you set a longer request timeout. Cove also no longer loads **Needs a look** first when it opens **Ready to link**.

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScraperSummary } from "../api/types";
+import type { IdentifyDefaultsConfig, ScraperSummary } from "../api/types";
 import { loadFieldsToBringIn } from "../components/fieldsToBringIn";
 import { IdentifyDialog } from "../components/IdentifyDialog";
 import {
@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   listScrapers: vi.fn(),
   identify: vi.fn(),
   metadataServers: [] as { name: string; endpoint: string }[],
+  identifyDefaults: undefined as IdentifyDefaultsConfig | undefined,
 }));
 
 vi.mock("../api/client", () => ({
@@ -24,7 +25,9 @@ vi.mock("../api/client", () => ({
 }));
 
 vi.mock("../state/AppConfigContext", () => ({
-  useAppConfig: () => ({ config: { scraping: { metadataServers: api.metadataServers } } }),
+  useAppConfig: () => ({
+    config: { scraping: { metadataServers: api.metadataServers, identifyDefaults: api.identifyDefaults } },
+  }),
 }));
 
 function urlScraper(id: string, name: string): ScraperSummary {
@@ -111,6 +114,44 @@ describe("IdentifyDialog remembered choices", () => {
     cleanup();
     localStorage.clear();
     vi.clearAllMocks();
+    api.identifyDefaults = undefined;
+  });
+
+  it("opens with the configured organized default, until a run chose otherwise", async () => {
+    api.identifyDefaults = {
+      createTags: true,
+      createPerformers: true,
+      createStudios: true,
+      markOrganized: true,
+      autoApplyMinConfidence: 95,
+      multipleServers: "fill-gaps",
+    };
+    const first = renderDialog();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Box/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Options" }));
+    const organized = screen.getByRole("checkbox", { name: "Mark researched videos as organized" });
+    expect(organized).toBeChecked();
+    fireEvent.click(organized);
+    fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Research/ }));
+    await waitFor(() => expect(first.onClose).toHaveBeenCalled());
+    expect(api.identify).toHaveBeenCalledWith(expect.objectContaining({ markOrganized: false }));
+    first.unmount();
+
+    renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: "Options" }));
+    expect(screen.getByRole("checkbox", { name: "Mark researched videos as organized" })).not.toBeChecked();
+  });
+
+  it("ignores an organized choice that was saved before any run", () => {
+    localStorage.setItem(IDENTIFY_PREFERENCES_STORAGE_KEY, JSON.stringify({ sources: [], markOrganized: false }));
+    expect(loadIdentifyPreferences().markOrganized).toBeUndefined();
+
+    localStorage.setItem(
+      IDENTIFY_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ sources: [], markOrganized: false, createTags: true }),
+    );
+    expect(loadIdentifyPreferences().markOrganized).toBe(false);
   });
 
   it("opens with no sources selected and the configured confidence", async () => {

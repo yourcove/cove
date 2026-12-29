@@ -2101,6 +2101,7 @@ public record IdentifyDefaultsConfigDto
     public bool CreateTags { get; init; } = true;
     public bool CreatePerformers { get; init; } = true;
     public bool CreateStudios { get; init; } = true;
+    public bool MarkOrganized { get; init; }
     /// <summary>The confidence, in percent, a candidate must reach to be applied without a person looking.</summary>
     public int AutoApplyMinConfidence { get; init; } = 95;
     /// <summary>"first", "fill-gaps" or "merge": what happens when several servers hold the same scene.</summary>
@@ -3451,7 +3452,13 @@ public record IdentifyOptionsDto
     public bool? CreateTags { get; init; }
     public bool? CreatePerformers { get; init; }
     public bool? CreateStudios { get; init; }
-    public bool MarkOrganized { get; init; }
+    public bool MarkOrganized { get => MarkOrganizedChoice ?? false; init => MarkOrganizedChoice = value; }
+    /// <summary>
+    /// What the caller set <see cref="MarkOrganized"/> to. Null when it was not set, which uses the configured
+    /// default. Separate because shipped extensions bind to <see cref="MarkOrganized"/> as a plain bool.
+    /// </summary>
+    [JsonIgnore]
+    public bool? MarkOrganizedChoice { get; private init; }
     // No longer read: several plausible candidates now lower each other's confidence instead. Kept
     // because shipped extensions and saved requests set it.
     public bool SkipMultipleMatches { get; init; } = true;

@@ -2810,6 +2810,7 @@ export interface IdentifyDefaultsConfig {
   createTags: boolean;
   createPerformers: boolean;
   createStudios: boolean;
+  markOrganized: boolean;
   /** Percent. A candidate at or above it is applied without a person looking. */
   autoApplyMinConfidence: number;
   /** What happens when several servers hold the same scene. */

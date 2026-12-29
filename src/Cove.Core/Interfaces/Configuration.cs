@@ -390,6 +390,7 @@ public class IdentifyDefaultsConfig
     public bool CreateTags { get; set; } = true;
     public bool CreatePerformers { get; set; } = true;
     public bool CreateStudios { get; set; } = true;
+    public bool MarkOrganized { get; set; }
     // The confidence, in percent, a candidate must reach before a research run applies it without a
     // person looking. One number replaces the three guards below.
     public int AutoApplyMinConfidence { get; set; } = 95;

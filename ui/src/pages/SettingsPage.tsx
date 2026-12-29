@@ -959,6 +959,7 @@ function defaultIdentifyDefaults(): IdentifyDefaultsConfig {
     createTags: true,
     createPerformers: true,
     createStudios: true,
+    markOrganized: false,
     autoApplyMinConfidence: 95,
     multipleServers: "fill-gaps",
   };
@@ -4692,6 +4693,22 @@ export function SettingsPage() {
                               identifyDefaults: {
                                 ...current.scraping.identifyDefaults,
                                 createTags: checked,
+                              },
+                            },
+                          }))
+                        }
+                      />
+                      <CheckboxLabel
+                        label="Mark researched videos as organized"
+                        checked={draft.scraping.identifyDefaults.markOrganized}
+                        onChange={(checked) =>
+                          updateDraft((current) => ({
+                            ...current,
+                            scraping: {
+                              ...current.scraping,
+                              identifyDefaults: {
+                                ...current.scraping.identifyDefaults,
+                                markOrganized: checked,
                               },
                             },
                           }))

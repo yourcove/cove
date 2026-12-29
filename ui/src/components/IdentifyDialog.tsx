@@ -59,6 +59,7 @@ const DEFAULT_IDENTIFY_DEFAULTS = {
   createTags: true,
   createPerformers: true,
   createStudios: true,
+  markOrganized: false,
   autoApplyMinConfidence: 95,
 };
 
@@ -134,7 +135,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
   const [showOptions, setShowOptions] = useState(false);
   const defaultFields = useFieldsToBringIn();
   const [fields, setFields] = useState(defaultFields);
-  const [setOrganized, setSetOrganized] = useState(saved.markOrganized);
+  const [setOrganized, setSetOrganized] = useState(saved.markOrganized ?? identifyDefaults.markOrganized);
   const [minConfidence, setMinConfidence] = useState<number | undefined>(saved.minConfidence);
   const [skipSingleNamePerformers, setSkipSingleNamePerformers] = useState(saved.skipSingleNamePerformers);
   const [createTags, setCreateTags] = useState(saved.createTags ?? identifyDefaults.createTags);
@@ -151,6 +152,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     createTags: defaultCreateTags,
     createPerformers: defaultCreatePerformers,
     createStudios: defaultCreateStudios,
+    markOrganized: defaultMarkOrganized,
   } = identifyDefaults;
   const [resetKey, setResetKey] = useState({
     open: false,
@@ -159,6 +161,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     defaultCreateTags,
     defaultCreatePerformers,
     defaultCreateStudios,
+    defaultMarkOrganized,
   });
   if (
     resetKey.open !== open ||
@@ -166,15 +169,24 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     resetKey.scrapers !== scrapers ||
     resetKey.defaultCreateTags !== defaultCreateTags ||
     resetKey.defaultCreatePerformers !== defaultCreatePerformers ||
-    resetKey.defaultCreateStudios !== defaultCreateStudios
+    resetKey.defaultCreateStudios !== defaultCreateStudios ||
+    resetKey.defaultMarkOrganized !== defaultMarkOrganized
   ) {
-    setResetKey({ open, metadataServers, scrapers, defaultCreateTags, defaultCreatePerformers, defaultCreateStudios });
+    setResetKey({
+      open,
+      metadataServers,
+      scrapers,
+      defaultCreateTags,
+      defaultCreatePerformers,
+      defaultCreateStudios,
+      defaultMarkOrganized,
+    });
     if (open) {
       const last = resetKey.open ? saved : loadIdentifyPreferences();
       setSaved(last);
       if (!resetKey.open) setDryRun(!last.applyByDefault);
       setSources(applySavedSources(buildIdentifySources(metadataServers, scrapers), last.sources));
-      setSetOrganized(last.markOrganized);
+      setSetOrganized(last.markOrganized ?? defaultMarkOrganized);
       setMinConfidence(last.minConfidence);
       setSkipSingleNamePerformers(last.skipSingleNamePerformers);
       setCreateTags(last.createTags ?? defaultCreateTags);
