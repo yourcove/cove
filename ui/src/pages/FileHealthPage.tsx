@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -231,6 +231,30 @@ export function FileHealthPage({ onNavigate }: Props) {
   });
   const issues = useMemo(() => issuesQuery.data?.items ?? [], [issuesQuery.data]);
   const totalPages = Math.max(1, Math.ceil((issuesQuery.data?.totalCount ?? 0) / pageSize));
+  // Handling every issue on the last page empties it, so the page in the URL can end up past the end. Pull it back to
+  // the last page that has issues. An issue whose fix is queued, running or failed is still listed, so it holds the page.
+  const [correctedUrl, setCorrectedUrl] = useState<UrlState | null>(null);
+  if (issuesQuery.isSuccess && !issuesQuery.isPlaceholderData && url.page > totalPages) {
+    const corrected = { ...url, page: totalPages };
+    setUrl(corrected);
+    setCorrectedUrl(corrected);
+  }
+  // Only a correction that still applies is written here: writing on every change could overwrite the address of a
+  // page navigated to, and React runs this again when it shows a page it had hidden.
+  useLayoutEffect(() => {
+    if (correctedUrl && correctedUrl === url) writeUrlState(correctedUrl);
+  }, [correctedUrl, url]);
+  useEffect(() => {
+    if (!correctedUrl) return;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // The page just left is cached as empty. It can fill again, and the cached result would then send the user
+    // straight back here.
+    queryClient.removeQueries({ queryKey: ["file-health", "issues"], type: "inactive" });
+    // The page now shown may come from the cache with the old total, whose pager still offers the page just left.
+    void queryClient.invalidateQueries({ queryKey: ["file-health", "issues"] }, { cancelRefetch: false });
+  }, [correctedUrl, queryClient]);
+  // An empty page kept on screen while another one loads says nothing about what is coming.
+  const awaitingIssues = issuesQuery.isLoading || (issuesQuery.isPlaceholderData && issues.length === 0);
   // Refetches while fixes run must not drop the selection; a new filter, page or page size starts afresh.
   const selectionResetKey = JSON.stringify([filter, url.page, pageSize]);
   const {
@@ -674,7 +698,7 @@ export function FileHealthPage({ onNavigate }: Props) {
         </nav>
       ) : null}
 
-      {issuesQuery.isLoading ? (
+      {awaitingIssues ? (
         <p className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading issues…
         </p>
