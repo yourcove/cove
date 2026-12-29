@@ -117,7 +117,7 @@ function scopePaths(option: string, paths: string[]): string[] {
   for (const path of paths) {
     if (!isServerAbsolutePath(path)) throw invalid(`${option} “${path}” is not an absolute path. Give the path as the Cove server sees it.`);
     // Cove trims trailing slashes and then ignores an empty path, which would search the whole library.
-    if (!path.replace(/[\\/]+$/, "")) throw invalid(`${option} cannot be the root folder. Omit it to search the whole library.`);
+    if (!path.trim().replace(/[\\/]+$/, "")) throw invalid(`${option} cannot be the root folder. Omit it to search the whole library.`);
   }
   return paths;
 }
@@ -145,22 +145,19 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-/** Whether Cove already said which permission is missing; some refusals have an empty body. */
-function namesMissingPermission(error: CliError): boolean {
-  const missing = record(error.details)?.missing;
-  return Array.isArray(missing) && missing.length > 0;
-}
-
-/** Replaces Cove's empty 403 and 404 answers with what they mean for a duplicate search. */
+/**
+ * Replaces Cove's empty 403 and its generic 404 with what they mean for a duplicate search. An
+ * answer that carries its own reason, or that a proxy sent, passes through.
+ */
 async function explained<T>(request: Promise<T>, messages: { forbidden?: string; missing?: string }): Promise<T> {
   try {
     return await request;
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    if (error.status === 403 && messages.forbidden && !namesMissingPermission(error)) {
-      throw new CliError("FORBIDDEN", messages.forbidden, { status: 403, details: error.details });
+    if (error.code === "HTTP_403" && error.details === undefined && messages.forbidden) {
+      throw new CliError("FORBIDDEN", messages.forbidden, { status: 403 });
     }
-    if (error.status === 404 && messages.missing) {
+    if (error.code === "HTTP_404" && messages.missing) {
       throw new CliError("DUPLICATE_SEARCH_NOT_FOUND", messages.missing, { status: 404 });
     }
     throw error;
@@ -177,8 +174,13 @@ function searchNotChangeable(id: string, groupId?: number): string {
 
 const PATHS_FORBIDDEN = "Not permitted (missing: files.read). Folder limits and path: keeper rules need permission to read file paths.";
 
+function hasPathRule(rules: DuplicateKeeperRule[]): boolean {
+  return rules.some(rule => rule.type === "path");
+}
+
 export async function startDuplicateSearch(client: CoveClient, body: Record<string, unknown>): Promise<{ searchId: string; jobId: string; candidateCount: number }> {
-  const started = record(await explained(client.post<unknown>("videos/duplicate-searches", body), { forbidden: PATHS_FORBIDDEN }));
+  const usesPaths = body.includePaths !== undefined || body.excludePaths !== undefined || hasPathRule((body.keeperRules ?? []) as DuplicateKeeperRule[]);
+  const started = record(await explained(client.post<unknown>("videos/duplicate-searches", body), usesPaths ? { forbidden: PATHS_FORBIDDEN } : {}));
   if (typeof started?.searchId !== "string" || typeof started.jobId !== "string") throw new CliError("INVALID_RESPONSE", "Cove returned an invalid duplicate search response.");
   return started as { searchId: string; jobId: string; candidateCount: number };
 }
@@ -192,6 +194,16 @@ export async function getDuplicateSearch(client: CoveClient, id: string): Promis
   const search = await explained(client.get<unknown>(`videos/duplicate-searches/${id}`), { missing: searchMissing(id) });
   if (!isDuplicateSearch(search)) throw new CliError("INVALID_RESPONSE", "Cove returned an invalid duplicate search.");
   return search;
+}
+
+/** Until a search completes its groups are missing or partial, which would read as "no duplicates". */
+async function getCompletedDuplicateSearch(client: CoveClient, id: string): Promise<DuplicateSearch> {
+  const search = await getDuplicateSearch(client, id);
+  if (search.status === "completed") return search;
+  const running = search.status === "pending" || search.status === "running";
+  throw new CliError("DUPLICATE_SEARCH_NOT_COMPLETED", running
+    ? `Duplicate search ${id} is still ${search.status}, so its groups are not ready. Run \`cove-cli duplicates show ${id}\` to check it.`
+    : `Duplicate search ${id} did not complete (${search.status}), so its groups are not reliable. Start a new search.`, { details: { searchId: id, status: search.status } });
 }
 
 /**
@@ -255,7 +267,7 @@ export interface DuplicateGroupQuery extends ResultWindowOptions {
   group: number[];
 }
 
-export async function listDuplicateGroups(client: CoveClient, searchId: string, options: DuplicateGroupQuery): Promise<{ items: DuplicateGroup[]; totalCount: number }> {
+export async function listDuplicateGroups(client: CoveClient, searchId: string, options: DuplicateGroupQuery): Promise<{ search: DuplicateSearch; items: DuplicateGroup[]; totalCount: number }> {
   const ids = [...new Set(options.group)];
   // Cove ignores the status when group IDs are given, and reads only the first 50 IDs.
   if (ids.length && options.status !== undefined) throw invalid("--group cannot be combined with --status. Groups chosen by ID are returned in any status.");
@@ -270,6 +282,7 @@ export async function listDuplicateGroups(client: CoveClient, searchId: string, 
   const perPage = Math.min(window.perPage, MAXIMUM_GROUPS_PER_REQUEST);
   query.set("perPage", String(perPage));
 
+  const search = await getCompletedDuplicateSearch(client, searchId);
   // Keyed by ID because a group can move between pages when choices change during the listing.
   const groups = new Map<number, DuplicateGroup>();
   let totalCount = 0;
@@ -286,13 +299,14 @@ export async function listDuplicateGroups(client: CoveClient, searchId: string, 
     const named = groups.size === totalCount ? `: ${missing.join(", ")}` : "";
     throw new CliError("DUPLICATE_GROUP_NOT_FOUND", `Some groups are not in duplicate search ${searchId}${named}.`, { details: { searchId, ...(named ? { groupIds: missing } : {}) } });
   }
-  return { items: [...groups.values()].slice(0, window.limit), totalCount };
+  return { search, items: [...groups.values()].slice(0, window.limit), totalCount };
 }
 
 /** The part of a group that scripts need. The full API objects also carry image URLs, which can hold access tokens. */
 export function compactDuplicateGroup(group: DuplicateGroup): Record<string, unknown> {
   return {
     id: group.id,
+    position: group.position,
     status: group.status,
     error: group.error ?? null,
     decisionSource: group.decisionSource ?? null,
@@ -360,7 +374,7 @@ export async function autoSelectDuplicateKeepers(client: CoveClient, searchId: s
   const result = record(await explained(client.request<unknown>(`videos/duplicate-searches/${searchId}/auto-select`, {
     method: "POST",
     body: JSON.stringify({ rules, ...(groupIds.length ? { groupIds } : {}), overwriteManual }),
-  }, true, AUTO_SELECT_TIMEOUT_MS), { forbidden: PATHS_FORBIDDEN, missing: searchNotChangeable(searchId) }));
+  }, true, AUTO_SELECT_TIMEOUT_MS), { ...(hasPathRule(rules) ? { forbidden: PATHS_FORBIDDEN } : {}), missing: searchNotChangeable(searchId) }));
   if (typeof result?.updatedGroupCount !== "number" || typeof result.changedGroupCount !== "number") throw new CliError("INVALID_RESPONSE", "Cove returned an invalid auto-select response.");
   return { searchId, updatedGroupCount: result.updatedGroupCount, changedGroupCount: result.changedGroupCount, ...(groupIds.length ? { requestedGroupCount: groupIds.length } : {}), overwriteManual, keeperRules: rules };
 }
@@ -377,10 +391,7 @@ export interface KeepResult {
 export async function keepDuplicates(client: CoveClient, searchId: string, groupId: number, options: { video: number[]; file: number[] }): Promise<KeepResult> {
   if (options.video.length && options.file.length) throw invalid("Use --video or --file, not both. A group holds either videos or the files of one video.");
   if (!options.video.length && !options.file.length) throw invalid("Name at least one copy to keep with --video <id> or --file <id>.");
-  const [search, { items: [group] }] = await Promise.all([
-    getDuplicateSearch(client, searchId),
-    listDuplicateGroups(client, searchId, { group: [groupId] }),
-  ]);
+  const { search, items: [group] } = await listDuplicateGroups(client, searchId, { group: [groupId] });
   if (!group) throw new CliError("DUPLICATE_GROUP_NOT_FOUND", `Group ${groupId} is not in duplicate search ${searchId}.`);
   // The match type decides, because a file group whose files are all gone lists no file IDs.
   const holdsFiles = search.matchType === "files";

@@ -1230,7 +1230,8 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
   const collectIds = (option: string) => (value: string, previous: number[]): number[] => [...previous, positiveInteger(option, 2_147_483_647)(value)];
   const keeperRuleHelp = `
 Keeper rules:
-  Rules run in order. The first rule where the copies differ picks the keeper.
+  Rules run in order. Each rule keeps only the best copies, and the next rule decides
+  between those that are left.
   resolution     highest resolution       size-largest   largest file
   duration       longest duration         size-smallest  smallest file
   bitrate        highest bitrate          metadata       most metadata
@@ -1266,6 +1267,8 @@ Match types:
   files        Files on one video: videos with more than one file
 ${keeperRuleHelp}
   Without --keeper-rule: resolution, duration, bitrate, metadata, engagement, date-oldest.
+
+--include and --exclude also leave out videos that have no files.
 
 A search keeps running on the server if you stop waiting. Cove deletes it after 7 days.`)
     .action(async (options: DuplicateSearchOptions & { wait?: boolean; interval: number }, command: Command) => {
@@ -1303,7 +1306,7 @@ A search keeps running on the server if you stop waiting. Cove deletes it after 
   });
   withExamples(duplicates.command("delete <search>").description("Delete a finished duplicate search and its groups").requiredOption("--yes", "confirm deletion"), [
     "cove-cli duplicates delete 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --yes",
-  ]).addHelpText("after", "\nThis deletes no videos or files, and groups marked as not duplicates stay marked. Cove refuses\nto delete a search that is still running: cancel its job first with `cove-cli jobs cancel`.")
+  ]).addHelpText("after", "\nThis deletes no videos or files, and groups marked as not duplicates stay marked. Cove refuses\nto delete a search that is still running: cancel its job first with `cove-cli jobs cancel`.\nIt also refuses while groups are being resolved.")
     .action(async (reference: string, _options, command: Command) => {
       const global = globals(command);
       const id = duplicateSearchId(reference);
@@ -1315,14 +1318,14 @@ A search keeps running on the server if you stop waiting. Cove deletes it after 
     .option("--page <number>", "return one result page (default: 1)", positiveInteger("--page"))
     .option("--per-page <number>", "results per page, 1–50 (default: 25)", positiveInteger("--per-page", MAXIMUM_GROUPS_PER_REQUEST))
     .addOption(setCompletionChoices(new Option("--status <status>", "groups to list; unresolved includes failed (default: unresolved)").choices([...DUPLICATE_GROUP_STATUSES]), DUPLICATE_GROUP_STATUSES))
-    .addOption(setCompletionChoices(new Option("--sort-by <order>", "position, reclaimable (most space to free), largest, members (most copies) or recent (default: position)").choices([...DUPLICATE_GROUP_SORTS]), DUPLICATE_GROUP_SORTS))
+    .addOption(setCompletionChoices(new Option("--sort-by <order>", "position, reclaimable (most space to free), largest (largest files), members (most copies) or recent (recently resolved) (default: position)").choices([...DUPLICATE_GROUP_SORTS]), DUPLICATE_GROUP_SORTS))
     .option("--query <text>", "match titles, file names, paths, studios, performers and tags")
     .option("--group <id>", `list only this group, in any status (repeatable, max ${MAXIMUM_GROUPS_PER_REQUEST}; not with --status)`, collectIds("--group"), [])
     .option("--full", "with --json or --output jsonl, print the unchanged API objects"), [
     "cove-cli duplicates groups 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --sort-by reclaimable",
     "cove-cli duplicates groups 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --status all --unlimited --output jsonl",
     "cove-cli duplicates groups 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --group 12 --json",
-  ]).addHelpText("after", "\nWarning: the objects from --full contain image URLs that can carry access tokens. Do not share\nthem or write them to logs. The default JSON leaves these URLs out.")
+  ]).addHelpText("after", "\nThe web UI numbers the groups of a search from 1. Commands take the group ID, which is a different\nnumber; the output shows both. In JSON, the number in the web UI is position + 1.\n\nWarning: the objects from --full contain image URLs that can carry access tokens. Do not share\nthem or write them to logs. The default JSON leaves these URLs out.")
     .action(async (reference: string, options: DuplicateGroupQuery & { full?: boolean }, command: Command) => {
       const global = globals(command);
       const id = duplicateSearchId(reference);
@@ -1331,7 +1334,7 @@ A search keeps running on the server if you stop waiting. Cove deletes it after 
       const { items, totalCount } = await listDuplicateGroups(client, id, options);
       const records = options.full ? items : items.map(compactDuplicateGroup);
       const summary = options.group.length ? undefined : duplicateGroupStatusLabel(options.status ?? "unresolved");
-      print({ groups: records, totalCount }, global, () => renderDuplicateGroups(items, renderFor(global, listRenderContext(client.server, totalCount, options, 25, false, summary))), records);
+      print({ groups: records, totalCount }, global, () => renderDuplicateGroups(items, renderFor(global, listRenderContext(client.server, totalCount, options, options.group.length && options.page === undefined && options.perPage === undefined ? false : 25, false, summary))), records);
     });
   withExamples(duplicates.command("auto-select <search>").description("Choose keepers by rule for the groups to review")
     .addOption(keeperRuleOption())
@@ -1370,8 +1373,8 @@ ones, also when --group limits which groups are updated.`)
     withExamples(duplicates.command(`${name} <search> <group>`).description(ignored ? "Mark a group as not duplicates" : "Return a group marked as not duplicates to review"), [
       `cove-cli duplicates ${name} 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 12`,
     ]).addHelpText("after", ignored
-      ? "\nLater searches do not group these copies together again. The mark stays when the search is deleted\nor expires, so to undo it, run `unignore` before then."
-      : "\nLater searches can group these copies together again.")
+      ? "\nLater searches no longer match these copies with each other, but another copy that matches them can\nstill bring them into one group. For the files of one video, the web UI calls this Keep all files. The mark stays when the search is deleted\nor expires, so to undo it, run `unignore` before then."
+      : "\nLater searches can match these copies with each other again.")
       .action(async (reference: string, group: string, _options, command: Command) => {
         const global = globals(command);
         const id = duplicateSearchId(reference);

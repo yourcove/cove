@@ -391,6 +391,8 @@ export interface DuplicateSearchListItem extends CoveRecord {
 /** Holds separate videos, or, in a files search, one video whose files under review are in fileIds. */
 export interface DuplicateGroup extends CoveRecord {
   id: number;
+  /** Zero-based; the web UI numbers groups by position + 1, not by ID. */
+  position: number;
   status: string;
   error?: string | null;
   decisionSource?: string | null;

@@ -46,7 +46,11 @@ async function fakeCove(routes: Record<string, (request: RecordedRequest) => Res
     const text = await request.text();
     const recorded = { method: request.method, path: pathname.replace(ROOT, ""), query: Object.fromEntries(searchParams), ...(text ? { body: JSON.parse(text) } : {}) };
     requests.push(recorded);
-    return routes[`${recorded.method} ${recorded.path}`]?.(recorded) ?? json({ title: "Not Found", status: 404 }, 404);
+    const route = routes[`${recorded.method} ${recorded.path}`];
+    if (route) return route(recorded);
+    // A test that lists groups needs a completed search behind them.
+    if (recorded.method === "GET" && recorded.path === `/${SEARCH}` && routes[`GET /${SEARCH}/groups`]) return json(search);
+    return json({ title: "Not Found", status: 404 }, 404);
   });
   return { env: await resources.cliEnvironment({ server: url, token: "test-token" }), requests };
 }
@@ -124,6 +128,7 @@ describe("duplicates search", () => {
       [["--match-type", "title", "--duration-diff", "4"], "only to --match-type phash"],
       [["--include", "videos"], "not an absolute path"],
       [["--exclude", "/"], "cannot be the root folder"],
+      [["--include", "/ "], "cannot be the root folder"],
       [["--keeper-rule", "quality"], "Unknown keeper rule “quality”"],
     ];
     await Promise.all(cases.map(async ([args, message]) => {
@@ -132,6 +137,18 @@ describe("duplicates search", () => {
       expect(errorOf(result.stderr).message).toContain(message);
     }));
     expect(requests).toEqual([]);
+  });
+
+  test("names files.read only for an empty 403 to a request with paths", async () => {
+    const run = async (response: () => Response, ...args: string[]): Promise<ReturnType<typeof errorOf>> => {
+      const { env } = await fakeCove({ "POST ": response });
+      return errorOf((await runCli(["duplicates", "search", ...args, "--json"], { env })).stderr);
+    };
+    const empty = (): Response => new Response(null, { status: 403 });
+    expect((await run(empty, "--include", "/media/videos/a")).message).toContain("missing: files.read");
+    expect((await run(empty, "--keeper-rule", "path:/sorted/")).message).toContain("missing: files.read");
+    expect((await run(empty)).code).toBe("HTTP_403");
+    expect(await run(() => json({ code: "LOCKED", message: "Access is locked." }, 403), "--include", "/media/videos/a")).toMatchObject({ code: "LOCKED", message: "Access is locked." });
   });
 
   test("--wait polls until the search completes and prints its summary", async () => {
@@ -175,7 +192,7 @@ describe("duplicates groups", () => {
     const parsed = JSON.parse(compact.stdout);
     expect(parsed.totalCount).toBe(2);
     expect(parsed.groups[0]).toEqual({
-      id: 12, status: "unresolved", error: null, decisionSource: "auto", decisionRule: "resolution", reclaimableBytes: 608_174_080, keepVideoIds: [101], keptElsewhereVideoIds: [], fileIds: [], keepFileIds: [],
+      id: 12, position: 0, status: "unresolved", error: null, decisionSource: "auto", decisionRule: "resolution", reclaimableBytes: 608_174_080, keepVideoIds: [101], keptElsewhereVideoIds: [], fileIds: [], keepFileIds: [],
       videos: [
         { id: 101, title: "Harbor Walk", files: [{ id: 9101, path: "/media/videos/sorted/harbor-walk.mp4", width: 1920, height: 1080, duration: 1450, bitRate: 8_100_000, frameRate: 25, videoCodec: "h264", size: 1_610_612_736, primary: true }] },
         { id: 102, title: null, files: [{ id: 9102, path: "/media/videos/incoming/harbor-walk-720.mp4", width: 1280, height: 720, duration: 1450, bitRate: 3_200_000, frameRate: 25, videoCodec: "h264", size: 608_174_080, primary: true }] },
@@ -189,6 +206,9 @@ describe("duplicates groups", () => {
     const full = await runCli(["duplicates", "groups", SEARCH, "--full", "--json"], { env });
     expect(JSON.parse(full.stdout)).toEqual({ groups: [videoGroup, fileGroup], totalCount: 2 });
 
+    const fullLines = await runCli(["duplicates", "groups", SEARCH, "--full", "--output", "jsonl"], { env });
+    expect(fullLines.stdout.trim().split("\n").map(line => JSON.parse(line))).toEqual([videoGroup, fileGroup]);
+
     const human = await runCli(["duplicates", "groups", SEARCH, "--full"], { env });
     expect(human.exitCode).toBe(2);
   });
@@ -197,10 +217,10 @@ describe("duplicates groups", () => {
     const { env } = await fakeCove({ [groupsRoute]: () => json(page([{ ...videoGroup, keptElsewhereVideoIds: [102] }, { ...videoGroup, id: 14, status: "failed", error: "The file is in use.", decisionRule: "tiebreak" }])) });
     const { stdout } = await runCli(["duplicates", "groups", SEARCH, "--no-color"], { env });
     expect(stdout).toContain("To review");
-    expect(stdout).toContain("Group 12 · 2 videos · Auto: highest resolution · 580 MB reclaimable");
+    expect(stdout).toContain("Group 12 · no. 1 in the web UI · 2 videos · Auto: highest resolution · 580 MB reclaimable");
     expect(stdout).toContain("  KEEP  video 101  1920×1080  24:10  8.1 Mbps  H.264  1.5 GB\n        /media/videos/sorted/harbor-walk.mp4\n");
     expect(stdout).toContain("        video 102  1280×720   24:10  3.2 Mbps  H.264  580 MB  kept in another group\n        /media/videos/incoming/harbor-walk-720.mp4");
-    expect(stdout).toContain("Group 14 · 2 videos · Failed · Auto: all rules tied");
+    expect(stdout).toContain("Group 14 · no. 1 in the web UI · 2 videos · Failed · Auto: all rules tied");
     expect(stdout).toContain("Error: The file is in use.");
   });
 
@@ -218,7 +238,7 @@ describe("duplicates groups", () => {
   test("human output lists the files under review of a file group and marks the primary one", async () => {
     const { env } = await fakeCove({ [groupsRoute]: () => json(page([fileGroup])) });
     const { stdout } = await runCli(["duplicates", "groups", SEARCH, "--no-color"], { env });
-    expect(stdout).toContain("Group 13 · 2 files on video 57 · Chosen by you · 454 MB reclaimable");
+    expect(stdout).toContain("Group 13 · no. 2 in the web UI · 2 files on video 57 · Chosen by you · 454 MB reclaimable");
     expect(stdout).toMatch(/KEEP {2}file 9001 +3840×2160 .*HEVC +1\.5 GB\n/);
     expect(stdout).toMatch(/ {8}file 9002 .*454 MB +primary\n/);
     expect(stdout).not.toContain("garden-new.mp4");
@@ -235,7 +255,7 @@ describe("duplicates groups", () => {
     const read = async (...args: string[]): Promise<{ ids: number[]; queries: Record<string, string>[] }> => {
       requests.length = 0;
       const result = await runCli(["duplicates", "groups", SEARCH, ...args, "--json"], { env });
-      return { ids: JSON.parse(result.stdout).groups.map((group: { id: number }) => group.id), queries: requests.map(request => request.query) };
+      return { ids: JSON.parse(result.stdout).groups.map((group: { id: number }) => group.id), queries: requests.filter(request => request.path.endsWith("/groups")).map(request => request.query) };
     };
     expect(await read()).toMatchObject({ ids: { length: 25 }, queries: [{ status: "unresolved", page: "1", perPage: "25" }] });
     const limited = await read("--limit", "60", "--status", "all", "--sort-by", "reclaimable", "--query", "harbor");
@@ -249,11 +269,30 @@ describe("duplicates groups", () => {
     const { env, requests } = await fakeCove({ [groupsRoute]: () => json(page([videoGroup])) });
     const found = await runCli(["duplicates", "groups", SEARCH, "--group", "12", "--json"], { env });
     expect(found.exitCode).toBe(0);
-    expect(requests[0]!.query).toEqual({ ids: "12", page: "1", perPage: "1" });
+    expect(requests.at(-1)!.query).toEqual({ ids: "12", page: "1", perPage: "1" });
 
     const missing = await runCli(["duplicates", "groups", SEARCH, "--group", "12", "--group", "99", "--json"], { env });
     expect(missing.exitCode).toBe(1);
     expect(errorOf(missing.stderr)).toMatchObject({ code: "DUPLICATE_GROUP_NOT_FOUND", details: { groupIds: [99] } });
+  });
+
+  test("many --group IDs are shown as one list", async () => {
+    const groups = Array.from({ length: 30 }, (_, index) => ({ ...videoGroup, id: index + 1 }));
+    const { env } = await fakeCove({ [groupsRoute]: () => json(page(groups)) });
+    const { stdout } = await runCli(["duplicates", "groups", SEARCH, ...groups.flatMap(group => ["--group", String(group.id)]), "--no-color"], { env });
+    expect(stdout).toContain("1-30 of 30");
+    expect(stdout).not.toContain("Page 1/");
+  });
+
+  test("fails for a search that has not completed instead of listing no groups", async () => {
+    for (const status of ["running", "failed"]) {
+      const { env, requests } = await fakeCove({ [`GET /${SEARCH}`]: () => json({ ...search, status }), [groupsRoute]: () => json(page([])) });
+      const result = await runCli(["duplicates", "groups", SEARCH, "--json"], { env });
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(errorOf(result.stderr)).toMatchObject({ code: "DUPLICATE_SEARCH_NOT_COMPLETED", details: { status } });
+      expect(requests).toHaveLength(1);
+    }
   });
 
   test("rejects combinations and values that Cove would ignore", async () => {
@@ -319,6 +358,13 @@ describe("duplicates keep", () => {
     expect([videos, files, ignored].flatMap(cove => writes(cove.requests))).toEqual([]);
   });
 
+  test("reports a group that is not in the search", async () => {
+    const { env, requests } = await fakeCove({ [`GET /${SEARCH}/groups`]: () => json(page([])) });
+    const result = await runCli(["duplicates", "keep", SEARCH, "99", "--video", "101", "--json"], { env });
+    expect(errorOf(result.stderr).code).toBe("DUPLICATE_GROUP_NOT_FOUND");
+    expect(writes(requests)).toEqual([]);
+  });
+
   test("explains an empty 403 and passes a conflict on", async () => {
     const hidden = await fakeCove(routes("fingerprint", videoGroup, () => new Response(null, { status: 403 })));
     const forbidden = await runCli(["duplicates", "keep", SEARCH, "12", "--video", "101", "--json"], { env: hidden.env });
@@ -376,15 +422,17 @@ test("ignore and unignore use POST and DELETE and name a missing permission", as
 
 test("list and show print searches", async () => {
   const item = { id: SEARCH, matchType: "phash", distance: 4, status: "completed", groupCount: 2, videoCount: 4, unresolvedCount: 1, scoped: true, createdAt: "2026-07-01T10:00:00Z", completedAt: null };
-  const { env, requests } = await fakeCove({ "GET ": () => json([item]), [`GET /${SEARCH}`]: () => json({ ...search, includePaths: ["/media/videos/a"] }) });
+  const files = { ...item, id: "00000000-0000-4000-8000-0000000000f1", matchType: "files", groupCount: 5, videoCount: 5, unresolvedCount: 3, scoped: false };
+  const { env, requests } = await fakeCove({ "GET ": () => json([item, files]), [`GET /${SEARCH}`]: () => json({ ...search, includePaths: ["/media/videos/a"], keeperRules: [{ type: "path", values: ["/sorted/", "/archive/"] }, ...search.keeperRules] }) });
   const list = await runCli(["duplicates", "list", "--no-color"], { env });
   expect(list.stdout).toContain(SEARCH);
-  expect(list.stdout).toContain("Looks the same");
+  expect(list.stdout).toMatch(/Looks the same +Limited +completed +2 +1 /);
+  expect(list.stdout).toMatch(/Files on one video +All +completed +5 +3 /);
   expect(requests[0]!.query).toEqual({ limit: "10" });
-  expect(JSON.parse((await runCli(["duplicates", "list", "--limit", "50", "--json"], { env })).stdout)).toEqual({ searches: [item] });
+  expect(JSON.parse((await runCli(["duplicates", "list", "--limit", "50", "--json"], { env })).stdout)).toEqual({ searches: [item, files] });
 
   const show = await runCli(["duplicates", "show", SEARCH, "--no-color"], { env });
-  expect(show.stdout).toContain("codec:av1,hevc → resolution");
+  expect(show.stdout).toContain("path:/sorted/ → path:/archive/ → codec:av1,hevc → resolution");
   expect(show.stdout).toContain("580 MB in 1 video");
   expect(show.stdout).toMatch(/Compared +40 videos/);
   expect(show.stdout).toContain("/media/videos/a");
@@ -395,6 +443,9 @@ test("delete needs --yes, and a running search is refused with the job to cancel
   expect((await runCli(["duplicates", "delete", SEARCH], { env })).exitCode).toBe(2);
   expect(requests).toEqual([]);
   expect(JSON.parse((await runCli(["duplicates", "delete", SEARCH, "--yes", "--json"], { env })).stdout)).toEqual({ id: SEARCH, deleted: true });
+
+  const resolving = await fakeCove({ [`DELETE /${SEARCH}`]: () => json({ message: "Wait for queued groups." }, 409), [`GET /${SEARCH}`]: () => json(search) });
+  expect(errorOf((await runCli(["duplicates", "delete", SEARCH, "--yes", "--json"], { env: resolving.env })).stderr).message).toBe("Wait for queued groups.");
 
   const running = await fakeCove({ [`DELETE /${SEARCH}`]: () => json({ message: "Cancel the running search." }, 409), [`GET /${SEARCH}`]: () => json({ ...search, status: "running" }) });
   const refused = await runCli(["duplicates", "delete", SEARCH, "--yes", "--json"], { env: running.env });

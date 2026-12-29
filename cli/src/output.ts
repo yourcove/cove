@@ -622,7 +622,11 @@ function codec(value: unknown): string {
 
 function keeperRuleSummary(rules: DuplicateKeeperRule[]): string {
   if (!rules.length) return "None";
-  return rules.map(rule => rule.values?.length ? `${clean(rule.type)}:${rule.values.map(clean).join(",")}` : clean(rule.type)).join(" → ");
+  // Written as --keeper-rule takes them: codecs share one option, and each path text has its own.
+  return rules.flatMap(rule => {
+    if (!rule.values?.length) return [clean(rule.type)];
+    return rule.type === "path" ? rule.values.map(value => `path:${clean(value)}`) : [`${clean(rule.type)}:${rule.values.map(clean).join(",")}`];
+  }).join(" → ");
 }
 
 function duplicateDecision(group: DuplicateGroup): string {
@@ -640,7 +644,8 @@ export function renderDuplicateSearches(items: DuplicateSearchListItem[], contex
   const columns: Column<DuplicateSearchListItem>[] = [
     // The ID is the only way to name a search, so it is never shortened.
     { label: "SEARCH ID", width: 36, value: item => item.id },
-    { label: "MATCH", width: 18, value: item => `${DUPLICATE_MATCH_LABELS[item.matchType] ?? item.matchType}${item.scoped ? " (limited)" : ""}` },
+    { label: "MATCH", width: 18, value: item => DUPLICATE_MATCH_LABELS[item.matchType] ?? item.matchType },
+    { label: "SCOPE", width: 7, value: item => item.scoped ? "Limited" : "All" },
     { label: "STATUS", width: 11, value: item => item.status },
     { label: "GROUPS", width: 6, value: item => formatCount(item.groupCount) },
     { label: "TO REVIEW", width: 9, value: item => formatCount(item.unresolvedCount) },
@@ -701,6 +706,7 @@ function renderDuplicateGroup(group: DuplicateGroup, paint: UiPalette): string {
     ? `${countLabel(group.fileIds.length, "file", "files")} on video ${group.videos[0]?.id ?? "—"}`
     : `${countLabel(group.videos.length, "video", "videos")}`;
   const summary = [
+    `no. ${formatCount(group.position + 1)} in the web UI`,
     subject,
     ...(group.status === "unresolved" ? [] : [duplicateGroupStatusLabel(group.status)]),
     duplicateDecision(group),
