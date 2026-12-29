@@ -1340,7 +1340,7 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
       const result = await client.get<unknown>(apiPathWithParams(path, options.param));
       print(result, global, () => renderGeneric("API response", result), genericRecords(result));
     });
-  for (const method of ["post", "put", "delete"] as const) {
+  for (const method of ["post", "put", "patch", "delete"] as const) {
     let mutation = api.command(`${method} <path>`).description(`Make an authenticated ${method.toUpperCase()} request under /api`)
       .option("--param <name=value>", "append a query parameter (repeatable)", queryPair, [])
       .option("--data <json>", "JSON request body")
@@ -1350,6 +1350,7 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
     const examples = {
       post: ["cove-cli api post videos/42/image --file cover.jpg", "cove-cli api post metadata/scan --data '{\"paths\":[\"/media/videos/incoming\"]}' --json"],
       put: ["cove-cli api put videos/42 --data '{\"organized\":true}'"],
+      patch: ["cove-cli api patch system/log-level --data '{\"level\":\"Debug\"}'"],
       delete: ["cove-cli api delete videos/42/image --yes"],
     };
     withExamples(mutation, examples[method]).action(async (path: string, options: { param: string[]; data?: string; file?: string; field: string }, command: Command) => {

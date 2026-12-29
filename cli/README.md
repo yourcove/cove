@@ -131,6 +131,7 @@ For endpoints without a dedicated command, `api` sends authenticated requests un
 ```sh
 cove-cli api get videos/42
 cove-cli api put videos/42 --data '{"organized":true}'
+cove-cli api patch system/log-level --data '{"level":"Debug"}'
 cove-cli api post studios/9/image --file logo.png
 cove-cli api delete videos/42/image --yes
 ```
