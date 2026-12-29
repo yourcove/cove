@@ -79,7 +79,7 @@ export function EnterVrButton({
   transport,
   timeline,
   smoothSource,
-  depthTracks,
+  about,
   controls,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -91,8 +91,8 @@ export function EnterVrButton({
   timeline?: TimelineDetails;
   /** The address of the file being played as it is; null while it is being converted for the browser. */
   smoothSource?: string | null;
-  /** Where extensions may have a depth track for the file, which shows a flat video in 3D. */
-  depthTracks?: readonly string[];
+  /** Which video and file this is, for what extensions add in the headset. */
+  about?: { videoId: number; fileId?: number };
   /** What the panel in the headset offers besides playback. */
   controls?: ViewerControls;
 }) {
@@ -108,21 +108,19 @@ export function EnterVrButton({
   const transportRef = useRef(transport);
   const timelineRef = useRef(timeline);
   const smoothSourceRef = useRef(smoothSource);
-  const depthTracksRef = useRef(depthTracks);
   const controlsRef = useRef(controls);
   useLayoutEffect(() => {
     transportRef.current = transport;
     timelineRef.current = timeline;
     smoothSourceRef.current = smoothSource;
-    depthTracksRef.current = depthTracks;
     controlsRef.current = controls;
-  }, [transport, timeline, smoothSource, depthTracks, controls]);
+  }, [transport, timeline, smoothSource, controls]);
   const playbackOptions = () => ({
     title,
     element: () => videoRef.current,
     timeline: () => timelineRef.current ?? {},
     smoothSource: () => smoothSourceRef.current ?? null,
-    depthTracks: () => depthTracksRef.current ?? [],
+    about,
     controls: () => controlsRef.current ?? {},
     transport: transportRef.current
       ? {

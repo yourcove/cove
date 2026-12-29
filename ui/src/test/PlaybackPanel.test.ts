@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  DEPTH_LEVELS,
   markAt,
   PANEL_HEIGHT,
   PANEL_WIDTH,
@@ -9,6 +8,7 @@ import {
   SHARPNESS_LEVELS,
   starsAt,
 } from "../vr/playbackPanel";
+import type { ImmersiveButton } from "../vr/immersiveAddons";
 import { StereoFocus } from "../vr/stereoFocus";
 
 describe("VR playback panel", () => {
@@ -55,29 +55,36 @@ describe("VR playback panel", () => {
     expect(buttonsOf(panel(false))).toEqual(["sharpness", "zoomReset"]);
   });
 
-  it("offers 3D for a video with a depth track, says when it fails and remembers the strength", () => {
-    let depth: "failed" | "ready" | null = null;
-    const settings = new PlaybackSettings();
-    const target = new PlaybackPanel(
+  it("has room for extensions' buttons, below the others when they do not fit", () => {
+    let addons: ImmersiveButton[] = [];
+    const panel = new PlaybackPanel(
       {
         paused: () => false,
         currentTime: () => 0,
         duration: () => 100,
         filmedStereo: false,
         backHint: () => "B",
-        depth: () => depth,
+        smooth: () => "on",
+        addons: () => addons,
       },
-      settings,
+      new PlaybackSettings(),
       new StereoFocus(),
     );
-    expect(buttonsOf(target)).toEqual(["sharpness"]);
-    depth = "failed";
-    expect(buttonsOf(target)).toEqual(["depth", "sharpness"]);
-    depth = "ready";
-    expect(DEPTH_LEVELS[settings.depth].label).toBe("medium");
-    settings.nextDepth();
-    settings.nextDepth();
-    expect(DEPTH_LEVELS[new PlaybackSettings().depth].label).toBe("off");
+    const at = (row: number) => {
+      const found = new Set<string>();
+      for (let x = 0; x <= PANEL_WIDTH; x += 5) {
+        const target = panel.targetAt(x / PANEL_WIDTH, (352 + 30 + row * 72) / PANEL_HEIGHT);
+        if (target?.kind === "button") found.add(target.button);
+      }
+      return [...found];
+    };
+    expect(at(0)).toEqual(["sharpness", "smooth"]);
+    addons = [{ id: "0:a", label: "A", press: () => {} }];
+    expect(at(0)).toEqual(["sharpness", "smooth", "addon:0:a"]);
+    expect(at(1)).toEqual([]);
+    addons = [1, 2, 3, 4].map((n) => ({ id: `0:${n}`, label: "B", width: 200, press: () => {} }));
+    expect(at(0)).toEqual(["sharpness", "smooth"]);
+    expect(at(1)).toEqual(["addon:0:1", "addon:0:2", "addon:0:3", "addon:0:4"]);
   });
 
   it("opens and closes with A, also over a paused video", () => {

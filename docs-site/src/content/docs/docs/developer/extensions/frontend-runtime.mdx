@@ -47,9 +47,6 @@ so media layers are available, then hands a video off with
 layers until the viewer presses B/Y, then the previous layers are restored and `onExit` runs. Pause
 your own rendering meanwhile (with three.js, `renderer.setAnimationLoop(null)`).
 
-To show a flat video in 3D, pass `depthTracks`, a function that returns the addresses where a
-[depth track](../ui-extension-points/#depth-tracks-for-flat-videos) may be.
-
 To open a video's page in the browser while the headset keeps the session, hand the session over instead:
 `offerSessionHandoff(session, { onReturn })`, then navigate to the video (`onNavigate({ page: "video", id })`).
 The page's player claims the session and plays into it; when the viewer presses back (B or the stick click) it restores the
@@ -74,6 +71,77 @@ is ended first; a second concurrent request otherwise fails or hangs on desktop 
 WebXR needs a secure context. `localhost` qualifies; a headset reaching Cove by LAN address needs
 Cove's HTTPS listener (`Cove:HttpsPort`). `getImmersiveVrSupport()` reports
 `reason: "insecure-context"` when that is what is missing.
+
+### Adding to the headset player
+
+`registerImmersiveAddon` adds to every video played in the headset. An add-on can put buttons on the control
+panel and change how the picture is drawn. Register it in your bundle's `onLoad` and take it away in `onUnload`:
+
+```ts
+import { registerImmersiveAddon } from "@cove/runtime/webxr";
+
+let mirrored = false;
+let remove: (() => void) | undefined;
+
+export default {
+  onLoad() {
+    remove = registerImmersiveAddon({
+      name: "Mirror",
+      attach: ({ videoId, fileId, vr }) => ({
+        buttons: () => [
+          {
+            id: "mirror",
+            label: mirrored ? "Mirror: on" : "Mirror: off",
+            on: mirrored,
+            press: () => (mirrored = !mirrored),
+          },
+        ],
+        effect: {
+          shader: `
+            uniform float u_mirror;
+            vec2 effectPlace(vec2 at, float eye) {
+              return vec2(mix(at.x, 1.0 - at.x, u_mirror), at.y);
+            }`,
+          start(gl, program) {
+            const mirror = gl.getUniformLocation(program, "u_mirror");
+            return { prepare: () => gl.uniform1f(mirror, mirrored ? 1 : 0) };
+          },
+        },
+      }),
+    });
+  },
+  onUnload: () => remove?.(),
+};
+```
+
+- `attach` runs when a video starts in the headset. Return `null` when there is nothing to add. `dispose`, if you
+  return it, runs when the video stops.
+- `buttons` is read again on every redraw of the panel, so labels can change and buttons can come and go.
+- `effectPlace` says which spot of the picture to show at `at`. Both go from (0, 0) in the upper left to (1, 1) in
+  the lower right of the picture for one eye. `eye` is 0 for the left and 1 for the right.
+- `prepare` runs before every headset frame. Set uniforms and textures there, on texture units 1 to 7. Keep it
+  short, since a late frame is visible in a headset. When `wantsPictureTime` returns true, `pictureTime` is the
+  time of the exact picture drawn, for effects that go with the video's content.
+- Only one effect can be active. An add-on that fails, or that brings a second effect, is dropped: the video plays
+  on without it, and the panel shows its name with **failed**.
+
+Players in extensions should pass `about: { videoId, fileId }` to `startImmersiveVideo` or `playVideoInSession`, so
+that add-ons know which video it is.
+
+### Adding to the video list in the headset
+
+The list's **Showing** button goes from VR videos to all videos. `registerVrListChoice` adds a choice in between, for
+the videos that match one of your [extension-owned filters](../ui-extension-points/#extension-owned-list-predicates):
+
+```ts
+import { registerVrListChoice } from "@cove/runtime/webxr";
+
+const remove = registerVrListChoice({
+  id: "com.example.favourites.recent",
+  label: "recent",
+  criterion: { extensionId: "com.example.favourites", filterId: "recent", modifier: "equals", value: true },
+});
+```
 
 ## Authenticated API requests
 

@@ -1,4 +1,4 @@
-import type { PaginatedResponse, Video } from "../api/types";
+import type { ExtensionFilterCriterion, PaginatedResponse, Video } from "../api/types";
 
 /**
  * A video list the headset can show: the same items, page and page size the browser's list shows.
@@ -15,10 +15,21 @@ export interface VrListSource {
   /** The list's current page and page size, so the wall starts near where the browser is. */
   page: number;
   perPage: number;
-  /** Fetches a page exactly as the browser's list would, or restricted to VR videos when asked. */
-  fetchPage: (page: number, perPage: number, vrOnly: boolean) => Promise<PaginatedResponse<Video>>;
+  /** Fetches a page exactly as the browser's list would, or with its video filter narrowed when asked. */
+  fetchPage: (page: number, perPage: number, narrow: NarrowFilter | null) => Promise<PaginatedResponse<Video>>;
   /** Moves the browser's list to the page the headset moved to. */
   setPage?: (page: number) => void;
+}
+
+/** Restricts a video object filter further. */
+export type NarrowFilter = <T extends Record<string, unknown>>(objectFilter: T) => T;
+
+/** One of the things the wall's "Showing" button goes through. */
+export interface VrListChoice {
+  id: string;
+  /** Shown after "Showing:", so keep it to a word or two. */
+  label: string;
+  narrow: NarrowFilter | null;
 }
 
 interface RegisteredList {
@@ -91,4 +102,37 @@ export function vrOnlyFilter<T extends Record<string, unknown>>(
   objectFilter: T,
 ): T & { isVrCriterion: { value: boolean } } {
   return { ...objectFilter, isVrCriterion: { value: true } };
+}
+
+/**
+ * Adds a choice to the "Showing" button of the video list in the headset: the videos that match a filter the
+ * extension also offers in the browser. Returns what takes the choice away again.
+ */
+export function registerVrListChoice(choice: {
+  /** Unique among all choices; start it with the extension's id. */
+  id: string;
+  label: string;
+  criterion: ExtensionFilterCriterion;
+}): () => void {
+  const added: VrListChoice = {
+    id: choice.id,
+    label: choice.label,
+    narrow: (objectFilter) => {
+      const others = (objectFilter as { extensionCriteria?: ExtensionFilterCriterion[] }).extensionCriteria ?? [];
+      return { ...objectFilter, extensionCriteria: [...others, choice.criterion] };
+    },
+  };
+  addedChoices.add(added);
+  return () => void addedChoices.delete(added);
+}
+
+const addedChoices = new Set<VrListChoice>();
+
+/** VR videos first, then what extensions added, then everything. */
+export function vrListChoices(): VrListChoice[] {
+  return [
+    { id: "vr", label: "VR only", narrow: vrOnlyFilter },
+    ...addedChoices,
+    { id: "all", label: "all videos", narrow: null },
+  ];
 }

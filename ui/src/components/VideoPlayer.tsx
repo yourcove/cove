@@ -38,11 +38,9 @@ import { EnterVrButton } from "./EnterVrButton";
 import { ExtensionErrorBoundary } from "./ExtensionErrorBoundary";
 import { playsDirectFormat, type VideoEngineElement, type VideoEngineProps, type VideoStreamKind } from "./VideoEngine";
 import { useVideoEngines, type ResolvedVideoEngine } from "./useVideoEngines";
-import { depthTrackUrl } from "../vr/depthTrack";
 import { FLAT_VR } from "../vr/immersiveVideo";
 import { createPlaybackTracker, trackInteraction, type PlaybackTrackingTarget } from "../utils/interactionTracking";
 import { useAppConfig } from "../state/AppConfigContext";
-import { useExtensions } from "../extensions/ExtensionLoader";
 import { ExtensionSlot, useHasExtensionSlot, type SlotEntry } from "../router/RouteRegistry";
 import {
   EMPTY_MEDIA_PLAYER_INTERACTION,
@@ -2279,12 +2277,6 @@ export function VideoPlayer({
   };
 
   // Faces have a box on nearly every second, which would fill the bar.
-  const { manifest } = useExtensions();
-  // Extensions that show a flat video in 3D say so with this feature.
-  const vrDepthTracks = useMemo(
-    () => (manifest?.features ?? []).flatMap((feature) => depthTrackUrl(feature, videoId, fileId) ?? []),
-    [manifest, videoId, fileId],
-  );
   const vrTimeline = useMemo(
     () => ({
       marks: segments
@@ -3078,7 +3070,7 @@ export function VideoPlayer({
                 smoothSource={
                   !activeEngine && isDirectSource && !compatibilityLookupPending ? effectiveStreamUrl : null
                 }
-                depthTracks={vrDepthTracks}
+                about={{ videoId, fileId }}
                 controls={{
                   ...vrControls,
                   speed: {

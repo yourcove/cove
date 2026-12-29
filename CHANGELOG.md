@@ -10,7 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
-- Flat videos can be shown in 3D in a headset when an extension has made a depth track for them. The headset's control panel then has a **3D** button with the levels off, low, medium and high, and Cove remembers the level. For extension authors: declare the `video.depthTrack` feature with the address of the tracks.
+- For extension authors: extensions can add buttons to the headset player's control panel and change how its picture is drawn, with `registerImmersiveAddon` from `@cove/runtime/webxr`. With `registerVrListChoice` they can add a choice to the **Showing** button of the video list in the headset.
 
 ## [1.9.0] - 2026-12-20
 

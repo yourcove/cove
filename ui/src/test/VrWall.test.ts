@@ -8,6 +8,8 @@ import {
   offerWallSession,
   pageLabel,
   registerVrList,
+  registerVrListChoice,
+  vrListChoices,
   vrOnlyFilter,
   type VrListSource,
 } from "../vr/vrListRegistry";
@@ -96,6 +98,21 @@ describe("VR wall cards", () => {
       tagsCriterion: { value: [1] },
       isVrCriterion: { value: true },
     });
+  });
+
+  it("offers what extensions add between VR only and everything", () => {
+    const labels = () => vrListChoices().map(({ label }) => label);
+    expect(labels()).toEqual(["VR only", "all videos"]);
+    const criterion = { extensionId: "x", filterId: "f", modifier: "equals", value: true };
+    const remove = registerVrListChoice({ id: "x.f", label: "Mine", criterion });
+    expect(labels()).toEqual(["VR only", "Mine", "all videos"]);
+    const own = { ...criterion, filterId: "g" };
+    expect(vrListChoices()[1]!.narrow!({ a: 1, extensionCriteria: [own] })).toEqual({
+      a: 1,
+      extensionCriteria: [own, criterion],
+    });
+    remove();
+    expect(labels()).toEqual(["VR only", "all videos"]);
   });
 
   it("names resolutions by the larger side", () => {

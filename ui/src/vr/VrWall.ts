@@ -21,7 +21,7 @@ import {
   type SessionPresenter,
   type SessionReturnReason,
 } from "./immersiveVideo";
-import type { VrListSource } from "./vrListRegistry";
+import { vrListChoices, type VrListChoice, type VrListSource } from "./vrListRegistry";
 
 // Layout, in metres. Everything sits on a cylinder around the viewer so it faces them at the same distance.
 const RADIUS = 2.6;
@@ -115,6 +115,8 @@ const BACK_BUTTONS = [5, 3];
 const OPEN_BUTTON = 4;
 
 const STEREO_CARDS_KEY = "cove.vr.wall.stereo";
+const SHOWING_KEY = "cove.vr.wall.showing";
+/** What "all videos" was remembered as before there were more choices. */
 const SHOW_FLAT_KEY = "cove.vr.wall.flat";
 const COUNT_KEY = "cove.vr.wall.items";
 const CARD_SIZE_KEY = "cove.vr.wall.card";
@@ -125,7 +127,7 @@ type Action =
   | { kind: "video"; video: Video }
   | { kind: "page"; delta: number }
   | { kind: "stereo" }
-  | { kind: "flat" }
+  | { kind: "showing" }
   | { kind: "items"; delta: number }
   | { kind: "size"; delta: number }
   | { kind: "distance"; delta: number }
@@ -229,6 +231,14 @@ function readTheme(): Theme {
     muted: read("--color-muted", "#6b7085"),
     accent: read("--color-accent", "#4f8ff7"),
   };
+}
+
+function readText(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
 
 function readFlag(key: string, fallback: boolean): boolean {
@@ -336,7 +346,8 @@ export class VrWall {
   private announcedBrowserPage: number | null = null;
   private totalCount = 0;
   private stereoCards = readFlag(STEREO_CARDS_KEY, true);
-  private showFlat = readFlag(SHOW_FLAT_KEY, false);
+  /** The id of one of {@link vrListChoices}. */
+  private showingId = readText(SHOWING_KEY) ?? (readFlag(SHOW_FLAT_KEY, false) ? "all" : "vr");
   private countIndex = readChoice(COUNT_KEY, PAGE_COUNTS, DEFAULT_COUNT);
   private sizeIndex = readChoice(
     CARD_SIZE_KEY,
@@ -818,13 +829,22 @@ export class VrWall {
         this.layoutCards();
         this.refreshToolbar();
         break;
-      case "flat":
-        // VR only is a server-side restriction, so the page and count change with it.
-        this.showFlat = !this.showFlat;
-        writeFlag(SHOW_FLAT_KEY, this.showFlat);
+      case "showing": {
+        // These are server-side restrictions, so the page and count change with them.
+        const choices = vrListChoices();
+        const at = choices.findIndex(({ id }) => id === this.showing.id);
+        this.showingId = choices[(at + 1) % choices.length]!.id;
+        this.remember(SHOWING_KEY, this.showingId);
         void this.loadPage(1, true);
         break;
+      }
     }
+  }
+
+  /** What the list is narrowed to; VR videos when the extension that added the choice is gone. */
+  private get showing(): VrListChoice {
+    const choices = vrListChoices();
+    return choices.find(({ id }) => id === this.showingId) ?? choices[0]!;
   }
 
   // ---- Toolbar ---------------------------------------------------------------------------------------------------
@@ -865,10 +885,10 @@ export class VrWall {
         accent: this.stereoCards,
       },
       {
-        label: this.showFlat ? "Showing: all videos" : "Showing: VR only",
+        label: `Showing: ${this.showing.label}`,
         width: 0.5,
-        action: { kind: "flat" },
-        accent: this.showFlat,
+        action: { kind: "showing" },
+        accent: this.showing.id !== "vr",
       },
     ];
     const arrangement: Button[] = [
@@ -1018,7 +1038,7 @@ export class VrWall {
     const source = this.source;
     const size = this.pageSize;
     try {
-      const result = await source.fetchPage(page, size, !this.showFlat);
+      const result = await source.fetchPage(page, size, this.showing.narrow);
       // The list changed while this page was on its way; whatever replaced it is loading its own.
       if (this.disposed || this.source !== source) return;
       if (size !== this.pageSize) {
@@ -1102,7 +1122,8 @@ export class VrWall {
     this.header?.removeFromParent();
     disposeMesh(this.header);
     const back = this.hasBackButton ? "B or stick click" : "Stick click";
-    const counts = this.showFlat ? `${this.totalCount} videos` : `${this.totalCount} VR videos`;
+    const { id, label } = this.showing;
+    const counts = `${this.totalCount} ${id === "vr" ? "VR " : ""}videos${id === "vr" || id === "all" ? "" : ` (${label})`}`;
     this.header = createHeader(
       `${this.source.label}  ·  ${counts}  ·  page ${this.page}/${pages}`,
       this.drag

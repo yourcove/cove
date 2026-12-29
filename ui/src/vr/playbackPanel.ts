@@ -1,12 +1,14 @@
 /**
  * The control panel of immersive playback, as a picture: the title and time, a timeline with the video's
- * segments and a preview of wherever the pointer is, and two rows of buttons. It knows its own layout, so it
+ * segments and a preview of wherever the pointer is, and rows of buttons. It knows its own layout, so it
  * can also say what a point on it is. Drawing it in the room is the renderer's job.
  */
+import type { ImmersiveButton } from "./immersiveAddons";
 import type { StereoFocus } from "./stereoFocus";
 
 export const PANEL_WIDTH = 1280;
-export const PANEL_HEIGHT = 542;
+/** Room for three rows of buttons; most videos have two. */
+export const PANEL_HEIGHT = 614;
 const VISIBLE_MS = 2500;
 const EDGE = 32;
 // The upper part stays see-through until the pointer asks for a preview there.
@@ -68,17 +70,6 @@ export const SHARPNESS_LEVELS = [
   { label: "off", amount: null },
 ] as const;
 
-/**
- * How far depth moves things apart, from the furthest to the nearest, for each eye in widths of the picture.
- * At its natural size the nearest thing is then some 3.5, 2 and 1.3 metres away.
- */
-export const DEPTH_LEVELS = [
-  { label: "off", shift: 0 },
-  { label: "low", shift: 0.0085 },
-  { label: "medium", shift: 0.015 },
-  { label: "high", shift: 0.023 },
-] as const;
-
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 2.0;
 const ZOOM_STEP = 0.1;
@@ -94,9 +85,6 @@ export class PlaybackSettings {
     0,
     SHARPNESS_LEVELS.findIndex((_, index) => index === readNumber("sharpness", 0)),
   );
-
-  /** Index into {@link DEPTH_LEVELS}, for flat videos with a depth track. */
-  depth = DEPTH_LEVELS[readNumber("depth", 2)] ? readNumber("depth", 2) : 2;
 
   /** Decode the video ahead of time, see `SmoothPlayback`. */
   smooth = readNumber("smooth", 1) === 1;
@@ -119,11 +107,6 @@ export class PlaybackSettings {
   setFocus(on: boolean) {
     this.focus = on;
     write("focus", on ? 1 : 0);
-  }
-
-  nextDepth() {
-    this.depth = (this.depth + 1) % DEPTH_LEVELS.length;
-    write("depth", this.depth);
   }
 
   nextSharpness() {
@@ -160,7 +143,6 @@ function clampZoom(value: number) {
 /** Only what the controllers have no button of their own for. */
 export type PanelButton =
   | "focus"
-  | "depth"
   | "sharpness"
   | "zoomReset"
   | "smooth"
@@ -169,7 +151,11 @@ export type PanelButton =
   | "speed"
   | "loop"
   | "segment"
-  | "subtitles";
+  | "subtitles"
+  | AddonButton;
+
+/** A button of an extension's, by the id it has among all of them. */
+export type AddonButton = `addon:${string}`;
 
 export type PanelTarget =
   | { kind: "timeline"; fraction: number }
@@ -188,8 +174,8 @@ export interface PanelSource {
   backHint: () => string;
   /** Whether the video is decoded ahead of time, or why not; see `SmoothPlayback`. */
   smooth?: () => string;
-  /** Whether a flat video's depth can be used; null without any. See `DepthTrack`. */
-  depth?: () => "loading" | "failed" | "ready" | null;
+  /** Buttons that extensions add, see `AttachedAddons`. */
+  addons?: () => readonly ImmersiveButton[];
   /** Read again on every redraw. */
   controls?: () => ViewerControls;
   /** The subtitles shown, "off", or null when there are none. */
@@ -324,7 +310,12 @@ export class PlaybackPanel {
 
   private buttons(): PlacedButton[] {
     // What is done to the video comes first, how its picture looks below that.
-    const rows = [this.videoButtons(), this.pictureButtons()].filter((row) => row.length > 0);
+    // Extensions' buttons follow there, or go below when they do not fit.
+    const picture = this.pictureButtons();
+    const addons = this.addonButtons();
+    const fits = rowWidth([...picture, ...addons]) <= PANEL_WIDTH - 2 * EDGE;
+    const below = fits ? [[...picture, ...addons]] : [picture, addons];
+    const rows = [this.videoButtons(), ...below].filter((row) => row.length > 0);
     return rows.flatMap((row, index) => {
       let x = EDGE;
       return row.map(({ on = false, ...button }) => {
@@ -362,11 +353,6 @@ export class PlaybackPanel {
       const label = `Focus: ${settings.focus ? this.focus.label : "off"}`;
       all.push({ button: "focus", label, width: 210, on: settings.focus });
     }
-    const depth = this.source.depth?.();
-    if (depth) {
-      const { label, shift } = DEPTH_LEVELS[settings.depth];
-      all.push({ button: "depth", label: `3D: ${depth === "ready" ? label : depth}`, width: 180, on: shift > 0 });
-    }
     const { label, amount } = SHARPNESS_LEVELS[settings.sharpness];
     all.push({ button: "sharpness", label: `Sharpness: ${label}`, width: 270, on: !!amount });
     if (settings.zoom !== 1) {
@@ -375,6 +361,11 @@ export class PlaybackPanel {
     const smooth = this.source.smooth?.();
     if (smooth) all.push({ button: "smooth", label: `Smooth: ${smooth}`, width: 270, on: smooth === "on" });
     return all;
+  }
+
+  private addonButtons(): RowButton[] {
+    const buttons = this.source.addons?.() ?? [];
+    return buttons.map(({ id, label, on, width = 180 }) => ({ button: `addon:${id}`, label, width, on }));
   }
 
   /** Redraws when something changed; returns true when the texture needs re-uploading. */
@@ -567,6 +558,10 @@ export class PlaybackPanel {
     const bothEyes = this.source.filmedStereo && found.w >= found.h * 1.9;
     return { image, x: found.x, y: found.y, w: bothEyes ? found.w / 2 : found.w, h: found.h };
   }
+}
+
+function rowWidth(buttons: readonly RowButton[]): number {
+  return buttons.reduce((sum, { width }) => sum + width + BUTTON_GAP, -BUTTON_GAP);
 }
 
 /** The panel ends below its last row. */

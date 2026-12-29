@@ -383,7 +383,7 @@ describe("immersive video", () => {
     // Identity view: eye at the origin looking down -z.
     const ahead = placeHud({ transform: { inverse: { matrix: identity } } });
     expect(ahead.center[0]).toBeCloseTo(0);
-    expect(ahead.center[1]).toBeCloseTo(-0.46);
+    expect(ahead.center[1]).toBeCloseTo(-0.5);
     expect(ahead.center[2]).toBeCloseTo(-1.6);
     expect(ahead.right[0]).toBeCloseTo(1);
     expect(ahead.right[2]).toBeCloseTo(0);
@@ -403,8 +403,8 @@ describe("immersive video", () => {
       transform: { inverse: { matrix: new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]) } },
     });
     // Gaze is (0, -s, -c); "up" in the gaze frame is (0, c, -s).
-    expect(down.center[1]).toBeCloseTo(-s * 1.6 - c * 0.46);
-    expect(down.center[2]).toBeCloseTo(-c * 1.6 + s * 0.46);
+    expect(down.center[1]).toBeCloseTo(-s * 1.6 - c * 0.5);
+    expect(down.center[2]).toBeCloseTo(-c * 1.6 + s * 0.5);
     expect(down.up[1]).toBeCloseTo(c);
   });
 
