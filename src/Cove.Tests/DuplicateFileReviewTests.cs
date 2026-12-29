@@ -122,6 +122,85 @@ public sealed class DuplicateFileReviewTests
     }
 
     [Fact]
+    public async Task RecentSearchesCountTheGroupsThatStillNeedReview()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        var principalAccessor = CreatePrincipalAccessor();
+        await using var db = new CoveContext(database.CreateOptions(), principalAccessor);
+        var folder = new Folder { Path = "/library/recent" };
+        var videos = Enumerable.Range(1, 2).Select(number => new Video
+        {
+            Title = $"Example {number}",
+            Files =
+            [
+                new VideoFile { ParentFolder = folder, Basename = $"example-{number}-1080p.mp4" },
+                new VideoFile { ParentFolder = folder, Basename = $"example-{number}-2160p.mp4" },
+            ],
+        }).ToArray();
+        db.Videos.AddRange(videos);
+        await db.SaveChangesAsync(ct);
+
+        DuplicateSearchGroup FileGroup(int position, DuplicateGroupStatus status, int members = 2) => new()
+        {
+            Position = position,
+            Status = status,
+            FileItems = videos[0].Files.Take(members)
+                .Select(file => new DuplicateSearchFileItem { FileId = file.Id, VideoId = videos[0].Id }).ToList(),
+        };
+        DuplicateSearchGroup VideoGroup(int position, DuplicateGroupStatus status, int members = 2) => new()
+        {
+            Position = position,
+            Status = status,
+            Items = videos.Take(members).Select(video => new DuplicateSearchItem { VideoId = video.Id }).ToList(),
+        };
+        DuplicateSearch Search(string matchType, List<DuplicateSearchGroup> groups) => new()
+        {
+            OwnerKey = "user:1",
+            MatchType = matchType,
+            Status = DuplicateSearchStatus.Completed,
+            GroupCount = groups.Count,
+            ExpiresAt = DateTime.UtcNow.AddDays(1),
+            Groups = groups,
+        };
+        // Different numbers of groups to review, so that one search cannot pass with the other's count.
+        var filesSearch = Search(DuplicateSearchJobService.FilesMatchType,
+        [
+            FileGroup(0, DuplicateGroupStatus.Unresolved),
+            FileGroup(1, DuplicateGroupStatus.Unresolved),
+            FileGroup(2, DuplicateGroupStatus.Resolved),
+            FileGroup(3, DuplicateGroupStatus.Ignored),
+            FileGroup(4, DuplicateGroupStatus.Unresolved, members: 1),
+            FileGroup(5, DuplicateGroupStatus.Failed),
+        ]);
+        var videosSearch = Search("phash",
+        [
+            VideoGroup(0, DuplicateGroupStatus.Unresolved),
+            VideoGroup(1, DuplicateGroupStatus.Resolved),
+            VideoGroup(2, DuplicateGroupStatus.Ignored),
+            VideoGroup(3, DuplicateGroupStatus.Unresolved, members: 1),
+        ]);
+        db.DuplicateSearches.AddRange(filesSearch, videosSearch);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var controller = CreateController(db, principalAccessor, memoryCache, new DuplicateSearchJobTests.CapturingJobService());
+
+        var recent = Assert.IsAssignableFrom<IReadOnlyList<DuplicateSearchListItem>>(Assert.IsType<OkObjectResult>(
+            (await controller.ListDuplicateSearches(ct: ct)).Result).Value).ToDictionary(item => item.Id);
+
+        Assert.Equal(1, recent[videosSearch.Id].UnresolvedCount);
+        Assert.Equal(3, recent[filesSearch.Id].UnresolvedCount);
+        foreach (var search in new[] { filesSearch, videosSearch })
+        {
+            var summary = Assert.IsType<DuplicateSearchSummary>(Assert.IsType<OkObjectResult>(
+                (await controller.GetDuplicateSearch(search.Id, ct)).Result).Value);
+            // The summary counts failed groups separately, but they still need review.
+            Assert.Equal(summary.Counts.Unresolved + summary.Counts.Failed, recent[search.Id].UnresolvedCount);
+        }
+    }
+
+    [Fact]
     public async Task KeepingBothFilesIsRememberedForLaterFilesSearchesAndCanBeUndone()
     {
         var ct = TestContext.Current.CancellationToken;

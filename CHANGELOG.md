@@ -10,6 +10,7 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- Fixed: the recent searches in Duplicate Finder now show how many groups are left in a **Files on one video** search. Before, they showed "all reviewed" and **Open** instead of **Continue**, even when no group was reviewed.
 - Fixed: **Review Faces** no longer stops with a timeout after 15 seconds when Cove needs longer to compare the faces of a performer. It now waits up to two minutes, or longer if you set a longer request timeout. Cove also no longer loads **Needs a look** first when it opens **Ready to link**.
 - **Review Faces** now opens the next page, and switches between **Ready to link** and **Needs a look**, much faster after the first comparison. Cove reuses the comparison for up to 60 seconds, unless something in the library changes. It always compares the faces again before it links a group.
 - Cove now makes the thumbnails of large JPEG photos several times faster and with much less memory.
