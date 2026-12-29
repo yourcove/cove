@@ -111,7 +111,9 @@ export interface Video extends CoveRecord {
   createdAt?: string;
   updatedAt?: string;
   performers: PerformerSummary[];
+  primaryFileId?: number | null;
   files: Array<CoveRecord & {
+    id?: number;
     basename?: string;
     duration?: number;
     width?: number;
@@ -343,6 +345,62 @@ export interface ListQueryOptions {
 export interface ListResult<T> {
   items: T[];
   totalCount: number;
+}
+
+export interface DuplicateKeeperRule {
+  type: string;
+  values?: string[] | null;
+}
+
+export interface DuplicateSearch extends CoveRecord {
+  id: string;
+  jobId?: string | null;
+  matchType: string;
+  distance: number;
+  durationDiff: number;
+  includePaths: string[];
+  excludePaths: string[];
+  minimumDuration: number;
+  keeperRules: DuplicateKeeperRule[];
+  status: string;
+  error?: string | null;
+  candidateCount: number;
+  groupCount: number;
+  videoCount: number;
+  counts: { unresolved: number; queued: number; resolved: number; ignored: number; failed: number };
+  reclaimableBytes: number;
+  removableVideoCount: number;
+  createdAt: string;
+  completedAt?: string | null;
+  expiresAt: string;
+}
+
+export interface DuplicateSearchListItem extends CoveRecord {
+  id: string;
+  matchType: string;
+  distance: number;
+  status: string;
+  groupCount: number;
+  videoCount: number;
+  unresolvedCount: number;
+  scoped: boolean;
+  createdAt: string;
+  completedAt?: string | null;
+}
+
+/** Holds separate videos, or, in a files search, one video whose files under review are in fileIds. */
+export interface DuplicateGroup extends CoveRecord {
+  id: number;
+  status: string;
+  error?: string | null;
+  decisionSource?: string | null;
+  decisionRule?: string | null;
+  reclaimableBytes: number;
+  videos: Video[];
+  keepVideoIds: number[];
+  keptElsewhereVideoIds?: number[];
+  fileIds: number[];
+  keepFileIds: number[];
 }
 
 export interface JobInfo extends CoveRecord {

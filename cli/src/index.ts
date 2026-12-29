@@ -10,11 +10,13 @@ import { CoveClient } from "./client";
 import { parseCompletionShell, renderCompletion, setCompletionChoices } from "./completions";
 import { ConfigStore, normalizeServer, resolveProfile, selectedProfileName } from "./config";
 import { CliError, toCliError } from "./errors";
+import { autoSelectDuplicateKeepers, compactDuplicateGroup, deleteDuplicateSearch, DUPLICATE_GROUP_SORTS, DUPLICATE_GROUP_STATUSES, DUPLICATE_MATCH_TYPES, duplicateSearchBody, duplicateSearchId, getDuplicateSearch, keepDuplicates, KEEPER_RULE_COMPLETIONS, listDuplicateGroups, listDuplicateSearches, MAXIMUM_GROUPS_PER_REQUEST, numberInRange, setDuplicateGroupIgnored, startDuplicateSearch, waitForDuplicateSearch } from "./duplicates";
+import type { AutoSelectOptions, DuplicateGroupQuery, DuplicateSearchOptions } from "./duplicates";
 import { installExtensionPackages } from "./extensions";
 import { listEntities, mergeObjectFilters } from "./entity-list";
 import { filterByCompletionValues, filterByObjectFilter } from "./filter-by";
 import type { FilterByResource } from "./filter-by";
-import { renderApiTokenRevoked, renderApiTokens, renderAudio, renderAudios, renderAuthSummary, renderCatalogDetail, renderExtensionsInstalled, renderGalleries, renderGlobalSearch, renderGroupDeleted, renderGroupItems, renderGroups, renderImages, renderIssuedApiToken, renderLoginSummary, renderLogoutSummary, renderPerformer, renderPerformers, renderProfileChange, renderProfiles, renderSavedFilters, renderSegments, renderSimilarImages, renderSimilarVideos, renderStudios, renderTagGroup, renderTagGroupAssignment, renderTagGroupDeleted, renderTagGroups, renderTags, renderTexts, renderVideo, renderVideoResults } from "./output";
+import { duplicateGroupStatusLabel, renderDuplicateAutoSelect, renderDuplicateGroupIgnored, renderDuplicateGroups, renderDuplicatesKept, renderDuplicateSearch, renderDuplicateSearchDeleted, renderDuplicateSearches, renderDuplicateSearchStarted, renderApiTokenRevoked, renderApiTokens, renderAudio, renderAudios, renderAuthSummary, renderCatalogDetail, renderExtensionsInstalled, renderGalleries, renderGlobalSearch, renderGroupDeleted, renderGroupItems, renderGroups, renderImages, renderIssuedApiToken, renderLoginSummary, renderLogoutSummary, renderPerformer, renderPerformers, renderProfileChange, renderProfiles, renderSavedFilters, renderSegments, renderSimilarImages, renderSimilarVideos, renderStudios, renderTagGroup, renderTagGroupAssignment, renderTagGroupDeleted, renderTagGroups, renderTags, renderTexts, renderVideo, renderVideoResults } from "./output";
 import type { CatalogEntityKind, RenderContext } from "./output";
 import { resolveResultWindow } from "./pagination";
 import type { ResultWindowOptions } from "./pagination";
@@ -1222,6 +1224,163 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
     await client.delete(`jobs/${encodeURIComponent(id)}`);
     print({ id, cancelled: true }, global, () => `Cancelled job ${id}`);
   });
+
+  const duplicates = program.command("duplicates").description("Find duplicate videos and choose which copies to keep").helpGroup("Manage:");
+  const keeperRuleOption = (): Option => setCompletionChoices(new Option("--keeper-rule <rule>", "add a keeper rule; the order you give is the order Cove applies (repeatable)").argParser(collect).default([]), KEEPER_RULE_COMPLETIONS);
+  const collectIds = (option: string) => (value: string, previous: number[]): number[] => [...previous, positiveInteger(option, 2_147_483_647)(value)];
+  const keeperRuleHelp = `
+Keeper rules:
+  Rules run in order. The first rule where the copies differ picks the keeper.
+  resolution     highest resolution       size-largest   largest file
+  duration       longest duration         size-smallest  smallest file
+  bitrate        highest bitrate          metadata       most metadata
+  framerate      highest frame rate       engagement     most watched
+  date-oldest    added first              organized      organized first
+  date-newest    added most recently
+  codec:<codec,...>  preferred codecs, best first, such as codec:av1,hevc
+  path:<path-text>   text to look for anywhere in the path, ignoring case. It is not
+                     limited to whole folder names: path:sort also matches /resorted/.
+                     Repeat path: options one after another to give an order of preference.
+  metadata, engagement and organized never decide between the files of one video.
+  path: rules need the files.read permission.`;
+
+  withExamples(duplicates.command("search").description("Start a search for duplicate videos")
+    .addOption(setCompletionChoices(new Option("--match-type <type>", "how to compare the videos").choices([...DUPLICATE_MATCH_TYPES]).default("fingerprint"), DUPLICATE_MATCH_TYPES))
+    .option("--distance <number>", "phash only: largest pHash distance, 0–16; higher finds more false matches (default: 4)", numberInRange("--distance", 16, true))
+    .option("--duration-diff <seconds>", "phash only: how much durations may differ, 0–3600 (default: 5)", numberInRange("--duration-diff", 3_600))
+    .option("--include <folder>", "compare only videos with a file in this server-side folder (repeatable)", collect, [])
+    .option("--exclude <folder>", "skip videos whose files are all in excluded folders (repeatable)", collect, [])
+    .option("--min-duration <seconds>", "skip videos shorter than this, 0–86400", numberInRange("--min-duration", 86_400))
+    .addOption(keeperRuleOption())
+    .option("--wait", "wait for the search to finish; exits non-zero if it does not complete")
+    .option("--interval <seconds>", "poll interval for --wait in seconds", positiveInteger("--interval", 300), 2), [
+    "cove-cli duplicates search --wait",
+    "cove-cli duplicates search --match-type phash --distance 4 --include /media/videos/incoming --json",
+    "cove-cli duplicates search --match-type files --keeper-rule path:/sorted/ --keeper-rule resolution --keeper-rule codec:av1,hevc",
+  ]).addHelpText("after", `
+Match types:
+  fingerprint  Identical files: byte-for-byte copies
+  phash        Looks the same: re-encodes, other resolutions and trimmed copies
+  title        Same title, ignoring case and extra spaces
+  remoteId     Same scene ID on a metadata server
+  files        Files on one video: videos with more than one file
+${keeperRuleHelp}
+  Without --keeper-rule: resolution, duration, bitrate, metadata, engagement, date-oldest.
+
+A search keeps running on the server if you stop waiting. Cove deletes it after 7 days.`)
+    .action(async (options: DuplicateSearchOptions & { wait?: boolean; interval: number }, command: Command) => {
+      const global = globals(command);
+      const body = duplicateSearchBody(options);
+      const { client } = await clientFor(store, global);
+      const started = await startDuplicateSearch(client, body);
+      if (!options.wait) {
+        print(started, global, () => renderDuplicateSearchStarted(started, renderFor(global)));
+        return;
+      }
+      if (outputFormat(global) === "human") process.stderr.write(`Waiting for duplicate search ${started.searchId}\n`);
+      const search = await waitForDuplicateSearch(client, started.searchId, options.interval * 1_000);
+      print(search, global, () => renderDuplicateSearch(search, renderFor(global)));
+      if (search.status !== "completed") throw new CliError("DUPLICATE_SEARCH_FAILED", search.error || `The duplicate search ended with status ${search.status}.`, { details: { searchId: search.id, status: search.status } });
+    });
+  withExamples(duplicates.command("list").description("List your recent duplicate searches, newest first")
+    .option("--limit <number>", "maximum searches to return, 1–50", positiveInteger("--limit", 50), 10), [
+    "cove-cli duplicates list",
+    "cove-cli duplicates list --limit 50 --json",
+  ]).action(async (options: { limit: number }, command: Command) => {
+    const global = globals(command);
+    const { client } = await clientFor(store, global);
+    const searches = await listDuplicateSearches(client, options.limit);
+    print({ searches }, global, () => renderDuplicateSearches(searches, renderFor(global)), searches);
+  });
+  withExamples(duplicates.command("show <search>").description("Show a duplicate search, its settings and its totals"), [
+    "cove-cli duplicates show 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83",
+  ]).action(async (reference: string, _options, command: Command) => {
+    const global = globals(command);
+    const id = duplicateSearchId(reference);
+    const { client } = await clientFor(store, global);
+    const search = await getDuplicateSearch(client, id);
+    print(search, global, () => renderDuplicateSearch(search, renderFor(global)));
+  });
+  withExamples(duplicates.command("delete <search>").description("Delete a finished duplicate search and its groups").requiredOption("--yes", "confirm deletion"), [
+    "cove-cli duplicates delete 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --yes",
+  ]).addHelpText("after", "\nThis deletes no videos or files, and groups marked as not duplicates stay marked. Cove refuses\nto delete a search that is still running: cancel its job first with `cove-cli jobs cancel`.")
+    .action(async (reference: string, _options, command: Command) => {
+      const global = globals(command);
+      const id = duplicateSearchId(reference);
+      const { client } = await clientFor(store, global);
+      await deleteDuplicateSearch(client, id);
+      print({ id, deleted: true }, global, () => renderDuplicateSearchDeleted(id, renderFor(global)));
+    });
+  withExamples(withResultVolumeOptions(duplicates.command("groups <search>").description("List the groups of a duplicate search with their copies and keepers"))
+    .option("--page <number>", "return one result page (default: 1)", positiveInteger("--page"))
+    .option("--per-page <number>", "results per page, 1–50 (default: 25)", positiveInteger("--per-page", MAXIMUM_GROUPS_PER_REQUEST))
+    .addOption(setCompletionChoices(new Option("--status <status>", "groups to list; unresolved includes failed (default: unresolved)").choices([...DUPLICATE_GROUP_STATUSES]), DUPLICATE_GROUP_STATUSES))
+    .addOption(setCompletionChoices(new Option("--sort-by <order>", "position, reclaimable (most space to free), largest, members (most copies) or recent (default: position)").choices([...DUPLICATE_GROUP_SORTS]), DUPLICATE_GROUP_SORTS))
+    .option("--query <text>", "match titles, file names, paths, studios, performers and tags")
+    .option("--group <id>", `list only this group, in any status (repeatable, max ${MAXIMUM_GROUPS_PER_REQUEST}; not with --status)`, collectIds("--group"), [])
+    .option("--full", "with --json or --output jsonl, print the unchanged API objects"), [
+    "cove-cli duplicates groups 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --sort-by reclaimable",
+    "cove-cli duplicates groups 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --status all --unlimited --output jsonl",
+    "cove-cli duplicates groups 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --group 12 --json",
+  ]).addHelpText("after", "\nWarning: the objects from --full contain image URLs that can carry access tokens. Do not share\nthem or write them to logs. The default JSON leaves these URLs out.")
+    .action(async (reference: string, options: DuplicateGroupQuery & { full?: boolean }, command: Command) => {
+      const global = globals(command);
+      const id = duplicateSearchId(reference);
+      if (options.full && outputFormat(global) === "human") throw new CliError("INVALID_ARGUMENT", "--full needs --json or --output jsonl.");
+      const { client } = await clientFor(store, global);
+      const { items, totalCount } = await listDuplicateGroups(client, id, options);
+      const records = options.full ? items : items.map(compactDuplicateGroup);
+      const summary = options.group.length ? undefined : duplicateGroupStatusLabel(options.status ?? "unresolved");
+      print({ groups: records, totalCount }, global, () => renderDuplicateGroups(items, renderFor(global, listRenderContext(client.server, totalCount, options, 25, false, summary))), records);
+    });
+  withExamples(duplicates.command("auto-select <search>").description("Choose keepers by rule for the groups to review")
+    .addOption(keeperRuleOption())
+    .option("--group <id>", "update only this group (repeatable)", collectIds("--group"), [])
+    .option("--overwrite-manual", "also replace keepers that a person chose"), [
+    "cove-cli duplicates auto-select 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83",
+    "cove-cli duplicates auto-select 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --keeper-rule codec:av1,hevc --keeper-rule size-smallest",
+  ]).addHelpText("after", `
+${keeperRuleHelp.trimStart()}
+
+Without --keeper-rule, Cove applies the rules saved on the search. New rules replace the saved
+ones, also when --group limits which groups are updated.`)
+    .action(async (reference: string, options: AutoSelectOptions, command: Command) => {
+      const global = globals(command);
+      const id = duplicateSearchId(reference);
+      const { client } = await clientFor(store, global);
+      const result = await autoSelectDuplicateKeepers(client, id, options);
+      print(result, global, () => renderDuplicateAutoSelect(result, renderFor(global)));
+    });
+  withExamples(duplicates.command("keep <search> <group>").description("Choose the copies to keep in one group")
+    .option("--video <id>", "keep this video (repeatable)", collectIds("--video"), [])
+    .option("--file <id>", "keep this file, for a search with match type files (repeatable)", collectIds("--file"), []), [
+    "cove-cli duplicates keep 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 12 --video 101",
+    "cove-cli duplicates keep 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 13 --file 9001 --file 9002 --json",
+  ]).addHelpText("after", "\nThe IDs you give replace the group's current keepers. This only records the choice: it removes\nno videos or files. auto-select leaves the group alone unless you pass --overwrite-manual.")
+    .action(async (reference: string, group: string, options: { video: number[]; file: number[] }, command: Command) => {
+      const global = globals(command);
+      const id = duplicateSearchId(reference);
+      const groupId = entityId(group);
+      const { client } = await clientFor(store, global);
+      const result = await keepDuplicates(client, id, groupId, options);
+      print(result, global, () => renderDuplicatesKept(result, renderFor(global)));
+    });
+  for (const ignored of [true, false]) {
+    const name = ignored ? "ignore" : "unignore";
+    withExamples(duplicates.command(`${name} <search> <group>`).description(ignored ? "Mark a group as not duplicates" : "Return a group marked as not duplicates to review"), [
+      `cove-cli duplicates ${name} 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 12`,
+    ]).addHelpText("after", ignored
+      ? "\nLater searches do not group these copies together again. The mark stays when the search is deleted\nor expires, so to undo it, run `unignore` before then."
+      : "\nLater searches can group these copies together again.")
+      .action(async (reference: string, group: string, _options, command: Command) => {
+        const global = globals(command);
+        const id = duplicateSearchId(reference);
+        const groupId = entityId(group);
+        const { client } = await clientFor(store, global);
+        await setDuplicateGroupIgnored(client, id, groupId, ignored);
+        print({ searchId: id, groupId, status: ignored ? "ignored" : "unresolved" }, global, () => renderDuplicateGroupIgnored(groupId, ignored, renderFor(global)));
+      });
+  }
 
   const maintenance = program.command("maintenance").description("Run library maintenance operations").helpGroup("Manage:");
   withExamples(maintenance.command("scan").description("Start a library scan, optionally limited to some library folders").option("--generate-previews", "generate previews during the scan")
