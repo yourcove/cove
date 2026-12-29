@@ -10,10 +10,11 @@ namespace Cove.Api.Imaging;
 /// </summary>
 /// <remarks>
 /// libvips is configured process-wide on first use: its operation cache is off, because Cove
-/// processes each file once and the cache would only hold memory and file handles, and every loader
-/// is blocked except JPEG, PNG, GIF, WebP and TIFF. The blocked loaders include formats ImageSharp
-/// never read (HEIF, SVG) whose callers already route them elsewhere, and loaders libvips itself
-/// marks as unsafe for untrusted input.
+/// processes each file once and the cache would only hold memory and file handles, each image is
+/// processed on one thread, because Cove processes many at once, and every loader is blocked except
+/// JPEG, PNG, GIF, WebP and TIFF. The blocked loaders include formats ImageSharp never read (HEIF,
+/// SVG) whose callers already route them elsewhere, and loaders libvips itself marks as unsafe for
+/// untrusted input.
 /// </remarks>
 public sealed class NetVipsCodec : IImageCodec
 {
@@ -41,6 +42,10 @@ public sealed class NetVipsCodec : IImageCodec
         Cache.Max = 0;
         Cache.MaxMem = 0;
         Cache.MaxFiles = 0;
+        // By default libvips starts a thread for each CPU core for every image. Cove processes many images at
+        // the same time, so those threads compete, and each keeps buffers of its own. A single JPEG is no
+        // slower on one thread. A single large PNG with transparency or TIFF is, but not when many run at once.
+        NetVips.NetVips.Concurrency = 1;
         NetVips.NetVips.BlockUntrusted = true;
         Operation.Block("VipsForeignLoad", true);
         foreach (var loader in AllowedLoaders)

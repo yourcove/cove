@@ -7,28 +7,45 @@ public static class DetectionCropRenderer
 {
     public const double DefaultContext = 1.8;
 
-    public static async Task<MemoryStream?> RenderAsync(
+    public static Task<MemoryStream?> RenderAsync(
         Detection detection,
         Stream sourceStream,
         int? maxDimension = null,
         double? context = null,
         CancellationToken cancellationToken = default)
+        => RenderAsync(ImageCodec.Default, detection, sourceStream, maxDimension, context, cancellationToken);
+
+    internal static async Task<MemoryStream?> RenderAsync(
+        IImageCodec codec,
+        Detection detection,
+        Stream sourceStream,
+        int? maxDimension,
+        double? context,
+        CancellationToken cancellationToken)
     {
         try
         {
-            using var image = await ImageCodec.Default.LoadAsync(sourceStream, cancellationToken: cancellationToken);
+            var maximum = Math.Clamp(maxDimension.GetValueOrDefault(640), 64, 2048);
+            var header = await ReducedDecode.ReadHeaderAsync(codec, sourceStream, cancellationToken);
+            // The full size decides what is cut, so the crop does not depend on a reduced decode.
+            var crop = header is null ? null : BuildRectangle(header.DisplaySize, detection, context);
+            ImageLoadOptions options = default;
+            // The whole image has to stay large enough for the part that is cut from it.
+            if (header is not null && crop is { } wanted && wanted.Width > maximum)
+                options = ReducedDecode.ToFit(header, Scale(header.DisplaySize, (double)maximum / wanted.Width));
+
+            using var image = await codec.LoadAsync(sourceStream, options, cancellationToken);
             image.AutoOrient();
 
-            var cropRectangle = BuildRectangle(image.Width, image.Height, detection, context);
-            if (cropRectangle is null)
+            var decodedSize = new PixelSize(image.Width, image.Height);
+            var fullSize = header?.DisplaySize ?? decodedSize;
+            crop ??= BuildRectangle(fullSize, detection, context);
+            if (crop is not { } rectangle)
                 return null;
 
-            image.Crop(cropRectangle.Value);
-            var maximum = Math.Clamp(maxDimension.GetValueOrDefault(640), 64, 2048);
-            if (Math.Max(image.Width, image.Height) > maximum)
-            {
-                image.Resize(ImageGeometry.FitWithin(new PixelSize(image.Width, image.Height), new PixelSize(maximum, maximum)));
-            }
+            image.Crop(MapToDecoded(rectangle, fullSize, decodedSize));
+            if (rectangle.Width > maximum)
+                image.Resize(new PixelSize(maximum, maximum));
 
             var output = new MemoryStream();
             await image.SaveAsync(output, ImageOutput.Jpeg(88), cancellationToken);
@@ -41,8 +58,29 @@ public static class DetectionCropRenderer
         }
     }
 
-    private static PixelRect? BuildRectangle(int imageWidth, int imageHeight, Detection detection, double? context)
+    private static PixelSize Scale(PixelSize size, double factor)
+        => new((int)Math.Ceiling(size.Width * factor), (int)Math.Ceiling(size.Height * factor));
+
+    private static PixelRect MapToDecoded(PixelRect rectangle, PixelSize full, PixelSize decoded)
     {
+        if (decoded == full)
+            return rectangle;
+
+        var scaleX = (double)decoded.Width / full.Width;
+        var scaleY = (double)decoded.Height / full.Height;
+        var width = (int)Math.Round(rectangle.Width * scaleX);
+        var height = (int)Math.Round(rectangle.Height * scaleY);
+        return new PixelRect(
+            Clamp((int)Math.Round(rectangle.X * scaleX), 0, decoded.Width - width),
+            Clamp((int)Math.Round(rectangle.Y * scaleY), 0, decoded.Height - height),
+            width,
+            height);
+    }
+
+    /// <summary>The square to cut around the detection.</summary>
+    private static PixelRect? BuildRectangle(PixelSize image, Detection detection, double? context)
+    {
+        var (imageWidth, imageHeight) = image;
         if (imageWidth <= 0 || imageHeight <= 0 || detection.W <= 0 || detection.H <= 0)
             return null;
 

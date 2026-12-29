@@ -15,6 +15,14 @@ public sealed class NetVipsCodecTests
 {
     private static readonly IImageCodec Codec = new NetVipsCodec();
 
+    [Fact]
+    public void EachImageIsProcessedOnOneThread()
+    {
+        Codec.Identify(new MemoryStream(TestImages.Png(4, 4)));
+
+        Assert.Equal(1, NetVips.NetVips.Concurrency);
+    }
+
     // ---- Geometry ----
 
     /// <summary>Sizes ImageSharp's ResizeMode.Max produced, recorded before it was removed.</summary>

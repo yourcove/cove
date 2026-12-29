@@ -21,7 +21,7 @@ public sealed class ImageThumbnailWriterTests
     [InlineData(1283, 855, 8, 107, 160)]
     public async Task LargeJpeg_IsDecodedAtReducedSize_AndKeepsTheSizeOfAFullDecode(int width, int height, int orientation, int expectedWidth, int expectedHeight)
     {
-        var codec = new RecordingCodec();
+        var codec = new RecordingImageCodec();
         var data = TestImages.Encode(LeftRight(width, height), "jpeg", quality: 90, orientation: orientation);
 
         var thumbnail = await WriteAsync(codec, new MemoryStream(data), ImageOutput.Png);
@@ -43,7 +43,7 @@ public sealed class ImageThumbnailWriterTests
     [Fact]
     public async Task RotatedJpeg_IsDecodedAtTheSmallestSizeThatFitsTheStoredPixels()
     {
-        var codec = new RecordingCodec();
+        var codec = new RecordingImageCodec();
         var data = TestImages.Encode(LeftRight(1280, 1000), "jpeg", orientation: 6);
 
         var thumbnail = await WriteAsync(codec, new MemoryStream(data), ImageOutput.Png);
@@ -63,7 +63,7 @@ public sealed class ImageThumbnailWriterTests
     [InlineData("tiff", 600, 400, 160, 107)]
     public async Task ImageThatCannotBeReduced_IsDecodedInFull(string format, int width, int height, int expectedWidth, int expectedHeight)
     {
-        var codec = new RecordingCodec();
+        var codec = new RecordingImageCodec();
         var data = TestImages.Encode(LeftRight(width, height), format);
 
         var thumbnail = await WriteAsync(codec, new MemoryStream(data), ImageOutput.Png);
@@ -80,7 +80,7 @@ public sealed class ImageThumbnailWriterTests
         var stream = new MemoryStream(TestImages.Encode(LeftRight(1200, 800), "jpeg"));
         stream.Position = 12;
 
-        var thumbnail = await WriteAsync(new RecordingCodec(), stream, ImageOutput.Jpeg(80));
+        var thumbnail = await WriteAsync(new RecordingImageCodec(), stream, ImageOutput.Jpeg(80));
 
         Assert.Equal((160, 107), (thumbnail.Width, thumbnail.Height));
     }
@@ -92,7 +92,7 @@ public sealed class ImageThumbnailWriterTests
         await using var stream = PipeReader.Create(new MemoryStream(data)).AsStream();
         Assert.False(stream.CanSeek);
 
-        var thumbnail = await WriteAsync(new RecordingCodec(), stream, ImageOutput.Png);
+        var thumbnail = await WriteAsync(new RecordingImageCodec(), stream, ImageOutput.Png);
 
         Assert.Equal((160, 107), (thumbnail.Width, thumbnail.Height));
     }
@@ -100,7 +100,7 @@ public sealed class ImageThumbnailWriterTests
     [Fact]
     public async Task UnreadableSource_ThrowsADecodeException_SoTheCallerCanFallBack()
     {
-        await Assert.ThrowsAnyAsync<ImageDecodeException>(() => WriteAsync(new RecordingCodec(), new MemoryStream(new byte[500]), ImageOutput.Png));
+        await Assert.ThrowsAnyAsync<ImageDecodeException>(() => WriteAsync(new RecordingImageCodec(), new MemoryStream(new byte[500]), ImageOutput.Png));
     }
 
     private static async Task<PixelBuffer<Rgba32>> WriteAsync(IImageCodec codec, Stream source, ImageOutput output)
@@ -117,29 +117,5 @@ public sealed class ImageThumbnailWriterTests
         for (var i = 0; i < pixels.Pixels.Length; i++)
             pixels.Pixels[i] = i % width < width / 2 ? Red : Blue;
         return pixels;
-    }
-
-    /// <summary>The real codec, which also notes how it was used.</summary>
-    private sealed class RecordingCodec : IImageCodec
-    {
-        public int LoadedWidth { get; private set; }
-        public bool Identified { get; private set; }
-
-        public async Task<ILoadedImage> LoadAsync(Stream stream, ImageLoadOptions options = default, CancellationToken cancellationToken = default)
-        {
-            var image = await ImageCodec.Default.LoadAsync(stream, options, cancellationToken);
-            LoadedWidth = image.Width;
-            return image;
-        }
-
-        public ImageHeader Identify(Stream stream)
-        {
-            Identified = true;
-            return ImageCodec.Default.Identify(stream);
-        }
-
-        public Task<ImageHeader> IdentifyAsync(Stream stream, CancellationToken cancellationToken = default) => ImageCodec.Default.IdentifyAsync(stream, cancellationToken);
-        public PixelBuffer<TPixel> DecodePixels<TPixel>(Stream stream) where TPixel : unmanaged, IPixel<TPixel> => ImageCodec.Default.DecodePixels<TPixel>(stream);
-        public ILoadedImage FromPixels(PixelBuffer<Rgba32> pixels) => ImageCodec.Default.FromPixels(pixels);
     }
 }
