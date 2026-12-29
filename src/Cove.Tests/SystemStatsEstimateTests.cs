@@ -51,6 +51,9 @@ public sealed class SystemStatsEstimateTests
         await using var database = await CovePostgresDatabase.CreateAsync(ct);
         await using var db = new CoveContext(database.CreateOptions());
 
+        // Auto-analyse during the second batch can count only committed rows while measuring
+        // pages already allocated to uncommitted inserts. Keep the manual ANALYZE as the baseline.
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE tags SET (autovacuum_enabled = false)", ct);
         db.Tags.AddRange(Enumerable.Range(0, 3_000).Select(i => new Tag { Name = $"Before analyse {i}" }));
         await db.SaveChangesAsync(ct);
         await db.Database.ExecuteSqlRawAsync("ANALYZE tags", ct);
