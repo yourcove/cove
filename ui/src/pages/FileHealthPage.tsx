@@ -239,16 +239,19 @@ export function FileHealthPage({ onNavigate }: Props) {
     setUrl(corrected);
     setCorrectedUrl(corrected);
   }
-  // Only a correction is written here: writing on every change could overwrite the address of a page navigated to.
+  // Only a correction that still applies is written here: writing on every change could overwrite the address of a
+  // page navigated to, and React runs this again when it shows a page it had hidden.
   useLayoutEffect(() => {
-    if (correctedUrl) writeUrlState(correctedUrl);
-  }, [correctedUrl]);
+    if (correctedUrl && correctedUrl === url) writeUrlState(correctedUrl);
+  }, [correctedUrl, url]);
   useEffect(() => {
     if (!correctedUrl) return;
     window.scrollTo({ top: 0, behavior: "smooth" });
     // The page just left is cached as empty. It can fill again, and the cached result would then send the user
     // straight back here.
     queryClient.removeQueries({ queryKey: ["file-health", "issues"], type: "inactive" });
+    // The page now shown may come from the cache with the old total, whose pager still offers the page just left.
+    void queryClient.invalidateQueries({ queryKey: ["file-health", "issues"] }, { cancelRefetch: false });
   }, [correctedUrl, queryClient]);
   // An empty page kept on screen while another one loads says nothing about what is coming.
   const awaitingIssues = issuesQuery.isLoading || (issuesQuery.isPlaceholderData && issues.length === 0);

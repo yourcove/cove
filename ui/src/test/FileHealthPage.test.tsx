@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { StrictMode, type ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode, Suspense, use, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   FileHealthCatalog,
@@ -12,6 +12,7 @@ import type {
 import { FileHealthDiagnoseDialog } from "../components/health/FileHealthDiagnoseDialog";
 import { fixIntersection, automaticFixes, describeProbeEstimate } from "../components/health/healthModel";
 import { FileHealthPage } from "../pages/FileHealthPage";
+import { navigateToUrl } from "../router/location";
 
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -186,8 +187,10 @@ function page(items: FileHealthIssue[]): FileHealthIssuePage {
   };
 }
 
-function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+function renderPage({ staleTime = 0 }: { staleTime?: number } = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime }, mutations: { retry: false } },
+  });
   // The app mounts under StrictMode, which double-invokes state updaters; mirror it so impure updaters show up here.
   const wrapper = ({ children }: { children: ReactNode }) => (
     <StrictMode>
@@ -383,6 +386,103 @@ describe("FileHealthPage", () => {
       fireEvent.click(within(pager).getByRole("button", { name: "Next page" }));
       expect(await screen.findByText("Holiday clip")).toBeInTheDocument();
       expect(window.location.search).toBe("?page=2");
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
+  it("drops the removed page from the pager when a background fix empties the last page", async () => {
+    window.history.replaceState(null, "", "/file-health?page=2");
+    let state: "open" | "queued" | "gone" = "open";
+    mocks.applyFix.mockImplementation(async () => {
+      state = "queued";
+      return { queued: 1, applied: 0, skipped: [], jobId: "fix-job" };
+    });
+    const queued = issue({ id: 1, lastFix: { fixId: "re-probe", status: "queued" } });
+    mocks.listIssues.mockImplementation(async (options: { page: number }) => ({
+      ...page(options.page === 1 ? [issues[1]] : state === "gone" ? [] : [state === "queued" ? queued : issues[0]]),
+      totalCount: state === "gone" ? 50 : 51,
+      page: options.page,
+    }));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    try {
+      // As in the app, a page loaded moments ago is shown from the cache without asking again.
+      renderPage({ staleTime: 30_000 });
+      const row = (await screen.findByText("Holiday clip")).closest<HTMLElement>("[data-testid=health-issue]")!;
+      fireEvent.click(within(row).getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(mocks.listIssues).toHaveBeenCalledTimes(2));
+      const pager = () => within(screen.getByRole("navigation", { name: "Issue pages" }));
+      fireEvent.click(pager().getByRole("button", { name: "Previous page" }));
+      await screen.findByText("Old dangling row");
+      fireEvent.click(pager().getByRole("button", { name: "Next page" }));
+      await screen.findByText("Holiday clip");
+
+      state = "gone";
+      expect(await screen.findByText("Old dangling row", {}, { timeout: 5000 })).toBeInTheDocument();
+      expect(window.location.search).toBe("");
+      await waitFor(() => expect(screen.queryByRole("navigation", { name: "Issue pages" })).not.toBeInTheDocument());
+    } finally {
+      scrollTo.mockRestore();
+    }
+  }, 10_000);
+
+  it("keeps a requested page while the total still belongs to the previous filter", async () => {
+    window.history.replaceState(null, "", "/file-health?check=missing-files");
+    let releasePage = () => {};
+    const pageRequested = new Promise<void>((resolve) => (releasePage = resolve));
+    mocks.listIssues.mockImplementation(async (options: { page: number; checkId?: string }) => {
+      if (options.page === 3) await pageRequested;
+      return {
+        ...page([options.page === 3 ? issues[1] : issues[0]]),
+        totalCount: options.checkId ? 1 : 120,
+        page: options.page,
+      };
+    });
+    renderPage();
+    await screen.findByText("Holiday clip");
+    act(() => void navigateToUrl("/file-health?page=3"));
+    await waitFor(() => expect(mocks.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 })));
+    expect(window.location.search).toBe("?page=3");
+    releasePage();
+    expect(await screen.findByText("Old dangling row")).toBeInTheDocument();
+    expect(window.location.search).toBe("?page=3");
+  });
+
+  it("does not write an earlier correction over the address when the page is shown again", async () => {
+    window.history.replaceState(null, "", "/file-health?check=missing-files&page=9");
+    mocks.listIssues.mockImplementation(async (options: { page: number }) => ({
+      ...page(options.page === 1 ? [issues[0]] : []),
+      totalCount: 1,
+      page: options.page,
+    }));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    // React hides the page while something beside it loads, and runs its layout effects again when it is shown.
+    const never = new Promise<void>(() => {});
+    function Loading({ active }: { active: boolean }) {
+      if (active) use(never);
+      return null;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (loading: boolean) => (
+      <QueryClientProvider client={client}>
+        <Suspense fallback={<p>Loading page</p>}>
+          <FileHealthPage onNavigate={vi.fn()} />
+          <Loading active={loading} />
+        </Suspense>
+      </QueryClientProvider>
+    );
+    try {
+      const { rerender } = render(view(false));
+      await screen.findByText("Holiday clip");
+      expect(window.location.search).toBe("?check=missing-files");
+      fireEvent.click(screen.getByRole("button", { name: /Missing generated assets/ }));
+      await waitFor(() => expect(window.location.search).toBe("?check=missing-assets"));
+
+      await act(async () => rerender(view(true)));
+      await screen.findByText("Loading page");
+      await act(async () => rerender(view(false)));
+      await waitFor(() => expect(screen.queryByText("Loading page")).not.toBeInTheDocument());
+      expect(window.location.search).toBe("?check=missing-assets");
     } finally {
       scrollTo.mockRestore();
     }
