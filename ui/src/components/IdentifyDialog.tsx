@@ -135,7 +135,8 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
   const [showOptions, setShowOptions] = useState(false);
   const defaultFields = useFieldsToBringIn();
   const [fields, setFields] = useState(defaultFields);
-  const [setOrganized, setSetOrganized] = useState(saved.markOrganized ?? identifyDefaults.markOrganized);
+  const [organizedOverride, setOrganizedOverride] = useState<boolean>();
+  const markOrganized = organizedOverride ?? saved.markOrganized ?? identifyDefaults.markOrganized;
   const [minConfidence, setMinConfidence] = useState<number | undefined>(saved.minConfidence);
   const [skipSingleNamePerformers, setSkipSingleNamePerformers] = useState(saved.skipSingleNamePerformers);
   const [createTags, setCreateTags] = useState(saved.createTags ?? identifyDefaults.createTags);
@@ -152,7 +153,6 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     createTags: defaultCreateTags,
     createPerformers: defaultCreatePerformers,
     createStudios: defaultCreateStudios,
-    markOrganized: defaultMarkOrganized,
   } = identifyDefaults;
   const [resetKey, setResetKey] = useState({
     open: false,
@@ -161,7 +161,6 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     defaultCreateTags,
     defaultCreatePerformers,
     defaultCreateStudios,
-    defaultMarkOrganized,
   });
   if (
     resetKey.open !== open ||
@@ -169,8 +168,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     resetKey.scrapers !== scrapers ||
     resetKey.defaultCreateTags !== defaultCreateTags ||
     resetKey.defaultCreatePerformers !== defaultCreatePerformers ||
-    resetKey.defaultCreateStudios !== defaultCreateStudios ||
-    resetKey.defaultMarkOrganized !== defaultMarkOrganized
+    resetKey.defaultCreateStudios !== defaultCreateStudios
   ) {
     setResetKey({
       open,
@@ -179,21 +177,22 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
       defaultCreateTags,
       defaultCreatePerformers,
       defaultCreateStudios,
-      defaultMarkOrganized,
     });
     if (open) {
       const last = resetKey.open ? saved : loadIdentifyPreferences();
       setSaved(last);
       if (!resetKey.open) setDryRun(!last.applyByDefault);
       setSources(applySavedSources(buildIdentifySources(metadataServers, scrapers), last.sources));
-      setSetOrganized(last.markOrganized ?? defaultMarkOrganized);
       setMinConfidence(last.minConfidence);
       setSkipSingleNamePerformers(last.skipSingleNamePerformers);
       setCreateTags(last.createTags ?? defaultCreateTags);
       setCreatePerformers(last.createPerformers ?? defaultCreatePerformers);
       setCreateStudios(last.createStudios ?? defaultCreateStudios);
       // Only on opening: a list of scrapers that arrives late must not undo a tick already changed.
-      if (!resetKey.open) setFields(defaultFields);
+      if (!resetKey.open) {
+        setFields(defaultFields);
+        setOrganizedOverride(undefined);
+      }
       setFieldStrategies({ ...last.fieldStrategies });
       setPerformerGenders([...last.performerGenders]);
     }
@@ -209,7 +208,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
     mutationFn: () => {
       saveIdentifyPreferences({
         sources: rememberedSources(sources, saved.sources),
-        markOrganized: setOrganized,
+        markOrganized,
         skipSingleNamePerformers,
         applyByDefault: saved.applyByDefault,
         minConfidence,
@@ -225,7 +224,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
         videoIds: researchesNamedVideos ? run.videoIds : undefined,
         dryRun: dryRun || undefined,
         setCoverImage: fields.image,
-        markOrganized: setOrganized,
+        markOrganized,
         skipSingleNamePerformers,
         minConfidence,
         createTags,
@@ -457,8 +456,8 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
                 <label className="flex items-center gap-2 text-sm text-secondary">
                   <input
                     type="checkbox"
-                    checked={setOrganized}
-                    onChange={(e) => setSetOrganized(e.target.checked)}
+                    checked={markOrganized}
+                    onChange={(e) => setOrganizedOverride(e.target.checked)}
                     className="h-4 w-4 rounded border-border bg-card text-accent focus:ring-0"
                   />
                   Mark researched videos as organized

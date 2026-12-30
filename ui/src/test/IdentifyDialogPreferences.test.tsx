@@ -117,7 +117,7 @@ describe("IdentifyDialog remembered choices", () => {
     api.identifyDefaults = undefined;
   });
 
-  it("opens with the configured organized default, until a run chose otherwise", async () => {
+  it("keeps an opt-out from the organized default when scrapers arrive late and on the next run", async () => {
     api.identifyDefaults = {
       createTags: true,
       createPerformers: true,
@@ -126,12 +126,21 @@ describe("IdentifyDialog remembered choices", () => {
       autoApplyMinConfidence: 95,
       multipleServers: "fill-gaps",
     };
+    let finishLoading!: (scrapers: ScraperSummary[]) => void;
+    api.listScrapers.mockReturnValueOnce(
+      new Promise<ScraperSummary[]>((resolve) => {
+        finishLoading = resolve;
+      }),
+    );
     const first = renderDialog();
     fireEvent.click(await screen.findByRole("checkbox", { name: /Box/ }));
     fireEvent.click(screen.getByRole("button", { name: "Options" }));
     const organized = screen.getByRole("checkbox", { name: "Mark researched videos as organized" });
     expect(organized).toBeChecked();
     fireEvent.click(organized);
+    finishLoading([urlScraper("site-a", "Site A")]);
+    await screen.findByRole("checkbox", { name: /Site A/ });
+    expect(organized).not.toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: /Apply matches at/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Research/ }));
     await waitFor(() => expect(first.onClose).toHaveBeenCalled());
