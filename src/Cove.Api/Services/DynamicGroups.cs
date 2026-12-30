@@ -246,7 +246,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = now;
-            trackedGroup.CachedItemCount = SharedItemCount(trackedGroup, result.TotalCount);
+            trackedGroup.CachedItemCount = SharedItemCount(group, trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result.Items;
@@ -254,10 +254,13 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
 
     /// <summary>
     /// The count to store on the group, where every user can see it: null when it can differ between users, and
-    /// the count already stored when only this user's read restrictions make it differ.
+    /// the count already stored when only this user's read restrictions make it differ, or when the group's query
+    /// changed while <paramref name="resolvedGroup"/> was being counted.
     /// </summary>
-    private int? SharedItemCount(Group group, int itemCount)
+    private int? SharedItemCount(Group resolvedGroup, Group group, int itemCount)
     {
+        if (resolvedGroup.QuerySourceKey != group.QuerySourceKey || resolvedGroup.QueryJson != group.QueryJson)
+            return group.CachedItemCount;
         if (!string.Equals(group.QuerySourceKey, FilterSourceKey, StringComparison.OrdinalIgnoreCase)
             || FilterGroupDefinition.DependsOnUser(group.QueryJson))
             return null;
@@ -299,7 +302,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = DateTime.UtcNow;
-            trackedGroup.CachedItemCount = SharedItemCount(trackedGroup, result.TotalCount);
+            trackedGroup.CachedItemCount = SharedItemCount(group, trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result;
@@ -317,7 +320,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = DateTime.UtcNow;
-            trackedGroup.CachedItemCount = SharedItemCount(trackedGroup, result.TotalCount);
+            trackedGroup.CachedItemCount = SharedItemCount(group, trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result;
