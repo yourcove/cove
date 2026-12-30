@@ -596,3 +596,9 @@ export function migrateLegacyPerformerFavoriteCriterion(
   } satisfies RelatedFilterCriterion;
   return next;
 }
+
+export function hasExclusionOnlySegmentTags(entityType: string | undefined, related: RelatedFilterCriterion) {
+  if (entityType !== "segments" || !related.objectFilter) return false;
+  const tags = related.objectFilter.tagsCriterion as MultiIdCriterion | undefined;
+  return Boolean(tags?.excludes?.length && !tags.value?.length);
+}

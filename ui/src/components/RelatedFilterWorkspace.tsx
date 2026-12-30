@@ -11,6 +11,7 @@ import { useSfwMode } from "../state/AppConfigContext";
 import { useCanBookmarkHostType } from "../state/bookmarkStates";
 import {
   getCriterionFilterValue,
+  hasExclusionOnlySegmentTags,
   isCriterionValueValid,
   removeCriterionFilterValue,
   setCriterionFilterValue,
@@ -69,6 +70,7 @@ export function RelatedFilterWorkspace({
   const matchAnyRef = useRef<HTMLButtonElement>(null);
   const initialSelectionRef = useRef(selection);
   const related = value ?? {};
+  const negativeTagsOnly = hasExclusionOnlySegmentTags(entityType, related);
   const relationshipMode = related.mode ?? (related.exclude ? "none" : "atLeastOne");
   const conditionOperator = related.conditionOperator === "or" ? "or" : "and";
   const objectFilter =
@@ -98,7 +100,8 @@ export function RelatedFilterWorkspace({
     const initialSelection = initialSelectionRef.current;
     if (initialSelection?.facet === "criterion" || initialSelection?.facet === "search") return;
     const timeout = window.setTimeout(() => {
-      if (initialSelection?.facet === "mode") relationshipModeRef.current?.focus();
+      if (initialSelection?.facet === "mode" && !relationshipModeRef.current?.disabled)
+        relationshipModeRef.current?.focus();
       else if (initialSelection?.facet === "existence") matchAnyRef.current?.focus();
       else criteriaSearchRef.current?.focus();
     }, 0);
@@ -200,7 +203,9 @@ export function RelatedFilterWorkspace({
   );
   const activeConditionCount =
     nestedCriteria.filter((candidate) => isCriterionValueValid(getNestedValue(candidate), candidate)).length +
-    (related.findFilter?.q?.trim() ? 1 : 0);
+    (related.findFilter?.q?.trim() ? 1 : 0) -
+    (negativeTagsOnly ? 1 : 0);
+  const exclusionsOnly = negativeTagsOnly && activeConditionCount === 0;
   const showTextSearch =
     supportsSavedFiltersAndSearch &&
     (!criteriaSearch.trim() || "text search".includes(criteriaSearch.trim().toLowerCase()));
@@ -265,26 +270,34 @@ export function RelatedFilterWorkspace({
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-foreground">Relationship</h3>
           <p className="text-xs text-muted">
-            {conditionOperator === "or" ? "At least one condition below" : "All conditions below"} must match the same
-            related {singular}.
+            {exclusionsOnly ? (
+              "Videos without segments are included."
+            ) : (
+              <>
+                {conditionOperator === "or" ? "At least one condition below" : "All conditions below"} must match the
+                same related {singular}.
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <select
+            disabled={exclusionsOnly}
             ref={relationshipModeRef}
             aria-label="Relationship match mode"
-            value={relationshipMode}
+            value={exclusionsOnly ? "exclusionsOnly" : relationshipMode}
             onChange={(event) => {
               const mode = event.target.value as RelatedFilterCriterion["mode"];
               update({ mode: mode === "atLeastOne" ? undefined : mode, exclude: undefined });
             }}
             className="min-h-11 shrink-0 rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
           >
+            {exclusionsOnly && <option value="exclusionsOnly">Exclude across all segments</option>}
             <option value="atLeastOne">At least one matching {singular}</option>
             <option value="every">Every {singular} matches</option>
             <option value="none">No {singular} matches</option>
           </select>
-          {activeConditionCount >= 2 || conditionOperator === "or" ? (
+          {activeConditionCount >= 2 || (!negativeTagsOnly && conditionOperator === "or") ? (
             <select
               aria-label="Related condition operator"
               value={conditionOperator}
@@ -485,6 +498,9 @@ export function RelatedFilterWorkspace({
                       </button>
                     ) : null}
                   </div>
+                  {entityType === "segments" && selectedCriterion.id === "tags" && (
+                    <p className="text-sm text-secondary">Exclude a tag to hide videos with that tag on any segment.</p>
+                  )}
                   <CriterionEditor
                     criterion={selectedCriterion}
                     value={getNestedValue(selectedCriterion)}
@@ -510,20 +526,24 @@ export function RelatedFilterWorkspace({
               <div className="max-w-sm">
                 <RelatedEntityIcon entityType={entityType} className="mx-auto mb-3 h-8 w-8 text-muted" />
                 <h4 className="text-lg font-semibold text-foreground">
-                  {relationshipMode === "every"
-                    ? `Find ${resultPlural} where every ${singular} matches`
-                    : relationshipMode === "none"
-                      ? `Find ${resultPlural} where no ${singular} matches`
-                      : `Find ${resultPlural} by ${singular}`}
+                  {exclusionsOnly
+                    ? "Exclude segment tags"
+                    : relationshipMode === "every"
+                      ? `Find ${resultPlural} where every ${singular} matches`
+                      : relationshipMode === "none"
+                        ? `Find ${resultPlural} where no ${singular} matches`
+                        : `Find ${resultPlural} by ${singular}`}
                 </h4>
                 <p className="mt-1 text-sm text-secondary">
-                  {relationshipMode === "every"
-                    ? `Show ${resultPlural} with at least one ${singular}, where every related ${singular} matches all filters.`
-                    : relationshipMode === "none"
-                      ? `Show ${resultPlural} with at least one ${singular}, where no related ${singular} matches all filters.`
-                      : supportsSavedFiltersAndSearch
-                        ? `Show ${resultPlural} with a ${singular} ${relativePronoun} matches a saved filter, the filters you add here, or both. All filters must match the same ${singular}.`
-                        : `Show ${resultPlural} with a ${singular} ${relativePronoun} matches the filters you add here. All filters must match the same ${singular}.`}
+                  {exclusionsOnly
+                    ? "Hide videos if any segment has an excluded tag."
+                    : relationshipMode === "every"
+                      ? `Show ${resultPlural} with at least one ${singular}, where every related ${singular} matches all filters.`
+                      : relationshipMode === "none"
+                        ? `Show ${resultPlural} with at least one ${singular}, where no related ${singular} matches all filters.`
+                        : supportsSavedFiltersAndSearch
+                          ? `Show ${resultPlural} with a ${singular} ${relativePronoun} matches a saved filter, the filters you add here, or both. All filters must match the same ${singular}.`
+                          : `Show ${resultPlural} with a ${singular} ${relativePronoun} matches the filters you add here. All filters must match the same ${singular}.`}
                 </p>
                 {value ? (
                   <button

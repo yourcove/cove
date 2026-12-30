@@ -103,7 +103,7 @@ public class SegmentRepository : ISegmentRepository
         var segmentQuery = db.Segments.AsNoTracking().Where(segment => segment.HostType == hostType);
         foreach (var condition in await SegmentFilterQuery.BuildHostConditionsAsync(db, filter, ct))
             segmentQuery = condition(segmentQuery);
-        foreach (var condition in await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct))
+        foreach (var condition in await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, filter.TagsCriterion, ct))
             segmentQuery = condition(segmentQuery);
 
         if (filter.Expression != null)

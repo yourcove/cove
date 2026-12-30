@@ -39,7 +39,30 @@ public static class RelatedFilterQuery
     {
         if (criterion == null) return query;
         var videoSegments = db.Segments.Where(segment => segment.HostType == SegmentHostType.Video);
-        var matching = await BuildMatchingSegmentsAsync(db, videoSegments, criterion, ct);
+        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
+            throw new FilterCriterionException("Related segments can't be matched by text search.");
+        var filter = criterion.ObjectFilter ?? new SegmentFilter();
+        if (SegmentFilterQuery.UnsupportedRelatedFields(filter, SegmentHostType.Video) is { Count: > 0 } unsupported)
+            throw new FilterCriterionException($"Related segments can't be matched by {string.Join(", ", unsupported)}: the video they belong to already decides those.");
+
+        // A different segment on the same video must never rescue an excluded tag.
+        var tags = filter.TagsCriterion;
+        var excludedIds = await SegmentFilterQuery.ExpandTagIdsAsync(db, tags?.Excludes, tags?.Depth, ct);
+        if (tags != null && excludedIds.Count > 0)
+        {
+            query = query.Where(video => !videoSegments.Any(segment => segment.HostId == video.Id
+                && segment.TagId.HasValue && excludedIds.Contains(segment.TagId.Value)));
+            tags = new MultiIdCriterion
+            {
+                Value = tags.Value, Modifier = tags.Modifier, Depth = tags.Depth,
+                RequiredIds = tags.RequiredIds, RequiredIdsDepth = tags.RequiredIdsDepth,
+            };
+        }
+
+        var conditions = await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, tags, ct);
+        // An exclusion alone also accepts videos without segments.
+        if (excludedIds.Count > 0 && conditions.Count == 0) return query;
+        var matching = BuildMatchingSegments(videoSegments, criterion, conditions);
 
         return Mode(criterion) switch
         {
@@ -52,19 +75,11 @@ public static class RelatedFilterQuery
         };
     }
 
-    private static async Task<IQueryable<Segment>> BuildMatchingSegmentsAsync(
-        CoveContext db,
+    private static IQueryable<Segment> BuildMatchingSegments(
         IQueryable<Segment> segments,
         RelatedFilterCriterion<SegmentFilter> criterion,
-        CancellationToken ct)
+        IReadOnlyList<Func<IQueryable<Segment>, IQueryable<Segment>>> conditions)
     {
-        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
-            throw new FilterCriterionException("Related segments can't be matched by text search.");
-        var filter = criterion.ObjectFilter ?? new SegmentFilter();
-        if (SegmentFilterQuery.UnsupportedRelatedFields(filter, SegmentHostType.Video) is { Count: > 0 } unsupported)
-            throw new FilterCriterionException($"Related segments can't be matched by {string.Join(", ", unsupported)}: the video they belong to already decides those.");
-
-        var conditions = await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct);
         if (conditions.Count == 0) return segments;
         if (criterion.ConditionOperator == RelatedFilterConditionOperator.Or)
         {
