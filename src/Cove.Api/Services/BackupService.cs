@@ -17,12 +17,6 @@ public class BackupService(
     string? dataRootOverride = null,
     MaintenanceState? maintenance = null) : IBackupService
 {
-    private enum BackupFormat
-    {
-        PlainSql,
-        CustomDump,
-    }
-
     private string DataRoot => dataRootOverride ?? CoveDefaultPaths.GetDataRoot();
 
     // Prefer an explicit configured backup location (Docker maps this to the /backups bind mount so
@@ -38,36 +32,15 @@ public class BackupService(
 
         var timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
         var suffix = ToFileSafeToken(reason);
+        var prefix = $"cove_backup_{timestamp}_{Guid.NewGuid():N}";
         var fileName = string.IsNullOrEmpty(suffix)
-            ? $"cove_backup_{timestamp}.sql"
-            : $"cove_backup_{timestamp}_{suffix}.sql";
+            ? $"{prefix}.sql"
+            : $"{prefix}_{suffix}.sql";
         var backupPath = Path.Combine(backupDir, fileName);
 
-        try
-        {
-            await RunPgDumpAsync(backupPath, ct);
-
-            var fileInfo = new FileInfo(backupPath);
-            if (!fileInfo.Exists || fileInfo.Length == 0)
-                throw new InvalidOperationException($"Backup completed but {backupPath} was empty.");
-
-            logger.LogInformation("Database backup created at {Path}", backupPath);
-            return new BackupResultDto(backupPath, fileInfo.Length, timestamp);
-        }
-        catch
-        {
-            try
-            {
-                if (File.Exists(backupPath))
-                    File.Delete(backupPath);
-            }
-            catch (Exception cleanupEx)
-            {
-                logger.LogWarning(cleanupEx, "Failed to clean up incomplete backup at {Path}", backupPath);
-            }
-
-            throw;
-        }
+        await RunPgDumpAsync(backupPath, ct);
+        logger.LogInformation("Database backup created at {Path}", backupPath);
+        return new BackupResultDto(backupPath, new FileInfo(backupPath).Length, timestamp);
     }
 
     public string StartBackup()
@@ -90,7 +63,40 @@ public class BackupService(
         if (!File.Exists(backupPath))
             throw new FileNotFoundException($"Backup file not found: {backupPath}", backupPath);
 
-        var format = await DetectBackupFormatAsync(backupPath, ct);
+        var work = Directory.CreateTempSubdirectory("cove-restore-");
+        try
+        {
+            var script = Path.Combine(work.FullName, "restore.sql");
+            var source = backupPath;
+            await using (var input = File.OpenRead(backupPath))
+            {
+                var magic = new byte[5];
+                if (await input.ReadAsync(magic, ct) == magic.Length && magic.AsSpan().SequenceEqual("PGDMP"u8))
+                {
+                    source = Path.Combine(work.FullName, "archive.sql");
+                    await RenderArchiveAsync(backupPath, source, ct);
+                }
+            }
+
+            await PrepareScriptAsync(source, script, ct);
+            await RestoreScriptAsync(script, ct);
+            logger.LogInformation("Database restored from {Path}", backupPath);
+        }
+        finally
+        {
+            try
+            {
+                work.Delete(recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "Failed to clean up restore files in {Path}", work.FullName);
+            }
+        }
+    }
+
+    private async Task RestoreScriptAsync(string script, CancellationToken ct)
+    {
         var builder = new NpgsqlConnectionStringBuilder(GetConfiguredConnectionString());
 
         // Signal maintenance for the whole restore: the schema is dropped and rebuilt, so concurrent
@@ -102,19 +108,7 @@ public class BackupService(
 
         try
         {
-            switch (format)
-            {
-                case BackupFormat.CustomDump:
-                    await RunPgRestoreAsync(builder, backupPath, ct);
-                    break;
-                case BackupFormat.PlainSql:
-                    await RunPsqlRestoreAsync(builder, backupPath, ct);
-                    break;
-                default:
-                    throw new InvalidOperationException($"Unsupported backup format for {backupPath}.");
-            }
-
-            logger.LogInformation("Database restored from {Path}", backupPath);
+            await RunPsqlRestoreAsync(builder, script, ct);
         }
         finally
         {
@@ -220,60 +214,109 @@ public class BackupService(
         startInfo.ArgumentList.Add("--no-privileges");
         AddConnectionArguments(startInfo, builder);
         startInfo.ArgumentList.Add("--file");
-        startInfo.ArgumentList.Add(backupPath);
-
-        await RunToolAsync(startInfo, ct);
+        var raw = Path.Combine(BackupDir, $".{Guid.NewGuid():N}.dump");
+        var prepared = raw + ".sql";
+        startInfo.ArgumentList.Add(raw);
+        try
+        {
+            await RunToolAsync(startInfo, ct);
+            await PrepareScriptAsync(raw, prepared, ct);
+            File.Move(prepared, backupPath);
+        }
+        finally
+        {
+            File.Delete(raw);
+            File.Delete(prepared);
+        }
     }
 
-    private async Task RunPgRestoreAsync(NpgsqlConnectionStringBuilder builder, string backupPath, CancellationToken ct)
+    private async Task RenderArchiveAsync(string backupPath, string destination, CancellationToken ct)
     {
-        var startInfo = CreateToolStartInfo("pg_restore", builder.Password);
-
+        // Render offline so both formats use the same compatibility and transaction guarantees.
+        var startInfo = CreateToolStartInfo("pg_restore", null);
         startInfo.ArgumentList.Add("--clean");
         startInfo.ArgumentList.Add("--if-exists");
         startInfo.ArgumentList.Add("--no-owner");
         startInfo.ArgumentList.Add("--no-privileges");
-        AddConnectionArguments(startInfo, builder);
-        startInfo.ArgumentList.Add("--dbname");
-        startInfo.ArgumentList.Add(GetRequiredDatabaseName(builder));
+        startInfo.ArgumentList.Add("--file");
+        startInfo.ArgumentList.Add(destination);
         startInfo.ArgumentList.Add(backupPath);
-
         await RunToolAsync(startInfo, ct);
+    }
+
+    private static async Task PrepareScriptAsync(string source, string destination, CancellationToken ct)
+    {
+        using var reader = new StreamReader(source, new UTF8Encoding(false, true));
+        await using var writer = new StreamWriter(destination);
+        var header = false;
+        var prologue = true;
+        var complete = false;
+        var copying = false;
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (copying)
+            {
+                copying = line != @"\.";
+            }
+            else if (line == "-- PostgreSQL database dump")
+                header = true;
+            else if (line == "-- PostgreSQL database dump complete")
+                complete = true;
+            else if (line.StartsWith("COPY ", StringComparison.Ordinal) && line.EndsWith(" FROM stdin;", StringComparison.Ordinal))
+                copying = true;
+            else if (prologue && line == "SET transaction_timeout = 0;")
+            {
+                // pg_dump 17+ emits this even for older source servers. Keep the setting on
+                // servers that implement it, including when a backup is replayed outside Cove.
+                line = "SELECT pg_catalog.set_config('transaction_timeout', '0', false) " +
+                       "WHERE pg_catalog.current_setting('transaction_timeout', true) IS NOT NULL;";
+            }
+            else if (line.StartsWith("SET client_encoding", StringComparison.Ordinal))
+                prologue = false;
+            else if ((line.StartsWith('\\') && !line.StartsWith(@"\restrict ", StringComparison.Ordinal)
+                     && !line.StartsWith(@"\unrestrict ", StringComparison.Ordinal))
+                     || line.Trim().Equals("COMMIT;", StringComparison.OrdinalIgnoreCase)
+                     || line.Trim().Equals("ROLLBACK;", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Use a single-database pg_dump without transaction or connection commands.");
+
+            await writer.WriteLineAsync(line.AsMemory(), ct);
+        }
+
+        if (!header || prologue || copying || !complete)
+            throw new InvalidOperationException("Expected a complete PostgreSQL dump. Check the backup for truncation and retry.");
     }
 
     private async Task RunPsqlRestoreAsync(NpgsqlConnectionStringBuilder builder, string backupPath, CancellationToken ct)
     {
-        // A plain `pg_dump --clean` script emits each object's DROP next to its CREATE, in creation
-        // order. That means a primary key (PK_tags) is dropped early — alongside its table — while the
-        // foreign keys that depend on it are dropped much later (FKs are added after all tables exist).
-        // Restoring into a populated database then fails with "cannot drop constraint ... because other
-        // objects depend on it". Resetting the schema first gives the restore an empty target, so the
-        // script's DROP ... IF EXISTS lines become harmless no-ops and every object is recreated cleanly
-        // regardless of drop order. (pg_restore on custom-format dumps computes a correct drop order on
-        // its own, so this only applies to the plain-SQL path.)
-        await ResetPublicSchemaAsync(builder, ct);
-
         var startInfo = CreateToolStartInfo("psql", builder.Password);
-
-        startInfo.ArgumentList.Add("-v");
-        startInfo.ArgumentList.Add("ON_ERROR_STOP=1");
+        startInfo.ArgumentList.Add("--no-psqlrc");
+        startInfo.ArgumentList.Add("--single-transaction");
+        startInfo.ArgumentList.Add("--set=ON_ERROR_STOP=1");
         AddConnectionArguments(startInfo, builder);
+        // Legacy FK names can differ from the dump. Reset and replay in the SAME transaction.
+        startInfo.ArgumentList.Add("--command");
+        startInfo.ArgumentList.Add("""
+            SELECT pg_catalog.set_config('cove.require_history',
+                (pg_catalog.to_regclass('public."__EFMigrationsHistory"') IS NOT NULL)::text, true);
+            DROP SCHEMA IF EXISTS public CASCADE;
+            CREATE SCHEMA public;
+            """);
         startInfo.ArgumentList.Add("--file");
         startInfo.ArgumentList.Add(backupPath);
-
-        await RunToolAsync(startInfo, ct);
-    }
-
-    private async Task ResetPublicSchemaAsync(NpgsqlConnectionStringBuilder builder, CancellationToken ct)
-    {
-        var startInfo = CreateToolStartInfo("psql", builder.Password);
-
-        startInfo.ArgumentList.Add("-v");
-        startInfo.ArgumentList.Add("ON_ERROR_STOP=1");
-        AddConnectionArguments(startInfo, builder);
         startInfo.ArgumentList.Add("--command");
-        startInfo.ArgumentList.Add("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
-
+        startInfo.ArgumentList.Add("""
+            DO $check$
+            BEGIN
+                IF NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public') THEN
+                    RAISE EXCEPTION 'Backup contains no public tables';
+                END IF;
+                IF pg_catalog.current_setting('cove.require_history')::boolean THEN
+                    IF NOT EXISTS (SELECT FROM public."__EFMigrationsHistory") THEN
+                        RAISE EXCEPTION 'Backup has no Cove migration history. Use a full database backup including data.';
+                    END IF;
+                END IF;
+            END $check$;
+            """);
         await RunToolAsync(startInfo, ct);
     }
 
@@ -288,7 +331,16 @@ public class BackupService(
             var stderrTask = process.StandardError.ReadToEndAsync(ct);
             var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
 
-            await process.WaitForExitAsync(ct);
+            try
+            {
+                await process.WaitForExitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+                throw;
+            }
 
             var stderr = await stderrTask;
             var stdout = await stdoutTask;
@@ -402,39 +454,6 @@ public class BackupService(
         }
 
         return executableName;
-    }
-
-    private async Task<BackupFormat> DetectBackupFormatAsync(string backupPath, CancellationToken ct)
-    {
-        await using var stream = File.OpenRead(backupPath);
-        var headerBuffer = new byte[5];
-        var read = await stream.ReadAsync(headerBuffer.AsMemory(0, headerBuffer.Length), ct);
-        if (read == headerBuffer.Length && Encoding.ASCII.GetString(headerBuffer) == "PGDMP")
-            return BackupFormat.CustomDump;
-
-        stream.Position = 0;
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
-        var sawSqlContent = false;
-        for (var linesChecked = 0; linesChecked < 200; linesChecked++)
-        {
-            var line = await reader.ReadLineAsync(ct);
-            if (line == null)
-                break;
-
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            if (!line.TrimStart().StartsWith("--", StringComparison.Ordinal))
-            {
-                sawSqlContent = true;
-                break;
-            }
-        }
-
-        if (!sawSqlContent)
-            throw new InvalidOperationException($"{backupPath} is not a restorable backup. It only contains metadata comments.");
-
-        return BackupFormat.PlainSql;
     }
 
     private async Task TerminateDatabaseConnectionsAsync(NpgsqlConnectionStringBuilder builder, CancellationToken ct)
