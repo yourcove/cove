@@ -16,7 +16,7 @@ async function cove(groups: Group[], options: { matchType?: string; resolve?: (r
   const server = await startFakeCove(resources, {
     [`GET /${SEARCH}`]: () => json({ ...search, matchType: options.matchType ?? "phash" }),
     [GROUPS]: ({ query }) => {
-      const matches = query.ids ? groups.filter(group => query.ids!.split(",").includes(String(group.id))) : groups.filter(group => ["unresolved", "failed"].includes(group.status as string));
+      const matches = query.ids ? groups.filter(group => query.ids!.split(",").slice(0, 50).includes(String(group.id))) : groups.filter(group => ["unresolved", "failed"].includes(group.status as string));
       const size = Number(query.perPage);
       return json({ items: matches.slice((Number(query.page) - 1) * size, Number(query.page) * size), totalCount: matches.length, page: Number(query.page), perPage: size });
     },
@@ -83,7 +83,7 @@ describe("the preview", () => {
     expect(stdout).toMatch(/ {2}KEEP {4}video 101 .*receives the metadata\n/);
     expect(stdout).toMatch(/ {2}REMOVE {2}video 102 .*file stays on disk\n/);
     expect(stdout).toContain("Auto: all rules tied");
-    expect(stdout).toContain("no keeper rule could decide");
+    expect(stdout).toContain("the last copies tied in every keeper rule");
     expect(stdout).toContain("1 where no keeper rule could decide");
     expect(stdout).toContain("2 videos merged, then removed from Cove");
     expect(stdout).toContain("0 files deleted from disk · 2 files stay");
@@ -116,6 +116,28 @@ describe("the preview", () => {
     expect(stdout).not.toContain("Markers");
     expect(stdout).not.toContain("receives the metadata");
     expect(stdout).not.toContain("next scan");
+  });
+
+  test("only remove shows a kept video that goes as a clip of a removed one", async () => {
+    const clip = { ...video(150, "Harbor clip", []), parentVideoId: 102 };
+    const other: Group = { ...videoGroup, id: 21, position: 5, videos: [clip, video(151, null, [file(9151, "/media/videos/f/clip.mp4")])], keepVideoIds: [150] };
+    const { resolve } = await cove([videoGroup, other]);
+    const { stdout } = await resolve("--all", ...REMOVE, "--no-color");
+    expect(stdout).toMatch(/REMOVE {2}video 150 .*clip of video 102, removed with it/);
+    expect(stdout).toContain("Kept in one group but removed by another, as a clip of a removed video: video 150.");
+    expect(stdout).toContain("3 videos removed from Cove");
+    const merged = (await resolve("--all", ...MERGE, "--no-color")).stdout;
+    expect(merged).toMatch(/KEEP {4}video 150/);
+    expect(merged).not.toContain("removed with it");
+  });
+
+  test("a group that keeps a clip of its own leaving copy cannot be resolved", async () => {
+    const own: Group = { ...videoGroup, videos: [{ ...video(101, "Harbor clip", []), parentVideoId: 102 }, videoGroup.videos[1]] };
+    const { resolve } = await cove([own]);
+    for (const action of [REMOVE, MERGE, ATTACH]) {
+      expect(errorOf((await resolve("--group", "12", ...action, "--json")).stderr).message).toContain("is a clip of a copy that would go");
+    }
+    expect((await resolve("--all", ...REMOVE, "--no-color")).stdout).toContain("1 group whose kept video is a clip of a copy");
   });
 
   test("names the target when several videos are kept, and a copy kept in another group", async () => {
@@ -296,7 +318,7 @@ describe("running", () => {
     expect(result.stdout).toMatch(/Resolved +1 of 3 groups/);
     expect(result.stdout).toContain("Warning: group 12: 1 file(s) could not be deleted");
     expect(result.stdout).toContain("Error: group 15: The video to keep no longer exists.");
-    expect(result.stdout).toContain("Error: group 22: went back to review");
+    expect(result.stdout).toContain("Error: group 22: is still to review");
     expect(result.stderr).toContain("2 of 3 groups were not resolved");
   });
 
@@ -312,7 +334,7 @@ describe("running", () => {
     expect(result.exitCode).not.toBe(0);
     expect(result.stdout).toMatch(/Resolved +0 of 2 groups/);
     expect(result.stdout).toContain("Error: group 12: No video in this group is marked to keep.");
-    expect(result.stdout).toContain("Error: group 15: went back to review before Cove finished it. Already gone: 1 video.");
+    expect(result.stdout).toContain("Error: group 15: is still to review. Cove did not finish it, or somebody changed it before it was queued. Already gone: 1 video.");
   });
 
   test("--wait survives a failed poll, but not a server that stays away", async () => {
@@ -329,6 +351,29 @@ describe("running", () => {
     }
   }, 15_000);
 
+  test("fails when Cove queued nothing, and offers no command to cancel another job", async () => {
+    const { resolve } = await cove([videoGroup], { resolve: () => json({ queuedGroupCount: 0, jobId: "job-5" }, 202) });
+    const result = await resolve("--group", "12", ...REMOVE, "--yes", "--no-color");
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("queued none of the groups");
+  });
+
+  test("names and waits for more groups than one request can hold", async () => {
+    const groups = Array.from({ length: 120 }, (_, index): Group => ({ ...videoGroup, id: 100 + index, position: index }));
+    const { resolve, sent } = await cove(groups, { resolve: () => {
+      groups.forEach((group, index) => { groups[index] = index === 110 ? { ...group, status: "ignored" } : { ...group, status: "resolved", resolvedAt: "2026-07-01T11:00:00Z", removedVideoCount: 1 }; });
+      return json({ queuedGroupCount: 119, jobId: "job-7" }, 202);
+    } });
+    const ids = groups.map(group => group.id);
+    const result = await resolve(...ids.flatMap(id => ["--group", String(id)]), ...REMOVE, "--yes", "--wait", "--json");
+    expect(sent()).toMatchObject([{ groupIds: ids }]);
+    const finished = JSON.parse(result.stdout);
+    expect(finished).toMatchObject({ resolvedGroupCount: 119, unresolvedGroupCount: 1 });
+    expect(finished.results.map((item: { id: number }) => item.id)).toEqual(ids);
+    expect(result.exitCode).not.toBe(0);
+  });
+
   test("explains a refusal, and warns that groups may be queued after a lost answer", async () => {
     const refused = await cove([videoGroup], { resolve: () => new Response(null, { status: 403 }) });
     expect(errorOf((await refused.resolve("--group", "12", ...MERGE, "--yes", "--json")).stderr).message).toContain("videos.delete and videos.write");
@@ -336,6 +381,8 @@ describe("running", () => {
     expect(errorOf((await named.resolve("--group", "12", ...REMOVE, "--yes", "--json")).stderr).message).toBe("Not permitted (missing: videos.delete).");
     const conflict = await cove([videoGroup], { resolve: () => json("None of the selected groups have a video marked for removal.", 400) });
     expect((await conflict.resolve("--group", "12", ...REMOVE, "--yes", "--json")).exitCode).not.toBe(0);
+    const proxy = await cove([videoGroup], { resolve: () => new Response("<html>Forbidden</html>", { status: 403, headers: { "content-type": "text/html" } }) });
+    expect(errorOf((await proxy.resolve("--group", "12", ...REMOVE, "--yes", "--json")).stderr).message).not.toContain("may be queued");
     for (const answer of [() => new Response("<html>Bad gateway</html>", { status: 502, headers: { "content-type": "text/html" } }), () => json({ title: "Gateway timeout" }, 504)]) {
       const lost = await cove([videoGroup], { resolve: answer });
       const error = errorOf((await lost.resolve("--group", "12", ...REMOVE, "--yes", "--json")).stderr);
