@@ -322,6 +322,7 @@ export function compactDuplicateGroup(group: DuplicateGroup): Record<string, unk
       files: video.files.map(file => ({
         id: file.id,
         path: file.path,
+        basename: file.basename ?? null,
         width: file.width,
         height: file.height,
         duration: file.duration,

@@ -194,8 +194,8 @@ describe("duplicates groups", () => {
     expect(parsed.groups[0]).toEqual({
       id: 12, position: 0, status: "unresolved", error: null, decisionSource: "auto", decisionRule: "resolution", reclaimableBytes: 608_174_080, keepVideoIds: [101], keptElsewhereVideoIds: [], fileIds: [], keepFileIds: [],
       videos: [
-        { id: 101, title: "Harbor Walk", files: [{ id: 9101, path: "/media/videos/sorted/harbor-walk.mp4", width: 1920, height: 1080, duration: 1450, bitRate: 8_100_000, frameRate: 25, videoCodec: "h264", size: 1_610_612_736, primary: true }] },
-        { id: 102, title: null, files: [{ id: 9102, path: "/media/videos/incoming/harbor-walk-720.mp4", width: 1280, height: 720, duration: 1450, bitRate: 3_200_000, frameRate: 25, videoCodec: "h264", size: 608_174_080, primary: true }] },
+        { id: 101, title: "Harbor Walk", files: [{ id: 9101, path: "/media/videos/sorted/harbor-walk.mp4", basename: "harbor-walk.mp4", width: 1920, height: 1080, duration: 1450, bitRate: 8_100_000, frameRate: 25, videoCodec: "h264", size: 1_610_612_736, primary: true }] },
+        { id: 102, title: null, files: [{ id: 9102, path: "/media/videos/incoming/harbor-walk-720.mp4", basename: "harbor-walk-720.mp4", width: 1280, height: 720, duration: 1450, bitRate: 3_200_000, frameRate: 25, videoCodec: "h264", size: 608_174_080, primary: true }] },
       ],
     });
     expect(parsed.groups[1]).toMatchObject({ fileIds: [9001, 9002], keepFileIds: [9001], videos: [{ id: 57, files: [{ id: 9001, primary: false }, { id: 9002, primary: true }, { id: 9003, primary: false }] }] });
@@ -244,7 +244,20 @@ describe("duplicates groups", () => {
     expect(stdout).not.toContain("garden-new.mp4");
   });
 
-  test("falls back to the file name when Cove hides paths", async () => {
+  test("compact JSON and JSONL keep the file name when Cove hides paths", async () => {
+    const { basename: _, ...unnamed } = harborSmall;
+    const { env } = await fakeCove({ [groupsRoute]: () => json(page([{ ...videoGroup, videos: [video(101, null, [{ ...harbor, path: "" }]), video(102, null, [{ ...unnamed, path: "" }])] }])) });
+    const names = [{ path: "", basename: "harbor-walk.mp4" }, { path: "", basename: null }];
+    const namesOf = (group: { videos: Array<{ files: Array<{ path: string; basename: string | null }> }> }) => group.videos.flatMap(item => item.files.map(({ path, basename }) => ({ path, basename })));
+
+    const compact = await runCli(["duplicates", "groups", SEARCH, "--json"], { env });
+    expect(namesOf(JSON.parse(compact.stdout).groups[0])).toEqual(names);
+    const lines = await runCli(["duplicates", "groups", SEARCH, "--output", "jsonl"], { env });
+    expect(namesOf(JSON.parse(lines.stdout))).toEqual(names);
+    for (const { stdout } of [compact, lines]) expect(stdout).not.toContain("secret-token");
+  });
+
+  test("human output falls back to the file name when Cove hides paths", async () => {
     const { env } = await fakeCove({ [groupsRoute]: () => json(page([{ ...videoGroup, videos: [video(101, null, [{ ...harbor, path: "" }])] }])) });
     expect((await runCli(["duplicates", "groups", SEARCH, "--no-color"], { env })).stdout).toContain("\n        harbor-walk.mp4");
   });
