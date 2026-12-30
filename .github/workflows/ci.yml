@@ -237,6 +237,7 @@ jobs:
           scripts/check-api-controller-coverage.test.mjs
           scripts/prepare-coverage-gutters.test.mjs
           scripts/generate-release-manifest.test.mjs
+          scripts/retry-nightly.test.mjs
 
       - name: Test (Fluent API)
         if: ${{ !inputs.api_coverage }}
