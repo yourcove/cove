@@ -42,7 +42,8 @@ public partial class FacesController(
     IFaceRepository? faceRepository = null,
     FaceCoverService? faceCoverService = null,
     Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>? jsonOptions = null,
-    IEventBus? eventBus = null) : ControllerBase
+    IEventBus? eventBus = null,
+    FaceReviewPreviewCache? reviewPreviews = null) : ControllerBase
 {
     private const int TopSuggestionCandidateCount = 3;
     private const int ReviewSuggestionCount = 5;
@@ -3353,7 +3354,7 @@ public partial class FacesController(
             return;
 
         var now = DateTime.UtcNow;
-        await db.FaceSuggestionDecisions
+        var updated = await db.FaceSuggestionDecisions
             .Where(item => faceIds.Contains(item.FaceId)
                 && item.PerformerId == performerId
                 && item.UserId == userId
@@ -3363,6 +3364,9 @@ public partial class FacesController(
                     .SetProperty(item => item.Decision, FaceSuggestionDecisionValues.Accept)
                     .SetProperty(item => item.UpdatedAt, now),
                 cancellationToken);
+        // An accepted link is evidence for face review, and a bulk update does not signal the write itself.
+        if (updated > 0)
+            reviewPreviews?.SignalWrite();
     }
 
     private Task RecordManualFaceFieldProvenanceAsync(int faceId, IReadOnlyDictionary<string, object?> fields, CancellationToken cancellationToken)

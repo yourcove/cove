@@ -470,6 +470,7 @@ try
     builder.Services.AddScoped<FileHealthIssueRecorder>();
     builder.Services.AddSingleton<VideoAlignmentExtractor>();
     builder.Services.AddSingleton<VideoTimelineConfirmation>();
+    builder.Services.AddSingleton<FaceReviewPreviewCache>();
     builder.Services.AddScoped<IFieldProvenanceService, FieldProvenanceService>();
     builder.Services.AddScoped<IFieldProvenanceBatchRecorder, FieldProvenanceService>();
     builder.Services.AddScoped<TagApplicationService>();
