@@ -89,6 +89,7 @@ export function useSegmentsQueryInputs({
   const combinedRawSegmentFilter = useMemo(
     () => ({
       ...rawSegmentFilter,
+      expression: objectFilter._filterExpression as import("../../api/types").FilterExpression | undefined,
       titleCriterion: rawTitle,
       hostType: rawHostType || undefined,
       sourceRunCriterion: rawSourceRun,
@@ -111,6 +112,7 @@ export function useSegmentsQueryInputs({
       minDurationSec: rawSegmentFilter.minDurationSec,
     }),
     [
+      objectFilter._filterExpression,
       rawColorHint,
       rawConfidence,
       rawCreatedAt,

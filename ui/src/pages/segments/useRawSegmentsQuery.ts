@@ -1,3 +1,5 @@
+import { readRawSegmentListFilter } from "./rawSegmentFilter";
+import type { FilterExpression } from "../../api/types";
 import { useQuery } from "@tanstack/react-query";
 import { segmentLibrary } from "../../api/client";
 import type {
@@ -187,8 +189,21 @@ export function buildSegmentFilteredQuery({
     durationCriterion: numberCriterion(rawFilter.durationCriterion),
   };
 
+  function mapExpression(expression: FilterExpression): FilterExpression<SegmentFilterCriteria> {
+    return {
+      operator: expression.operator,
+      children: expression.children.map((child) => {
+        if (child.group) return { group: mapExpression(child.group) };
+        return {
+          filter: { ...segmentRequestForCriteria(child.filter).objectFilter, searchText: child.filter.searchText },
+        };
+      }),
+    };
+  }
+
   return {
     objectFilter,
+    ...(rawFilter.expression ? { filterExpression: mapExpression(rawFilter.expression) } : {}),
     findFilter: {
       q: q || undefined,
       page: pageNumber,
@@ -198,6 +213,24 @@ export function buildSegmentFilteredQuery({
       seed,
     },
   };
+}
+
+export function segmentRequestForCriteria(criteria: Record<string, unknown>) {
+  const rawFilter = readRawSegmentListFilter(criteria);
+  return buildSegmentFilteredQuery({
+    rawFilter,
+    videoTagIds: rawFilter.videoTagIds,
+    videoTagDepth: rawFilter.videoTagDepth,
+    videoTitle: rawFilter.videoTitle ?? "",
+    includeVideoIds: rawFilter.videoIds,
+    excludeVideoIds: rawFilter.excludeVideoIds,
+    pageNumber: 1,
+    perPage: 0,
+    q: "",
+    sort: "updated_at",
+    direction: "desc",
+    rawSegmentIds: [],
+  });
 }
 
 export function useRawSegmentsQuery({

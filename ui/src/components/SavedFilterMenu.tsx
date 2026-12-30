@@ -1,10 +1,21 @@
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
+import {
+  composeFilters,
+  type editableComposition,
+  mergeSavedParameters,
+  standaloneSearch,
+  savedGroup,
+  withinExpressionLimits,
+  type SavedGroup,
+} from "../utils/savedFilterComposition";
+import { FilterMatchCount } from "./FilterMatchCount";
 import { toolbarActionClass } from "./listToolbarStyles";
 import {
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -25,6 +36,8 @@ import {
   Settings2,
   X,
   Pencil,
+  Plus,
+  Ban,
   Save,
   Search,
   Star,
@@ -122,6 +135,9 @@ interface SavedFilterMenuProps {
    * the images list inside a gallery shares the "images" named-filter library but wants its own default.
    */
   defaultFilterKey?: string;
+  searchMode?: string;
+  composition?: ReturnType<typeof editableComposition>;
+  previewCount?: (draft: Record<string, unknown>, signal: AbortSignal) => Promise<number | null>;
   currentFilter: FindFilter;
   currentObjectFilter?: Record<string, unknown>;
   currentUIOptions?: SavedFilterUIOptions;
@@ -225,6 +241,9 @@ const actionClass =
 export function SavedFilterMenu({
   mode,
   defaultFilterKey,
+  composition,
+  searchMode,
+  previewCount,
   currentFilter,
   currentObjectFilter,
   currentUIOptions,
@@ -271,6 +290,35 @@ export function SavedFilterMenu({
     queryFn: () => savedFilters.list(mode),
   });
 
+  const [pendingGroups, setDraft] = useState<SavedGroup[] | null>(null);
+  const sources = useMemo(() => new Map(filters?.map((filter) => [filter.id, savedGroup(filter)])), [filters]);
+  const resolveGroup = (group: SavedGroup) => {
+    const source = sources.get(group._savedFilter.id);
+    return source ? { ...source, _savedFilter: { ...group._savedFilter, ...source._savedFilter } } : group;
+  };
+  const draft =
+    pendingGroups?.map((group) =>
+      composition?.groups.some((current) => current._savedFilter.id === group._savedFilter.id)
+        ? group
+        : resolveGroup(group),
+    ) ?? null;
+  const applied = composition?.groups ?? [];
+  const selected = draft ?? applied;
+  const matchAny = !!selected[0]?._savedFilter.any;
+  const merged =
+    draft && composition ? mergeSavedParameters(composition.base, draft, composition.repeatableKeys) : null;
+  const combined = merged ? composeFilters(merged.base, merged.groups) : null;
+  const tooLarge = combined && !withinExpressionLimits(combined);
+  const toggleGroupSelection = (group: SavedGroup) => {
+    setActions(null);
+    const id = group._savedFilter.id;
+    setDraft(
+      selected.some((item) => item._savedFilter.id === id)
+        ? selected.filter((item) => item._savedFilter.id !== id)
+        : [...selected, matchAny ? { ...group, _savedFilter: { ...group._savedFilter, any: true } } : group],
+    );
+  };
+
   const closeMenu = () => {
     setOpen(false);
     triggerRef.current?.focus({ preventScroll: true });
@@ -301,6 +349,7 @@ export function SavedFilterMenu({
     if (!open) {
       setActions(null);
       setShowSave(false);
+      setDraft(null);
       setDefaultError(false);
       setConfirmation(null);
       setQuery("");
@@ -432,7 +481,7 @@ export function SavedFilterMenu({
     } else if (event.key === "Enter" && highlightedIndex >= 0 && !event.nativeEvent.isComposing) {
       event.preventDefault();
       const filter = selectableFilters[highlightedIndex];
-      applyFilter(filter.findFilter, filter.objectFilter, filter.uiOptions);
+      chooseFilter(filter);
     } else if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
       // Clear the search first; the next Escape reaches the dialog and closes the menu.
       event.stopPropagation();
@@ -515,7 +564,16 @@ export function SavedFilterMenu({
   const hasDuplicateName =
     !!normalizedSaveName && !!filters?.some((filter) => filter.name.trim().toLocaleLowerCase() === normalizedSaveName);
 
+  const chooseFilter = (filter: SavedFilter) => {
+    if (draft) {
+      const group = sources.get(filter.id);
+      if (group) toggleGroupSelection(group);
+    } else applyFilter(filter.findFilter, filter.objectFilter, filter.uiOptions);
+  };
+
   const renderFilterRow = (f: SavedFilter, label: string, grouped: boolean) => {
+    const group = composition && !showSave ? sources.get(f.id) : null;
+    const picked = selected.some((item) => item._savedFilter.id === f.id);
     const rowClassName = `flex flex-wrap items-center rounded-md hover:bg-card/80 ${grouped ? "pl-8 pr-2" : "px-3"} ${
       f.id === highlightedId ? "bg-accent/10" : ""
     }`;
@@ -580,21 +638,42 @@ export function SavedFilterMenu({
           id={filterButtonId(f.id)}
           name={f.name}
           label={highlightSavedFilterMatch(label, query)}
-          onClick={() => applyFilter(f.findFilter, f.objectFilter, f.uiOptions)}
+          onClick={() => chooseFilter(f)}
         />
-        <button
-          type="button"
-          data-actions-trigger
-          aria-label={`Actions for saved filter "${f.name}"`}
-          aria-expanded={actions === f.id}
-          className="shrink-0 rounded-md p-2.5 text-muted hover:bg-card hover:text-foreground"
-          onClick={() => {
-            setDefaultError(false);
-            setActions(actions === f.id ? null : f.id);
-          }}
-        >
-          <Ellipsis className="size-4" />
-        </button>
+        {composition && !showSave && (
+          <button
+            type="button"
+            className="shrink-0 rounded-md p-2.5 text-muted hover:bg-card hover:text-accent aria-pressed:text-accent disabled:opacity-40"
+            disabled={!group}
+            aria-pressed={picked}
+            title={
+              !group
+                ? "Needs search text or matching criteria."
+                : picked
+                  ? "Remove from combination"
+                  : "Add to current filters"
+            }
+            aria-label={`${picked ? "Remove" : "Add"} "${f.name}" ${picked ? "from" : "to"} combination`}
+            onClick={() => group && toggleGroupSelection(group)}
+          >
+            {picked ? <Check className="size-4" /> : <Plus className="size-4" />}
+          </button>
+        )}
+        {!draft && (
+          <button
+            type="button"
+            data-actions-trigger
+            aria-label={`Actions for saved filter "${f.name}"`}
+            aria-expanded={actions === f.id}
+            className="shrink-0 rounded-md p-2.5 text-muted hover:bg-card hover:text-foreground"
+            onClick={() => {
+              setDefaultError(false);
+              setActions(actions === f.id ? null : f.id);
+            }}
+          >
+            <Ellipsis className="size-4" />
+          </button>
+        )}
         {actions === f.id && (
           <div className="flex w-full flex-wrap gap-1 pb-2 text-xs text-secondary" ref={revealActions}>
             <button type="button" className={actionClass} onClick={() => startRename(f)}>
@@ -604,7 +683,8 @@ export function SavedFilterMenu({
             <button
               type="button"
               className={actionClass}
-              disabled={updateMut.isPending || deleteMut.isPending}
+              disabled={applied.length > 0 || updateMut.isPending || deleteMut.isPending}
+              title={applied.length ? "Remove combined filters before updating" : undefined}
               onClick={() => setConfirmation({ action: "overwrite", filter: f })}
             >
               <Save className="size-3.5" />
@@ -783,7 +863,8 @@ export function SavedFilterMenu({
                   <div className="mb-2 flex flex-wrap gap-1 text-xs">
                     {/* The actions precede Manage in tab order. Move focus into them on expansion. */}
                     <button
-                      autoFocus
+                      autoFocus={!applied.length}
+                      disabled={applied.length > 0}
                       onClick={() => {
                         setDefaultFilter(defaultKey, currentFilter, currentObjectFilter, currentUIOptions);
                         closeMenu();
@@ -819,7 +900,113 @@ export function SavedFilterMenu({
                     </button>
                   </div>
                 )}
-                {showSave ? (
+                {draft && combined ? (
+                  <div className="space-y-3">
+                    {draft.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Select a name below to exclude its matches. Select it again to include them.
+                      </p>
+                    )}
+                    <div className="flex max-h-28 flex-wrap items-center gap-1.5 overflow-y-auto text-xs">
+                      <select
+                        aria-label="Combine included filters"
+                        className="rounded-md border border-border bg-card p-1.5 text-foreground"
+                        value={matchAny ? "any" : "all"}
+                        disabled={!draft.length}
+                        onChange={(event) =>
+                          setDraft(
+                            draft.map((group) => ({
+                              ...group,
+                              _savedFilter: { ...group._savedFilter, any: event.target.value === "any" },
+                            })),
+                          )
+                        }
+                      >
+                        <option value="all">Match all</option>
+                        <option value="any">Match any</option>
+                      </select>
+                      {draft.map((group) => {
+                        const { id, name, excluded } = group._savedFilter;
+                        return (
+                          <div
+                            key={id}
+                            className={`flex min-w-0 max-w-full items-center rounded-md ${excluded ? "bg-red-400/10 text-red-400" : "bg-accent/10 text-foreground"}`}
+                          >
+                            <button
+                              type="button"
+                              className="flex min-w-0 items-center gap-1 px-2 py-2 hover:underline"
+                              title={excluded ? "Include this filter" : "Exclude matches for this filter"}
+                              aria-label={`${excluded ? "Include" : "Exclude"} "${name}"`}
+                              onClick={() =>
+                                setDraft(
+                                  draft.map((item) =>
+                                    item === group
+                                      ? { ...group, _savedFilter: { ...group._savedFilter, excluded: !excluded } }
+                                      : item,
+                                  ),
+                                )
+                              }
+                            >
+                              <Ban className={`size-3 shrink-0 ${excluded ? "" : "text-muted"}`} />
+                              {excluded && "Exclude"}
+                              <span className="truncate">{name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="p-2 hover:text-red-400"
+                              aria-label={`Remove selected filter "${name}"`}
+                              onClick={() => {
+                                toggleGroupSelection(group);
+                                focusDialog();
+                              }}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {!draft.length && <span>No saved filters selected</span>}
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      {tooLarge ? (
+                        <span role="alert" className="text-xs text-red-400">
+                          Too many conditions or nested groups
+                        </span>
+                      ) : (
+                        previewCount && (
+                          <FilterMatchCount
+                            key={JSON.stringify([currentFilter.q, combined])}
+                            count={previewCount}
+                            draft={combined}
+                          />
+                        )
+                      )}
+                      <button
+                        type="button"
+                        className={actionClass}
+                        onClick={() => {
+                          setDraft(null);
+                          focusDialog();
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-lg bg-accent px-4 py-2 font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                        disabled={!!tooLarge || (!draft.length && !applied.length)}
+                        onClick={() => {
+                          const search = !currentFilter.q && merged && standaloneSearch(merged.groups, searchMode);
+                          onApplyObjectFilter?.(search && merged ? merged.base : combined);
+                          onApplyFilter({ ...currentFilter, ...(search ? { q: search } : {}), page: 1 });
+                          closeMenu();
+                        }}
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                ) : showSave ? (
                   <div>
                     <div className="flex gap-1">
                       <input
@@ -892,17 +1079,31 @@ export function SavedFilterMenu({
                       <Settings2 className="size-4" />
                       Manage
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActions(null);
-                        setShowSave(true);
-                      }}
-                      className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 font-medium text-white hover:bg-accent-hover"
-                    >
-                      <Save className="size-4" />
-                      Save current filter
-                    </button>
+                    {applied.length ? (
+                      <button
+                        type="button"
+                        className={actionClass}
+                        onClick={() => {
+                          setActions(null);
+                          setDraft(applied);
+                          focusDialog();
+                        }}
+                      >
+                        Edit combination
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActions(null);
+                          setShowSave(true);
+                        }}
+                        className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 font-medium text-white hover:bg-accent-hover"
+                      >
+                        <Save className="size-4" />
+                        Save current filter
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

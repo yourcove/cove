@@ -1,3 +1,4 @@
+import { segmentRequestForCriteria } from "./segments/useRawSegmentsQuery";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1588,8 +1589,19 @@ function TagSegmentsPanel({
   } = useDetailListQuery<SegmentRecord>({
     queryKey: ["tag-segments", tagId, objectFilter, includeSubTags],
     filter,
-    queryFn: (nextFilter) =>
-      segmentLibrary.list({
+    queryFn: (nextFilter) => {
+      if (rawFilter.expression) {
+        const req = segmentRequestForCriteria(objectFilter);
+        return segmentLibrary.findFiltered({
+          ...req,
+          findFilter: nextFilter,
+          objectFilter: {
+            ...req.objectFilter,
+            tagsCriterion: { value: [tagId], modifier: "INCLUDES", depth: includeSubTags ? -1 : undefined },
+          },
+        });
+      }
+      return segmentLibrary.list({
         q: nextFilter.q,
         tagId,
         tagDepth: includeSubTags ? -1 : undefined,
@@ -1636,7 +1648,8 @@ function TagSegmentsPanel({
         seed: nextFilter.seed,
         page: nextFilter.page,
         perPage: nextFilter.perPage,
-      }),
+      });
+    },
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({

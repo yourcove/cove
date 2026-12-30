@@ -1568,6 +1568,7 @@ export interface SegmentSpanDerivedQuery {
 }
 
 export interface SegmentSpanSearchRequest {
+  combination?: { matchAny: boolean; included: SegmentSpanSearchRequest[]; excluded: SegmentSpanSearchRequest[] };
   profile?: number;
   derivedQuery?: SegmentSpanDerivedQuery;
   page?: number;

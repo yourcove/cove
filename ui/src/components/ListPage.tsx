@@ -8,6 +8,12 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import {
+  composeFilters,
+  savedChips,
+  editableComposition,
+  withinExpressionLimits,
+} from "../utils/savedFilterComposition";
 import { ResearchIcon } from "./ResearchIcon";
 import { ViewInVrButton } from "./ViewInVrButton";
 import type { VrListSource } from "../vr/vrListRegistry";
@@ -352,13 +358,45 @@ export function ListPage({
       ),
     [extensionCriteriaDefinitions],
   );
+  const composition = useMemo(
+    () =>
+      resolvedSavedFilterScope &&
+      (!resolvedSavedFilterScope.startsWith("ext:") || supportsFilterExpressions) &&
+      !objectFilter?.derivedSpanQuery &&
+      onObjectFilterChange
+        ? editableComposition(objectFilter ?? {}, mergedCriteriaDefinitions, supportsFilterExpressions)
+        : undefined,
+    [
+      resolvedSavedFilterScope,
+      supportsFilterExpressions,
+      mergedCriteriaDefinitions,
+      onObjectFilterChange,
+      objectFilter,
+    ],
+  );
+  const groups = composition?.groups ?? [];
+  const activeExtras = [
+    ...(extraFilterChips ?? []),
+    ...savedChips(groups, (group) => {
+      onObjectFilterChange?.(
+        composeFilters(
+          composition!.base,
+          groups.filter((other) => other !== group),
+        ),
+      );
+      onFilterChange({ ...filter, page: 1 });
+    }),
+  ];
+  const editorBase = composition?.base ?? objectFilter;
+  const fromEditor = (draft: Record<string, unknown>) =>
+    composeFilters(collapseExtensionCriteria(draft, objectFilter, multiIdExtensionFilterKeys), groups);
   const editorObjectFilter = useMemo(
     () =>
       migrateLegacyPerformerFavoriteCriterion(
-        expandExtensionCriteria(objectFilter ?? {}),
+        expandExtensionCriteria(editorBase ?? {}),
         mergedCriteriaDefinitions ?? [],
       ),
-    [mergedCriteriaDefinitions, objectFilter],
+    [mergedCriteriaDefinitions, editorBase],
   );
   const extensionSortOptions = useMemo(
     () =>
@@ -892,6 +930,9 @@ export function ListPage({
                   mode={resolvedSavedFilterScope}
                   currentFilter={filter}
                   currentObjectFilter={objectFilter}
+                  composition={composition}
+                  searchMode={searchMode}
+                  previewCount={previewCount}
                   currentUIOptions={{ ...savedFilterUIOptions, displayMode, zoomLevel }}
                   onApplyFilter={(nextFilter) => onFilterChange(withSeededRandomSort(filter, nextFilter))}
                   onApplyObjectFilter={onObjectFilterChange}
@@ -904,8 +945,7 @@ export function ListPage({
               {mergedCriteriaDefinitions && onObjectFilterChange && (
                 <FilterButton
                   activeCount={
-                    countActiveObjectFilters(mergedCriteriaDefinitions, editorObjectFilter) +
-                    (extraFilterChips?.length ?? 0)
+                    countActiveObjectFilters(mergedCriteriaDefinitions, editorObjectFilter) + activeExtras.length
                   }
                   onClick={() => {
                     setFilterDialogPreselect(undefined);
@@ -1122,10 +1162,10 @@ export function ListPage({
             {objectFilter &&
               onObjectFilterChange &&
               mergedCriteriaDefinitions &&
-              (Object.keys(editorObjectFilter).length > 0 || (extraFilterChips?.length ?? 0) > 0) && (
+              (Object.keys(editorObjectFilter).length > 0 || activeExtras.length > 0) && (
                 <ActiveObjectFilterChips
                   criteriaDefinitions={mergedCriteriaDefinitions}
-                  extraChips={extraFilterChips}
+                  extraChips={activeExtras}
                   objectFilter={editorObjectFilter}
                   customFilterSections={mergedCustomFilterSections}
                   onEdit={(target) => {
@@ -1175,7 +1215,7 @@ export function ListPage({
                       });
                     }
                     const next = removeObjectFilterChipTarget(editorObjectFilter, mergedCriteriaDefinitions, target);
-                    onObjectFilterChange(collapseExtensionCriteria(next, objectFilter, multiIdExtensionFilterKeys));
+                    onObjectFilterChange(fromEditor(next));
                     onFilterChange({ ...filter, page: 1 });
                   }}
                   onClearAll={
@@ -1351,12 +1391,18 @@ export function ListPage({
           activeFilter={editorObjectFilter}
           customSections={mergedCustomFilterSections}
           supportsFilterExpressions={supportsFilterExpressions}
-          previewCount={
-            previewCount
-              ? (draft, signal) =>
-                  previewCount(collapseExtensionCriteria(draft, objectFilter, multiIdExtensionFilterKeys), signal)
+          previewContext={[filter.q, groups]}
+          validateDraft={
+            groups.length
+              ? (draft) =>
+                  draft.derivedSpanQuery
+                    ? "Remove combined filters before generating new spans."
+                    : withinExpressionLimits(fromEditor(draft))
+                      ? undefined
+                      : "Too many conditions or nested groups with the selected saved filters."
               : undefined
           }
+          previewCount={previewCount ? (draft, signal) => previewCount(fromEditor(draft), signal) : undefined}
           subjectLabel={title.toLowerCase()}
           onApply={(f) => {
             if (pageKey) {
@@ -1370,7 +1416,7 @@ export function ListPage({
                 },
               });
             }
-            onObjectFilterChange(collapseExtensionCriteria(f, objectFilter, multiIdExtensionFilterKeys));
+            onObjectFilterChange(fromEditor(f));
             onFilterChange({ ...filter, page: 1 });
           }}
           preselectCriterion={filterDialogPreselect}

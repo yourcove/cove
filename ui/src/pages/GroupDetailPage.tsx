@@ -1,3 +1,4 @@
+import { splitComposition } from "../utils/savedFilterComposition";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import type { Route } from "../router/location";
 import { useConfirmation } from "../components/useConfirmation";
@@ -1446,27 +1447,42 @@ function pageMixedGroupItems(
   pathCaseSensitive = true,
 ) {
   const dateReference = new Date();
-  const query = filter.q?.trim().toLowerCase();
-  const searchedItems = query
-    ? items.filter((item) => {
-        const metadata = getMixedItemMetadata(item, hostData, engagementData);
-        const hostId = metadata.hostId;
-        return (
-          metadata.title.toLowerCase().includes(query) ||
-          (metadata.code?.toLowerCase().includes(query) ?? false) ||
-          (metadata.details?.toLowerCase().includes(query) ?? false) ||
-          metadata.paths.some((path) => path.toLowerCase().includes(query)) ||
-          metadata.urls.some((url) => url.toLowerCase().includes(query)) ||
-          labelForGroupItemKind(metadata.kind as GroupItemKind)
-            .toLowerCase()
-            .includes(query) ||
-          (hostId != null && String(hostId).includes(query))
-        );
-      })
-    : items;
-  const filteredItems = searchedItems.filter((item) =>
-    matchesGroupItemObjectFilter(item, objectFilter, hostData, engagementData, pathCaseSensitive, dateReference),
-  );
+  const { base, groups } = splitComposition(objectFilter);
+  const included = groups.filter((group) => !group._savedFilter.excluded);
+  const excluded = groups.filter((group) => group._savedFilter.excluded);
+  function searchMatches(item: MixedGroupItem, text?: string) {
+    const query = text?.trim().toLowerCase();
+    if (!query) return true;
+    const metadata = getMixedItemMetadata(item, hostData, engagementData);
+    const hostId = metadata.hostId;
+    return (
+      metadata.title.toLowerCase().includes(query) ||
+      (metadata.code?.toLowerCase().includes(query) ?? false) ||
+      (metadata.details?.toLowerCase().includes(query) ?? false) ||
+      metadata.paths.some((path) => path.toLowerCase().includes(query)) ||
+      metadata.urls.some((url) => url.toLowerCase().includes(query)) ||
+      labelForGroupItemKind(metadata.kind as GroupItemKind)
+        .toLowerCase()
+        .includes(query) ||
+      (hostId != null && String(hostId).includes(query))
+    );
+  }
+  const filteredItems = items.filter((item) => {
+    function matches(group: (typeof groups)[number]) {
+      return group.children.every(
+        (child) =>
+          child.filter &&
+          searchMatches(item, child.filter.searchText as string | undefined) &&
+          matchesGroupItemObjectFilter(item, child.filter, hostData, engagementData, pathCaseSensitive, dateReference),
+      );
+    }
+    return (
+      searchMatches(item, filter.q) &&
+      matchesGroupItemObjectFilter(item, base, hostData, engagementData, pathCaseSensitive, dateReference) &&
+      (included[0]?._savedFilter.any ? included.some(matches) : included.every(matches)) &&
+      !excluded.some(matches)
+    );
+  });
   const sortedItems = sortMixedGroupItems(filteredItems, getSortClauses(filter), filter.seed, hostData, engagementData);
   const page = Math.max(1, filter.page ?? 1);
   const infinitePageSize = (filter.perPage ?? 40) <= 0;
@@ -1535,14 +1551,26 @@ const HOST_METADATA_FILTER_KEYS = new Set([
 ]);
 
 function requiresHostMetadata(filter: FindFilter, objectFilter: Record<string, unknown>) {
+  if (
+    splitComposition(objectFilter).groups.some((group) =>
+      group.children.some((child) => child.filter && requiresHostMetadata({}, child.filter)),
+    )
+  )
+    return true;
   return (
-    Boolean(filter.q?.trim()) ||
+    Boolean(filter.q?.trim() || objectFilter.searchText) ||
     getSortClauses(filter).some((clause) => HOST_METADATA_SORTS.has(clause.key)) ||
     Object.keys(objectFilter).some((key) => HOST_METADATA_FILTER_KEYS.has(key))
   );
 }
 
 function requiresEngagementMetadata(filter: FindFilter, objectFilter: Record<string, unknown>) {
+  if (
+    splitComposition(objectFilter).groups.some((group) =>
+      group.children.some((child) => child.filter && requiresEngagementMetadata({}, child.filter)),
+    )
+  )
+    return true;
   return getSortClauses(filter).some((clause) => clause.key === "rating") || objectFilter.ratingCriterion != null;
 }
 
@@ -2132,6 +2160,12 @@ function matchesStringCollectionCriterion(values: string[], criterion?: StringCr
 }
 
 function hasPathContainmentCriterion(objectFilter: Record<string, unknown>) {
+  if (
+    splitComposition(objectFilter).groups.some((group) =>
+      group.children.some((child) => child.filter && hasPathContainmentCriterion(child.filter)),
+    )
+  )
+    return true;
   const modifier = (objectFilter.pathCriterion as StringCriterion | undefined)?.modifier;
   return modifier === "UNDER_PATH" || modifier === "NOT_UNDER_PATH";
 }
