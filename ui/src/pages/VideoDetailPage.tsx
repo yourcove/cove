@@ -75,6 +75,7 @@ import { StringListEditor } from "../components/StringListEditor";
 import { StudioSelector } from "../components/StudioSelector";
 import { ExtensionEntityActions } from "../components/ExtensionEntityActions";
 import { ExtensionErrorBoundary } from "../components/ExtensionErrorBoundary";
+import { ExtensionTabLoading } from "../components/ExtensionTabLoading";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { RemoteIdsEditor, normalizeRemoteIds, type RemoteIdValue } from "../components/RemoteIdsEditor";
 import { useVideoSprites } from "../hooks/useVideoSprites";
@@ -250,7 +251,12 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     autoplay: queueAutoplay,
     toggleAutoplay,
   } = useVideoQueue();
-  const { getTabsForPage, getExtensionRevision, resolveComponent: resolveExtComponent } = useExtensions();
+  const {
+    getTabsForPage,
+    getExtensionRevision,
+    resolveComponent: resolveExtComponent,
+    loaded: extensionsLoaded,
+  } = useExtensions();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
   const [showConvert, setShowConvert] = useState(false);
@@ -683,10 +689,12 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   );
 
   // Fall back to Details when the active tab is not offered, but not while a similarity tab is still
-  // finding out whether it is available. Details is always offered, so this settles after one update.
+  // finding out whether it is available, or while an extension tab can still load. Details is always
+  // offered, so this settles after one update.
   const activeTabAvailabilityLoading =
     (activeTab === "similar" && visualSimilarityAvailability.loading) ||
-    (activeTab === "audio-similar" && audioSimilarityAvailability.loading);
+    (activeTab === "audio-similar" && audioSimilarityAvailability.loading) ||
+    (activeTab.startsWith("ext:") && !extensionsLoaded);
   if (!activeTabAvailabilityLoading && !tabs.some((tab) => tab.key === activeTab)) {
     setActiveTab("details");
   }
@@ -1191,7 +1199,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       (() => {
         const extTabKey = activeTab.replace("ext:", "");
         const extTab = videoExtTabs.find((tab) => tab.key === extTabKey);
-        if (!extTab) return null;
+        if (!extTab) return extensionsLoaded ? null : <ExtensionTabLoading />;
         const Component = resolveExtComponent(extTab.extensionId, extTab.componentName);
         if (!Component)
           return <div className="p-4 text-muted">Extension component not found: {extTab.componentName}</div>;

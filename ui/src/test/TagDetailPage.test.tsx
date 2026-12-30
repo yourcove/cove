@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { videos, performers, savedFilters, segmentLibrary } from "../api/client";
+import type { ExtensionTabContribution } from "../api/types";
 import { TagDetailPage } from "../pages/TagDetailPage";
+
+const extensionState = vi.hoisted(() => ({ loaded: true, tabs: [] as ExtensionTabContribution[] }));
 
 const mocks = vi.hoisted(() => ({
   detailListOptions: [] as Array<Record<string, any>>,
@@ -94,13 +97,18 @@ vi.mock("../hooks/useBackNavigation", () => ({
   useBackNavigation: () => ({ backLabel: "Back to Tags", goBack: vi.fn() }),
 }));
 
-vi.mock("../components/useExtensionTabs", () => ({
-  useExtensionTabs: (_entityType: string, tabs: unknown[]) => ({
-    allTabs: tabs,
-    renderExtensionTab: () => null,
-    extensionCounts: [],
-  }),
-}));
+vi.mock("../extensions/ExtensionLoader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../extensions/ExtensionLoader")>();
+  return {
+    ...actual,
+    useExtensions: () => ({
+      ...actual.useExtensions(),
+      loaded: extensionState.loaded,
+      getTabsForPage: () => extensionState.tabs,
+      resolveComponent: () => () => <p>Extension tab content</p>,
+    }),
+  };
+});
 
 vi.mock("../router/RouteRegistry", () => ({ ExtensionSlot: () => null, useHasExtensionSlot: () => false }));
 vi.mock("../hooks/useDocumentTitle", () => ({ useDocumentTitle: () => {} }));
@@ -117,6 +125,8 @@ vi.mock("../components/CoverImageDialog", () => ({ CoverImageDialog: () => null 
 
 describe("TagDetailPage", () => {
   beforeEach(() => {
+    extensionState.loaded = true;
+    extensionState.tabs = [];
     mocks.detailListOptions.length = 0;
     mocks.tagGet.mockReset().mockResolvedValue(buildTag());
     localStorage.clear();
@@ -372,5 +382,37 @@ describe("TagDetailPage", () => {
         confidenceModifier: "GREATER_THAN",
       }),
     );
+  });
+
+  it("keeps an extension tab from the URL while extensions are still loading", async () => {
+    window.history.replaceState(null, "", "/tag/1206?tab=ext%3Acuts");
+    extensionState.loaded = false;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => (
+      <QueryClientProvider client={queryClient}>
+        <TagDetailPage id={1206} onNavigate={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(page());
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    expect(screen.queryByRole("tab", { name: "Cuts" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
+
+    extensionState.loaded = true;
+    extensionState.tabs = [
+      {
+        key: "cuts",
+        label: "Cuts",
+        pageType: "tag",
+        extensionId: "test",
+        componentName: "Cuts",
+      } as ExtensionTabContribution,
+    ];
+    rerender(page());
+
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Extension tab content")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
   });
 });

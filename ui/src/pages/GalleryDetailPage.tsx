@@ -155,7 +155,11 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
   const effectiveImageCount = galleryImages?.totalCount ?? gallery?.imageCount ?? 0;
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const { allTabs: galleryTabs, renderExtensionTab } = useExtensionTabs(
+  const {
+    allTabs: galleryTabs,
+    renderExtensionTab,
+    isAwaitingExtensionTab,
+  } = useExtensionTabs(
     "gallery",
     orderDetailTabsByMenuItems(
       [
@@ -269,10 +273,11 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
   );
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(activeTab)) return;
     if (visibleGalleryTabs.length > 0 && !visibleGalleryTabs.some((tab) => tab.key === activeTab)) {
       setActiveTab(visibleGalleryTabs[0].key);
     }
-  }, [activeTab, setActiveTab, visibleGalleryTabs]);
+  }, [activeTab, isAwaitingExtensionTab, setActiveTab, visibleGalleryTabs]);
 
   const deleteMut = useMutation({
     mutationFn: () => galleries.delete(id),

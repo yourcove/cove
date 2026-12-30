@@ -178,6 +178,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
     allTabs: performerTabs,
     renderExtensionTab,
     extensionCounts,
+    isAwaitingExtensionTab,
   } = useExtensionTabs(
     "performer",
     orderDetailTabsByMenuItems(
@@ -307,10 +308,11 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
   }, [showOpsMenu]);
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(selectedTab)) return;
     if (visiblePerformerTabs.length > 0 && !visiblePerformerTabs.some((tab) => tab.key === selectedTab)) {
       setActiveTab(visiblePerformerTabs[0].key as TabKey);
     }
-  }, [selectedTab, setActiveTab, visiblePerformerTabs]);
+  }, [selectedTab, isAwaitingExtensionTab, setActiveTab, visiblePerformerTabs]);
 
   if (isLoading) {
     return (

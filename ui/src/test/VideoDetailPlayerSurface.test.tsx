@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { segmentDisplayProfiles } from "../api/client";
 import { VideoDetailPage } from "../pages/VideoDetailPage";
@@ -40,7 +40,7 @@ const { authMock, segmentsPanelMock, layoutShortcutsMock, goToOriginMock } = vi.
 }));
 
 const { extensionTabsMock } = vi.hoisted(() => ({
-  extensionTabsMock: { tabs: [] as Record<string, unknown>[] },
+  extensionTabsMock: { loaded: true, tabs: [] as Record<string, unknown>[] },
 }));
 
 const { videoSpritesMock, layoutMock } = vi.hoisted(() => ({
@@ -176,6 +176,7 @@ vi.mock("../extensions/ExtensionLoader", () => ({
     getExtensionRevision: () => 0,
     resolveComponent: () => undefined,
     getFeature: () => undefined,
+    loaded: extensionTabsMock.loaded,
   }),
   ExtensionComponentOverrideRenderer: ({ renderDefault }: { renderDefault: () => ReactNode }) => <>{renderDefault()}</>,
 }));
@@ -213,7 +214,11 @@ vi.mock("../hooks/useDocumentTitle", () => ({
   useDocumentTitle: () => undefined,
 }));
 
-function renderVideoDetail(id = 14, initialSeekTo?: number) {
+function renderVideoDetail(
+  id = 14,
+  initialSeekTo?: number,
+  initialTab?: ComponentProps<typeof VideoDetailPage>["initialTab"],
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -224,7 +229,7 @@ function renderVideoDetail(id = 14, initialSeekTo?: number) {
   const onNavigate = vi.fn();
   const renderPage = (videoId: number) => (
     <QueryClientProvider client={queryClient}>
-      <VideoDetailPage id={videoId} initialSeekTo={initialSeekTo} onNavigate={onNavigate} />
+      <VideoDetailPage id={videoId} initialSeekTo={initialSeekTo} initialTab={initialTab} onNavigate={onNavigate} />
     </QueryClientProvider>
   );
   const result = render(renderPage(id));
@@ -255,6 +260,7 @@ describe("VideoDetailPage media-player extension surface", () => {
   });
   afterEach(() => {
     vi.clearAllMocks();
+    extensionTabsMock.loaded = true;
     extensionTabsMock.tabs = [];
     mockVideos.get.mockReset();
     videoQueueMock.queue = null;
@@ -917,6 +923,32 @@ describe("VideoDetailPage media-player extension surface", () => {
     rerenderVideoDetail(15);
 
     expect(await screen.findByRole("tab", { name: "Similar" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps an extension tab carried by the route while extensions load, and falls back when none offers it", async () => {
+    mockVideos.get.mockResolvedValue({
+      id: 14,
+      title: "Reloaded video",
+      files: [],
+      performers: [],
+      tags: [],
+      contextTagApplications: [],
+    });
+    const cuts = { key: "cuts", label: "Cuts", pageType: "video", extensionId: "ext.tabs", componentName: "Panel" };
+    extensionTabsMock.loaded = false;
+    extensionTabsMock.tabs = [];
+
+    const { rerenderVideoDetail } = renderVideoDetail(14, undefined, "ext:cuts");
+    expect(await screen.findByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "false");
+
+    extensionTabsMock.loaded = true;
+    extensionTabsMock.tabs = [cuts];
+    rerenderVideoDetail(14);
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+
+    extensionTabsMock.tabs = [];
+    rerenderVideoDetail(14);
+    expect(await screen.findByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows a retryable load error when the video request fails", async () => {

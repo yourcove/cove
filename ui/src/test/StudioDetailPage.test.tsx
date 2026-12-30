@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { galleries, images, savedFilters, videos } from "../api/client";
+import type { ExtensionTabContribution } from "../api/types";
 import { StudioDetailPage } from "../pages/StudioDetailPage";
+
+const extensionState = vi.hoisted(() => ({ loaded: true, tabs: [] as ExtensionTabContribution[] }));
 
 const mocks = vi.hoisted(() => ({
   studioGet: vi.fn(),
@@ -76,13 +79,18 @@ vi.mock("../hooks/useEntityEngagement", () => ({
 vi.mock("../hooks/useBackNavigation", () => ({
   useBackNavigation: () => ({ backLabel: "Back to Studios", goBack: vi.fn() }),
 }));
-vi.mock("../components/useExtensionTabs", () => ({
-  useExtensionTabs: (_entityType: string, tabs: unknown[]) => ({
-    allTabs: tabs,
-    renderExtensionTab: () => null,
-    extensionCounts: [],
-  }),
-}));
+vi.mock("../extensions/ExtensionLoader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../extensions/ExtensionLoader")>();
+  return {
+    ...actual,
+    useExtensions: () => ({
+      ...actual.useExtensions(),
+      loaded: extensionState.loaded,
+      getTabsForPage: () => extensionState.tabs,
+      resolveComponent: () => () => <p>Extension tab content</p>,
+    }),
+  };
+});
 vi.mock("../router/RouteRegistry", () => ({ ExtensionSlot: () => null, useHasExtensionSlot: () => false }));
 vi.mock("../hooks/useDocumentTitle", () => ({ useDocumentTitle: () => {} }));
 vi.mock("../components/BulkSelectionActions", () => ({ BulkSelectionActions: () => null }));
@@ -98,6 +106,8 @@ vi.mock("../components/CoverImageDialog", () => ({ CoverImageDialog: () => null 
 
 describe("StudioDetailPage", () => {
   beforeEach(() => {
+    extensionState.loaded = true;
+    extensionState.tabs = [];
     mocks.studioGet.mockReset().mockResolvedValue(buildStudio());
     mocks.setFavorite.mockReset();
     localStorage.clear();
@@ -326,5 +336,51 @@ describe("StudioDetailPage", () => {
       expect(screen.getByText("Set current as default")).toBeInTheDocument();
       expect(screen.getByText("Save current filter")).toBeInTheDocument();
     }
+  });
+
+  it("keeps an extension tab from the URL while extensions are still loading", async () => {
+    window.history.replaceState(null, "", "/studio/25?tab=ext%3Acuts");
+    extensionState.loaded = false;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => (
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(page());
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    expect(screen.queryByRole("tab", { name: "Cuts" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
+
+    extensionState.loaded = true;
+    extensionState.tabs = [
+      {
+        key: "cuts",
+        label: "Cuts",
+        pageType: "studio",
+        extensionId: "test",
+        componentName: "Cuts",
+      } as ExtensionTabContribution,
+    ];
+    rerender(page());
+
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Extension tab content")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
+  });
+
+  it("leaves an extension tab that no extension offers once extensions have loaded", async () => {
+    window.history.replaceState(null, "", "/studio/25?tab=ext%3Acuts");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    await waitFor(() => expect(window.location.search).toBe(""));
   });
 });
