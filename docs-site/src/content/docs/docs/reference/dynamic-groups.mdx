@@ -9,7 +9,7 @@ A dynamic group is a group whose membership is resolved from rules, activity, or
 
 The group stores a query source and serialized query definition. Resolution produces compatible ordered items and records resolution metadata such as the last-resolved time and cached item count. That time does not describe when every matching media record was created, and the built-in sources do not persist the resolved item set as a result cache.
 
-The cached item count is the same for all users. Cove stores it only when the filter of a group does not depend on the user. A filter on favorites, ratings, saved items, play activity or other groups depends on the user, and so do the system-managed groups. Their cards show the count for the current user, but they have no cached item count: the **Cached Item Count** filter leaves them out, and the sort treats the count as 0. A user who cannot read the whole library does not see cached item counts.
+The cached item count is the same for all users. Cove stores it only when the filter of a group does not depend on the user. A filter on favorites, ratings, likes, saved items, play activity, other groups or the criteria of an extension depends on the user, and so do the system-managed groups. Their cards show the count for the current user, but they have no cached item count: the **Cached Item Count** filter leaves them out, and the sort treats the count as 0. Cove stores the count when a user who can read the whole library opens the group. Other users do not see cached item counts.
 
 Allowed host types constrain which kinds of resolved items can belong to the group. Display and playback features may impose narrower requirements, such as video or video-range items for compilation playback.
 
