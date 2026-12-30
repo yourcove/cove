@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { audios, faces, galleries, groups, images, performers, texts, videos, studios, tags } from "../api/client";
@@ -250,6 +250,7 @@ export function EntityReferenceSelector({
   allowCreate = true,
   dropdownPortalContainer,
   autoFocus = false,
+  onSearchFailedChange,
 }: {
   entityType: EntityReferenceType;
   value?: number;
@@ -272,6 +273,11 @@ export function EntityReferenceSelector({
   dropdownPortalContainer?: HTMLElement | null;
   /** Focuses the search input when it appears, for a selector opened by a button. */
   autoFocus?: boolean;
+  /**
+   * Reports whether the search for the typed text failed, for a page that offers its own way to create the entity.
+   * It is false again once the search is retried, changed or cleared, or the selector goes away. Pass a stable function.
+   */
+  onSearchFailedChange?: (failed: boolean) => void;
 }) {
   const [searchText, setSearchText] = useState("");
   const trimmedSearch = searchText.trim();
@@ -296,6 +302,12 @@ export function EntityReferenceSelector({
   });
 
   const searchFailed = isError && !isFetching;
+  const typedSearchFailed = trimmedSearch !== "" && searchFailed;
+  useEffect(() => {
+    if (!typedSearchFailed || !onSearchFailedChange) return;
+    onSearchFailedChange(true);
+    return () => onSearchFailedChange(false);
+  }, [onSearchFailedChange, typedSearchFailed]);
   // The current text has no answer yet, also when the request is paused offline, so nothing is reported as missing.
   const searchUnanswered = isPending || isPlaceholderData || isError;
   // Create stays in place while typing goes on, but not after this very search failed: the name may exist.
@@ -468,7 +480,7 @@ export function EntityReferenceSelector({
         ) : null}
       </div>
 
-      {trimmedSearch && searchFailed ? (
+      {typedSearchFailed ? (
         <ListLoadError
           error={normalizeQueryError(searchError) ?? new Error("Search failed")}
           onRetry={() => {
