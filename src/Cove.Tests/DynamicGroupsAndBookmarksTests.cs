@@ -1108,6 +1108,71 @@ public class DynamicGroupsAndBookmarksTests
     }
 
     [Fact]
+    public async Task SharedCount_IsNeitherStoredByNorShownToAUserWithAccessRules()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        CovePrincipal Reader(params string[] restrictedKinds) => new()
+        {
+            UserId = 9,
+            Username = "user-9",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string>
+            {
+                Permissions.VideosRead, Permissions.AudiosRead, Permissions.TextsRead, Permissions.ImagesRead,
+                Permissions.GalleriesRead, Permissions.GroupsRead, Permissions.PerformersRead, Permissions.TagsRead,
+                Permissions.StudiosRead, Permissions.SegmentsRead, Permissions.FacesRead, Permissions.AiRunsRead,
+            },
+            ReadRestrictedEntityKinds = new HashSet<string>(restrictedKinds),
+        };
+        var group = new Group { Name = "B", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.FilterSourceKey, QueryJson = """{"entityTypes":["video"]}""", AllowedHostTypes = ["video"] };
+        var other = new Group { Name = "A", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.FilterSourceKey };
+        context.Add(new Video { Title = "Example" });
+        context.Add(group);
+        await context.SaveChangesAsync(ct);
+        context.Add(other);
+        await context.SaveChangesAsync(ct);
+        var descending = new FindFilter { Sort = "cached_item_count", Direction = SortDirection.Desc };
+
+        scope.PrincipalAccessor.Set(Reader(EntityKinds.Video));
+        await CreateResolver(context, scope.PrincipalAccessor, includeFilterSource: true).ResolveDtosAsync(group.Id, forceRefresh: true, ct);
+        Assert.Null(await context.Groups.AsNoTracking().Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(ct));
+
+        scope.PrincipalAccessor.Set(Reader());
+        await CreateResolver(context, scope.PrincipalAccessor, includeFilterSource: true).ResolveDtosAsync(group.Id, forceRefresh: true, ct);
+        Assert.Equal(1, (await GetGroupDtoAsync(scope, group.Id)).CachedItemCount);
+        Assert.Equal([group.Id, other.Id], (await new GroupRepository(context).FindAsync(null, descending, ct)).Items.Select(item => item.Id));
+
+        scope.PrincipalAccessor.Set(Reader(EntityKinds.Video));
+        Assert.Null((await GetGroupDtoAsync(scope, group.Id)).CachedItemCount);
+        Assert.Equal([other.Id, group.Id], (await new GroupRepository(context).FindAsync(null, descending, ct)).Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public void DependsOnUser_CoversEveryCriterionNamedAfterUserActivity()
+    {
+        // Catches a new per-user criterion that is not in the list. Extend the words when one has another name.
+        string[] activityWords = ["Rating", "Favorite", "SaveForLater", "Like", "Play", "LastRead", "Resume", "Viewed", "Groups", "Extension"];
+        // A tag's tag groups are the same for every user.
+        string[] shared = [nameof(TagFilter.TagGroupsCriterion)];
+        var names = new[]
+            {
+                typeof(VideoFilter), typeof(ImageFilter), typeof(AudioFilter), typeof(TextDocumentFilter), typeof(GalleryFilter),
+                typeof(PerformerFilter), typeof(TagFilter), typeof(StudioFilter), typeof(SegmentFilter),
+            }
+            .SelectMany(type => type.GetProperties())
+            .Select(property => property.Name)
+            .Where(name => activityWords.Any(name.Contains) && !shared.Contains(name))
+            .Distinct()
+            .ToList();
+
+        Assert.NotEmpty(names);
+        Assert.Empty(names.Where(name => !FilterGroupDefinition.DependsOnUser($$"""{"objectFilters":{"video":{"{{JsonNamingPolicy.CamelCase.ConvertName(name)}}":{"value":1} } } }""")));
+    }
+
+    [Fact]
     public async Task CachedItemCountFilter_LeavesOutGroupsWithoutASharedCount()
     {
         await using var scope = await CreateContextAsync();
