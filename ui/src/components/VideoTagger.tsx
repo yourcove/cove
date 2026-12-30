@@ -139,8 +139,11 @@ import { SavedMatchActions } from "./SavedMatchActions";
 import { SavedResearchNotes, SavedResearchStatus } from "./SavedResearchLine";
 import {
   chooseSavedMatch,
+  isLinkQuestioned,
   savedFingerprintNote,
   reviewedForImport,
+  onlyLinkedLeft,
+  replacesQuestionedLink,
   savedReviewReason,
   savedRowState,
   withSameScene,
@@ -281,7 +284,7 @@ interface VideoSearchState {
   opened?: OpenedMatches;
   /** How many changes to what is ruled out are being saved. Apply all leaves the row alone until then. */
   rejecting?: number;
-  /** The stored matches that None of these ruled out together. */
+  /** The stored matches that None of these or Keep the link ruled out together. */
   ruledOut?: SavedMatch[];
   /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
   picked?: boolean;
@@ -2473,14 +2476,19 @@ function TaggerVideoRow({
   // Nothing is left to decide on these, so they take one line until the person asks for the match.
   const wasApplied = savedResult?.outcome === "Applied" && state?.saved === true;
   const applied = wasApplied ? appliedMatch(savedResult, (state?.results ?? []) as SavedMatch[]) : undefined;
+  const chosenMatch = state?.results?.[state.selectedIndex ?? 0];
+  const linkQuestioned = savedResult != null && isLinkQuestioned(savedResult, (state?.results ?? []) as SavedMatch[]);
+  // Only a new search can tell which of a questioned video's links the match replaces.
+  const linkNeedsSearch = linkQuestioned && !replacesQuestionedLink(chosenMatch);
   const showSearch =
     !savedMode ||
     !savedResult ||
     (!state?.saved &&
       (state?.opened?.search ||
-        savedResult.outcome === "LinkQuestioned" ||
-        savedResult.outcome === "Failed" ||
-        !state?.results?.some((result) => !result.rejected && !isUnlikelyMatch(result))));
+        (linkQuestioned
+          ? linkNeedsSearch && !onlyLinkedLeft((state?.results ?? []) as SavedMatch[])
+          : savedResult.outcome === "Failed" ||
+            !state?.results?.some((result) => !result.rejected && !isUnlikelyMatch(result)))));
   const matchContext = useContext(MatchConfidenceContext);
   const handleRefreshFromRemote = async (endpoint: string, remoteId: string) => {
     setRefreshBusyEndpoint(endpoint);
@@ -3165,6 +3173,7 @@ function TaggerVideoRow({
           {savedResult && !state?.saved && matchContext && (state?.results?.length ?? 0) > 0 && (
             <SavedMatchActions
               matches={state!.results as SavedMatch[]}
+              linkQuestioned={linkQuestioned}
               ruledOut={state?.ruledOut}
               locked={applyLocked || importMut.isPending}
               onSetRejected={(matches, rejected) => matchContext.setRejected(video.id, matches, rejected)}
@@ -3226,11 +3235,8 @@ function TaggerVideoRow({
                       },
                 )
               }
-              // Only a new search can tell which of a questioned video's links the match replaces.
               onSave={
-                savedResult && (savedResult.outcome === "LinkQuestioned" || selectedResult?.rejected)
-                  ? undefined
-                  : () => importMut.mutate()
+                savedResult && (linkNeedsSearch || selectedResult?.rejected) ? undefined : () => importMut.mutate()
               }
               // A failure is on the match already.
               onLoadSaved={(match) => void onLoadSaved?.(match).catch(() => undefined)}

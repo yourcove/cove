@@ -2559,6 +2559,11 @@ public record VideoMatchResultCandidateDto
     public bool Rejected { get; init; }
     /// <summary>The video is linked to this record now. Not stored with it.</summary>
     public bool Linked { get; init; }
+    /// <summary>
+    /// The questioned links this candidate is meant to take the place of. Given only while applying it would
+    /// remove no other link; null for a result stored before runs kept it.
+    /// </summary>
+    public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
 }
 
 public record VideoMatchRejectionDto

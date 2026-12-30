@@ -661,4 +661,111 @@ describe("Tagger rows from stored Research results", () => {
     expect(rows.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
     expect(rows.getByRole("button", { name: "Search" })).toBeInTheDocument();
   });
+
+  const linkedRecord = record(FIRST, "linked", 0.1);
+  const questioned = (more: Partial<VideoMatchResultCandidate> = {}, others: VideoMatchResultCandidate[] = []) =>
+    result(1, {
+      outcome: "LinkQuestioned",
+      records: undefined,
+      candidates: [
+        candidate(SECOND, "found", 0.97, more),
+        candidate(FIRST, "linked", 0.004, { linked: true }),
+        ...others,
+      ],
+    });
+
+  it("applies the match that replaces a questioned link without a new search, but never in bulk", async () => {
+    renderRows([questioned({ replacesLinks: [linkedRecord] })]);
+    const rows = within(screen.getByRole("region", { name: "Videos" }));
+    expect(rows.getByText(/Apply this match to replace the link, or keep the link/)).toBeInTheDocument();
+    expect(rows.getByPlaceholderText("Search query...")).not.toBeVisible();
+    expect(rows.getByRole("button", { name: "Search again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
+
+    await userEvent.click(await rows.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+    expect(api.importRecord.mock.calls[0][1]).toMatchObject({
+      endpoint: SECOND,
+      videoId: "found",
+      replacesLinks: [linkedRecord],
+    });
+    expect(api.research).not.toHaveBeenCalled();
+  });
+
+  it("links the found scene on every server where it replaces the questioned link", async () => {
+    const replacing = { replacesLinks: [linkedRecord] };
+    renderRows([
+      questioned(replacing, [
+        candidate(FIRST, "found-too", 0.96, replacing),
+        candidate("https://third.example/graphql", "over-another-link", 0.96),
+        candidate("https://fourth.example/graphql", "earlier-run", 0.96, {
+          ...replacing,
+          foundAt: "2025-12-01T10:00:00Z",
+        }),
+      ]),
+    ]);
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+    expect(api.importRecord.mock.calls[0][1]).toMatchObject({
+      endpoint: SECOND,
+      videoId: "found",
+      replacesLinks: [linkedRecord],
+      sameSceneOn: [record(FIRST, "found-too", 0.96)],
+      reviewed: { records: [{ remoteId: "found" }, { remoteId: "found-too" }] },
+    });
+  });
+
+  it("still asks about the link when a match that was ruled out before the page loaded is taken back", async () => {
+    renderRows([{ ...questioned({ replacesLinks: [linkedRecord], rejected: true }), outcome: "NoCandidates" }]);
+    expect(screen.getByText("Nothing left to review")).toBeInTheDocument();
+    expect(screen.queryByText(/Research doubts a link/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /1 other match/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText(/Apply this match to replace the link, or keep the link/)).toBeInTheDocument();
+    expect(screen.getByText("Link in question")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep the link" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
+
+    await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+    await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+    expect(api.importRecord.mock.calls[0][1]).toMatchObject({ videoId: "found", replacesLinks: [linkedRecord] });
+  });
+
+  it("does not apply another match of a questioned video, which replaces no link", async () => {
+    renderRows([questioned({ replacesLinks: [linkedRecord] }, [candidate(SECOND, "third", 0.3)])]);
+    await userEvent.click(screen.getByRole("button", { name: /1 other match/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use Record third" }));
+    expect(screen.getByText(/Search again to compare both scenes/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Adjust…" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Apply( \d+ changes?)?$/ })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search query...")).toBeVisible();
+  });
+
+  it.each([
+    ["a result that names the replaced link", { replacesLinks: [linkedRecord] }],
+    ["an older result", {}],
+  ])("keeps the link by ruling out every other match, and takes that back: %s", async (_, more) => {
+    renderRows([questioned(more, [candidate(SECOND, "third", 0.3), candidate(SECOND, "unlikely", 0.002)])]);
+    expect(screen.queryByRole("button", { name: /None of these/ })).not.toBeInTheDocument();
+    const keep = screen.getByRole("button", { name: "Keep the link" });
+    expect(keep).toHaveAttribute(
+      "title",
+      "The video keeps its link. All 3 other matches are marked as not this video, the hidden unlikely ones included.",
+    );
+    await userEvent.click(keep);
+    expect(await screen.findByText("Nothing left to review")).toBeInTheDocument();
+    const others = [
+      [1, SECOND, "found"],
+      [1, SECOND, "third"],
+      [1, SECOND, "unlikely"],
+    ];
+    expect(api.rejectMatch.mock.calls).toEqual(others);
+    expect(screen.queryByRole("button", { name: "Keep the link" })).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Search query...")).not.toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    expect(await screen.findByRole("button", { name: "Keep the link" })).toBeInTheDocument();
+    expect(api.restoreRejectedMatch.mock.calls).toEqual(others);
+  });
 });

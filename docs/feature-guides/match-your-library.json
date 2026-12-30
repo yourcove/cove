@@ -235,7 +235,7 @@
             [
               "Link in question",
               "The video is linked to a scene and the evidence points at another. Nothing was changed.",
-              "Compare the two, then search again on the row."
+              "Compare the two. Select Apply to replace the link, or Keep the link to leave it as it is. If the row has no Apply button, select Search first."
             ],
             [
               "No candidates",
