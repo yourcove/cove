@@ -4,7 +4,8 @@ using Cove.Core.Interfaces;
 using Cove.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
+using Cove.Tests.Postgres;
+using Cove.TestSupport;
 using Npgsql;
 using DatabaseController = Cove.Api.Controllers.DatabaseController;
 using RestoreConfigResultDto = Cove.Api.Controllers.RestoreConfigResultDto;
@@ -165,33 +166,19 @@ public class BackupServiceIntegrationTests
         Assert.Equal(["backup:pre_restore", "restore:restore.sql"], backupService.Calls);
     }
 
-    [Fact]
-    public async Task CreateBackupAndRestore_RestoresDatabaseToBackupPoint()
+    [RequiresPostgres]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateBackupAndRestore_RestoresDatabaseToBackupPoint(bool custom)
     {
-        var managedRoot = RequireManagedPostgresRoot();
-
-        var databaseName = $"backup_verify_{Guid.NewGuid():N}";
-        var postgresConfig = new PostgresConfig
-        {
-            Managed = true,
-            DataPath = managedRoot,
-            Port = 5547,
-            Database = databaseName,
-        };
-        var config = new CoveConfiguration
-        {
-            Postgres = postgresConfig,
-        };
-
-        var manager = new PostgresManagerService(Options.Create(postgresConfig), NullLogger<PostgresManagerService>.Instance);
-        await manager.StartAsync(CancellationToken.None);
-
-        string? backupPath = null;
-
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgreSqlTestDatabase.CreateAsync(ct);
+        var connectionString = database.ConnectionString;
+        var config = new CoveConfiguration { DatabaseConnectionString = connectionString };
+        var root = Directory.CreateTempSubdirectory();
         try
         {
-            var connectionString = $"Host=127.0.0.1;Port={postgresConfig.Port};Database={databaseName};Username=postgres;Trust Server Certificate=true;Timeout=15;Command Timeout=30";
-
             await using (var conn = new NpgsqlConnection(connectionString))
             {
                 await conn.OpenAsync(TestContext.Current.CancellationToken);
@@ -200,13 +187,34 @@ public class BackupServiceIntegrationTests
                 await ExecuteNonQueryAsync(conn, "INSERT INTO backup_probe (name) VALUES ('before backup');");
             }
 
-            var service = new BackupService(new NullJobService(), config, NullLogger<BackupService>.Instance);
+            var service = new BackupService(new NullJobService(), config, NullLogger<BackupService>.Instance, root.FullName);
             var backup = await service.CreateBackupAsync("integration_test", TestContext.Current.CancellationToken);
-            backupPath = backup.BackupPath;
+            var backupPath = backup.BackupPath;
 
             Assert.True(File.Exists(backupPath));
             Assert.True(backup.SizeBytes > 0);
             Assert.Equal(backupPath, await service.GetLatestBackupPathAsync(TestContext.Current.CancellationToken));
+
+            if (custom)
+            {
+                var db = new NpgsqlConnectionStringBuilder(connectionString);
+                var tool = Path.Combine(Environment.GetEnvironmentVariable("PG_BIN") ?? "", OperatingSystem.IsWindows() ? "pg_dump.exe" : "pg_dump");
+                var start = new System.Diagnostics.ProcessStartInfo(tool)
+                {
+                    ArgumentList = { "--format=custom", "--file", backupPath, "--host", db.Host!, "--port", db.Port.ToString(), "--username", db.Username!, db.Database! },
+                    Environment = { ["PGPASSWORD"] = db.Password },
+                };
+                using var process = System.Diagnostics.Process.Start(start)!;
+                await process.WaitForExitAsync(ct);
+                Assert.Equal(0, process.ExitCode);
+            }
+            else
+            {
+                // Older backups have the unconditional pg_dump 17+ setting.
+                var sql = await File.ReadAllTextAsync(backupPath, ct);
+                Assert.DoesNotContain("SET transaction_timeout = 0;", sql);
+                await File.WriteAllTextAsync(backupPath, sql.Replace("SET client_encoding", "SET transaction_timeout = 0;\nSET client_encoding"), ct);
+            }
 
             await using (var conn = new NpgsqlConnection(connectionString))
             {
@@ -216,24 +224,29 @@ public class BackupServiceIntegrationTests
                 Assert.Equal(["before backup", "after backup"], namesBeforeRestore);
             }
 
-            await service.RestoreBackupAsync(backupPath, TestContext.Current.CancellationToken);
+            var controller = new DatabaseController(service, config, NullLogger<DatabaseController>.Instance,
+                new ConfigService(config, NullLogger<ConfigService>.Instance, Path.Combine(root.FullName, "config.json")));
+            var action = await controller.RestoreDatabase(new RestoreBackupRequestDto(backupPath), ct);
+            var result = Assert.IsType<RestoreBackupResultDto>(Assert.IsType<OkObjectResult>(action.Result).Value);
+            await AssertRowsAsync("before backup");
 
-            await using (var conn = new NpgsqlConnection(connectionString))
+            await service.RestoreBackupAsync(result.PreRestoreBackupPath!, ct);
+            await AssertRowsAsync("before backup", "after backup");
+
+            async Task AssertRowsAsync(params string[] expected)
             {
-                await conn.OpenAsync(TestContext.Current.CancellationToken);
-                var namesAfterRestore = await ReadProbeNamesAsync(conn);
-                Assert.Equal(["before backup"], namesAfterRestore);
+                await using var conn = new NpgsqlConnection(connectionString);
+                await conn.OpenAsync(ct);
+                Assert.Equal(expected, await ReadProbeNamesAsync(conn));
             }
         }
         finally
         {
-            if (!string.IsNullOrWhiteSpace(backupPath) && File.Exists(backupPath))
-                File.Delete(backupPath);
-
-            await manager.StopAsync(CancellationToken.None);
+            root.Delete(recursive: true);
         }
     }
 
+    [RequiresPostgres]
     [Fact]
     public async Task RestoreDatabase_WithCrossTableForeignKeys_DropsAndRecreatesCleanly()
     {
@@ -245,27 +258,13 @@ public class BackupServiceIntegrationTests
         // later `DROP CONSTRAINT "PK_tags"` then fails. The restore must reset the schema first so every
         // constraint is removed regardless of its name. We simulate the mismatch by renaming the FK on
         // the live DB after the backup is taken.
-        var managedRoot = RequireManagedPostgresRoot();
-
-        var databaseName = $"backup_fk_verify_{Guid.NewGuid():N}";
-        var postgresConfig = new PostgresConfig
-        {
-            Managed = true,
-            DataPath = managedRoot,
-            Port = 5547,
-            Database = databaseName,
-        };
-        var config = new CoveConfiguration { Postgres = postgresConfig };
-
-        var manager = new PostgresManagerService(Options.Create(postgresConfig), NullLogger<PostgresManagerService>.Instance);
-        await manager.StartAsync(CancellationToken.None);
-
-        string? backupPath = null;
-
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgreSqlTestDatabase.CreateAsync(ct);
+        var connectionString = database.ConnectionString;
+        var config = new CoveConfiguration { DatabaseConnectionString = connectionString };
+        var root = Directory.CreateTempSubdirectory();
         try
         {
-            var connectionString = $"Host=127.0.0.1;Port={postgresConfig.Port};Database={databaseName};Username=postgres;Trust Server Certificate=true;Timeout=15;Command Timeout=30";
-
             await using (var conn = new NpgsqlConnection(connectionString))
             {
                 await conn.OpenAsync(TestContext.Current.CancellationToken);
@@ -276,9 +275,9 @@ public class BackupServiceIntegrationTests
                 await ExecuteNonQueryAsync(conn, "INSERT INTO video_tags (video_id, tag_id) VALUES (1, 1);");
             }
 
-            var service = new BackupService(new NullJobService(), config, NullLogger<BackupService>.Instance);
+            var service = new BackupService(new NullJobService(), config, NullLogger<BackupService>.Instance, root.FullName);
             var backup = await service.CreateBackupAsync("fk_integration_test", TestContext.Current.CancellationToken);
-            backupPath = backup.BackupPath;
+            var backupPath = backup.BackupPath;
             Assert.True(File.Exists(backupPath));
 
             await using (var conn = new NpgsqlConnection(connectionString))
@@ -308,10 +307,100 @@ public class BackupServiceIntegrationTests
         }
         finally
         {
-            if (!string.IsNullOrWhiteSpace(backupPath) && File.Exists(backupPath))
-                File.Delete(backupPath);
+            root.Delete(recursive: true);
+        }
+    }
 
-            await manager.StopAsync(CancellationToken.None);
+    [RequiresPostgres]
+    [Fact]
+    public async Task RestoreDatabase_RejectsMissingHistoryAndReturnsRecoveryPath()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgreSqlTestDatabase.CreateAsync(ct);
+        var config = new CoveConfiguration { DatabaseConnectionString = database.ConnectionString };
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var service = new BackupService(new NullJobService(), config, NullLogger<BackupService>.Instance, root.FullName);
+            var controller = new DatabaseController(service, config, NullLogger<DatabaseController>.Instance,
+                new ConfigService(config, NullLogger<ConfigService>.Instance, Path.Combine(root.FullName, "config.json")));
+            await using (var conn = new NpgsqlConnection(database.ConnectionString))
+            {
+                await conn.OpenAsync(ct);
+                await ExecuteNonQueryAsync(conn, "CREATE TABLE backup_probe(id int, name text);");
+            }
+            var backup = await service.CreateBackupAsync("unrelated", ct);
+            await using (var conn = new NpgsqlConnection(database.ConnectionString))
+            {
+                await conn.OpenAsync(ct);
+                await ExecuteNonQueryAsync(conn, """
+                    CREATE TABLE "__EFMigrationsHistory" (id int);
+                    INSERT INTO "__EFMigrationsHistory" VALUES (1);
+                    INSERT INTO backup_probe VALUES (1, 'keep');
+                    """);
+            }
+
+            var action = await controller.RestoreDatabase(new RestoreBackupRequestDto(backup.BackupPath), ct);
+            var result = Assert.IsType<UnprocessableEntityObjectResult>(action.Result);
+            var response = System.Text.Json.JsonSerializer.SerializeToElement(result.Value);
+            Assert.True(File.Exists(response.GetProperty("preRestoreBackupPath").GetString()));
+
+            await using var check = new NpgsqlConnection(database.ConnectionString);
+            await check.OpenAsync(ct);
+            Assert.Equal(["keep"], await ReadProbeNamesAsync(check));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [RequiresPostgres]
+    [Theory]
+    [InlineData("SET nonexistent_restore_setting = 0;")]
+    [InlineData("SELECT 1 / 0;")]
+    [InlineData("COMMIT;")]
+    [InlineData("")]
+    public async Task RestoreFailure_PreservesExistingRows(string failure)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgreSqlTestDatabase.CreateAsync(ct);
+        var config = new CoveConfiguration { DatabaseConnectionString = database.ConnectionString };
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var service = new BackupService(new NullJobService(), config, NullLogger<BackupService>.Instance, root.FullName);
+            await using (var conn = new NpgsqlConnection(database.ConnectionString))
+            {
+                await conn.OpenAsync(ct);
+                await ExecuteNonQueryAsync(conn, "CREATE TABLE backup_probe(id int, name text); INSERT INTO backup_probe VALUES (1, 'keep');");
+            }
+
+            var backup = await service.CreateBackupAsync("test", ct);
+            await using (var conn = new NpgsqlConnection(database.ConnectionString))
+            {
+                await conn.OpenAsync(ct);
+                await ExecuteNonQueryAsync(conn, "INSERT INTO backup_probe VALUES (2, 'added after backup');");
+            }
+
+            var sql = await File.ReadAllTextAsync(backup.BackupPath, ct);
+            var marker = failure.StartsWith("SET", StringComparison.Ordinal)
+                ? "SET statement_timeout" : "-- PostgreSQL database dump complete";
+            Assert.Contains(marker, sql);
+            await File.WriteAllTextAsync(backup.BackupPath, failure == "" ? sql[..sql.IndexOf(marker, StringComparison.Ordinal)] : sql.Replace(marker, failure + "\n" + marker), ct);
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreBackupAsync(backup.BackupPath, ct));
+            if (failure.StartsWith("SELECT", StringComparison.Ordinal))
+                Assert.Contains("division by zero", exception.Message);
+            if (failure.StartsWith("SET", StringComparison.Ordinal))
+                Assert.Contains("nonexistent_restore_setting", exception.Message);
+
+            await using var check = new NpgsqlConnection(database.ConnectionString);
+            await check.OpenAsync(ct);
+            Assert.Equal(["keep", "added after backup"], await ReadProbeNamesAsync(check));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
         }
     }
 
@@ -333,31 +422,6 @@ public class BackupServiceIntegrationTests
             names.Add(reader.GetString(0));
 
         return [.. names];
-    }
-
-    private static string RequireManagedPostgresRoot()
-    {
-        var managedRoot = ResolveManagedPostgresRoot();
-        Assert.SkipWhen(managedRoot == null, "Requires a managed PostgreSQL installation (pgsql/bin/pg_ctl under artifacts/backup-verify-data or the local Cove data directory).");
-        return managedRoot;
-    }
-
-    private static string? ResolveManagedPostgresRoot()
-    {
-        var repoArtifactRoot = Path.Combine(Directory.GetCurrentDirectory(), "artifacts", "backup-verify-data");
-        if (File.Exists(Path.Combine(repoArtifactRoot, "pgsql", "bin", Exe("pg_ctl"))))
-            return repoArtifactRoot;
-
-        var localAppDataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cove");
-        if (File.Exists(Path.Combine(localAppDataRoot, "pgsql", "bin", Exe("pg_ctl"))))
-            return localAppDataRoot;
-
-        return null;
-    }
-
-    private static string Exe(string toolName)
-    {
-        return OperatingSystem.IsWindows() ? toolName + ".exe" : toolName;
     }
 
     private sealed class NullJobService : IJobService
