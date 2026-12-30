@@ -39,7 +39,7 @@ export const MAXIMUM_GROUPS_PER_REQUEST = 50;
 /** Cove scores every group before it answers, which takes longer than an ordinary request on a large search. */
 const AUTO_SELECT_TIMEOUT_MS = 10 * 60_000;
 
-function invalid(message: string): CliError {
+export function invalid(message: string): CliError {
   return new CliError("INVALID_ARGUMENT", message);
 }
 
@@ -141,7 +141,7 @@ export function duplicateSearchBody(options: DuplicateSearchOptions): Record<str
   };
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
@@ -149,7 +149,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
  * Replaces Cove's empty 403 and its generic 404 with what they mean for a duplicate search. An
  * answer that carries its own reason, or that a proxy sent, passes through.
  */
-async function explained<T>(request: Promise<T>, messages: { forbidden?: string; missing?: string }): Promise<T> {
+export async function explained<T>(request: Promise<T>, messages: { forbidden?: string; missing?: string }): Promise<T> {
   try {
     return await request;
   } catch (error) {
@@ -168,7 +168,7 @@ function searchMissing(id: string): string {
   return `No duplicate search ${id} is available to you. The ID may be wrong, the search may have expired (Cove keeps a search for 7 days), or it belongs to another user.`;
 }
 
-function searchNotChangeable(id: string, groupId?: number): string {
+export function searchNotChangeable(id: string, groupId?: number): string {
   return `${groupId === undefined ? `Duplicate search ${id}` : `Group ${groupId} of duplicate search ${id}`} was not found or cannot be changed by you. An ID may be wrong, the search may have expired, or it belongs to another user. Only the user who started a search can change it.`;
 }
 
@@ -197,7 +197,7 @@ export async function getDuplicateSearch(client: CoveClient, id: string): Promis
 }
 
 /** Until a search completes its groups are missing or partial, which would read as "no duplicates". */
-async function getCompletedDuplicateSearch(client: CoveClient, id: string): Promise<DuplicateSearch> {
+export async function getCompletedDuplicateSearch(client: CoveClient, id: string): Promise<DuplicateSearch> {
   const search = await getDuplicateSearch(client, id);
   if (search.status === "completed") return search;
   const running = search.status === "pending" || search.status === "running";
@@ -252,7 +252,7 @@ function isDuplicateGroup(value: unknown): value is DuplicateGroup {
     && Array.isArray(group.keepVideoIds) && Array.isArray(group.fileIds) && Array.isArray(group.keepFileIds);
 }
 
-async function groupPage(client: CoveClient, searchId: string, query: URLSearchParams): Promise<{ items: DuplicateGroup[]; totalCount: number }> {
+export async function groupPage(client: CoveClient, searchId: string, query: URLSearchParams): Promise<{ items: DuplicateGroup[]; totalCount: number }> {
   const result = record(await explained(client.get<unknown>(`videos/duplicate-searches/${searchId}/groups?${query}`), { missing: searchMissing(searchId) }));
   if (!Array.isArray(result?.items) || !result.items.every(isDuplicateGroup) || typeof result.totalCount !== "number") {
     throw new CliError("INVALID_RESPONSE", "Cove returned an invalid duplicate group list.");
