@@ -590,6 +590,34 @@ public class VideoFilterBehaviorTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task FilterExpression_IntersectsSavedSearchesWithThePageSearch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var context = await CreateContextAsync(database);
+        context.Videos.AddRange(
+            CreateVideoWithFile("summer concert stage"),
+            CreateVideoWithFile("summer concert"),
+            CreateVideoWithFile("summer stage"),
+            CreateVideoWithFile("concert stage"));
+        await context.SaveChangesAsync(ct);
+
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Children =
+            [
+                new() { Filter = new VideoFilter { SearchText = "concert" } },
+                new() { Filter = new VideoFilter { SearchText = "stage" } },
+            ],
+        };
+        var (items, count) = await new VideoRepository(context).FindAsync(
+            null, new FindFilter { Q = "summer", Page = 1, PerPage = 10 }, ct, expression);
+        Assert.Equal(1, count);
+        Assert.Equal("summer concert stage", Assert.Single(items).Title);
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task FilterExpression_RepeatsCriteriaAndComposesNestedBooleanGroups()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);

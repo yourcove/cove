@@ -15,14 +15,8 @@ public class FaceRepository : IFaceRepository
     private readonly CoveContext _db;
     public FaceRepository(CoveContext db) => _db = db;
 
-    public async Task<(IReadOnlyList<Face> Items, int TotalCount)> FindAsync(FaceFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Face>> BuildQueryAsync(FaceFilter filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
-        filter ??= new FaceFilter();
-        var search = findFilter?.Q;
-        var sort = findFilter?.Sort;
-        var descending = findFilter?.Direction == SortDirection.Desc;
-
         // The list always renders the linked performer, so the navigation is included regardless of
         // FaceFilter.IncludePerformer.
         var baseQuery = _db.Faces
@@ -119,16 +113,31 @@ public class FaceRepository : IFaceRepository
             }
 
             suggestionQuery = ApplyStoredConfidenceCriterion(suggestionQuery, filter.SuggestionConfidenceCriterion);
-
-            var sortedFiltered = ApplyFaceSort(_db, suggestionQuery, sort, descending, findFilter?.Seed);
-
-            return await PageAsync(sortedFiltered, findFilter, ct);
+            return suggestionQuery;
         }
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Face> Items, int TotalCount)> FindAsync(FaceFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        filter ??= new FaceFilter();
+        var search = findFilter?.Q;
+        var sort = findFilter?.Sort;
+        var descending = findFilter?.Direction == SortDirection.Desc;
+
+        var query = await BuildQueryAsync(filter, search, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         // sort=suggestion_confidence orders by the stored TopSuggestionConfidence (see ApplyFaceSort), so
         // the page is paginated in SQL and the top suggestion is read straight off the materialized
         // columns — no per-request suggestion compute.
-        var sortedQuery = FullTextSearchHelpers.ShouldOrderByRelevance(_db, search, sort)
+        var sortedQuery = !filter.MinSuggestionConfidence.HasValue && filter.SuggestionConfidenceCriterion == null
+            && filter.TopSuggestionPerformersCriterion == null && FullTextSearchHelpers.ShouldOrderByRelevance(_db, search, sort)
             // A performer's name is not in the search vector, so faces matched by it all rank the same. Put the linked
             // ones first, or newer suggestions push them out of a short result such as the merge dialog's.
             ? FullTextSearchHelpers.OrderByRelevance(_db, query, search, face => face.PerformerId != null)

@@ -1,3 +1,4 @@
+import { FilterMatchCount } from "./FilterMatchCount";
 import { useState, useMemo, useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
 import { X, Search, Pin, PinOff, Plus, ArrowLeft, Workflow, ChevronDown, ChevronUp } from "lucide-react";
 import type { RelatedFilterCriterion, FilterExpression } from "../api/types";
@@ -91,6 +92,8 @@ interface FilterDialogProps {
   initialExpressionPath?: number[];
   subjectLabel?: string;
   openAtRoot?: boolean;
+  previewContext?: unknown;
+  validateDraft?: (draft: Record<string, unknown>) => string | undefined;
   previewCount?: (draft: Record<string, unknown>, signal: AbortSignal) => Promise<number | null>;
 }
 
@@ -123,6 +126,8 @@ export function FilterDialog({
   subjectLabel = "items",
   openAtRoot = false,
   previewCount,
+  previewContext,
+  validateDraft,
 }: FilterDialogProps) {
   const supportsExpressions = supportsFilterExpressions;
   const [editFilter, setEditFilter] = useState<Record<string, unknown>>({ ...activeFilter });
@@ -1058,7 +1063,9 @@ export function FilterDialog({
       : activeEditFilter;
   };
   const handleApply = () => {
-    onApply(appliedFilter(editFilter));
+    const result = appliedFilter(editFilter);
+    if (validateDraft?.(result)) return;
+    onApply(result);
     onClose();
   };
 
@@ -1523,10 +1530,11 @@ export function FilterDialog({
 
   if (!open) return null;
   const previewDraft =
-    previewCount && (!conditionDraft || conditionCanSave)
+    (previewCount || validateDraft) && (!conditionDraft || conditionCanSave)
       ? appliedFilter(conditionDraft ? withCondition(editFilter, conditionDraft) : editFilter)
       : null;
 
+  const draftError = previewDraft ? validateDraft?.(previewDraft) : undefined;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 md:p-4"
@@ -2349,9 +2357,14 @@ export function FilterDialog({
             <span />
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {previewCount && previewDraft && (
+            {draftError && (
+              <span role="alert" className="text-xs text-red-400">
+                {draftError}
+              </span>
+            )}
+            {!draftError && previewCount && previewDraft && (
               <FilterMatchCount
-                key={JSON.stringify([subjectLabel, previewDraft])}
+                key={JSON.stringify([subjectLabel, previewContext, previewDraft])}
                 count={previewCount}
                 draft={previewDraft}
               />
@@ -2408,6 +2421,7 @@ export function FilterDialog({
                 ) : (
                   <button
                     type="button"
+                    disabled={!!draftError}
                     onClick={handleApply}
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     className="min-h-11 rounded-lg bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-hover"
@@ -2421,37 +2435,5 @@ export function FilterDialog({
         </div>
       </div>
     </div>
-  );
-}
-
-function FilterMatchCount({
-  count,
-  draft,
-}: {
-  count: NonNullable<FilterDialogProps["previewCount"]>;
-  draft: Record<string, unknown>;
-}) {
-  const [label, setLabel] = useState("Counting…");
-  const load = useEffectEvent(async (signal: AbortSignal) => {
-    try {
-      const total = await count(draft, signal);
-      if (!signal.aborted)
-        setLabel(total === null ? "" : total.toLocaleString() + (total === 1 ? " match" : " matches"));
-    } catch {
-      if (!signal.aborted) setLabel("Count unavailable");
-    }
-  });
-  useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => void load(controller.signal), 500);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, []);
-  return (
-    <span role="status" className="text-xs tabular-nums text-secondary">
-      {label}
-    </span>
   );
 }

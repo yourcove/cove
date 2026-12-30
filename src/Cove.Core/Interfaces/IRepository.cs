@@ -400,6 +400,10 @@ public class FilterExpressionNode<TFilter> where TFilter : class
 
 public class VideoFilter
 {
+    public VideoFilter ShallowCopy() => (VideoFilter)MemberwiseClone();
+
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public string? Code { get; set; }
@@ -487,11 +491,14 @@ public class VideoFilter
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
     /// <summary>Namespaced predicates contributed and executed by enabled extensions.</summary>
+    [JsonIgnore] public int[]? ExtensionMatchIds { get; set; }
     public List<ExtensionFilterCriterion> ExtensionCriteria { get; set; } = [];
 }
 
 public class PerformerFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the performer, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -559,6 +566,9 @@ public class PerformerFilter
 
 public class TagFilter
 {
+    public string? SearchText { get; set; }
+    [JsonIgnore] public FilterExpression<TagFilter>? Expression { get; set; }
+
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the tag, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -601,6 +611,7 @@ public class TagFilter
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
     /// <summary>Namespaced predicates contributed and executed by enabled extensions.</summary>
+    [JsonIgnore] public int[]? ExtensionMatchIds { get; set; }
     public List<ExtensionFilterCriterion> ExtensionCriteria { get; set; } = [];
 }
 
@@ -614,6 +625,9 @@ public sealed class ExtensionFilterCriterion
 
 public class StudioFilter
 {
+    public string? SearchText { get; set; }
+    [JsonIgnore] public FilterExpression<StudioFilter>? Expression { get; set; }
+
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the studio, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -653,6 +667,8 @@ public class StudioFilter
 
 public class GalleryFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public int? Rating { get; set; }
@@ -700,6 +716,8 @@ public class GalleryFilter
 
 public class ImageFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public int? Rating { get; set; }
@@ -753,6 +771,8 @@ public class ImageFilter
 
 public class AudioFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
@@ -797,6 +817,8 @@ public class AudioFilter
 
 public class TextDocumentFilter
 {
+    public string? SearchText { get; set; }
+
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
@@ -836,6 +858,9 @@ public class TextDocumentFilter
 
 public class GroupFilter
 {
+    public string? SearchText { get; set; }
+    [JsonIgnore] public FilterExpression<GroupFilter>? Expression { get; set; }
+
     public string? Name { get; set; }
     public int? Rating { get; set; }
     public int? StudioId { get; set; }

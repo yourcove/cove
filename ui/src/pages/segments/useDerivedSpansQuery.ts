@@ -7,7 +7,8 @@ import type {
   SegmentSpanSearchRequest,
   SegmentSpanSearchResultItem,
 } from "../../api/types";
-import type { RawSegmentFilterValue } from "./rawSegmentFilter";
+import { splitComposition } from "../../utils/savedFilterComposition";
+import { readRawSegmentListFilter, type RawSegmentFilterValue } from "./rawSegmentFilter";
 import type { AppliedDerivedQuery, DerivedSpanItem } from "./types";
 
 interface UseDerivedSpansQueryOptions {
@@ -66,7 +67,32 @@ export function buildSpanSearchRequest(opts: {
     appliedQuery,
     rawFilter,
   } = opts;
+  const combination: SegmentSpanSearchRequest["combination"] = rawFilter.expression
+    ? { matchAny: false, included: [], excluded: [] }
+    : undefined;
+  if (combination) {
+    const { groups } = splitComposition({ _filterExpression: rawFilter.expression });
+    combination.matchAny = !!groups[0]?._savedFilter.any;
+    for (const group of groups) {
+      const criteria = group.children?.[0]?.filter;
+      if (!criteria) continue;
+      const part = readRawSegmentListFilter(criteria);
+      const request = buildSpanSearchRequest({
+        ...opts,
+        rawFilter: part,
+        appliedQuery: null,
+        q: String(criteria.searchText ?? ""),
+        videoTitle: part.videoTitle ?? "",
+        videoTagIds: part.videoTagIds,
+        videoTagDepth: part.videoTagDepth,
+        includeVideoIds: part.videoIds,
+        excludeVideoIds: part.excludeVideoIds,
+      });
+      (group._savedFilter.excluded ? combination.excluded : combination.included).push(request);
+    }
+  }
   return {
+    ...(combination ? { combination } : {}),
     profile: activeProfileId,
     derivedQuery:
       appliedQuery != null

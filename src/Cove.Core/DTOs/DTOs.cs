@@ -889,6 +889,11 @@ public record SegmentSpanDerivedQueryDto(
     double? MergeGapSec,
     double? MinDurationSec);
 
+public record SegmentSpanCombination(
+    bool MatchAny,
+    List<SegmentSpanSearchRequestDto> Included,
+    List<SegmentSpanSearchRequestDto> Excluded);
+
 public record SegmentSpanSearchRequestDto(
     int? Profile,
     SegmentSpanDerivedQueryDto? DerivedQuery,
@@ -936,7 +941,10 @@ public record SegmentSpanSearchRequestDto(
     int? Seed = null,
     int? TagDepth = null,
     int[]? VideoTagIds = null,
-    int? VideoTagDepth = null);
+    int? VideoTagDepth = null)
+{
+    public SegmentSpanCombination? Combination { get; init; }
+}
 
 public record SegmentSpanSearchResultItemDto(
     ResolvedSpan Span,

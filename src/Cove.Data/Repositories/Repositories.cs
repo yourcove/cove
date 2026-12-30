@@ -711,6 +711,8 @@ public class PerformerRepository : IPerformerRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Performer, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
 
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+            query = ApplyPerformerSearch(query, filter.SearchText);
         query = ApplyPerformerSearch(query, findFilter?.Q);
 
         if (includeRelatedFilters)
@@ -1002,9 +1004,8 @@ public class TagRepository : ITagRepository
     public async Task<int> CountAsync(CancellationToken ct = default)
         => await _db.Tags.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Tag> Items, int TotalCount)> FindAsync(TagFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Tag>> BuildQueryAsync(TagFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedParents = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.ParentsCriterion))
         {
@@ -1020,6 +1021,8 @@ public class TagRepository : ITagRepository
         var childrenCriterion = expandedChildren?.Criterion ?? filter?.ChildrenCriterion;
 
         var query = _db.Tags.AsQueryable();
+        if (filter?.ExtensionMatchIds is { } ids)
+            query = query.Where(tag => ids.Contains(tag.Id));
 
         if (filter != null)
         {
@@ -1075,12 +1078,24 @@ public class TagRepository : ITagRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Tag, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
 
-        query = ApplyTagSearch(query, findFilter?.Q);
+        query = ApplyTagSearch(query, search);
 
         if (filter != null)
         {
             query = await ApplyTagCountCriteriaAsync(query, filter, ct);
         }
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Tag> Items, int TotalCount)> FindAsync(TagFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var perPage = findFilter?.PerPage ?? 25;
         if (perPage <= 0)
@@ -1585,9 +1600,8 @@ public class StudioRepository : IStudioRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Studios.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Studio> Items, int TotalCount)> FindAsync(StudioFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Studio>> BuildQueryAsync(StudioFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -1661,7 +1675,19 @@ public class StudioRepository : IStudioRepository
 
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Studio, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
-        query = ApplyStudioSearch(query, findFilter?.Q);
+        query = ApplyStudioSearch(query, search);
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Studio> Items, int TotalCount)> FindAsync(StudioFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var perPage = findFilter?.PerPage ?? 25;
         if (perPage <= 0)
@@ -1812,15 +1838,7 @@ public class GalleryRepository : IGalleryRepository
         using var relativeDates = RelativeDateEvaluation.Begin();
         var root = _db.Galleries.AsQueryable();
         var galleryBase = await ApplyGalleryFiltersAsync(root, filter, ct);
-        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q);
-        var query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, findFilter?.Q,
-            tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
-            performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
-        // Path search: match the gallery's own folder path as well as its (zip) file paths, since
-        // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
-        query = FullTextSearchHelpers.ApplyNameMatches(query, galleryBase, findFilter?.Q?.Replace('\\', '/'),
-            g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
-
+        var query = ApplyGallerySearch(galleryBase, findFilter?.Q);
         query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
 
         return await FilterExpressionQuery.ApplyAsync(root, query, expression,
@@ -1830,9 +1848,28 @@ public class GalleryRepository : IGalleryRepository
                 _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
     }
 
+    private IQueryable<Gallery> ApplyGallerySearch(IQueryable<Gallery> galleryBase, string? search)
+    {
+        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, search);
+        var query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, search,
+            tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
+            performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
+        // Path search: match the gallery's own folder path as well as its (zip) file paths, since
+        // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
+        return FullTextSearchHelpers.ApplyNameMatches(query, galleryBase, search?.Replace('\\', '/'),
+            g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
+    }
+
     /// <summary>Applies every condition of <paramref name="filter"/> except the related performers.</summary>
     private async Task<IQueryable<Gallery>> ApplyGalleryFiltersAsync(IQueryable<Gallery> query, GalleryFilter? filter, CancellationToken ct)
     {
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+        {
+            // Search unions several branches. Keep earlier AND conditions outside those branches.
+            var matches = ApplyGallerySearch(_db.Galleries.AsQueryable(), filter.SearchText);
+            query = query.Where(gallery => matches.Any(match => match.Id == gallery.Id));
+        }
+
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -2642,6 +2679,8 @@ public class ImageRepository : IImageRepository
         // Any of, None of and Just one branches start here, so each names only its own conditions.
         var expressionRoot = filterQuery;
         filterQuery = await ApplyFilterWithHierarchiesAsync(filterQuery, filter, ct);
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+            (filterQuery, _) = await ApplyImageSearchAsync(filterQuery, filter.SearchText, ct);
         var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && !HasRelatedFilter(filter) && !hasExpression;
         (filterQuery, var isLargeFolder) = await ApplyFolderCriterionAsync(filterQuery, filter?.PathCriterion, readsImageRows: !forTotals || !onlyFolder, ct);
         // Only what the folder tells about the matches of the whole query: other conditions or access rules can leave few.
@@ -2658,6 +2697,8 @@ public class ImageRepository : IImageRepository
                 var matches = await ApplyFilterWithHierarchiesAsync(source, leaf, ct);
                 // Testing the paths of a large folder on the image row lets several folders share one read of the images.
                 (matches, _) = await ApplyFolderCriterionAsync(matches, leaf.PathCriterion, readsImageRows: true, ct);
+                if (!string.IsNullOrWhiteSpace(leaf.SearchText))
+                    (matches, _) = await ApplyImageSearchAsync(matches, leaf.SearchText, ct);
                 return await ApplyRelatedFiltersAsync(matches, leaf, ct);
             },
             (source, _, leaves) => RelatedFilterQuery.ApplyDistinctImagePerformersAsync(
@@ -3309,9 +3350,8 @@ public class GroupRepository : IGroupRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Groups.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Group> Items, int TotalCount)> FindAsync(GroupFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Group>> BuildQueryAsync(GroupFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -3424,9 +3464,21 @@ public class GroupRepository : IGroupRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Group, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var groupBase = query;
-        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q);
-        query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, findFilter?.Q,
+        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, search);
+        query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, search,
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Group> Items, int TotalCount)> FindAsync(GroupFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var totalCount = await query.CountAsync(ct);
         var multiSortRegistry = CreateGroupMultiSortRegistry(_db.SharesGroupItemCounts);

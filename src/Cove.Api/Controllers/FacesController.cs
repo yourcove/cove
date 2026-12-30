@@ -553,6 +553,12 @@ public partial class FacesController(
     public async Task<ActionResult<PaginatedResponse<FaceDto>>> FindPost([FromBody] FilteredQueryRequest<FaceFilter> req, CancellationToken cancellationToken)
     {
         var filter = req.ObjectFilter ?? new FaceFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
+        if (FilterExpressionQuery.Contains(req.FilterExpression, leaf =>
+                (leaf.PathCriterion != null && !CanReadFiles) || !CanListSuspicious(leaf, req.FindFilter ?? new FindFilter())))
+            return Forbid();
         if (filter.PathCriterion is not null && !CanReadFiles)
             return Forbid();
 

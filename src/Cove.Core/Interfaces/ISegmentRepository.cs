@@ -10,6 +10,8 @@ namespace Cove.Core.Interfaces;
 /// </summary>
 public sealed class SegmentFilter
 {
+    public string? SearchText { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public FilterExpression<SegmentFilter>? Expression { get; set; }
     public SegmentHostType? HostType { get; init; }
     public int? HostId { get; init; }
     /// <summary>Exact source key match.</summary>

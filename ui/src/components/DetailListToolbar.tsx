@@ -240,7 +240,7 @@ export function DetailListToolbar({
   // Sort displaced by a relevance search, restored when the query is cleared.
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
-  const { activeObjectFilter, filterButton, filterChips, filterDialog } = useObjectFilterControls({
+  const { activeObjectFilter, composition, filterButton, filterChips, filterDialog } = useObjectFilterControls({
     criteriaDefinitions,
     objectFilter,
     onObjectFilterChange: onObjectFilterChange
@@ -459,6 +459,7 @@ export function DetailListToolbar({
               criteria={criteriaDefinitions}
               currentFilter={filter}
               currentObjectFilter={activeObjectFilter}
+              composition={composition}
               currentUIOptions={{ displayMode, zoomLevel: effectiveZoomLevel }}
               onApplyFilter={(nextFilter) => onFilterChange(withSeededRandomSort(filter, { ...nextFilter, page: 1 }))}
               onApplyObjectFilter={onObjectFilterChange}

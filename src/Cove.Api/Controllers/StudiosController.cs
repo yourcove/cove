@@ -58,6 +58,9 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
     {
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new StudioFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
         var (items, totalCount) = await studioRepo.FindAsync(filter, findFilter, ct);
         var usageCountsByStudioId = await LoadStudioUsageCountsAsync(items.Select(item => item.Id), ct);
         var dtos = await MapListToDtos(items, usageCountsByStudioId, ct);

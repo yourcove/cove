@@ -1,5 +1,7 @@
 using System.Data.Common;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cove.Api.Controllers;
 using Cove.Api.Services;
 using Cove.Core.Auth;
@@ -1163,12 +1165,14 @@ public class DynamicGroupsAndBookmarksTests
                 typeof(PerformerFilter), typeof(TagFilter), typeof(StudioFilter), typeof(SegmentFilter),
             }
             .SelectMany(type => type.GetProperties())
+            // DependsOnUser reads saved JSON. Request-only values such as ExtensionMatchIds never appear there.
+            .Where(property => property.GetCustomAttribute<JsonIgnoreAttribute>()?.Condition != JsonIgnoreCondition.Always)
             .Select(property => property.Name)
             .Where(name => activityWords.Any(name.Contains) && !shared.Contains(name))
             .Distinct()
             .ToList();
 
-        Assert.NotEmpty(names);
+        Assert.Contains(nameof(VideoFilter.ExtensionCriteria), names);
         Assert.Empty(names.Where(name => !FilterGroupDefinition.DependsOnUser($$"""{"objectFilters":{"video":{"{{JsonNamingPolicy.CamelCase.ConvertName(name)}}":{"value":1} } } }""")));
     }
 

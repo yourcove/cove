@@ -67,6 +67,9 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
     {
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new GroupFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
         var (items, totalCount) = await groupRepo.FindAsync(filter, findFilter, ct);
         var customFieldValues = await _customFields.GetValuesAsync(CustomFieldEntityTypes.Group, items.Select(item => item.Id), ct);
         var dynamicCounts = await GetDynamicCountsAsync(items, ct);

@@ -574,6 +574,7 @@ export interface ExtraFilterChip {
   key: string;
   label: string;
   value: string;
+  removeLabel?: string;
   onRemove: () => void;
 }
 
@@ -2255,8 +2256,8 @@ function ActiveObjectFilterChipsContent({
               tabIndex={managesRovingKeyboard ? -1 : undefined}
               onClick={chip.onRemove}
               className="flex w-7 items-center justify-center border-l border-border text-muted hover:bg-red-500/10 hover:text-red-300"
-              title={`Remove filter: ${chip.label}`}
-              aria-label={`Remove filter: ${chip.label}`}
+              title={`Remove filter: ${chip.removeLabel ?? chip.label}`}
+              aria-label={`Remove filter: ${chip.removeLabel ?? chip.label}`}
             >
               <X className="h-3 w-3" />
             </button>

@@ -362,15 +362,8 @@ select {
   overflow: hidden;
 }
 
-.saved-filter-menu-panel {
-  width: max-content;
-  min-width: min(14rem, calc(100vw - 1rem));
-  max-width: min(32rem, calc(100vw - 1rem));
-}
-
 .saved-filter-name {
   min-width: 0;
-  max-width: 26rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

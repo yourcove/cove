@@ -119,6 +119,8 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
         // With excludedFolders, a "not under" condition only adds its folder there, and the caller excludes them together.
         async Task<IQueryable<Video>> ApplyLeafAsync(IQueryable<Video> query, VideoFilter leaf, bool applyPerformerCriterion = true, List<string>? excludedFolders = null)
         {
+            // Candidate selection and the final query must expand the same original hierarchy roots.
+            leaf = leaf.ShallowCopy();
             ExpandedHierarchyCriterion? expandedTags = null;
             if (HierarchicalCriterionExpander.RequiresExpansion(leaf.TagsCriterion))
             {
@@ -138,6 +140,8 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
                 leaf.PerformerTagsCriterion = expandedPerformerTags.Criterion;
             }
 
+            if (!string.IsNullOrWhiteSpace(leaf.SearchText))
+                query = await ApplyVideoSearchAsync(query, leaf.SearchText, ct);
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
             if (leaf.PathCriterion is { Modifier: CriterionModifier.UnderPath } underPath)
                 query = await WhereUnderFoldersAsync(query, [NormalizeFolderPathValue(underPath.Value)], ct);
@@ -403,6 +407,8 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
     {
         if (filter == null) return query;
         var currentUserId = EngagementQueryHelpers.CurrentUserId(_db);
+            if (filter.ExtensionMatchIds is { } ids)
+                query = query.Where(video => ids.Contains(video.Id));
             if (filter.Ids?.Count > 0)
                 query = query.Where(s => filter.Ids.Contains(s.Id));
             if (!string.IsNullOrEmpty(filter.Title))

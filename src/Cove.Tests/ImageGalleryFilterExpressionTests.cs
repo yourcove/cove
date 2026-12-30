@@ -25,6 +25,34 @@ public sealed class ImageGalleryFilterExpressionTests
     private static FilterExpression<TFilter> Group<TFilter>(FilterExpressionOperator op, params FilterExpressionNode<TFilter>[] children) where TFilter : class
         => new() { Operator = op, Children = [.. children] };
 
+    [Fact]
+    public async Task FilterExpression_SavedSearchesIntersectWithPageSearchAcrossLists()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = database.CreateContext();
+        const string expected = "summer concert stage evening";
+        foreach (var name in new[] { expected, "concert stage evening", "summer stage evening", "summer concert evening", "summer concert stage" })
+        {
+            context.AddRange(new Image { Title = name }, new Gallery { Title = name },
+                new Audio { Title = name }, new Performer { Name = name });
+        }
+        await context.SaveChangesAsync(Ct);
+
+        static FilterExpression<T> Searches<T>(Func<string, T> makeFilter) where T : class
+            => new() { Children = new[] { "concert", "stage", "evening" }.Select(term => new FilterExpressionNode<T> { Filter = makeFilter(term) }).ToList() };
+
+        var page = new FindFilter { Q = "summer", Page = 1, PerPage = 10 };
+        var images = await new ImageRepository(context).FindAsync(null, page, Ct, Searches(term => new ImageFilter { SearchText = term }));
+        var galleries = await new GalleryRepository(context).FindAsync(null, page, Ct, Searches(term => new GalleryFilter { SearchText = term }));
+        var audios = await new AudioRepository(context).FindAsync(null, page, Ct, Searches(term => new AudioFilter { SearchText = term }));
+        var performers = await new PerformerRepository(context).FindAsync(null, page, Ct, Searches(term => new PerformerFilter { SearchText = term }));
+
+        Assert.Equal(expected, Assert.Single(images.Items).Title);
+        Assert.Equal(expected, Assert.Single(galleries.Items).Title);
+        Assert.Equal(expected, Assert.Single(audios.Items).Title);
+        Assert.Equal(expected, Assert.Single(performers.Items).Name);
+    }
+
     [Theory]
     [InlineData(20_000)]
     [InlineData(0)]

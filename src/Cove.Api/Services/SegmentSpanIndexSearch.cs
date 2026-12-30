@@ -180,7 +180,7 @@ public sealed class SegmentSpanIndexSearch(CoveContext db)
 
     /// <summary>Whether the request filters on the spans themselves rather than only on their videos.</summary>
     internal static bool HasSpanFilters(SegmentSpanSearchRequestDto request)
-        => !string.IsNullOrWhiteSpace(request.Q)
+        => request.Combination != null || !string.IsNullOrWhiteSpace(request.Q)
             || !string.IsNullOrWhiteSpace(request.Title)
             || !string.IsNullOrWhiteSpace(request.Kind)
             || !string.IsNullOrWhiteSpace(request.SourceKey)
@@ -302,6 +302,26 @@ public sealed class SegmentSpanIndexSearch(CoveContext db)
 
         if (!string.IsNullOrWhiteSpace(request.Q))
             query = await ApplyTextSearchAsync(query, request.Q.Trim(), ct);
+
+        if (request.Combination is { } combination)
+        {
+            IQueryable<long>? anyIds = null;
+            foreach (var part in combination.Included)
+            {
+                var ids = (await BuildFilteredQueryAsync(part, profileId, ct)).Select(row => row.Span.Id);
+                if (combination.MatchAny)
+                    anyIds = anyIds == null ? ids : anyIds.Concat(ids);
+                else
+                    query = query.Where(row => ids.Contains(row.Span.Id));
+            }
+            if (anyIds != null)
+                query = query.Where(row => anyIds.Contains(row.Span.Id));
+            foreach (var part in combination.Excluded)
+            {
+                var ids = (await BuildFilteredQueryAsync(part, profileId, ct)).Select(row => row.Span.Id);
+                query = query.Where(row => !ids.Any(id => id == row.Span.Id));
+            }
+        }
 
         return query;
     }

@@ -43,6 +43,172 @@ beforeEach(() => {
 });
 
 describe("ListPage active filter chips", () => {
+  it("adds saved conditions to the current editor and keeps edits independent of their sources", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const user = userEvent.setup();
+    const title = { titleCriterion: { value: "sample", modifier: "INCLUDES" } };
+    const resolution = { resolutionCriterion: { value: 1080, modifier: "LESS_THAN" } };
+    const base = { organizedCriterion: { value: true } };
+    const filters = [title, resolution].map((value, index) => ({
+      id: index + 1,
+      mode: "videos",
+      name: ["Title rule", "Size rule"][index],
+      objectFilter: JSON.stringify(value),
+    }));
+    client.setQueryData(["saved-filters", "videos"], filters);
+    const change = vi.fn();
+    const page = (objectFilter: Record<string, unknown>) => (
+      <QueryClientProvider client={client}>
+        <RouteRegistryProvider>
+          <ListPage
+            title="Videos"
+            filterMode="videos"
+            filter={{ page: 2, q: "current" }}
+            totalCount={50}
+            isLoading={false}
+            onFilterChange={vi.fn()}
+            onObjectFilterChange={change}
+            objectFilter={objectFilter}
+            criteriaDefinitions={VIDEO_CRITERIA}
+            supportsFilterExpressions
+          >
+            <div>content</div>
+          </ListPage>
+        </RouteRegistryProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(page(base));
+    const click = async (name: string | RegExp) => user.click(await screen.findByRole("button", { name }));
+    await click("Saved filters");
+    await click('Add "Title rule" to combination');
+    await click('Add "Size rule" to combination');
+    await click("Apply");
+    expect(change).toHaveBeenLastCalledWith({ ...base, ...title, ...resolution });
+    rerender(page(change.mock.lastCall![0]));
+    await click(/^Filters, 3 active/);
+    const dialog = within(screen.getByRole("dialog", { name: "Filters" }));
+    expect(dialog.getByRole("tab", { name: /Resolution/ })).toBeInTheDocument();
+    await user.click(dialog.getByRole("tab", { name: /^Title/ }));
+    const input = dialog.getByDisplayValue("sample");
+    await user.clear(input);
+    await user.type(input, "edited");
+    await click("Apply");
+    expect(change).toHaveBeenLastCalledWith({
+      ...base,
+      ...resolution,
+      titleCriterion: { value: "edited", modifier: "INCLUDES" },
+    });
+    expect(client.getQueryData(["saved-filters", "videos"])).toEqual(filters);
+  });
+  it("stages named filters, previews the latest definitions and removes one group without changing the others", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const filters = [
+      {
+        id: 1,
+        mode: "videos",
+        name: "Cast",
+        objectFilter: '{"rating":3}',
+        findFilter: '{"sort":"date"}',
+        uiOptions: '{"displayMode":"list"}',
+      },
+      { id: 2, mode: "videos", name: "Format", objectFilter: '{"rating":5}' },
+    ];
+    const key = ["saved-filters", "videos"];
+    client.setQueryData(key, filters);
+    const user = userEvent.setup();
+    const onFilterChange = vi.fn(),
+      onObjectFilterChange = vi.fn(),
+      onDisplayModeChange = vi.fn(),
+      previewCount = vi.fn().mockResolvedValue(17);
+    const filter = { page: 2, perPage: 40, q: "current", sort: "title" };
+    const base = { organizedCriterion: { value: true } };
+    const page = (objectFilter: Record<string, unknown>) => (
+      <QueryClientProvider client={client}>
+        <RouteRegistryProvider>
+          <ListPage
+            title="Videos"
+            filterMode="videos"
+            filter={filter}
+            totalCount={120}
+            isLoading={false}
+            onFilterChange={onFilterChange}
+            onObjectFilterChange={onObjectFilterChange}
+            onDisplayModeChange={onDisplayModeChange}
+            objectFilter={objectFilter}
+            criteriaDefinitions={VIDEO_CRITERIA}
+            supportsFilterExpressions
+            previewCount={previewCount}
+          >
+            <div>content</div>
+          </ListPage>
+        </RouteRegistryProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(page(base));
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    await click("Saved filters");
+    await click('Add "Cast" to combination');
+    await click("Cancel");
+    expect(onObjectFilterChange).not.toHaveBeenCalled();
+    await click('Add "Cast" to combination');
+    await click('Add "Format" to combination');
+    await user.selectOptions(screen.getByRole("combobox", { name: "Combine included filters" }), "any");
+    act(() => {
+      client.setQueryData(key, [{ ...filters[0], name: "Updated", objectFilter: '{"rating":4}' }, filters[1]]);
+    });
+    expect(await screen.findByText("17 matches", {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(onObjectFilterChange).not.toHaveBeenCalled();
+    await click("Apply");
+    const combined = onObjectFilterChange.mock.lastCall![0];
+    expect(combined).toEqual(previewCount.mock.lastCall![0]);
+    expect(combined).toMatchObject({
+      ...base,
+      _filterExpression: {
+        operator: "AND",
+        children: [
+          {
+            group: {
+              operator: "OR",
+              children: [
+                { group: { children: [{ filter: { rating: 4 } }] } },
+                { group: { children: [{ filter: { rating: 5 } }] } },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ ...filter, page: 1 });
+    expect(onDisplayModeChange).not.toHaveBeenCalled();
+    rerender(page(combined));
+    await click("Remove filter: Updated");
+    const remaining = onObjectFilterChange.mock.lastCall![0];
+    expect(remaining._filterExpression.children[0].group.children).toEqual([
+      combined._filterExpression.children[0].group.children[1],
+    ]);
+    rerender(page(remaining));
+    await click("Remove filter: Format");
+    expect(onObjectFilterChange).toHaveBeenLastCalledWith(base);
+
+    rerender(page(combined));
+    await click("Saved filters");
+    await click("Edit combination");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Combine included filters" }), "any");
+    await click('Exclude "Format"');
+    await click("Apply");
+    const edited = onObjectFilterChange.mock.lastCall![0];
+    expect(edited._filterExpression.children).toMatchObject([
+      { group: { operator: "OR", children: [{ group: { _savedFilter: { id: 1 } } }] } },
+      { group: { operator: "NOT", children: [{ group: { _savedFilter: { id: 2 } } }] } },
+    ]);
+    rerender(page(edited));
+    await click("Saved filters");
+    await click("Edit combination");
+    expect(screen.getByRole("combobox", { name: "Combine included filters" })).toHaveValue("any");
+    await click('Include "Format"');
+    await click("Apply");
+    expect(onObjectFilterChange.mock.lastCall![0]._filterExpression.children[0].group.children).toHaveLength(2);
+  });
   it.each(["pending", "error", "legacy loading"] as const)(
     "ignores repeated pagination input during %s and resumes when results arrive",
     (state) => {

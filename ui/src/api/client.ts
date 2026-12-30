@@ -1,3 +1,4 @@
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import type { VideoMergeAssessment, VideoMergeFileHandling, VideoMergeMetadata } from "./types";
 import type {
   AlignmentState,
@@ -595,6 +596,10 @@ function buildAiDataQuery(selector?: AiDataSelector): string {
   return query ? `?${query}` : "";
 }
 
+function listRequest<T extends object>(req: FilteredQueryRequest<T>) {
+  return normalizeCriterionPayload(req.objectFilter ? { ...req, ...splitFilterExpression(req.objectFilter) } : req);
+}
+
 export function normalizeCriterionPayload<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => normalizeCriterionPayload(item)) as T;
@@ -1130,6 +1135,7 @@ type FaceListOptions = {
 };
 
 export const faces: {
+  findFiltered: (req: FilteredQueryRequest) => Promise<PaginatedResponse<Face>>;
   list: (opts?: FaceListOptions) => Promise<PaginatedResponse<Face>>;
   get: (id: number) => Promise<Face>;
   /** The given faces, as the faces list shows them; merged-away and missing ids are left out. */
@@ -1300,6 +1306,8 @@ export const faces: {
         },
       )}`,
     ),
+  findFiltered: (req: FilteredQueryRequest<Record<string, unknown>>) =>
+    request<PaginatedResponse<Face>>("/faces/find", { method: "POST", body: JSON.stringify(listRequest(req)) }),
   get: (id: number) => request<Face>(`/faces/${id}`),
   findByIds: (ids: number[]) =>
     request<PaginatedResponse<Face>>("/faces/find", {
@@ -1663,10 +1671,10 @@ export const tags = {
   findFiltered: (req: FilteredQueryRequest<TagFilterCriteria>) =>
     request<PaginatedResponse<Tag>>("/tags/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   graph: (req: FilteredQueryRequest<TagFilterCriteria>) =>
-    request<TagGraphResponse>("/tags/graph", { method: "POST", body: JSON.stringify(normalizeCriterionPayload(req)) }),
+    request<TagGraphResponse>("/tags/graph", { method: "POST", body: JSON.stringify(listRequest(req)) }),
   get: (id: number, depth?: number) => request<TagDetail>(`/tags/${id}${buildQuery(undefined, { depth })}`),
   segments: (id: number, count = 100) =>
     request<TagSegmentWall[]>(`/tags/${id}/segments${buildQuery(undefined, { count })}`),
@@ -1825,7 +1833,7 @@ export const studios = {
   findFiltered: (req: FilteredQueryRequest<StudioFilterCriteria>) =>
     request<PaginatedResponse<Studio>>("/studios/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   get: (id: number, depth?: number) => request<Studio>(`/studios/${id}${buildQuery(undefined, { depth })}`),
   create: (data: StudioCreate) => request<Studio>("/studios", { method: "POST", body: JSON.stringify(data) }),
@@ -2063,12 +2071,12 @@ export const texts = {
   findFiltered: (req: FilteredQueryRequest<TextFilterCriteria>) =>
     request<PaginatedResponse<TextDocument>>("/texts/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   aggregate: (req: FilteredQueryRequest<TextFilterCriteria>) =>
     request<TextAggregate>("/texts/aggregate", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   get: (id: number) => request<TextDocument>(`/texts/${id}`),
   content: (id: number) => request<TextContent>(`/texts/${id}/content`),
@@ -2111,7 +2119,7 @@ export const groups = {
   findFiltered: (req: FilteredQueryRequest<GroupFilterCriteria>) =>
     request<PaginatedResponse<Group>>("/groups/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   get: (id: number) => request<Group>(`/groups/${id}`),
   create: (data: GroupCreate) => request<Group>("/groups", { method: "POST", body: JSON.stringify(data) }),

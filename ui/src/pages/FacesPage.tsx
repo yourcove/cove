@@ -219,6 +219,7 @@ function readCustomFieldCriteria(value: unknown): CustomFieldCriterion[] {
 
 function sanitizeFaceFilters(filter: Record<string, unknown>) {
   const next: Record<string, unknown> = {};
+  if (filter._filterExpression) next._filterExpression = filter._filterExpression;
   const linkedCriterion = readBoolCriterion(filter.linkedCriterion);
   const minSuggestionConfidence = readMinSuggestionConfidence(filter.minSuggestionConfidence);
   const suggestionConfidenceCriterion = readFaceConfidenceCriterion(filter.suggestionConfidenceCriterion);
@@ -511,16 +512,18 @@ export function FacesPage({ onNavigate }: Props) {
     ],
   );
   const listData = useInfiniteListData<Face>({
-    queryKey: ["faces", query],
+    queryKey: ["faces", query, appliedObjectFilter._filterExpression],
     filter,
     chunkSize: defaultState.filter.perPage ?? 40,
     queryPage: (nextFilter) =>
-      faces.list({
-        ...query,
-        seed: nextFilter.seed,
-        page: nextFilter.page ?? 1,
-        perPage: nextFilter.perPage ?? defaultState.filter.perPage ?? 40,
-      }),
+      appliedObjectFilter._filterExpression
+        ? faces.findFiltered({ findFilter: nextFilter, objectFilter: appliedObjectFilter })
+        : faces.list({
+            ...query,
+            seed: nextFilter.seed,
+            page: nextFilter.page ?? 1,
+            perPage: nextFilter.perPage ?? defaultState.filter.perPage ?? 40,
+          }),
   });
 
   // A comparison that finished in the background changes the filtered list along with the number on the button.

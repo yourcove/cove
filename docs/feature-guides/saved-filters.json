@@ -19,8 +19,8 @@
         {
           "type": "image",
           "src": "assets/saved-filters.webp",
-          "alt": "Saved Filters menu with actions to set a default or save the current filter",
-          "caption": "Saved filters are in the bookmark menu on a list page."
+          "alt": "Saved filters dialog with actions expanded for a grouped filter",
+          "caption": "Select the bookmark icon on a list page to open Saved filters."
         },
         {
           "type": "steps",
@@ -40,11 +40,33 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Open Saved filters and select a name to apply it. To change a saved filter, set up the page the way you want it, then use Update with current filter beside its name. Delete removes the saved filter, not the library items it matches."
+          "text": "Open Saved filters and select a name to apply it. To change a saved filter, set up the page the way you want it, then select the three dots beside its name and choose Update with current. Delete removes the saved filter and leaves the matching library items in place."
         },
         {
           "type": "note",
           "text": "A video filter appears on video lists, and an image filter appears on image lists."
+        }
+      ]
+    },
+    {
+      "id": "combine-filters",
+      "title": "Combine saved filters temporarily",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open Saved filters and select the plus beside each filter you want to combine on this list. Choose Match all to require every selected filter, or Match any to accept at least one. Your current search and conditions still apply."
+        },
+        {
+          "type": "paragraph",
+          "text": "Select a name in the combination to exclude its matches. For example, add filters for favorite performers and older video codecs. Match all finds videos with both. Exclude the codec filter to find videos with favorite performers that use other codecs. Choose Apply to see the results."
+        },
+        {
+          "type": "paragraph",
+          "text": "Match all copies the conditions into your current filters. Open Filters to edit or remove them individually. Your changes leave the saved originals intact. A single saved search fills an empty search box. Your current sort order, page size and view stay in place."
+        },
+        {
+          "type": "note",
+          "text": "Match any, exclusions, additional searches and conditions that cannot be repeated in Filters stay grouped. Use Saved filters → Edit combination to change those groups. Video and tag filters can include extension conditions. A view preference alone has no matches to combine. On Segments, combine filters on existing spans within the current profile. Queries that generate new spans run separately."
         }
       ]
     },
@@ -54,11 +76,11 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "The first row of the Saved filters menu is a search box. Type to narrow the list to names containing your text. The match count appears on the right. Use the arrow keys to move between matches and Enter to apply the highlighted one. Escape clears the search, and a second Escape closes the menu."
+          "text": "Use the search box at the top of the dialog to narrow the list to names containing your text. The match count appears on the right. Use the arrow keys to move between matches and Enter to apply the highlighted one. Escape clears the search, and a second Escape closes the dialog."
         },
         {
           "type": "paragraph",
-          "text": "To group filters, enter a name such as Festivals / Interviews. Use a space on each side of the slash. Festivals / Concerts appears under the same heading. Select the heading to collapse the group. Groups appear above individual filters. A name such as 1080p/4K stays in one piece. Use the pencil to rename a filter without changing its rules."
+          "text": "To group filters, enter a name such as Festivals / Interviews. Use a space on each side of the slash. Festivals / Concerts appears under the same heading. Select the heading to collapse the group. Groups appear above individual filters. A name such as 1080p/4K stays in one piece. Select the three dots beside a filter and choose Rename to change its name without changing its rules."
         },
         {
           "type": "note",
@@ -72,7 +94,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Choose Set current as default to make a page open with its current filter and view state. Clear default filter returns the page to its ordinary starting state. Defaults are personal, and pages that share a saved-filter type can each have a different one."
+          "text": "Select the three dots beside a saved filter and choose Set as default to use its settings when you open this page. To use the current page settings instead, choose Manage → Set current as default. Manage → Clear default filter returns the page to its ordinary starting state. Defaults are personal, and pages that share a saved-filter type can each have a different one."
         },
         {
           "type": "links",

@@ -1,3 +1,9 @@
+import {
+  composeFilters,
+  savedChips,
+  editableComposition,
+  withinExpressionLimits,
+} from "../utils/savedFilterComposition";
 import { useMemo, useState } from "react";
 import type { CustomFieldEntityType } from "../api/types";
 import { useRegisterKeyboardActionHandler } from "../hooks/useRegisterKeyboardActionHandler";
@@ -57,6 +63,26 @@ export function useObjectFilterControls({
     () => migrateLegacyPerformerFavoriteCriterion(objectFilter ?? {}, criteriaDefinitions ?? []),
     [criteriaDefinitions, objectFilter],
   );
+  const composition = useMemo(
+    () =>
+      filterMode &&
+      (!filterMode.startsWith("ext:") || supportsFilterExpressions) &&
+      !activeObjectFilter.derivedSpanQuery &&
+      onObjectFilterChange
+        ? editableComposition(activeObjectFilter, criteriaDefinitions, supportsFilterExpressions)
+        : undefined,
+    [filterMode, supportsFilterExpressions, criteriaDefinitions, activeObjectFilter, onObjectFilterChange],
+  );
+  const base = composition?.base ?? activeObjectFilter;
+  const groups = composition?.groups ?? [];
+  const chips = savedChips(groups, (group) =>
+    onObjectFilterChange?.(
+      composeFilters(
+        base,
+        groups.filter((other) => other !== group),
+      ),
+    ),
+  );
   const customFieldSection = useCustomFieldFilterSection(
     customFieldEntityType ?? customFieldEntityTypeForFilterMode(filterMode),
     activeObjectFilter,
@@ -67,12 +93,12 @@ export function useObjectFilterControls({
   );
 
   if (!criteriaDefinitions || !onObjectFilterChange) {
-    return { activeObjectFilter, filterButton: null, filterChips: null, filterDialog: null };
+    return { activeObjectFilter, composition, filterButton: null, filterChips: null, filterDialog: null };
   }
 
   const filterButton = (
     <FilterButton
-      activeCount={countActiveObjectFilters(criteriaDefinitions, activeObjectFilter)}
+      activeCount={countActiveObjectFilters(criteriaDefinitions, base) + chips.length}
       onClick={openAtRoot}
     />
   );
@@ -81,7 +107,8 @@ export function useObjectFilterControls({
     Object.keys(activeObjectFilter).length > 0 ? (
       <ActiveObjectFilterChips
         criteriaDefinitions={criteriaDefinitions}
-        objectFilter={activeObjectFilter}
+        objectFilter={base}
+        extraChips={chips}
         customFilterSections={customFilterSections}
         className={chipsClassName}
         onEdit={(target) => {
@@ -114,7 +141,7 @@ export function useObjectFilterControls({
           setFilterDialogOpen(true);
         }}
         onRemove={(target) =>
-          onObjectFilterChange(removeObjectFilterChipTarget(activeObjectFilter, criteriaDefinitions, target))
+          onObjectFilterChange(composeFilters(removeObjectFilterChipTarget(base, criteriaDefinitions, target), groups))
         }
         onClearAll={() => onObjectFilterChange({})}
       />
@@ -132,15 +159,23 @@ export function useObjectFilterControls({
       }}
       criteria={criteriaDefinitions}
       customSections={customFilterSections}
-      activeFilter={activeObjectFilter}
-      onApply={onObjectFilterChange}
+      activeFilter={base}
+      validateDraft={
+        groups.length
+          ? (draft) =>
+              withinExpressionLimits(composeFilters(draft, groups))
+                ? undefined
+                : "Too many conditions or nested groups with the selected saved filters."
+          : undefined
+      }
+      onApply={(draft) => onObjectFilterChange(composeFilters(draft, groups))}
       preselectCriterion={filterDialogPreselect}
       initialView={filterDialogInitialView}
       initialExpressionPath={filterDialogExpressionPath}
       openAtRoot={filterDialogOpenAtRoot}
-      supportsFilterExpressions={supportsFilterExpressions || Boolean(activeObjectFilter._filterExpression)}
+      supportsFilterExpressions={supportsFilterExpressions || Boolean(base._filterExpression)}
     />
   );
 
-  return { activeObjectFilter, filterButton, filterChips, filterDialog };
+  return { activeObjectFilter, composition, filterButton, filterChips, filterDialog };
 }
