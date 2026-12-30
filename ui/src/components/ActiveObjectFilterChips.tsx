@@ -6,7 +6,7 @@ import { groups, performers, studios, tagGroups, tags } from "../api/client";
 import { formatHumanDuration } from "../utils/durationFormat";
 import type { CriterionDefinition, EntityType, FilterDialogCustomSection } from "./filterCriteriaTypes";
 import { multiIdEntityLabelQuery } from "./MultiIdFilterEditor";
-import { supportsRelativeDateInput } from "./filterCriterionState";
+import { hasExclusionOnlySegmentTags, supportsRelativeDateInput } from "./filterCriterionState";
 import { formatAiAnalysisSummary } from "./aiAnalysisFilter";
 import { getMultiIdModifierLabel } from "../utils/filterModifierLabels";
 import type { MetadataServer, RatingSystemOptions } from "../api/types";
@@ -1488,11 +1488,13 @@ function RelatedFilterChipGroup({
   const relationshipMode = related.mode ?? (related.exclude ? "none" : "atLeastOne");
   const conditionWord = related.conditionOperator === "or" ? "any" : "all";
   const modeLabel =
-    relationshipMode === "every"
-      ? `Every ${singular} matches ${conditionWord}`
-      : relationshipMode === "none"
-        ? `No ${singular} matches ${conditionWord}`
-        : `At least one ${singular} matching ${conditionWord}`;
+    nestedEntries.length === 1 && hasExclusionOnlySegmentTags(def.entityType, related)
+      ? "Related Segments"
+      : relationshipMode === "every"
+        ? `Every ${singular} matches ${conditionWord}`
+        : relationshipMode === "none"
+          ? `No ${singular} matches ${conditionWord}`
+          : `At least one ${singular} matching ${conditionWord}`;
   const q = related.findFilter?.q?.trim();
   const groupRef = useRef<HTMLDivElement>(null);
 

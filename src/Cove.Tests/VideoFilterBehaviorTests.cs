@@ -3434,6 +3434,14 @@ public class VideoFilterBehaviorTests
         Assert.Equal(["untagged-video", "with-other-segment", "with-parent-segment", "with-sub-tag-segment"], await TitlesAsync(SegmentTags(new MultiIdCriterion { Modifier = CriterionModifier.NotNull })));
         Assert.Equal(["with-other-segment"], await TitlesAsync(SegmentTags(new MultiIdCriterion { Modifier = CriterionModifier.IsNull })));
 
+        context.Segments.Add(VideoSegment(withParentSegment, other.Id));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var excluded = SegmentTags(new MultiIdCriterion { Excludes = [parentTag.Id] });
+        Assert.Equal(["with-other-segment", "without-segments"], await TitlesAsync(SegmentTags(new MultiIdCriterion { Excludes = [parentTag.Id], Depth = -1 })));
+        excluded.TagsCriterion = videoTaggedParent.TagsCriterion;
+        Assert.Equal(["with-other-segment", "with-sub-tag-segment", "without-segments"], await TitlesAsync(excluded));
+        Assert.Equal(["with-other-segment"], await TitlesAsync(SegmentTags(new MultiIdCriterion { Value = [other.Id], Excludes = [parentTag.Id] })));
+
         // Tagged with the parent tag on the video, but no segment tagged with the parent tag or a sub-tag: a NOT group keeps videos without segments.
         Assert.Equal(["with-other-segment", "without-segments"], await TitlesAsync(null, new FilterExpression<VideoFilter>
         {

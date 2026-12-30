@@ -1418,8 +1418,8 @@ export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
     type: "multiId",
     entityType: "tags",
     filterKey: "tagsCriterion",
-    // A segment carries at most one tag, so "all of" and "none of" have no use here.
-    modifiers: ["INCLUDES", "NOT_NULL", "IS_NULL"],
+    // Exclusions apply across all segments of the video.
+    modifiers: ["INCLUDES", "EXCLUDES", "NOT_NULL", "IS_NULL"],
   },
   {
     id: "performers",

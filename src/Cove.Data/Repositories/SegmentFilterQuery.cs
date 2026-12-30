@@ -47,7 +47,7 @@ public static class SegmentFilterQuery
 
     /// <summary>Conditions on the segment itself: its source, kind, tag, timing, performers and so on.</summary>
     public static async Task<IReadOnlyList<Func<IQueryable<Segment>, IQueryable<Segment>>>> BuildSegmentConditionsAsync(
-        CoveContext db, SegmentFilter filter, CancellationToken ct)
+        CoveContext db, SegmentFilter filter, MultiIdCriterion? tagsCriterion, CancellationToken ct)
     {
         var conditions = new List<Func<IQueryable<Segment>, IQueryable<Segment>>>();
         void Add(Func<IQueryable<Segment>, IQueryable<Segment>> condition) => conditions.Add(condition);
@@ -60,10 +60,9 @@ public static class SegmentFilterQuery
         var tagIds = await ExpandTagIdsAsync(db, filter.TagIds, filter.TagDepth, ct);
         if (tagIds.Count > 0)
             Add(segments => segments.Where(segment => segment.TagId.HasValue && tagIds.Contains(segment.TagId.Value)));
-        if (HasMultiIdCondition(filter.TagsCriterion))
+        if (tagsCriterion != null && HasMultiIdCondition(tagsCriterion))
         {
             // A segment carries one tag, so the tags criterion is the single-id case the studio helper covers.
-            var tagsCriterion = filter.TagsCriterion!;
             var expandedTags = HierarchicalCriterionExpander.RequiresExpansion(tagsCriterion)
                 ? await HierarchicalCriterionExpander.ExpandTagsAsync(db, tagsCriterion, ct)
                 : null;
@@ -208,7 +207,7 @@ public static class SegmentFilterQuery
     }
 
     /// <summary>Flat tag ids, with the descendants of each tag added when the depth asks for them.</summary>
-    private static async Task<List<int>> ExpandTagIdsAsync(CoveContext db, IReadOnlyList<int>? tagIds, int? depth, CancellationToken ct)
+    internal static async Task<List<int>> ExpandTagIdsAsync(CoveContext db, IReadOnlyList<int>? tagIds, int? depth, CancellationToken ct)
     {
         var ids = (tagIds ?? []).Where(id => id > 0).Distinct().ToList();
         if (ids.Count == 0 || depth != -1)
