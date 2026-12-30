@@ -29,6 +29,7 @@ const { mockFaces, mockPerformers, mockEntityEngagement, mockGoBack, mockAuth, n
     imageSources: async () => ({ cover: { hasStoredCover: false, sourceOnFace: false }, sources: [] }),
     deleteImpact: vi.fn(),
     update: vi.fn(),
+    createPerformer: vi.fn(),
     link: vi.fn(),
     batchLink: vi.fn(),
     recordSuggestionDecision: vi.fn(),
@@ -2201,6 +2202,29 @@ describe("FaceDetailPage", () => {
 
     const performerPage = (id: number, name: string) => ({ items: [{ id, name }], totalCount: 1, page: 1, perPage: 6 });
 
+    it("tells performers with the same name apart by their disambiguation in Link to performer", async () => {
+      mockUnlinkedFace();
+      renderPage();
+      mockPerformers.find.mockResolvedValue({
+        items: [
+          { id: 9, name: "Alex Example", disambiguation: "Northern Studio" },
+          { id: 10, name: "Alex Example", disambiguation: "Southern Studio" },
+        ],
+        totalCount: 2,
+        page: 1,
+        perPage: 100,
+      });
+      mockFaces.link.mockResolvedValue({ ...linkedFace, performerId: 10, performerName: "Alex Example" });
+      await screen.findByRole("heading", { name: "Unlinked lead" });
+      fireEvent.change(screen.getByLabelText("Link to performer"), { target: { value: "Alex" } });
+
+      expect(await screen.findByRole("option", { name: /Northern Studio/ })).toBeInTheDocument();
+      // Creating here would skip the face's image; the page's own Create Performer sets it.
+      expect(screen.queryByText(/^Create “/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("option", { name: /Southern Studio/ }));
+      await waitFor(() => expect(mockFaces.link).toHaveBeenCalledWith(7, { performerId: 10 }));
+    });
+
     it("in Link to performer", async () => {
       mockUnlinkedFace();
       renderPage();
@@ -2220,16 +2244,17 @@ describe("FaceDetailPage", () => {
 
       fireEvent.change(input, { target: { value: "Alexi" } });
 
-      expect(screen.queryByText("Searching performers...")).not.toBeInTheDocument();
+      expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
       expect(screen.getByRole("option", { name: /Alexa Example/ })).toBe(firstResult);
-      expect(firstResult).toBeDisabled();
+      expect(firstResult).toHaveAttribute("aria-disabled", "true");
       expect(listbox).toHaveAttribute("aria-busy", "true");
       expect(firstResult.className).not.toMatch(/opacity/);
+      fireEvent.click(firstResult);
       fireEvent.keyDown(input, { key: "Enter" });
       expect(mockFaces.link).not.toHaveBeenCalled();
 
       search.finish();
-      expect(await screen.findByRole("option", { name: /Alexis Example/ })).toBeEnabled();
+      expect(await screen.findByRole("option", { name: /Alexis Example/ })).not.toHaveAttribute("aria-disabled");
       expect(listbox).not.toHaveAttribute("aria-busy");
 
       mockFaces.link.mockResolvedValue({ ...linkedFace, performerId: 10, performerName: "Alexis Example" });
@@ -2250,14 +2275,14 @@ describe("FaceDetailPage", () => {
       await screen.findByRole("heading", { name: "Unlinked lead" });
       const input = screen.getByPlaceholderText("Search performers");
       fireEvent.change(input, { target: { value: "Zz" } });
-      expect(await screen.findByText("No performers matched that search.")).toBeInTheDocument();
+      expect(await screen.findByText("No performers found")).toBeInTheDocument();
 
       fireEvent.change(input, { target: { value: "Zza" } });
 
-      expect(screen.queryByText("No performers matched that search.")).not.toBeInTheDocument();
-      expect(screen.getByText("Searching performers...")).toBeInTheDocument();
+      expect(screen.queryByText("No performers found")).not.toBeInTheDocument();
+      expect(screen.getByText("Loading...")).toBeInTheDocument();
       search.finish();
-      expect(await screen.findByRole("option", { name: /Zza Example/ })).toBeEnabled();
+      expect(await screen.findByRole("option", { name: /Zza Example/ })).not.toHaveAttribute("aria-disabled");
     });
 
     it("in the merge target search", async () => {
@@ -2312,15 +2337,49 @@ describe("FaceDetailPage", () => {
       // A failure is not "no matches": the performer may well exist, so creating one now could duplicate it.
       const alert = await screen.findByRole("alert");
       expect(alert).toHaveTextContent("Could not search performers");
-      expect(screen.queryByText("No performers matched that search.")).not.toBeInTheDocument();
+      expect(screen.queryByText("No performers found")).not.toBeInTheDocument();
       expect(createPerformer).toBeDisabled();
       expect(createPerformer).toHaveAttribute("title", expect.stringMatching(/search failed/i));
 
+      // Clearing the text drops the failed search, and typing it again brings the failure back.
+      const input = screen.getByPlaceholderText("Search performers");
+      fireEvent.change(input, { target: { value: "" } });
+      expect(createPerformer).toBeEnabled();
+      fireEvent.change(input, { target: { value: "Alexis" } });
+      await waitFor(() => expect(createPerformer).toBeDisabled());
+
       failing = false;
-      fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-      expect(await screen.findByRole("option", { name: /Alexis Example/ })).toBeEnabled();
+      fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("option", { name: /Alexis Example/ })).not.toHaveAttribute("aria-disabled");
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(createPerformer).toBeEnabled();
+    });
+
+    it("finds a performer that Create Performer just made, after a search that did not", async () => {
+      mockUnlinkedFace();
+      renderPage();
+      let created = false;
+      mockPerformers.find.mockImplementation(() =>
+        Promise.resolve(
+          created ? performerPage(12, "New Example") : { items: [], totalCount: 0, page: 1, perPage: 100 },
+        ),
+      );
+      mockFaces.createPerformer.mockImplementation(() => {
+        created = true;
+        return Promise.resolve({ ...linkedFace, performerId: 12, performerName: "New Example" });
+      });
+      await screen.findByRole("heading", { name: "Unlinked lead" });
+      const input = screen.getByPlaceholderText("Search performers");
+      fireEvent.change(input, { target: { value: "New Example" } });
+      expect(await screen.findByText("No performers found")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Create Performer" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /create/i }));
+      await waitFor(() => expect(mockFaces.createPerformer).toHaveBeenCalled());
+
+      fireEvent.focus(input);
+      expect(await screen.findByRole("option", { name: "New Example" })).toBeInTheDocument();
     });
 
     it("says a failed merge target search failed and offers a retry", async () => {

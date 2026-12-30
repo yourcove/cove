@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { FaceMatchesView } from "../components/FaceMatchesView";
 import { FaceReviewPanel } from "../components/FaceReviewPanel";
-import { faces, performers } from "../api/client";
+import { faces } from "../api/client";
 import type {
   Face,
   FaceAppearance,
@@ -35,9 +35,7 @@ import type {
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { useBackNavigation } from "../hooks/useBackNavigation";
-import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
-import { AutocompleteDropdown } from "../components/AutocompleteDropdown";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { FaceMergedFaces } from "../components/FaceMergedFaces";
 import { DetailListPagination, DetailListToolbar } from "../components/DetailListToolbar";
@@ -55,6 +53,7 @@ import { FaceSuspiciousAppearances, NOTHING_SELECTED } from "../components/FaceS
 import { faceDisplayName, faceShownName } from "../utils/faceDisplay";
 import { DetailSkeleton } from "../components/DetailSkeleton";
 import { EditModal } from "../components/EditModal";
+import { EntityReferenceSelector } from "../components/EntityReferenceSelector";
 import { EntityHeroLayout, HERO_PRIMARY_ACTION_BUTTON_CLASS } from "../components/EntityHeroLayout";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { EntityDetailTabs } from "../components/EntityDetailTabs";
@@ -453,7 +452,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const faceDetections = useMemo(() => faceDetectionsData ?? [], [faceDetectionsData]);
 
   const [label, setLabel] = useState("");
-  const [performerSearch, setPerformerSearch] = useState("");
+  const [performerSearchFailed, setPerformerSearchFailed] = useState(false);
   const [mergeSearch, setMergeSearch] = useState("");
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
@@ -525,18 +524,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, [showActionsMenu]);
 
-  const performerSearchTerm = performerSearch.trim();
   const mergeSearchTerm = mergeSearch.trim();
   const normalizedNewPerformerName = newPerformerName.trim();
-
-  const performerMatchesQuery = useQuery({
-    queryKey: ["face", id, "performer-search", performerSearchTerm],
-    queryFn: () => performers.find({ q: performerSearchTerm, page: 1, perPage: 6 }),
-    enabled: canWriteFace && performerSearchTerm.length >= 2,
-    // Keep the last results on screen while the next keystroke searches, instead of flashing to a loading
-    // line on every key; they are disabled meanwhile because they answer the previous text.
-    placeholderData: keepPreviousData,
-  });
 
   const mergeMatchesQuery = useQuery({
     queryKey: ["face", id, "merge-search", mergeSearchTerm],
@@ -577,7 +566,6 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const linkMutation = useMutation({
     mutationFn: (performerId?: number) => faces.link(id, { performerId }),
     onSuccess: (updated) => {
-      setPerformerSearch("");
       invalidateFace(updated);
     },
   });
@@ -670,6 +658,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       setSetNewPerformerImage(true);
       invalidateFace(updated);
       queryClient.invalidateQueries({ queryKey: ["performers"] });
+      // A search for this name made before the create would still say that no performer has it.
+      queryClient.invalidateQueries({ queryKey: ["entity-reference-selector", "performer"] });
       if (updated.performerId != null) {
         queryClient.invalidateQueries({ queryKey: ["performer", updated.performerId] });
       }
@@ -686,40 +676,10 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   }, [face, normalizedLabel]);
 
   const mergeCandidates = (mergeMatchesQuery.data?.items ?? []).filter((candidate) => candidate.id !== id);
-  const performerMatches = performerMatchesQuery.data?.items ?? [];
-  const performerSearchState = getSearchResultState(performerMatchesQuery, performerMatches.length);
   const performerInputId = useId();
-  const performerOptions =
-    performerSearchTerm.length >= 2 && performerSearchState === "results"
-      ? performerMatches.map((performer) => ({
-          key: String(performer.id),
-          value: performer,
-          disabled: performerMatchesQuery.isPlaceholderData,
-        }))
-      : [];
-  const {
-    activeKey: activePerformerKey,
-    getOptionProps: getPerformerOptionProps,
-    inputProps: performerInputProps,
-    inputRef: performerInputRef,
-    isOpen: performerResultsOpen,
-    listboxProps: performerListboxProps,
-    listboxRef: performerListboxRef,
-  } = useAutocomplete({
-    items: performerOptions,
-    inputValue: performerSearch,
-    onInputValueChange: setPerformerSearch,
-    onSelect: (performer) => linkMutation.mutate(performer.id),
-    disabled: linkMutation.isPending || activeTab !== "overview",
-    busy: performerMatchesQuery.isPlaceholderData,
-    preserveActiveKeyOnInputChange: true,
-  });
-  const showPerformerResults =
-    performerResultsOpen && performerSearchTerm.length > 0 && performerSearchState !== "error";
   const mergeSearchState = getSearchResultState(mergeMatchesQuery, mergeCandidates.length);
   // A failed search cannot say whether the performer already exists, so creating one now could duplicate it.
-  const createPerformerBlocked = performerSearchTerm.length >= 2 && performerSearchState === "error";
-  const createPerformerBlockedTitle = createPerformerBlocked
+  const createPerformerBlockedTitle = performerSearchFailed
     ? "The performer search failed, so it is not known whether this performer exists. Try the search again first."
     : undefined;
   // Shares its request with the Appears In tab. A cover whose detection is known replaces that detection in the
@@ -911,7 +871,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                 <button
                   type="button"
                   onClick={() => setIsCreatePerformerModalOpen(true)}
-                  disabled={createPerformerBlocked}
+                  disabled={performerSearchFailed}
                   title={createPerformerBlockedTitle}
                   className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -930,62 +890,18 @@ function FaceDetailPage({ id, onNavigate }: Props) {
               >
                 Link to performer
               </label>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                <input
-                  {...performerInputProps}
-                  ref={performerInputRef}
-                  id={performerInputId}
-                  type="text"
-                  value={performerSearch}
-                  disabled={linkMutation.isPending}
-                  aria-expanded={showPerformerResults}
-                  aria-controls={showPerformerResults ? performerListboxProps.id : undefined}
-                  placeholder="Search performers"
-                  className="w-full rounded-lg border border-border bg-input py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
-                />
-              </div>
-              {createPerformerBlocked ? (
-                <ListLoadError
-                  error={normalizeQueryError(performerMatchesQuery.error) ?? new Error("Search failed")}
-                  onRetry={() => {
-                    performerInputRef.current?.focus();
-                    void performerMatchesQuery.refetch();
-                  }}
-                  title="Could not search performers"
-                  className="mt-1"
-                />
-              ) : null}
-              {showPerformerResults ? (
-                <AutocompleteDropdown
-                  anchorRef={performerInputRef}
-                  containerRef={performerListboxRef}
-                  className="rounded border border-border bg-surface"
-                  {...performerListboxProps}
-                >
-                  {performerSearchTerm.length < 2 ? (
-                    <div className="px-3 py-2 text-sm text-muted">
-                      Type at least two characters to search performers.
-                    </div>
-                  ) : performerSearchState === "searching" ? (
-                    <div className="px-3 py-2 text-sm text-muted">Searching performers...</div>
-                  ) : performerSearchState === "empty" ? (
-                    <div className="px-3 py-2 text-sm text-muted">No performers matched that search.</div>
-                  ) : null}
-                  {performerOptions.map((option) => (
-                    <button
-                      key={option.key}
-                      {...getPerformerOptionProps<HTMLButtonElement>(option)}
-                      type="button"
-                      disabled={option.disabled}
-                      className={`flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left text-sm ${activePerformerKey === option.key ? "bg-accent text-white" : "text-foreground enabled:hover:bg-card"} disabled:cursor-wait!`}
-                    >
-                      <span className="truncate">{option.value.name}</span>
-                      <span className="shrink-0 text-xs">{option.value.videoCount ?? 0} videos</span>
-                    </button>
-                  ))}
-                </AutocompleteDropdown>
-              ) : null}
+              <EntityReferenceSelector
+                entityType="performer"
+                onChange={(performerId) => {
+                  if (performerId != null) linkMutation.mutate(performerId);
+                }}
+                inputId={performerInputId}
+                placeholder="Search performers"
+                disabled={linkMutation.isPending}
+                // Create Performer makes one from this face, with its image.
+                creatable={false}
+                onSearchFailedChange={setPerformerSearchFailed}
+              />
             </div>
           ) : null}
         </section>
@@ -1282,7 +1198,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   setIsCreatePerformerModalOpen(true);
                   setShowActionsMenu(false);
                 }}
-                disabled={createPerformerBlocked}
+                disabled={performerSearchFailed}
                 title={createPerformerBlockedTitle}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
               >
