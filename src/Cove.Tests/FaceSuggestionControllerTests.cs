@@ -140,6 +140,44 @@ public sealed class FaceSuggestionControllerTests
         Assert.Equal(shared.Id, Assert.Single(saved.Skipped).FaceId);
     }
 
+    // Clearing the stored suggestion of a face outside a filter can change the shared media of the faces inside it,
+    // while their IDs stay the same. The clearing is a bulk update, which the context's write signal does not see.
+    [Theory]
+    [InlineData("faces")]
+    [InlineData("all")]
+    [InlineData("link")]
+    public async Task ClearingStoredSuggestionsSignalsAWriteOnlyWhenRowsChange(string invalidation)
+    {
+        var writes = new LibraryWriteSignal();
+        await using var scope = await CreateContextAsync(new LibraryWriteSignalInterceptor(writes));
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var service = new FaceTopSuggestionService(context, [], writes: writes);
+        Task InvalidateAsync(int faceId) => invalidation switch
+        {
+            "faces" => service.InvalidateAsync([faceId], ct),
+            "all" => service.InvalidateAllUnlinkedAsync(ct),
+            _ => service.InvalidateForLinkChangeAsync(faceId, ct),
+        };
+
+        var unchanged = writes.GetChangeToken();
+        await InvalidateAsync(int.MaxValue);
+        Assert.False(unchanged.HasChanged);
+
+        var performer = new Performer { Name = "Target" };
+        context.Add(performer);
+        await context.SaveChangesAsync(ct);
+        var face = SuggestedFace("Outside the filter", performer);
+        context.Add(face);
+        await context.SaveChangesAsync(ct);
+
+        var token = writes.GetChangeToken();
+        await InvalidateAsync(face.Id);
+
+        Assert.True(token.HasChanged);
+        Assert.Null((await context.Faces.AsNoTracking().SingleAsync(ct)).TopSuggestionPerformerId);
+    }
+
     [Fact]
     public async Task FaceSuggestionsController_ReturnsEmptyListWithoutSuggesters()
     {
@@ -2148,7 +2186,7 @@ public sealed class FaceSuggestionControllerTests
         });
     }
 
-    private static async Task<TestContextScope> CreateContextAsync(DbCommandInterceptor? interceptor = null)
+    private static async Task<TestContextScope> CreateContextAsync(IInterceptor? interceptor = null)
     {
         var ct = TestContext.Current.CancellationToken;
         var database = await CovePostgresDatabase.CreateAsync(ct);

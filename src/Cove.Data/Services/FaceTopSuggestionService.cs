@@ -24,7 +24,8 @@ namespace Cove.Data.Services;
 public sealed class FaceTopSuggestionService(
     CoveContext db,
     IEnumerable<IFaceSuggester> faceSuggesters,
-    IExtensionServiceExchange? serviceExchange = null) : IFaceTopSuggestionMaintenance
+    IExtensionServiceExchange? serviceExchange = null,
+    LibraryWriteSignal? writes = null) : IFaceTopSuggestionMaintenance
 {
     // How many candidate suggestions to request per face before taking the single best. Mirrors the
     // controller's TopSuggestionCandidateCount so list and detail agree on ranking.
@@ -123,7 +124,7 @@ public sealed class FaceTopSuggestionService(
         if (distinctIds.Length == 0)
             return;
 
-        await db.Faces
+        var changed = await db.Faces
             .Where(face => distinctIds.Contains(face.Id))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(face => face.TopSuggestionPerformerId, (int?)null)
@@ -136,13 +137,14 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.TopSuggestionLocalPerformerIsLocalOnly, false)
                 .SetProperty(face => face.TopSuggestionComputedAt, (DateTime?)null),
                 cancellationToken);
+        SignalBulkUpdate(changed);
         FaceTopSuggestionBacklog.Signal();
     }
 
     /// <inheritdoc />
     public async Task InvalidateAllUnlinkedAsync(CancellationToken cancellationToken = default)
     {
-        await db.Faces
+        var changed = await db.Faces
             .Where(face => face.PerformerId == null && face.MergedIntoFaceId == null)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(face => face.TopSuggestionPerformerId, (int?)null)
@@ -155,7 +157,15 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.TopSuggestionLocalPerformerIsLocalOnly, false)
                 .SetProperty(face => face.TopSuggestionComputedAt, (DateTime?)null),
                 cancellationToken);
+        SignalBulkUpdate(changed);
         FaceTopSuggestionBacklog.Signal();
+    }
+
+    // Bulk updates bypass the context's write interceptor, so they expire the query caches themselves.
+    private void SignalBulkUpdate(int changedRows)
+    {
+        if (changedRows > 0)
+            writes?.Signal();
     }
 
     /// <inheritdoc />
@@ -166,7 +176,7 @@ public sealed class FaceTopSuggestionService(
 
         // The (now-linked) face's own projection is no longer meaningful; clear it. PerformerId-bearing
         // faces are excluded from the materializer scan, so this won't be recomputed.
-        await db.Faces
+        var changed = await db.Faces
             .Where(face => face.Id == faceId)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(face => face.TopSuggestionPerformerId, (int?)null)
@@ -180,6 +190,7 @@ public sealed class FaceTopSuggestionService(
                 .SetProperty(face => face.TopSuggestionComputedAt, (DateTime?)DateTime.UtcNow)
                 .SetProperty(face => face.UpdatedAt, DateTime.UtcNow),
                 cancellationToken);
+        SignalBulkUpdate(changed);
 
         // Other faces' stored suggestions are re-scored in place once the request's links are saved
         // (RefreshAfterLinkChangesAsync), so they never blank while that happens.
