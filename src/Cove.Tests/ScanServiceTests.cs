@@ -2689,6 +2689,37 @@ public class ScanServiceTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task StartScan_ReportsCumulativeProgressAcrossPages()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            for (var i = 0; i < 257; i++)
+                await WriteValidImageAsync(Path.Combine(root.FullName, $"{i}.jpg"));
+            await using var environment = await CreateBareEnvironmentAsync(root.FullName);
+
+            environment.Service.StartScan(new ScanOperationOptions { GenerateImageThumbnails = true });
+
+            var messages = environment.JobService.SubTasks;
+            Assert.Equal(Enumerable.Range(1, 257).Select(i => $"Generating image assets ({i}/257 files checked)"),
+                messages.Where(message => message.StartsWith("Generating image assets (", StringComparison.Ordinal)));
+            Assert.Single(messages, message => message.Contains("changed/new file(s) using", StringComparison.Ordinal));
+            var fractions = environment.JobService.Fractions.ToArray();
+            Assert.Equal(fractions.Order(), fractions);
+
+            environment.JobService.Fractions.Clear();
+            environment.Service.StartScan(new ScanOperationOptions { Paths = Directory.GetFiles(root.FullName).ToList() });
+            var unchanged = environment.JobService.Fractions.ToArray();
+            Assert.Equal(unchanged.Order(), unchanged);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task StartScan_ReportsImageThumbnailThatProducesNoOutputAsFailure()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-scan-{Guid.NewGuid():N}");
@@ -2898,6 +2929,7 @@ public class ScanServiceTests
             Assert.Equal(0, thumbnailService.VideoThumbnailCallCount);
             Assert.Equal(0, thumbnailService.VideoPreviewCallCount);
             Assert.Equal(0, thumbnailService.VideoSpriteCallCount);
+            Assert.Contains("Generating video assets (1/1 files checked)", environment.JobService.SubTasks);
             await AssertGeneratedAssetsUnchangedAsync(generatedAssets);
         }
         finally
@@ -4731,6 +4763,7 @@ public class ScanServiceTests
     private sealed class ImmediateJobService : IJobService
     {
         private int _nextId;
+        public ConcurrentQueue<double> Fractions { get; } = new();
         private readonly ConcurrentQueue<string> _subTasks = new();
 
         public string? LatestSubTask { get; private set; }
@@ -4764,6 +4797,7 @@ public class ScanServiceTests
     {
         public void Report(double progress, string? subTask = null)
         {
+            owner.Fractions.Enqueue(progress);
             owner.RecordSubTask(subTask);
         }
     }
