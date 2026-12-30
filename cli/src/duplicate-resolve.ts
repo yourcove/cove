@@ -34,8 +34,10 @@ export interface PlannedGroup {
   mergeIntoVideoId?: number;
   /** A files group that does not keep the video's primary file, so that a kept file has to become primary first. */
   primaryChanges: boolean;
-  /** No rule could decide, so Cove picked the lowest ID. */
+  /** The last copies tied in every rule, so Cove picked the lowest of their IDs. */
   tied: boolean;
+  /** Videos that this group keeps or lists, but that go because they are clips of a removed copy. */
+  lostClipIds: number[];
 }
 
 export interface ResolveTotals {
@@ -43,6 +45,7 @@ export interface ResolveTotals {
   /** With --all: groups left out because nothing would go, and because no copy is marked to keep. */
   skippedGroupCount: number;
   skippedWithoutKeeperCount: number;
+  skippedKeptClipCount: number;
   tiedGroupCount: number;
   removedVideoCount: number;
   mergedVideoCount: number;
@@ -102,16 +105,28 @@ function planGroup(group: DuplicateGroup, files: boolean, action: ResolveChoices
     ...(action === "merge" && keepIds.length ? { mergeIntoVideoId: keepIds[0]! } : {}),
     primaryChanges: files && !!video && !video.files.some(file => isPrimaryFile(video, file) && keepIds.includes(file.id as number)),
     tied: group.decisionSource !== "manual" && group.decisionRule === "tiebreak",
+    lostClipIds: [],
   };
 }
 
+function clipParent(video: Video): number | undefined {
+  return typeof video.parentVideoId === "number" ? video.parentVideoId : undefined;
+}
+
+/** Cove fails such a group, because the kept video would go with its parent or cannot take it in. */
+function keepsClipOfLeavingCopy({ group, keepIds, goingIds, mergeIntoVideoId }: PlannedGroup): boolean {
+  return group.videos.some(video => (mergeIntoVideoId === undefined ? keepIds.includes(video.id) : video.id === mergeIntoVideoId) && goingIds.includes(clipParent(video) ?? 0));
+}
+
 /** Why a group cannot be resolved; Cove would leave it out without saying so. */
-function obstacle({ group, keepIds, goingIds }: PlannedGroup): string | undefined {
+function obstacle(planned: PlannedGroup): string | undefined {
+  const { group, keepIds, goingIds } = planned;
   if (group.status === "queued" || group.status === "processing") return "is already being resolved";
   if (group.status === "ignored") return "is marked as not duplicates";
   if (group.status !== "unresolved" && group.status !== "failed") return "is already resolved";
   if (!keepIds.length) return "has no copy marked to keep";
   if (!goingIds.length) return group.keptElsewhereVideoIds?.length ? "has nothing to remove, because every other copy is kept in another group" : "has nothing to remove, because every copy is kept";
+  if (keepsClipOfLeavingCopy(planned)) return "keeps a video that is a clip of a copy that would go";
   return undefined;
 }
 
@@ -137,7 +152,7 @@ async function readGroupsToReview(client: CoveClient, searchId: string): Promise
 /** Covers what a person reviewed. The files of a leaving video count too, because they leave with it. */
 function planCode(searchId: string, choices: ResolvePlan["choices"], groups: PlannedGroup[]): string {
   const reviewed = [...groups].sort((left, right) => left.group.id - right.group.id).map(planned => [
-    planned.group.id, planned.keepIds, planned.goingIds, ascending(planned.group.keptElsewhereVideoIds ?? []), ascending(goingFiles(planned).map(file => file.id as number)), planned.primaryChanges,
+    planned.group.id, planned.keepIds, planned.goingIds, ascending(planned.group.keptElsewhereVideoIds ?? []), ascending(goingFiles(planned).map(file => file.id as number)), planned.primaryChanges, planned.lostClipIds,
   ]);
   const { action, fileHandling, deleteFiles, deleteGenerated } = choices;
   return createHash("sha256").update(JSON.stringify([searchId, action, fileHandling, deleteFiles, deleteGenerated, reviewed])).digest("hex").slice(0, 12);
@@ -145,13 +160,14 @@ function planCode(searchId: string, choices: ResolvePlan["choices"], groups: Pla
 
 function planTotals(groups: PlannedGroup[], choices: ResolvePlan["choices"], files: boolean, skipped: PlannedGroup[]): ResolveTotals {
   // A copy can be in several groups and leaves only once.
-  const videos = new Set(files ? [] : groups.flatMap(planned => planned.goingIds));
+  const videos = new Set(files ? [] : groups.flatMap(planned => [...planned.goingIds, ...planned.lostClipIds]));
   const sizes = new Map(groups.flatMap(planned => goingFiles(planned).map(file => [file.id, file.size ?? 0] as const)));
   const attach = choices.fileHandling === "attach";
   return {
     groupCount: groups.length,
-    skippedGroupCount: skipped.filter(planned => planned.keepIds.length || planned.group.status === "resolved").length,
+    skippedGroupCount: skipped.filter(planned => planned.group.status === "resolved" || (planned.keepIds.length && !(planned.goingIds.length && keepsClipOfLeavingCopy(planned)))).length,
     skippedWithoutKeeperCount: skipped.filter(planned => !planned.keepIds.length && planned.group.status !== "resolved").length,
+    skippedKeptClipCount: skipped.filter(planned => planned.group.status !== "resolved" && planned.goingIds.length && keepsClipOfLeavingCopy(planned)).length,
     tiedGroupCount: groups.filter(planned => planned.tied).length,
     removedVideoCount: attach ? 0 : videos.size,
     mergedVideoCount: attach ? videos.size : 0,
@@ -166,7 +182,9 @@ function planNotes(groups: PlannedGroup[], choices: ResolvePlan["choices"], file
   if (!groups.length) return [];
   const attach = choices.fileHandling === "attach";
   const notes: string[] = [];
-  if (!files && choices.action === "remove") notes.push("Clips made from a removed video are removed with it. This list cannot show which videos have clips.");
+  if (!files && choices.action === "remove") notes.push("Clips made from a removed video are removed with it. This list shows only the clips that are in one of these groups themselves.");
+  const lost = ascending(groups.flatMap(planned => planned.lostClipIds.filter(id => planned.keepIds.includes(id))));
+  if (lost.length) notes.push(`Kept in one group but removed by another, as a clip of a removed video: video ${lost.join(", ")}. To keep it, resolve these groups with --action merge, or keep its parent video.`);
   if (choices.action === "merge" && !attach) notes.push("Markers on a copy whose footage is not equivalent to the kept video's are deleted with the copy.");
   if (choices.action === "merge" && groups.some(planned => planned.keepIds.length > 1)) notes.push("Where a group keeps several videos, the copies merge into the one with the lowest ID.");
   const targets = new Map<number, Set<number>>();
@@ -210,6 +228,11 @@ export async function planDuplicateResolution(client: CoveClient, searchId: stri
     }
   }
   const groups = read.filter(planned => !obstacle(planned));
+  if (!files && options.action === "remove") {
+    // Removing a video removes its clips, also when another group keeps one. A merge gives them to the kept video.
+    const removed = new Set(groups.flatMap(planned => planned.goingIds));
+    for (const planned of groups) planned.lostClipIds = ascending(planned.group.videos.filter(video => !removed.has(video.id) && removed.has(clipParent(video) ?? 0)).map(video => video.id));
+  }
   return {
     searchId, files, choices, groups,
     totals: planTotals(groups, choices, files, read.filter(planned => obstacle(planned))),
@@ -225,7 +248,8 @@ export function checkPlanCode(plan: ResolvePlan, code: string | undefined): void
 
 /** The request may have reached Cove, but the answer does not say what became of it. */
 function answerIsUncertain(error: CliError): boolean {
-  return (error.status ?? 0) >= 500 || ["REQUEST_TIMEOUT", "NETWORK_ERROR", "INVALID_RESPONSE"].includes(error.code);
+  const status = error.status ?? 0;
+  return status >= 500 || (status < 400 && ["REQUEST_TIMEOUT", "NETWORK_ERROR", "INVALID_RESPONSE"].includes(error.code));
 }
 
 export interface QueuedResolution { queuedGroupCount: number; jobId: string | null }
@@ -249,6 +273,9 @@ export async function queueDuplicateResolution(client: CoveClient, plan: Resolve
     if (!(error instanceof CliError) || !answerIsUncertain(error)) throw error;
     throw new CliError(error.code, `${error.message} The groups may be queued. Check them with \`cove-cli duplicates groups ${plan.searchId} --status all\` before you try again.`, { status: error.status, details: { searchId: plan.searchId, groupIds: plan.groups.map(planned => planned.group.id) } });
   }
+  if (!result.queuedGroupCount) {
+    throw new CliError("DUPLICATE_GROUPS_NOT_QUEUED", "Cove queued none of the groups, because they changed in the meantime. Run the command without --yes to see the current plan.", { details: { searchId: plan.searchId, groupIds: plan.groups.map(planned => planned.group.id) } });
+  }
   let jobId = typeof result.jobId === "string" ? result.jobId : null;
   // Until another request's worker has its job, Cove answers with an internal claim that is no job ID.
   if (jobId?.startsWith("~")) {
@@ -267,7 +294,7 @@ export async function queueDuplicateResolution(client: CoveClient, plan: Resolve
 export interface GroupOutcome {
   id: number;
   position: number;
-  /** "unresolved" means that the group went back to review, as after a cancelled job. */
+  /** "unresolved" means that the group is in review again, as after a cancelled job, or was never queued. */
   status: string;
   warning: string | null;
   error: string | null;
@@ -344,6 +371,7 @@ export function compactResolvePlan(plan: ResolvePlan): Record<string, unknown> {
       goingVideoIds: plan.files ? [] : planned.goingIds,
       goingFileIds: ascending(goingFiles(planned).map(file => file.id as number)),
       tied: planned.tied,
+      lostClipVideoIds: planned.lostClipIds,
       primaryFileChanges: planned.primaryChanges,
     })),
   };

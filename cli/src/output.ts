@@ -707,6 +707,7 @@ function plannedRow(row: DuplicateRow, planned: PlannedGroup, plan: ResolvePlan)
   if (row.id === undefined) return undefined;
   const { fileHandling, deleteFiles } = plan.choices;
   const attach = fileHandling === "attach";
+  if (planned.lostClipIds.includes(row.id)) return { marker: "REMOVE", note: `clip of video ${planned.group.videos.find(video => video.id === row.id)?.parentVideoId}, removed with it` };
   if (row.id === planned.mergeIntoVideoId) return { marker: "KEEP", note: attach ? "receives the metadata and the files" : "receives the metadata" };
   if (!planned.goingIds.includes(row.id)) return undefined;
   const count = plan.files ? 1 : planned.group.videos.find(video => video.id === row.id)?.files.length ?? 0;
@@ -729,7 +730,7 @@ function renderDuplicateGroup(group: DuplicateGroup, paint: UiPalette, planned?:
   // Cove stores the warnings of a group that it resolved in the same field. It also lists a failed
   // group as resolved when fewer than two copies are left, but then without a time.
   if (group.error) lines.push(`  ${group.status === "resolved" && group.resolvedAt ? paint.warning("Warning:") : paint.error("Error:")} ${clean(group.error)}`);
-  if (planned?.tied) lines.push(`  ${paint.warning("Check:")} no keeper rule could decide, so Cove picked the lowest ID.`);
+  if (planned?.tied) lines.push(`  ${paint.warning("Check:")} the last copies tied in every keeper rule, so Cove picked the lowest of their IDs.`);
   if (planned?.primaryChanges) {
     const next = planned.keepIds.length === 1 ? `file ${planned.keepIds[0]}` : "a kept file";
     lines.push(`  ${paint.warning("Note:")} the video's primary file is not one that this group keeps, so ${next} becomes primary first. If its footage differs, the group fails and nothing is removed.`);
@@ -773,6 +774,7 @@ function planValues(plan: ResolvePlan): Array<[string, string]> {
       ...(totals.tiedGroupCount ? [`${formatCount(totals.tiedGroupCount)} where no keeper rule could decide`] : []),
       ...(totals.skippedGroupCount ? [`${formatCount(totals.skippedGroupCount)} left out, with nothing to remove`] : []),
       ...(totals.skippedWithoutKeeperCount ? [`${formatCount(totals.skippedWithoutKeeperCount)} left out, with no copy marked to keep`] : []),
+      ...(totals.skippedKeptClipCount ? [`${formatCount(totals.skippedKeptClipCount)} left out, because the kept video is a clip of a copy`] : []),
     ].join(" · ")],
     ...(files ? [] : [["Videos", attach
       ? `${countLabel(totals.mergedVideoCount, "video", "videos")} merged into the kept videos`
@@ -808,6 +810,7 @@ export function renderNothingToResolve(plan: ResolvePlan, context: RenderContext
   return renderStatusCard("Nothing to resolve", [["Groups", [
     ...(plan.totals.skippedGroupCount ? [`${countLabel(plan.totals.skippedGroupCount, "group", "groups")} with nothing to remove`] : []),
     ...(plan.totals.skippedWithoutKeeperCount ? [`${countLabel(plan.totals.skippedWithoutKeeperCount, "group", "groups")} with no copy marked to keep`] : []),
+    ...(plan.totals.skippedKeptClipCount ? [`${countLabel(plan.totals.skippedKeptClipCount, "group", "groups")} whose kept video is a clip of a copy`] : []),
   ].join(" · ") || "No groups to review"]], "neutral", resolveRenderContext(context));
 }
 
@@ -835,7 +838,7 @@ export function renderResolveOutcomes(plan: ResolvePlan, outcomes: GroupOutcome[
     [attach ? "Merged" : "Removed", attach ? `${copies} into the kept videos` : `${copies} from Cove · ${fileSize(done.reduce((sum, outcome) => sum + outcome.removedBytes, 0))} of files`],
   ], done.length === outcomes.length ? "success" : "neutral", resolved);
   const messages = outcomes.flatMap(outcome => {
-    if (outcome.status !== "resolved") return [`${paint.error("Error:")} group ${outcome.id}: ${clean(outcome.error ?? "went back to review before Cove finished it.")}${outcome.removedCount ? ` Already gone: ${countLabel(outcome.removedCount, plan.files ? "file" : "video", plan.files ? "files" : "videos")}.` : ""}`];
+    if (outcome.status !== "resolved") return [`${paint.error("Error:")} group ${outcome.id}: ${clean(outcome.error ?? (outcome.status === "ignored" ? "is marked as not duplicates, so Cove did not resolve it." : "is still to review. Cove did not finish it, or somebody changed it before it was queued."))}${outcome.removedCount ? ` Already gone: ${countLabel(outcome.removedCount, plan.files ? "file" : "video", plan.files ? "files" : "videos")}.` : ""}`];
     return outcome.warning ? [`${paint.warning("Warning:")} group ${outcome.id}: ${clean(outcome.warning)}`] : [];
   });
   return [card, ...(messages.length ? [messages.join("\n")] : [])].join("\n\n");
