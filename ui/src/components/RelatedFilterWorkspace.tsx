@@ -485,7 +485,7 @@ export function RelatedFilterWorkspace({
                   </button>
                 </div>
               ) : selectedCriterion ? (
-                <div className="max-w-2xl space-y-4">
+                <div className="space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <h4 className="text-base font-semibold text-foreground">{selectedCriterion.label}</h4>
                     {isCriterionValueValid(getNestedValue(selectedCriterion), selectedCriterion) ? (
