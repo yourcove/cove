@@ -80,7 +80,7 @@ public partial class VideosController
                 search.CompletedAt,
                 Unresolved = search.Groups.Count(group =>
                     (group.Status == DuplicateGroupStatus.Unresolved || group.Status == DuplicateGroupStatus.Failed)
-                    && group.Items.Count() >= 2),
+                    && group.Items.Count() + group.FileItems.Count() >= 2),
             })
             .ToListAsync(ct);
         return Ok(searches.Select(search => new DuplicateSearchListItem(
