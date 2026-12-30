@@ -68,6 +68,8 @@ export interface TaggerReviewInput {
   metadataServers?: Pick<MetadataServer, "endpoint" | "name">[];
   fieldStrategies: Record<string, TaggerFieldStrategy>;
   imageReplace: boolean;
+  /** The match is another scene than the one on the video, so its performers and URLs replace the video's. */
+  replacesScene?: boolean;
   /**
    * What the pixels say about the two covers, once the comparison has answered. Absent until then,
    * and for a video whose cover is an auto-generated frame, where the URLs are the only guide.
@@ -966,6 +968,7 @@ export function buildTaggerReview(input: TaggerReviewInput) {
     // A preset is a mode, not a way to create every new item at once.
     newItemsOnlyWhenChosen: true,
     ...collectionPresetHooks(key, mode, input.onCollectionModeChange),
+    tickedMode: input.replacesScene && key !== "tags" ? "source" : undefined,
   });
   if (result.urls.length > 0) {
     const urls = urlItems(input);

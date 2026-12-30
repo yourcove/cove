@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Video, VideoMatchResult, VideoMatchResultCandidate } from "../api/types";
+import { loadFieldsToBringIn, saveFieldsToBringIn } from "../components/fieldsToBringIn";
 import { VideoTagger } from "../components/VideoTagger";
 
 const FIRST = "https://first.example/graphql";
@@ -25,6 +26,7 @@ vi.mock("../api/client", () => ({
   videos: {
     get: async (id: number) => video(id),
     previewUrl: () => "/preview.mp4",
+    compareCover: async () => ({ verdict: "different" }),
     screenshotUrl: () => "/cover.jpg",
     findMetadataServerByIds: api.findByIds,
     importFromMetadataServer: api.importRecord,
@@ -49,8 +51,19 @@ vi.mock("../state/AppConfigContext", () => ({
   }),
 }));
 
+/** What the videos have on them already. */
+let onVideo: Partial<Video> = {};
 const video = (id: number) =>
-  ({ id, title: `Video ${id}`, files: [], urls: [], tags: [], performers: [], remoteIds: [] }) as unknown as Video;
+  ({
+    id,
+    title: `Video ${id}`,
+    files: [],
+    urls: [],
+    tags: [],
+    performers: [],
+    remoteIds: [],
+    ...onVideo,
+  }) as unknown as Video;
 
 const candidate = (
   endpoint: string,
@@ -135,6 +148,7 @@ describe("Tagger rows from stored Research results", () => {
   });
   afterEach(() => {
     cleanup();
+    onVideo = {};
     vi.clearAllMocks();
     vi.unstubAllGlobals();
   });
@@ -767,5 +781,83 @@ describe("Tagger rows from stored Research results", () => {
     await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
     expect(await screen.findByRole("button", { name: "Keep the link" })).toBeInTheDocument();
     expect(api.restoreRejectedMatch.mock.calls).toEqual(others);
+  });
+
+  describe("a match that is another scene than the one on the video", () => {
+    beforeEach(() => {
+      onVideo = {
+        title: "Typed title",
+        handEditedFields: ["title"],
+        imagePath: "/old-cover.jpg",
+        urls: ["https://old.example/1"],
+        tags: [{ id: 1, name: "Old tag" }] as Video["tags"],
+        performers: [{ id: 1, name: "Old Performer" }] as Video["performers"],
+      };
+      const known = (localId: number, name: string) => ({ remoteId: name, name, existsLocally: true, localId });
+      api.findByIds.mockImplementation(async ({ endpoint, ids }: { endpoint: string; ids: string[] }) =>
+        ids.map((id) => ({
+          ...serverRecord(endpoint, id),
+          imageUrl: "https://second.example/cover.jpg",
+          urls: ["https://new.example/2"],
+          performerNames: ["New Performer"],
+          performerCandidates: [known(2, "New Performer")],
+          tagNames: ["New tag"],
+          tagCandidates: [known(2, "New tag")],
+        })),
+      );
+    });
+
+    const applied = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: /^Apply( \d+ changes?)?$/ }));
+      await waitFor(() => expect(api.importRecord).toHaveBeenCalledTimes(1));
+      return api.importRecord.mock.calls[0][1];
+    };
+
+    it("replaces the cover, performers and URLs, adds tags and keeps a typed title", async () => {
+      renderRows([questioned({ replacesLinks: [linkedRecord] })]);
+      expect(screen.getByText(/Old tags stay unless you adjust them/)).toBeInTheDocument();
+      expect(await applied()).toMatchObject({
+        overwriteExplicitCover: true,
+        fieldStrategies: { title: "ignore", performers: "overwrite", urls: "overwrite", tags: "merge" },
+      });
+    });
+
+    it("no longer shows the match as the replacement once the link is kept", async () => {
+      renderRows([questioned({ replacesLinks: [linkedRecord] })]);
+      expect(await screen.findByRole("radio", { name: "Use First" })).toBeChecked();
+      expect(screen.getAllByText(/1 removed/)).toHaveLength(2);
+
+      await userEvent.click(screen.getByRole("button", { name: "Keep the link" }));
+      expect(await screen.findByText("Nothing left to review")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "Keep current" })).toBeChecked();
+      expect(screen.queryByText(/removed/)).not.toBeInTheDocument();
+    });
+
+    it("replaces a list again once its tick is set again", async () => {
+      renderRows([questioned({ replacesLinks: [linkedRecord] })]);
+      const performers = await screen.findByRole("checkbox", { name: "Bring in Performers", checked: true });
+      await userEvent.click(performers);
+      expect(performers).not.toBeChecked();
+      await userEvent.click(performers);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Bring in URLs", checked: true }));
+      expect(await applied()).toMatchObject({ fieldStrategies: { performers: "overwrite", urls: "ignore" } });
+    });
+
+    it("leaves out what the settings leave out", async () => {
+      saveFieldsToBringIn({ ...loadFieldsToBringIn(), image: false, performers: false });
+      renderRows([questioned({ replacesLinks: [linkedRecord] })]);
+      expect(await applied()).toMatchObject({
+        overwriteExplicitCover: false,
+        fieldStrategies: { performers: "ignore", urls: "overwrite" },
+      });
+    });
+
+    it("adds to the lists and keeps the cover when no link is in question", async () => {
+      renderRows([result(1)]);
+      expect(await applied()).toMatchObject({
+        overwriteExplicitCover: false,
+        fieldStrategies: { performers: "merge", urls: "merge", tags: "merge" },
+      });
+    });
   });
 });

@@ -69,7 +69,7 @@ export function savedReviewReason(
   if (onlyLinkedLeft(matches)) return undefined;
   if (isLinkQuestioned(result, matches))
     return replacesQuestionedLink(selected)
-      ? "Research doubts a link this video already has. Apply this match to replace the link, or keep the link. The old cover, performers, tags and URLs stay unless you adjust them."
+      ? "Research doubts a link this video already has. Apply this match to replace the link, or keep the link. Old tags stay unless you adjust them."
       : "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
   const live = matches.filter((match) => !match.rejected);
   if (live.length === 0) return undefined;

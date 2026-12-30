@@ -235,7 +235,7 @@
             [
               "Link in question",
               "The video is linked to a scene and the evidence points at another. Nothing was changed.",
-              "Compare the two. Select Apply to replace the link, or Keep the link to leave it as it is. If the row has no Apply button, select Search first."
+              "Compare the two. Select Apply to replace the link, or Keep the link to leave it as it is. Apply also replaces the cover, performers and URLs, unless you keep the current cover or clear the ticks of the lists. Old tags stay. If the row has no Apply button, select Search first. After a new search, the old cover, performers and URLs stay unless you change them."
             ],
             [
               "No candidates",

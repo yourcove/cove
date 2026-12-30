@@ -760,9 +760,14 @@ function getVideoFieldStrategies(
 
 // Default cover decision: an auto-generated frame cover (no explicit imagePath) is treated as "not set",
 // so it defaults to Replace; an explicitly set cover, or an unticked Cover in the settings, defaults to Keep.
-function defaultVideoImageStrategy(video: Video, taggerConfig: TaggerConfig): VideoFieldStrategy {
+// A match that replaces a questioned link is another scene, so the cover that is set is not this one's.
+function defaultVideoImageStrategy(
+  video: Video,
+  result: UnifiedVideoMatch,
+  taggerConfig: TaggerConfig,
+): VideoFieldStrategy {
   if (!taggerConfig.fields.image) return "ignore";
-  return video.imagePath ? "ignore" : "overwrite";
+  return video.imagePath && !replacesQuestionedLink(result) ? "ignore" : "overwrite";
 }
 
 // Whether the scraped cover should replace the video's current cover. The per-result "image" decision
@@ -775,7 +780,7 @@ function getVideoImageReplace(
 ) {
   return (
     (getVideoFieldStrategies(video, result, state, taggerConfig).image ??
-      defaultVideoImageStrategy(video, taggerConfig)) === "overwrite"
+      defaultVideoImageStrategy(video, result, taggerConfig)) === "overwrite"
   );
 }
 
@@ -812,10 +817,12 @@ function buildDefaultVideoCollectionModes(
   result: UnifiedVideoMatch,
   taggerConfig: TaggerConfig,
 ): Record<string, CollectionMode> {
+  // What a questioned link put on the video is another scene's. Tags stay, as the person may have added some.
+  const incoming = replacesQuestionedLink(result) ? "replace" : "merge";
   return {
-    urls: taggerConfig.fields.urls && result.urls.length > 0 ? "merge" : "skip",
+    urls: taggerConfig.fields.urls && result.urls.length > 0 ? incoming : "skip",
     tags: taggerConfig.fields.tags && result.tagNames.length > 0 ? "merge" : "skip",
-    performers: taggerConfig.fields.performers && result.performerNames.length > 0 ? "merge" : "skip",
+    performers: taggerConfig.fields.performers && result.performerNames.length > 0 ? incoming : "skip",
     // A studio the person set is kept unless they choose otherwise, as the single-value fields are.
     studio: taggerConfig.fields.studio && result.studioName && !isHandEdited(video, "studio") ? "replace" : "skip",
   };
@@ -3822,7 +3829,8 @@ function TaggerResultRow({
     sourceName,
     metadataServers,
     fieldStrategies,
-    imageReplace: (fieldStrategies.image ?? defaultVideoImageStrategy(video, taggerConfig)) === "overwrite",
+    imageReplace: (fieldStrategies.image ?? defaultVideoImageStrategy(video, result, taggerConfig)) === "overwrite",
+    replacesScene: replacesQuestionedLink(result),
     coverComparison,
     collectionModes,
     // A metadata server's search already placed its performers; only its unmatched tags, and a studio it
