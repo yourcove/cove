@@ -53,7 +53,7 @@ public static class TextDocumentFilterQuery
         // just-one branches start from every readable text rather than repeating the conditions above.
         return await FilterExpressionQuery.ApplyAsync(textBase, query, expression, async (source, leaf) =>
         {
-            var matches = await BuildAsync(db, leaf, null, includeRelatedFilters, ct);
+            var matches = await BuildAsync(db, leaf, new FindFilter { Q = leaf.SearchText }, includeRelatedFilters, ct);
             return source.Where(text => matches.Any(match => match.Id == text.Id));
         });
     }

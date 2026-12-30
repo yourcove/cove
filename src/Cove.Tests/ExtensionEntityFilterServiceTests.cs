@@ -256,6 +256,18 @@ public sealed class ExtensionEntityFilterServiceTests
         Assert.Equal(2, page.TotalCount);
         Assert.Equal(2, page.Page);
         Assert.Equal("Beta", Assert.Single(page.Items).Name);
+
+        var excluded = await controller.FindPost(new FilteredQueryRequest<TagFilter>
+        {
+            FindFilter = new FindFilter { Page = 1, PerPage = 10, Sort = "name" },
+            FilterExpression = new()
+            {
+                Operator = FilterExpressionOperator.Not,
+                Children = [new() { Filter = new TagFilter { ExtensionCriteria = [Criterion("owner.actual", "has-preview", true)] } }],
+            },
+        }, TestContext.Current.CancellationToken);
+        var remaining = Assert.IsType<PaginatedResponse<TagListDto>>(Assert.IsType<OkObjectResult>(excluded.Result).Value);
+        Assert.Equal(["Alpha", "Gamma"], remaining.Items.Select(tag => tag.Name).Order().ToArray());
     }
 
     // Providers may answer per user (Segment Studio by the user's mode), and the find cache key does
@@ -266,7 +278,14 @@ public sealed class ExtensionEntityFilterServiceTests
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
         await using var db = database.CreateContext();
-        db.Videos.AddRange(new Video { Title = "Alpha" }, new Video { Title = "Beta" });
+        var parent = new Tag { Name = "Parent" };
+        var child = new Tag { Name = "Child" };
+        db.Tags.AddRange(parent, child);
+        var alpha = new Video { Title = "Alpha" };
+        alpha.VideoTags.Add(new VideoTag { Tag = child });
+        db.Videos.AddRange(alpha, new Video { Title = "Beta" });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        db.Set<TagParent>().Add(new TagParent { ParentId = parent.Id, ChildId = child.Id });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         var matchEverything = true;
         var runtime = new FakeRuntime(
@@ -296,6 +315,26 @@ public sealed class ExtensionEntityFilterServiceTests
         Assert.Equal(2, await CountAsync());
         matchEverything = false;
         Assert.Equal(0, await CountAsync());
+
+        query.FilterExpression = new() { Children = [new() { Filter = query.ObjectFilter }] };
+        query.ObjectFilter = null;
+        Assert.Equal(0, await CountAsync());
+        matchEverything = true;
+        Assert.Equal(2, await CountAsync());
+        query.FindFilter = new FindFilter { Q = "Alpha" };
+        Assert.Equal(1, await CountAsync());
+        Assert.Single(runtime.Requests.Last().CandidateIds);
+        query.FindFilter = null;
+        var leaf = query.FilterExpression.Children[0].Filter!;
+        leaf.TagsCriterion = new() { Value = [parent.Id], Modifier = CriterionModifier.IncludesAll, Depth = -1 };
+        Assert.Equal(1, await CountAsync());
+        Assert.Equal([parent.Id], leaf.TagsCriterion.Value);
+
+        leaf.TagsCriterion = null;
+        query.ObjectFilter = new VideoFilter { ResearchWaitingCriterion = new BoolCriterion { Value = true } };
+        var calls = runtime.Requests.Count;
+        await controller.GetMatchResultBins(query, new VideoRepository(db), TestContext.Current.CancellationToken);
+        Assert.Equal(2, Assert.Single(runtime.Requests.Skip(calls)).CandidateIds.Count);
     }
 
     [Fact]

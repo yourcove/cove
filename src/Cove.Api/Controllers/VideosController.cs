@@ -255,13 +255,16 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
         // Results carry the caller's own favorites and ratings and depend on what they may read, so the cache is per caller.
         var principal = principalAccessor?.Current;
         var cacheKey = $"videos_find_{principal?.Kind}:{principal?.UserId}:{principal?.TokenId}:{principal?.Username}_{JsonSerializer.Serialize(req)}";
         // Extension providers may answer differently for the same caller over time (for example by
         // the user's mode in that extension), and nothing evicts this cache when they do.
         var canCache = !RelativeDateFilterJson.ContainsRelativeRule(req)
-            && (req.ObjectFilter?.ExtensionCriteria ?? []).Count == 0;
+            && (req.ObjectFilter?.ExtensionCriteria ?? []).Count == 0
+            && !FilterExpressionQuery.Contains(req.FilterExpression, leaf => leaf.ExtensionCriteria is { Count: > 0 });
         if (canCache && memoryCache.TryGetValue(cacheKey, out PaginatedResponse<VideoDto>? cachedResult) && cachedResult != null)
         {
             return Ok(cachedResult);
@@ -333,6 +336,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
 
         var filter = req.ObjectFilter;
         if ((filter?.ExtensionCriteria ?? []).Count == 0)
@@ -362,6 +367,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
 
         var filter = req.ObjectFilter ?? new VideoFilter();
         var findFilter = req.FindFilter ?? new FindFilter();
@@ -384,6 +391,24 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         return Ok(new VideoIdsDto(ids));
     }
 
+    private async Task<ObjectResult?> ResolveExtensionLeavesAsync(VideoFilteredQueryRequest req, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var (leaf, candidates) in FilterExpressionQuery.ExtensionBranches(req.FilterExpression, f => f.ExtensionCriteria is { Count: > 0 }))
+            {
+                leaf.ExtensionMatchIds = null;
+                leaf.ExtensionMatchIds = [.. await ApplyExtensionCriteriaAsync(
+                    req.ObjectFilter ?? new VideoFilter(), req.FindFilter ?? new FindFilter(), candidates, ct, leaf.ExtensionCriteria)];
+            }
+            return null;
+        }
+        catch (Exception ex) when (ExtensionFilterProblem(ex) is { } problem)
+        {
+            return problem;
+        }
+    }
+
     private ObjectResult? ExtensionFilterProblem(Exception ex) => ex switch
     {
         ExtensionEntityFilterValidationException => UnprocessableEntity(new ProblemDetails { Title = "Invalid extension filter.", Detail = ex.Message }),
@@ -401,7 +426,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         VideoFilter filter,
         FindFilter findFilter,
         FilterExpression<VideoFilter>? filterExpression,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<ExtensionFilterCriterion>? criteria = null)
     {
         if (extensionFilters is null || principalAccessor?.Current is null)
             throw new InvalidOperationException("Extension filtering is unavailable.");
@@ -430,7 +456,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
 
         return await extensionFilters.ApplyAsync(
             "videos",
-            filter.ExtensionCriteria,
+            criteria ?? filter.ExtensionCriteria,
             [.. candidateIds.Where(authorizedIds.Contains)],
             principalAccessor.Current,
             ct);
@@ -840,16 +866,18 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
-
         var filter = req.ObjectFilter ?? new VideoFilter();
+        filter.ResearchOutcomeCriterion = null;
+        filter.ResearchConfidenceCriterion = null;
+        filter.ResearchWaitingCriterion = null;
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
+
         if ((filter.ExtensionCriteria ?? []).Count == 0)
             return Ok(await bins.CountAsync(filter, req.FindFilter, req.FilterExpression, ct));
 
         try
         {
-            filter.ResearchOutcomeCriterion = null;
-            filter.ResearchConfidenceCriterion = null;
-            filter.ResearchWaitingCriterion = null;
             var matchingIds = await ApplyExtensionCriteriaAsync(filter, req.FindFilter ?? new FindFilter(), req.FilterExpression, ct);
             // An empty list of ids would not narrow the filter at all.
             return Ok(matchingIds.Count == 0 ? [] : await bins.CountAsync(new VideoFilter { Ids = [.. matchingIds] }, null, null, ct));

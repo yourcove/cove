@@ -17,6 +17,28 @@ public static class FilterExpressionQuery
         return ValidateGroup(expression, 1, ref leaves, ref error);
     }
 
+    // A provider only needs candidates that could affect its branch. Keep any required,
+    // provider-independent siblings, but never constrain an OR branch by the alternatives.
+    public static IEnumerable<(TFilter Leaf, FilterExpression<TFilter> Candidates)> ExtensionBranches<TFilter>(
+        FilterExpression<TFilter>? expression, Func<TFilter, bool> usesExtension) where TFilter : class
+    {
+        if (!Contains(expression, usesExtension)) yield break;
+        var required = expression!.Operator == FilterExpressionOperator.And && expression.RelatedScope == null && !expression.DistinctRelatedMatches
+            ? expression.Children.Where(node => node.Filter != null ? !usesExtension(node.Filter) : !Contains(node.Group, usesExtension)).ToList()
+            : [];
+        foreach (var child in expression.Children)
+        {
+            if (child.Filter != null && usesExtension(child.Filter))
+                yield return (child.Filter, new() { Children = [child, .. required] });
+            if (child.Group == null) continue;
+            foreach (var branch in ExtensionBranches(child.Group, usesExtension))
+            {
+                branch.Candidates.Children.AddRange(required);
+                yield return branch;
+            }
+        }
+    }
+
     public static bool Contains<TFilter>(FilterExpression<TFilter>? expression, Func<TFilter, bool> predicate) where TFilter : class
         => expression?.Children?.Any(node => node != null && (node.Filter != null ? predicate(node.Filter) : Contains(node.Group, predicate))) == true;
 

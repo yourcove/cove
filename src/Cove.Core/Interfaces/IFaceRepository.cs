@@ -10,6 +10,8 @@ namespace Cove.Core.Interfaces;
 /// </summary>
 public sealed class FaceFilter
 {
+    public string? SearchText { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public FilterExpression<FaceFilter>? Expression { get; set; }
     /// <summary>Match faces by PrimarySourceKey (exact, case-insensitive).</summary>
     public IReadOnlyList<string>? PrimarySourceKeys { get; init; }
     /// <summary>Match faces by ID.</summary>

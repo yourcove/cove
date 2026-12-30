@@ -1004,9 +1004,8 @@ public class TagRepository : ITagRepository
     public async Task<int> CountAsync(CancellationToken ct = default)
         => await _db.Tags.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Tag> Items, int TotalCount)> FindAsync(TagFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Tag>> BuildQueryAsync(TagFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedParents = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.ParentsCriterion))
         {
@@ -1022,6 +1021,8 @@ public class TagRepository : ITagRepository
         var childrenCriterion = expandedChildren?.Criterion ?? filter?.ChildrenCriterion;
 
         var query = _db.Tags.AsQueryable();
+        if (filter?.ExtensionMatchIds is { } ids)
+            query = query.Where(tag => ids.Contains(tag.Id));
 
         if (filter != null)
         {
@@ -1077,12 +1078,24 @@ public class TagRepository : ITagRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Tag, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
 
-        query = ApplyTagSearch(query, findFilter?.Q);
+        query = ApplyTagSearch(query, search);
 
         if (filter != null)
         {
             query = await ApplyTagCountCriteriaAsync(query, filter, ct);
         }
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Tag> Items, int TotalCount)> FindAsync(TagFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var perPage = findFilter?.PerPage ?? 25;
         if (perPage <= 0)
@@ -1587,9 +1600,8 @@ public class StudioRepository : IStudioRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Studios.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Studio> Items, int TotalCount)> FindAsync(StudioFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Studio>> BuildQueryAsync(StudioFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -1663,7 +1675,19 @@ public class StudioRepository : IStudioRepository
 
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Studio, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
-        query = ApplyStudioSearch(query, findFilter?.Q);
+        query = ApplyStudioSearch(query, search);
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Studio> Items, int TotalCount)> FindAsync(StudioFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var perPage = findFilter?.PerPage ?? 25;
         if (perPage <= 0)
@@ -3326,9 +3350,8 @@ public class GroupRepository : IGroupRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Groups.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Group> Items, int TotalCount)> FindAsync(GroupFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Group>> BuildQueryAsync(GroupFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -3441,9 +3464,21 @@ public class GroupRepository : IGroupRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Group, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var groupBase = query;
-        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q);
-        query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, findFilter?.Q,
+        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, search);
+        query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, search,
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Group> Items, int TotalCount)> FindAsync(GroupFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var totalCount = await query.CountAsync(ct);
         var multiSortRegistry = CreateGroupMultiSortRegistry(_db.SharesGroupItemCounts);
