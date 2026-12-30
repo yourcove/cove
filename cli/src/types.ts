@@ -370,6 +370,7 @@ export interface DuplicateSearch extends CoveRecord {
   counts: { unresolved: number; queued: number; resolved: number; ignored: number; failed: number };
   reclaimableBytes: number;
   removableVideoCount: number;
+  resolutionJobId?: string | null;
   createdAt: string;
   completedAt?: string | null;
   expiresAt: string;
@@ -403,6 +404,9 @@ export interface DuplicateGroup extends CoveRecord {
   keptElsewhereVideoIds?: number[];
   fileIds: number[];
   keepFileIds: number[];
+  resolvedAt?: string | null;
+  removedVideoCount?: number;
+  removedBytes?: number;
 }
 
 export interface JobInfo extends CoveRecord {

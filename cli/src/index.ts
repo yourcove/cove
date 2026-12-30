@@ -7,16 +7,18 @@ import { basename, dirname, join } from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
 import { audiosForCriteria } from "./audios";
 import { CoveClient } from "./client";
-import { parseCompletionShell, renderCompletion, setCompletionChoices } from "./completions";
+import { parseCompletionShell, renderCompletion, setCompletionChoices, shellQuote } from "./completions";
 import { ConfigStore, normalizeServer, resolveProfile, selectedProfileName } from "./config";
 import { CliError, toCliError } from "./errors";
 import { autoSelectDuplicateKeepers, compactDuplicateGroup, deleteDuplicateSearch, DUPLICATE_GROUP_SORTS, DUPLICATE_GROUP_STATUSES, DUPLICATE_MATCH_TYPES, duplicateSearchBody, duplicateSearchId, getDuplicateSearch, keepDuplicates, KEEPER_RULE_COMPLETIONS, listDuplicateGroups, listDuplicateSearches, MAXIMUM_GROUPS_PER_REQUEST, numberInRange, setDuplicateGroupIgnored, startDuplicateSearch, waitForDuplicateSearch } from "./duplicates";
+import { checkPlanCode, checkResolveOptions, compactResolvePlan, DUPLICATE_ACTIONS, DUPLICATE_FILE_HANDLING, planDuplicateResolution, queueDuplicateResolution, waitForDuplicateResolution } from "./duplicate-resolve";
+import type { ResolveOptions } from "./duplicate-resolve";
 import type { AutoSelectOptions, DuplicateGroupQuery, DuplicateSearchOptions } from "./duplicates";
 import { installExtensionPackages } from "./extensions";
 import { listEntities, mergeObjectFilters } from "./entity-list";
 import { filterByCompletionValues, filterByObjectFilter } from "./filter-by";
 import type { FilterByResource } from "./filter-by";
-import { duplicateGroupStatusLabel, renderDuplicateAutoSelect, renderDuplicateGroupIgnored, renderDuplicateGroups, renderDuplicatesKept, renderDuplicateSearch, renderDuplicateSearchDeleted, renderDuplicateSearches, renderDuplicateSearchStarted, renderApiTokenRevoked, renderApiTokens, renderAudio, renderAudios, renderAuthSummary, renderCatalogDetail, renderExtensionsInstalled, renderGalleries, renderGlobalSearch, renderGroupDeleted, renderGroupItems, renderGroups, renderImages, renderIssuedApiToken, renderLoginSummary, renderLogoutSummary, renderPerformer, renderPerformers, renderProfileChange, renderProfiles, renderSavedFilters, renderSegments, renderSimilarImages, renderSimilarVideos, renderStudios, renderTagGroup, renderTagGroupAssignment, renderTagGroupDeleted, renderTagGroups, renderTags, renderTexts, renderVideo, renderVideoResults } from "./output";
+import { duplicateGroupStatusLabel, renderDuplicateAutoSelect, renderDuplicateGroupIgnored, renderDuplicateGroups, renderDuplicatesKept, renderDuplicateSearch, renderDuplicateSearchDeleted, renderDuplicateSearches, renderDuplicateSearchStarted, renderNothingToResolve, renderResolveOutcomes, renderResolvePreview, renderResolveQueued, renderApiTokenRevoked, renderApiTokens, renderAudio, renderAudios, renderAuthSummary, renderCatalogDetail, renderExtensionsInstalled, renderGalleries, renderGlobalSearch, renderGroupDeleted, renderGroupItems, renderGroups, renderImages, renderIssuedApiToken, renderLoginSummary, renderLogoutSummary, renderPerformer, renderPerformers, renderProfileChange, renderProfiles, renderSavedFilters, renderSegments, renderSimilarImages, renderSimilarVideos, renderStudios, renderTagGroup, renderTagGroupAssignment, renderTagGroupDeleted, renderTagGroups, renderTags, renderTexts, renderVideo, renderVideoResults } from "./output";
 import type { CatalogEntityKind, RenderContext } from "./output";
 import { resolveResultWindow } from "./pagination";
 import type { ResultWindowOptions } from "./pagination";
@@ -1225,7 +1227,7 @@ export function createProgram(store = new ConfigStore(), helpColor = terminalCol
     print({ id, cancelled: true }, global, () => `Cancelled job ${id}`);
   });
 
-  const duplicates = program.command("duplicates").description("Find duplicate videos and choose which copies to keep").helpGroup("Manage:");
+  const duplicates = program.command("duplicates").description("Find duplicate videos, choose which copies to keep, and resolve them").helpGroup("Manage:");
   const keeperRuleOption = (): Option => setCompletionChoices(new Option("--keeper-rule <rule>", "add a keeper rule; the order you give is the order Cove applies (repeatable)").argParser(collect).default([]), KEEPER_RULE_COMPLETIONS);
   const collectIds = (option: string) => (value: string, previous: number[]): number[] => [...previous, positiveInteger(option, 2_147_483_647)(value)];
   const keeperRuleHelp = `
@@ -1384,6 +1386,77 @@ ones, also when --group limits which groups are updated.`)
         print({ searchId: id, groupId, status: ignored ? "ignored" : "unresolved" }, global, () => renderDuplicateGroupIgnored(groupId, ignored, renderFor(global)));
       });
   }
+
+  withExamples(duplicates.command("resolve <search>").description("Merge or remove the copies that are not kept; only previews without --yes")
+    .option("--group <id>", "resolve this group (repeatable)", collectIds("--group"), [])
+    .option("--all", "resolve every group to review, including groups that failed before")
+    .addOption(setCompletionChoices(new Option("--action <action>", "merge the copies' metadata into the kept video, or only remove the copies").choices([...DUPLICATE_ACTIONS]).makeOptionMandatory(), DUPLICATE_ACTIONS))
+    .addOption(setCompletionChoices(new Option("--file-handling <mode>", "for merge: attach the copies' files to the kept video, or remove the copies with their files").choices([...DUPLICATE_FILE_HANDLING]), DUPLICATE_FILE_HANDLING))
+    .option("--delete-files", "also delete the removed files from disk; cannot be undone")
+    .option("--delete-generated", "also delete the previews, sprites and thumbnails of removed videos")
+    .option("--yes", "resolve the groups instead of previewing")
+    .option("--plan <code>", "stop unless the plan is still the one that the preview printed; required for --delete-files with --yes")
+    .option("--wait", "wait until the groups are resolved; exits non-zero if one is not")
+    .option("--interval <seconds>", "poll interval for --wait in seconds", positiveInteger("--interval", 300), 2), [
+    "cove-cli duplicates resolve 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --group 12 --group 14 --action merge --file-handling remove",
+    "cove-cli duplicates resolve 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --group 12 --action merge --file-handling attach --yes --wait",
+    "cove-cli duplicates resolve 3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83 --all --action remove --delete-files --json",
+  ]).addHelpText("after", `
+Actions:
+  --action merge --file-handling remove  Merge metadata into the kept video, then remove the copies
+  --action merge --file-handling attach  Merge into one video and keep every file
+  --action remove                        Only remove the copies; their metadata is lost
+  A search with match type files takes only --action remove. It removes files, never the video.
+
+Files that you do not delete from disk come back with the next scan, unless you move or exclude
+them. The generated files of removed videos stay on disk unless you pass --delete-generated. The
+web UI is different: it deletes them by default.
+
+The preview prints a plan code and the command to run. The code covers the options, the groups,
+their keepers and the copies that go. With --plan, the command stops before it changes anything
+if one of these is different. A small gap remains: Cove has no such check, so a change between
+the last read of the CLI and the start of the work on the server is not noticed.
+
+Resolving needs the videos.delete permission. Merging, and removing files from a video, also
+needs videos.write, and --delete-files needs videos.delete.file. Cove checks this only with --yes.`)
+    .action(async (reference: string, options: ResolveOptions & { wait?: boolean; interval: number }, command: Command) => {
+      const global = globals(command);
+      const id = duplicateSearchId(reference);
+      checkResolveOptions(options);
+      const { client } = await clientFor(store, global);
+      const plan = await planDuplicateResolution(client, id, options);
+      // The printed commands must reach the server that this one read.
+      const program = ["cove-cli", ...(global.profile ? ["--profile", shellQuote(global.profile)] : []), ...(global.server ? ["--server", shellQuote(global.server)] : [])];
+      if (!options.yes) {
+        const run = [...program, "duplicates", "resolve", id, ...(options.all ? ["--all"] : plan.groups.flatMap(planned => ["--group", String(planned.group.id)])), "--action", options.action,
+          ...(options.fileHandling ? ["--file-handling", options.fileHandling] : []), ...(options.deleteFiles ? ["--delete-files"] : []), ...(options.deleteGenerated ? ["--delete-generated"] : []),
+          ...(options.wait ? ["--wait"] : []), "--yes", "--plan", plan.code].join(" ");
+        print({ status: "preview", ...compactResolvePlan(plan), command: plan.groups.length ? run : null }, global, () => renderResolvePreview(plan, run, renderFor(global)));
+        return;
+      }
+      checkPlanCode(plan, options.plan);
+      if (!plan.groups.length) {
+        print({ status: "nothing-to-resolve", ...compactResolvePlan(plan), queuedGroupCount: 0, jobId: null }, global, () => renderNothingToResolve(plan, renderFor(global)));
+        return;
+      }
+      const queued = await queueDuplicateResolution(client, plan);
+      const human = outputFormat(global) === "human";
+      const result = { status: "queued", ...compactResolvePlan(plan), ...queued };
+      const cancel = queued.jobId ? [...program, "jobs", "cancel", queued.jobId, "--yes"].join(" ") : undefined;
+      if (human || !options.wait) print(result, global, () => renderResolveQueued(plan, queued, cancel, renderFor(global)));
+      if (queued.queuedGroupCount < plan.groups.length) {
+        process.stderr.write(`warning: Cove queued ${queued.queuedGroupCount} of ${plan.groups.length} groups; the others changed in the meantime.\n`);
+      }
+      if (!options.wait) return;
+      // Printed now, so that it is known what was queued even if the wait is cut short.
+      process.stderr.write(human ? "Waiting for the groups to be resolved\n" : `Queued ${queued.queuedGroupCount} groups${queued.jobId ? ` as job ${queued.jobId}` : ""}: ${plan.groups.map(planned => planned.group.id).join(", ")}. Waiting for them to be resolved.\n`);
+      const outcomes = await waitForDuplicateResolution(client, plan, queued, options.interval * 1_000);
+      const unresolved = outcomes.filter(outcome => outcome.status !== "resolved");
+      print({ ...result, status: "finished", resolvedGroupCount: outcomes.length - unresolved.length, unresolvedGroupCount: unresolved.length, results: outcomes }, global, () => `\n${renderResolveOutcomes(plan, outcomes, renderFor(global))}`);
+      if (unresolved.length) {
+        throw new CliError("DUPLICATE_RESOLVE_INCOMPLETE", `${unresolved.length} of ${outcomes.length} groups were not resolved.`, { details: { searchId: id, jobId: queued.jobId, groupIds: unresolved.map(outcome => outcome.id) } });
+      }
+    });
 
   const maintenance = program.command("maintenance").description("Run library maintenance operations").helpGroup("Manage:");
   withExamples(maintenance.command("scan").description("Start a library scan, optionally limited to some library folders").option("--generate-previews", "generate previews during the scan")

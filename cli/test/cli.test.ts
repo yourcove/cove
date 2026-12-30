@@ -2012,6 +2012,7 @@ test("every actionable command shows inherited options and generic examples", as
     { command: ["duplicates", "groups"], example: "--sort-by reclaimable" },
     { command: ["duplicates", "auto-select"], example: "cove-cli duplicates auto-select" },
     { command: ["duplicates", "keep"], example: "12 --video 101" },
+    { command: ["duplicates", "resolve"], example: "--action merge --file-handling attach --yes --wait" },
     { command: ["duplicates", "ignore"], example: "cove-cli duplicates ignore" },
     { command: ["extensions", "install"], example: "cove-cli extensions install core.zip faces.zip --trust-unverified --profile personal" },
   ];

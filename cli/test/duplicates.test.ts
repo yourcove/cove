@@ -1,62 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { DUPLICATE_MATCH_TYPES, KEEPER_RULES, parseKeeperRules } from "../src/duplicates";
+import { errorOf, fakeCove as startFakeCove, file, fileGroup, harbor, harborSmall, noContent, SEARCH, search, video, videoGroup } from "./duplicate-fixtures";
+import type { RecordedRequest } from "./duplicate-fixtures";
 import { json, page, runCli, useTestResources } from "./helpers";
 
 const resources = useTestResources();
-const SEARCH = "3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83";
-const ROOT = "/api/videos/duplicate-searches";
-
-interface RecordedRequest { method: string; path: string; query: Record<string, string>; body?: unknown }
-
-function file(id: number, path: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return { id, path, basename: path.split("/").at(-1), format: "mp4", width: 1920, height: 1080, duration: 1450, videoCodec: "h264", audioCodec: "aac", frameRate: 25, bitRate: 8_100_000, size: 1_610_612_736, fingerprints: [], ...extra };
-}
-
-function video(id: number, title: string | null, files: unknown[], primaryFileId?: number): Record<string, unknown> {
-  return { id, title, files, primaryFileId, performers: [], tags: [], imagePath: `/api/images/video/${id}?token=secret-token` };
-}
-
-const harbor = file(9101, "/media/videos/sorted/harbor-walk.mp4");
-const harborSmall = file(9102, "/media/videos/incoming/harbor-walk-720.mp4", { width: 1280, height: 720, bitRate: 3_200_000, size: 608_174_080 });
-const videoGroup = {
-  id: 12, position: 0, status: "unresolved", videos: [video(101, "Harbor Walk", [harbor], 9101), video(102, null, [harborSmall], 9102)],
-  keepVideoIds: [101], decisionSource: "auto", decisionRule: "resolution", error: null, reclaimableBytes: 608_174_080, fileIds: [], keepFileIds: [], keptElsewhereVideoIds: [],
-};
-const fileGroup = {
-  id: 13, position: 1, status: "unresolved",
-  videos: [video(57, "Garden", [
-    file(9001, "/media/videos/sorted/garden-4k.mkv", { width: 3840, height: 2160, videoCodec: "hevc" }),
-    file(9002, "/media/videos/sorted/garden.mp4", { size: 476_053_504 }),
-    file(9003, "/media/videos/sorted/garden-new.mp4"),
-  ], 9002)],
-  keepVideoIds: [], decisionSource: "manual", decisionRule: null, error: null, reclaimableBytes: 476_053_504, fileIds: [9001, 9002], keepFileIds: [9001], keptElsewhereVideoIds: [],
-};
-const search = {
-  id: SEARCH, jobId: "job-1", matchType: "fingerprint", distance: 4, durationDiff: 5, includePaths: [], excludePaths: [], minimumDuration: 0,
-  keeperRules: [{ type: "codec", values: ["av1", "hevc"] }, { type: "resolution", values: null }], status: "completed", error: null,
-  candidateCount: 40, groupCount: 2, videoCount: 4, counts: { unresolved: 2, queued: 0, resolved: 0, ignored: 0, failed: 0 }, reclaimableBytes: 608_174_080,
-  removableVideoCount: 1, createdAt: "2026-07-01T10:00:00Z", completedAt: "2026-07-01T10:01:00Z", expiresAt: "2026-07-08T10:00:00Z",
-};
-
-/** A Cove stand-in: `routes` maps "METHOD path" to an answer; paths are relative to the searches endpoint. */
-async function fakeCove(routes: Record<string, (request: RecordedRequest) => Response>): Promise<{ env: NodeJS.ProcessEnv; requests: RecordedRequest[] }> {
-  const requests: RecordedRequest[] = [];
-  const { url } = resources.startServer(async request => {
-    const { pathname, searchParams } = new URL(request.url);
-    const text = await request.text();
-    const recorded = { method: request.method, path: pathname.replace(ROOT, ""), query: Object.fromEntries(searchParams), ...(text ? { body: JSON.parse(text) } : {}) };
-    requests.push(recorded);
-    const route = routes[`${recorded.method} ${recorded.path}`];
-    if (route) return route(recorded);
-    // A test that lists groups needs a completed search behind them.
-    if (recorded.method === "GET" && recorded.path === `/${SEARCH}` && routes[`GET /${SEARCH}/groups`]) return json(search);
-    return json({ title: "Not Found", status: 404 }, 404);
-  });
-  return { env: await resources.cliEnvironment({ server: url, token: "test-token" }), requests };
-}
-
-const noContent = (): Response => new Response(null, { status: 204 });
-const errorOf = (stderr: string): { code: string; message: string; details?: Record<string, unknown> } => JSON.parse(stderr).error;
+const fakeCove = (routes: Parameters<typeof startFakeCove>[1]) => startFakeCove(resources, routes);
 
 describe("keeper rules", () => {
   test("keep the order given, split codecs, and join consecutive path rules", () => {
@@ -260,6 +209,15 @@ describe("duplicates groups", () => {
   test("human output falls back to the file name when Cove hides paths", async () => {
     const { env } = await fakeCove({ [groupsRoute]: () => json(page([{ ...videoGroup, videos: [video(101, null, [{ ...harbor, path: "" }])] }])) });
     expect((await runCli(["duplicates", "groups", SEARCH, "--no-color"], { env })).stdout).toContain("\n        harbor-walk.mp4");
+  });
+
+  test("calls the message of a resolved group a warning and that of a failed group an error", async () => {
+    const { env } = await fakeCove({ [groupsRoute]: () => json(page([{ ...videoGroup, status: "resolved", resolvedAt: "2026-07-01T11:00:00Z", error: "1 file(s) could not be deleted." }, { ...videoGroup, id: 14, status: "resolved", resolvedAt: null, error: "No video in this group is marked to keep." }, { ...fileGroup, status: "failed", error: "The footage differs." }])) });
+    const { stdout } = await runCli(["duplicates", "groups", SEARCH, "--status", "all", "--no-color"], { env });
+    expect(stdout).toContain("  Warning: 1 file(s) could not be deleted.");
+    expect(stdout).toContain("  Error: The footage differs.");
+    // Cove lists a failed group as resolved when one copy is left.
+    expect(stdout).toContain("  Error: No video in this group is marked to keep.");
   });
 
   test("passes the filters on and reads pages of at most 50", async () => {
