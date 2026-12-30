@@ -833,7 +833,7 @@ public class PerformersController(IPerformerRepository performerRepo, MetadataSe
         group.QuerySourceKey,
         group.QueryJson,
         group.LastResolvedAt?.ToString("o"),
-        group.CachedItemCount,
+        db.SharesGroupItemCounts ? group.CachedItemCount : null,
         group.ShowInVideoLists,
         group.AllowedHostTypes);
 

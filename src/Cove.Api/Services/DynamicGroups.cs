@@ -246,10 +246,22 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = now;
-            trackedGroup.CachedItemCount = result.TotalCount;
+            trackedGroup.CachedItemCount = SharedItemCount(trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result.Items;
+    }
+
+    /// <summary>
+    /// The count to store on the group, where every user can see it: null when it can differ between users, and
+    /// the count already stored when only this user's read restrictions make it differ.
+    /// </summary>
+    private int? SharedItemCount(Group group, int itemCount)
+    {
+        if (!string.Equals(group.QuerySourceKey, FilterSourceKey, StringComparison.OrdinalIgnoreCase)
+            || FilterGroupDefinition.DependsOnUser(group.QueryJson))
+            return null;
+        return db.SharesGroupItemCounts ? itemCount : group.CachedItemCount;
     }
 
     private static async Task<DynamicGroupResolveResult> ResolveAllAsync(IDynamicGroupSource source, Group group, int userId, bool forceRefresh, CancellationToken ct)
@@ -287,7 +299,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = DateTime.UtcNow;
-            trackedGroup.CachedItemCount = result.TotalCount;
+            trackedGroup.CachedItemCount = SharedItemCount(trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result;
@@ -305,7 +317,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = DateTime.UtcNow;
-            trackedGroup.CachedItemCount = result.TotalCount;
+            trackedGroup.CachedItemCount = SharedItemCount(trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result;

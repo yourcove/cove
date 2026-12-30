@@ -31,6 +31,16 @@ public partial class CoveContext
     /// <summary>Whether lists may filter and sort by the number of faces, which needs <c>faces.read</c>.</summary>
     internal bool CanCountFaces => AuthorizationFiltersBypassed || CanReadFaces;
 
+    /// <summary>
+    /// Whether the current user can read everything a filter group can list or filter by. Only then is a group's
+    /// stored item count (<see cref="Group.CachedItemCount"/>) also this user's count.
+    /// </summary>
+    public bool SharesGroupItemCounts =>
+        AuthorizationFiltersBypassed
+        || (CurrentPrincipal is { ReadRestrictedEntityKinds.Count: 0 } && CurrentShareLinkId is null
+            && CanReadVideos && CanReadAudios && CanReadTexts && CanReadImages && CanReadGalleries && CanReadGroups
+            && CanReadPerformers && CanReadTags && CanReadStudios && CanReadSegments && CanReadFaces && CanReadAiRuns);
+
     internal bool CanReadVideoTagTreeWithoutAuthorizationFilters
     {
         get

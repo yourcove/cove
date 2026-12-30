@@ -1286,7 +1286,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         group.QuerySourceKey,
         group.QueryJson,
         group.LastResolvedAt?.ToString("o"),
-        group.CachedItemCount,
+        db.SharesGroupItemCounts ? group.CachedItemCount : null,
         group.ShowInVideoLists,
         group.AllowedHostTypes,
         group.SortOrder

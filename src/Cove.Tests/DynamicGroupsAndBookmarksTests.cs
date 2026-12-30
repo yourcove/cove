@@ -75,7 +75,7 @@ public class DynamicGroupsAndBookmarksTests
 
         Assert.Equal(["Second", "First"], items.Select(item => item.Title ?? string.Empty).ToArray());
         Assert.All(items, item => Assert.Equal("video", item.HostType));
-        Assert.Equal(2, await context.Groups.Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Null(await context.Groups.Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class DynamicGroupsAndBookmarksTests
         var item = Assert.Single(page.Items);
         Assert.Equal(video.Id, item.VideoId);
         Assert.Equal(1, page.TotalCount);
-        Assert.Equal(1, await context.Groups.Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Null(await context.Groups.Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -1018,6 +1018,141 @@ public class DynamicGroupsAndBookmarksTests
 
         Assert.Equal(1, totalCount);
         Assert.Equal("Both", Assert.Single(items).Name);
+    }
+
+    [Fact]
+    public async Task ContinueWatchingCount_IsCountedForEachUser()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+
+        var video = new Video { Title = "Started video", MaxDuration = 100 };
+        var audio = new Audio { Title = "Started audio" };
+        var group = new Group { Name = "Continue Watching", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.ContinueWatchingSourceKey };
+        context.AddRange(video, audio, group);
+        await context.SaveChangesAsync(ct);
+        context.UserEntityAffinities.AddRange(
+            new UserEntityAffinity { UserId = 7, HostType = AffinityHostType.Video, HostId = video.Id, LastConsumedAt = DateTime.UtcNow, LastPositionSec = 42 },
+            new UserEntityAffinity { UserId = 7, HostType = AffinityHostType.Audio, HostId = audio.Id, LastConsumedAt = DateTime.UtcNow, LastPositionSec = 42 });
+        await context.SaveChangesAsync(ct);
+
+        await CreateResolver(context, scope.PrincipalAccessor).ResolvePageDtosAsync(group.Id, new FindFilter { Page = 1, PerPage = 10 }, forceRefresh: true, ct);
+        var own = await GetGroupDtoAsync(scope, group.Id);
+        Assert.Equal((2, 1, 1), (own.ItemCount, own.VideoCount, own.AudioCount));
+
+        scope.PrincipalAccessor.Set(CreatePrincipal(9));
+        var other = await GetGroupDtoAsync(scope, group.Id);
+        Assert.Equal((0, 0, 0), (other.ItemCount, other.VideoCount, other.AudioCount));
+        Assert.Null(other.CachedItemCount);
+
+        // Opening the group as someone else must not change the first user's count either.
+        await CreateResolver(context, scope.PrincipalAccessor).ResolvePageDtosAsync(group.Id, new FindFilter { Page = 1, PerPage = 10 }, forceRefresh: true, ct);
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+        Assert.Equal(2, (await GetGroupDtoAsync(scope, group.Id)).ItemCount);
+    }
+
+    [Theory]
+    [InlineData("""{"entityTypes":["video"]}""", 1)]
+    [InlineData("""{"entityTypes":["video"],"objectFilters":{"video":{"favoriteCriterion":null}}}""", 1)]
+    [InlineData("""{"entityTypes":["video"],"objectFilters":{"video":{"favoriteCriterion":{"value":false}}}}""", null)]
+    [InlineData("""{"entityTypes":["video"],"objectFilters":{"video":{"performerFilterCriterion":{"mode":"none","objectFilter":{"favoriteCriterion":{"value":true}}}}}}""", null)]
+    [InlineData("""{"entityTypes":["video"],"objectFilters":{"video":{"_filterExpression":{"operator":"AND","children":[{"filter":{"playCountCriterion":{"value":0,"modifier":"EQUALS"}}}]}}}}""", null)]
+    public async Task FilterGroup_StoresItsCountOnlyWhenTheFilterIsTheSameForEveryUser(string queryJson, int? expected)
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+        var group = new Group { Name = "Filtered", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.FilterSourceKey, QueryJson = queryJson, AllowedHostTypes = ["video"] };
+        context.AddRange(new Video { Title = "Example" }, group);
+        await context.SaveChangesAsync(ct);
+
+        await CreateResolver(context, scope.PrincipalAccessor, includeFilterSource: true)
+            .ResolvePageDtosAsync(group.Id, new FindFilter { Page = 1, PerPage = 10 }, forceRefresh: true, ct);
+
+        Assert.Equal(expected, await context.Groups.Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(ct));
+    }
+
+    [Fact]
+    public async Task SharedCount_IsNeitherStoredByNorShownToAUserWithReadRestrictions()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+        var group = new Group { Name = "Filtered", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.FilterSourceKey, QueryJson = """{"entityTypes":["video"]}""", AllowedHostTypes = ["video"] };
+        context.AddRange(new Video { Title = "Example" }, group);
+        await context.SaveChangesAsync(ct);
+        await CreateResolver(context, scope.PrincipalAccessor, includeFilterSource: true).ResolveDtosAsync(group.Id, forceRefresh: true, ct);
+        Assert.Equal(1, (await GetGroupDtoAsync(scope, group.Id)).CachedItemCount);
+
+        // This user may read groups but no videos, so the group is empty for them.
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 9,
+            Username = "user-9",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.GroupsRead },
+        });
+        await CreateResolver(context, scope.PrincipalAccessor, includeFilterSource: true).ResolveDtosAsync(group.Id, forceRefresh: true, ct);
+        Assert.Null((await GetGroupDtoAsync(scope, group.Id)).CachedItemCount);
+        var filter = new GroupFilter { CachedItemCountCriterion = new IntCriterion { Modifier = CriterionModifier.GreaterThan, Value = 0 } };
+        Assert.Equal(0, (await new GroupRepository(context).FindAsync(filter, new FindFilter(), ct)).TotalCount);
+
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+        Assert.Equal(1, (await GetGroupDtoAsync(scope, group.Id)).CachedItemCount);
+        Assert.Equal(1, (await new GroupRepository(context).FindAsync(filter, new FindFilter(), ct)).TotalCount);
+    }
+
+    [Fact]
+    public async Task CachedItemCountFilter_LeavesOutGroupsWithoutASharedCount()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        context.AddRange(
+            new Group { Name = "Shared", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.FilterSourceKey, CachedItemCount = 3 },
+            new Group { Name = "Continue Watching", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.ContinueWatchingSourceKey });
+        await context.SaveChangesAsync(ct);
+
+        var (items, _) = await new GroupRepository(context).FindAsync(
+            new GroupFilter { CachedItemCountCriterion = new IntCriterion { Modifier = CriterionModifier.LessThan, Value = 10 } }, new FindFilter(), ct);
+
+        Assert.Equal("Shared", Assert.Single(items).Name);
+    }
+
+    [Fact]
+    public async Task ChangingAGroupsQuery_ClearsItsStoredCount()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+        var group = new Group { Name = "Filtered", Kind = GroupKind.Dynamic, QuerySourceKey = DynamicGroupResolver.FilterSourceKey, QueryJson = """{"entityTypes":["video"]}""", CachedItemCount = 3 };
+        context.Add(group);
+        await context.SaveChangesAsync(ct);
+
+        await CreateGroupsController(scope).Update(group.Id, new GroupUpdateDto(null, null, null, null, null, null, null, null, null, null, QueryJson: """{"entityTypes":["video"],"objectFilters":{"video":{"favoriteCriterion":{"value":true}}}}"""), ct);
+
+        Assert.Null(await context.Groups.AsNoTracking().Where(item => item.Id == group.Id).Select(item => item.CachedItemCount).SingleAsync(ct));
+    }
+
+    private static GroupsController CreateGroupsController(TestContextScope scope)
+        => new(new GroupRepository(scope.Context), scope.Context, new NoOpUserEngagementService(),
+            dynamicGroups: CreateResolver(scope.Context, scope.PrincipalAccessor, includeFilterSource: true),
+            principalAccessor: scope.PrincipalAccessor)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() },
+        };
+
+    private static async Task<GroupDto> GetGroupDtoAsync(TestContextScope scope, int groupId)
+    {
+        scope.Context.ChangeTracker.Clear();
+        var result = await CreateGroupsController(scope).GetById(groupId, TestContext.Current.CancellationToken);
+        return Assert.IsType<GroupDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
     }
 
     private static DynamicGroupResolver CreateResolver(CoveContext context, CurrentPrincipalAccessor principalAccessor, bool includeFilterSource = false)
