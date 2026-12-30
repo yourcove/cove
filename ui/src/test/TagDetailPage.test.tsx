@@ -289,8 +289,10 @@ describe("TagDetailPage", () => {
       await user.click(await screen.findByTitle("Saved filters"));
 
       expect(savedFilters.list).toHaveBeenCalledWith(mode);
+      await user.click(screen.getByRole("button", { name: "Manage" }));
       expect(screen.getByText("Set current as default")).toBeInTheDocument();
       expect(screen.getByText("Save current filter")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close saved filters" }));
     }
   });
 
