@@ -177,6 +177,10 @@
         },
         {
           "type": "paragraph",
+          "text": "To mark each video as organized when the run applies a match, open Options and select Mark researched videos as organized. To make this the default, turn it on under Settings → Data Sources & Data → Research & Batch Defaults. The default also applies to Research that an extension starts, unless the extension sets its own choice. The dialog keeps the choice from your last run in this browser."
+        },
+        {
+          "type": "paragraph",
           "text": "A run from the whole list skips videos that are already linked to a selected server. It does not check their links or add missing links to other servers. To research them too, select Include videos already linked to a selected server."
         },
         {

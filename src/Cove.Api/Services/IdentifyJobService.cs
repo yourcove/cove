@@ -87,7 +87,7 @@ public sealed class IdentifyJobService(
                 OnlyExistingTags = !(opts?.CreateTags ?? identifyDefaults.CreateTags),
                 OnlyExistingPerformers = !(opts?.CreatePerformers ?? identifyDefaults.CreatePerformers),
                 OnlyExistingStudio = !(opts?.CreateStudios ?? identifyDefaults.CreateStudios),
-                MarkOrganized = opts?.MarkOrganized ?? false,
+                MarkOrganized = opts?.MarkOrganizedChoice ?? identifyDefaults.MarkOrganized,
                 FieldStrategies = opts?.FieldStrategies,
                 PerformerGenders = opts?.PerformerGenders,
                 SkipSingleNamePerformers = opts?.SkipSingleNamePerformers ?? true,
@@ -614,6 +614,6 @@ public sealed class IdentifyJobService(
             CreateMissingTags: opts?.CreateTags ?? identifyDefaults.CreateTags,
             CreateMissingPerformers: opts?.CreatePerformers ?? identifyDefaults.CreatePerformers,
             CreateMissingStudio: opts?.CreateStudios ?? identifyDefaults.CreateStudios,
-            MarkOrganized: opts?.MarkOrganized ?? false);
+            MarkOrganized: opts?.MarkOrganizedChoice ?? identifyDefaults.MarkOrganized);
     }
 }

@@ -21,13 +21,13 @@ const FIELD_STRATEGIES: readonly FieldStrategy[] = ["ignore", "merge", "overwrit
 export interface IdentifyPreferences {
   // In the user's order. Sources missing from this list were added after the last run.
   sources: { id: string; enabled: boolean }[];
-  markOrganized: boolean;
   skipSingleNamePerformers: boolean;
   // Unset opens the dialog on the choice that applies nothing, so a run cannot write to the library unasked.
   applyByDefault?: boolean;
   // Percent. Unset until the user changes it, so the configured default applies until then.
   minConfidence?: number;
   // Unset until a run has been made, so the server's Research Defaults apply until then.
+  markOrganized?: boolean;
   createTags?: boolean;
   createPerformers?: boolean;
   createStudios?: boolean;
@@ -38,7 +38,6 @@ export interface IdentifyPreferences {
 
 export const DEFAULT_IDENTIFY_PREFERENCES: IdentifyPreferences = {
   sources: [],
-  markOrganized: false,
   skipSingleNamePerformers: true,
   fieldStrategies: {},
   performerGenders: [...PERFORMER_GENDER_OPTIONS],
@@ -87,7 +86,8 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
 
     return {
       sources,
-      markOrganized: bool(stored.markOrganized, DEFAULT_IDENTIFY_PREFERENCES.markOrganized),
+      // Earlier versions saved false here before any run. Only a run saves createTags.
+      markOrganized: stored.createTags === undefined ? undefined : optionalBool(stored.markOrganized),
       skipSingleNamePerformers: bool(
         stored.skipSingleNamePerformers,
         DEFAULT_IDENTIFY_PREFERENCES.skipSingleNamePerformers,

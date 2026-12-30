@@ -117,6 +117,55 @@ public sealed class IdentifyJobTests
         Assert.Contains("\"fingerprint-duration\"", result.CandidatesJson);
     }
 
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(true, null, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(false, null, false)]
+    public async Task AnAppliedMatch_IsMarkedOrganizedByTheDefaultUnlessTheRunSaysOtherwise(bool byDefault, bool? asked, bool organized)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(
+            database,
+            ["Good Box"],
+            options => asked is { } choice ? options with { MarkOrganized = choice } : options,
+            defaults: new IdentifyDefaultsConfig { MarkOrganized = byDefault });
+
+        var video = await run.LoadVideoAsync();
+        Assert.Equal("Remote Video", video.Title);
+        Assert.Equal(organized, video.Organized);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AVideoWithoutAnAppliedMatch_IsNotMarkedOrganizedByTheDefault()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var run = await RunIdentifyAsync(
+            database,
+            ["Good Box"],
+            options => options with { MinConfidence = 100 },
+            defaults: new IdentifyDefaultsConfig { MarkOrganized = true });
+
+        Assert.Equal(VideoMatchOutcomes.BelowThreshold, (await run.LoadResultAsync()).Outcome);
+        Assert.False((await run.LoadVideoAsync()).Organized);
+    }
+
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    public void AScraperApply_MarksOrganizedByTheDefaultUnlessTheRunSaysOtherwise(bool byDefault, bool? asked, bool organized)
+    {
+        var dto = IdentifyJobService.BuildScraperIdentifyApplyDto(
+            new Video(),
+            asked is { } choice ? new IdentifyOptionsDto { MarkOrganized = choice } : new IdentifyOptionsDto(),
+            new IdentifyDefaultsConfig { MarkOrganized = byDefault });
+
+        Assert.Equal(organized, dto.MarkOrganized);
+    }
+
     [Fact]
     [RequiresPostgres]
     public async Task DryRun_RecordsWhatWouldBeAppliedAndChangesNothing()
@@ -436,7 +485,8 @@ public sealed class IdentifyJobTests
         Func<string, string>? respond = null,
         DatabaseOutage? outage = null,
         VideoMatchResult? stored = null,
-        Func<CoveContext, Video, Task>? seed = null)
+        Func<CoveContext, Video, Task>? seed = null,
+        IdentifyDefaultsConfig? defaults = null)
     {
         var config = new CoveConfiguration
         {
@@ -447,6 +497,7 @@ public sealed class IdentifyJobTests
                     new MetadataServerInstance { Endpoint = BrokenEndpoint, ApiKey = "key", Name = "Broken Box" },
                     new MetadataServerInstance { Endpoint = GoodEndpoint, ApiKey = "key", Name = "Good Box" },
                 ],
+                IdentifyDefaults = defaults ?? new IdentifyDefaultsConfig(),
             },
         };
 

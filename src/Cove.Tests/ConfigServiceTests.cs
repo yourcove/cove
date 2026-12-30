@@ -60,6 +60,39 @@ public sealed class ConfigServiceTests
     }
 
     [Fact]
+    public async Task ResearchOrganizedDefault_IsOffUntilItIsSaved()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configuration = new CoveConfiguration();
+        var service = new ConfigService(
+            configuration,
+            NullLogger<ConfigService>.Instance,
+            Path.Combine(tempRoot, "cove-config.json"));
+
+        try
+        {
+            Assert.False(service.GetConfig().Scraping.IdentifyDefaults.MarkOrganized);
+
+            await service.UpdateConfigAsync(current => current with
+            {
+                Scraping = current.Scraping with
+                {
+                    IdentifyDefaults = current.Scraping.IdentifyDefaults with { MarkOrganized = true },
+                },
+            });
+
+            Assert.True(configuration.Scraping.IdentifyDefaults.MarkOrganized);
+            Assert.True(service.GetConfig().Scraping.IdentifyDefaults.MarkOrganized);
+            Assert.True((await service.LoadSavedConfigAsync())!.Scraping.IdentifyDefaults.MarkOrganized);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UiUpdate_PersistsHiddenScrubberSprites()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
