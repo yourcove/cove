@@ -400,6 +400,8 @@ public class FilterExpressionNode<TFilter> where TFilter : class
 
 public class VideoFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public string? Code { get; set; }
@@ -492,6 +494,8 @@ public class VideoFilter
 
 public class PerformerFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the performer, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -653,6 +657,8 @@ public class StudioFilter
 
 public class GalleryFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public int? Rating { get; set; }
@@ -700,6 +706,8 @@ public class GalleryFilter
 
 public class ImageFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public int? Rating { get; set; }
@@ -753,6 +761,8 @@ public class ImageFilter
 
 public class AudioFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>

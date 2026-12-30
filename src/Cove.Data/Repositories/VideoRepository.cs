@@ -138,6 +138,8 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
                 leaf.PerformerTagsCriterion = expandedPerformerTags.Criterion;
             }
 
+            if (!string.IsNullOrWhiteSpace(leaf.SearchText))
+                query = await ApplyVideoSearchAsync(query, leaf.SearchText, ct);
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
             if (leaf.PathCriterion is { Modifier: CriterionModifier.UnderPath } underPath)
                 query = await WhereUnderFoldersAsync(query, [NormalizeFolderPathValue(underPath.Value)], ct);

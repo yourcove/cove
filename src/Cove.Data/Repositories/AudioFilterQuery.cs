@@ -38,11 +38,9 @@ public static class AudioFilterQuery
         }
 
         var audioBase = db.Audios.AsNoTracking().AsQueryable();
-        var audioText = FullTextSearchHelpers.Apply(db, audioBase, findFilter?.Q);
-        var query = FullTextSearchHelpers.ApplyRelationalMatches(audioText, audioBase, findFilter?.Q,
-            tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
-            performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
-        query = FullTextSearchHelpers.ApplyFilePathMatch(query, audioBase, findFilter?.Q, audio => audio.Files);
+        var query = ApplySearch(db, audioBase, findFilter?.Q);
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+            query = ApplySearch(db, query, filter.SearchText);
         query = ApplyFilter(db, query, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
         query = await GroupMembershipQuery.ApplyAsync(db, query, filter?.GroupsCriterion, GroupMembershipQuery.Audios, ct);
         query = includeRelatedFilters
@@ -53,6 +51,15 @@ public static class AudioFilterQuery
         return expression is { Children.Count: > 0 }
             ? await ApplyExpressionAsync(db, audioBase, query, expression, includeRelatedFilters, ct)
             : query;
+    }
+
+    private static IQueryable<Audio> ApplySearch(CoveContext db, IQueryable<Audio> audioBase, string? search)
+    {
+        var audioText = FullTextSearchHelpers.Apply(db, audioBase, search);
+        var query = FullTextSearchHelpers.ApplyRelationalMatches(audioText, audioBase, search,
+            tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
+            performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
+        return FullTextSearchHelpers.ApplyFilePathMatch(query, audioBase, search, audio => audio.Files);
     }
 
     // OR, NOT and just-one branches start from root rather than from their group's input, so each one
