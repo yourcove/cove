@@ -46,7 +46,8 @@ internal sealed class ScanAssetGenerationService(
 
         if (generateVideoAssets && processedVideoPaths.Count > 0)
         {
-            progress.Report(0.92, "Generating video assets...");
+            var phase = new AssetProgress(progress, "Generating video assets", processedVideoPaths.Count, 0.92, 0.98);
+            phase.Start();
 
             using var representedVideos = new ScanDiskCollection<int>(db, id => id.ToString(System.Globalization.CultureInfo.InvariantCulture), ct: ct);
             await foreach (var candidateFiles in ReadSelectedFileBatchesAsync(db, db.VideoFiles.Include(file => file.ParentFolder).Include(file => file.Fingerprints).Include(file => file.Video), processedVideoPaths, ct))
@@ -77,16 +78,15 @@ internal sealed class ScanAssetGenerationService(
                     })
                     .ToList();
 
-                var total = Math.Max(videoFiles.Count, 1);
-                var completed = 0;
+                // Paths with up-to-date assets still count as checked.
+                phase.Advance(candidateFiles.Count - videoFiles.Count);
                 var failed = 0;
 
                 // Health state is collected here and written once after the loop; the loop itself must stay free of extra DB round trips.
                 var assetFailures = new System.Collections.Concurrent.ConcurrentBag<FileHealthIssueRecorder.AssetFailure>();
                 var assetSuccesses = new System.Collections.Concurrent.ConcurrentBag<int>();
-                await Parallel.ForEachAsync(videoFiles, new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = ct }, async (videoFile, token) =>
+                await phase.RunAsync(videoFiles, maxParallelism, ct, async (videoFile, token) =>
                 {
-                    var done = Interlocked.Increment(ref completed);
                     var videoId = videoFile.VideoId!.Value;
                     var thumbnailPath = thumbnailService.GetThumbnailPathForVideo(videoId);
                     var previewPath = thumbnailService.GetPreviewPath(videoId);
@@ -104,7 +104,6 @@ internal sealed class ScanAssetGenerationService(
                     var needsVrPreview = wantsVrStereo && (contentChanged || !thumbnailService.HasVrPreview(videoId));
                     var failedThisVideo = false;
 
-                    progress.Report(0.92 + (0.06 * done / total), $"Generating video assets ({done}/{videoFiles.Count})");
 
                     // Isolate each video: a single corrupt/locked file (e.g. an ffmpeg decode failure or an
                     // IO error computing MD5) must not abort the whole batch. Parallel.ForEachAsync cancels
@@ -257,7 +256,8 @@ internal sealed class ScanAssetGenerationService(
 
         if (generateImageAssets && processedImagePaths.Count > 0)
         {
-            progress.Report(0.98, "Generating image assets...");
+            var phase = new AssetProgress(progress, "Generating image assets", processedImagePaths.Count, 0.98, 0.99);
+            phase.Start();
 
             await foreach (var candidateFiles in ReadSelectedFileBatchesAsync(db, db.ImageFiles.Include(file => file.ParentFolder).Include(file => file.Fingerprints), processedImagePaths, ct))
             {
@@ -265,13 +265,9 @@ internal sealed class ScanAssetGenerationService(
                     .Where(file => processedImagePaths.Contains(ScanPath.Normalize(FilesystemPaths.ToNativePath(file.Path))))
                     .ToList();
 
-                var total = Math.Max(imageFiles.Count, 1);
-                var completed = 0;
                 var failed = 0;
-                await Parallel.ForEachAsync(imageFiles, new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = ct }, async (imageFile, token) =>
+                await phase.RunAsync(imageFiles, maxParallelism, ct, async (imageFile, token) =>
                 {
-                    var done = Interlocked.Increment(ref completed);
-                    progress.Report(0.98 + (0.01 * done / total), $"Generating image assets ({done}/{imageFiles.Count})");
                     var failedThisImage = false;
 
                     if (imageFile.ParentFolder == null)
@@ -370,7 +366,8 @@ internal sealed class ScanAssetGenerationService(
 
         if (generateAudioAssets && processedAudioPaths.Count > 0)
         {
-            progress.Report(0.99, "Generating audio fingerprints...");
+            var phase = new AssetProgress(progress, "Generating audio fingerprints", processedAudioPaths.Count, 0.99, 0.992);
+            phase.Start();
 
             await foreach (var candidateFiles in ReadSelectedFileBatchesAsync(db, db.AudioFiles.Include(file => file.ParentFolder).Include(file => file.Fingerprints), processedAudioPaths, ct))
             {
@@ -378,13 +375,9 @@ internal sealed class ScanAssetGenerationService(
                     .Where(file => processedAudioPaths.Contains(ScanPath.Normalize(FilesystemPaths.ToNativePath(file.Path))))
                     .ToList();
 
-                var total = Math.Max(audioFiles.Count, 1);
-                var completed = 0;
                 var failed = 0;
-                await Parallel.ForEachAsync(audioFiles, new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = ct }, async (audioFile, token) =>
+                await phase.RunAsync(audioFiles, maxParallelism, ct, async (audioFile, token) =>
                 {
-                    var done = Interlocked.Increment(ref completed);
-                    progress.Report(0.99, $"Generating audio fingerprints ({done}/{audioFiles.Count})");
                     var failedThisAudio = false;
 
                     if (audioFile.ParentFolder == null)
@@ -454,7 +447,8 @@ internal sealed class ScanAssetGenerationService(
 
         if (generateTextAssets && processedTextPaths.Count > 0)
         {
-            progress.Report(0.99, "Generating text fingerprints...");
+            var phase = new AssetProgress(progress, "Generating text fingerprints", processedTextPaths.Count, 0.992, 0.994);
+            phase.Start();
 
             await foreach (var candidateFiles in ReadSelectedFileBatchesAsync(db, db.TextFiles.Include(file => file.ParentFolder).Include(file => file.Fingerprints), processedTextPaths, ct))
             {
@@ -462,13 +456,9 @@ internal sealed class ScanAssetGenerationService(
                     .Where(file => processedTextPaths.Contains(ScanPath.Normalize(FilesystemPaths.ToNativePath(file.Path))))
                     .ToList();
 
-                var total = Math.Max(textFiles.Count, 1);
-                var completed = 0;
                 var failed = 0;
-                await Parallel.ForEachAsync(textFiles, new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = ct }, async (textFile, token) =>
+                await phase.RunAsync(textFiles, maxParallelism, ct, async (textFile, token) =>
                 {
-                    var done = Interlocked.Increment(ref completed);
-                    progress.Report(0.99, $"Generating text fingerprints ({done}/{textFiles.Count})");
                     var failedThisText = false;
 
                     if (textFile.ParentFolder == null)
@@ -538,6 +528,34 @@ internal sealed class ScanAssetGenerationService(
 
         return new AssetGenerationSummary(failedItems);
     }
+
+    private sealed class AssetProgress(IJobProgress progress, string label, int total, double start, double end)
+    {
+        private readonly object gate = new();
+        private int completed;
+
+        public void Start() => progress.Report(start, $"{label}...");
+
+        public void Advance(int count)
+        {
+            if (count == 0) return;
+            // Publish in completion order even when multiple workers finish together.
+            lock (gate)
+            {
+                completed += count;
+                progress.Report(start + (end - start) * completed / total, $"{label} ({completed}/{total} files checked)");
+            }
+        }
+
+        public Task RunAsync<T>(IEnumerable<T> files, int parallelism, CancellationToken ct, Func<T, CancellationToken, Task> work)
+            => Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = ct },
+                async (file, token) =>
+                {
+                    await work(file, token);
+                    Advance(1);
+                });
+    }
+
     private static async IAsyncEnumerable<List<TFile>> ReadSelectedFileBatchesAsync<TFile>(
         CoveContext db, IQueryable<TFile> query, IReadOnlyCollection<string> paths,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) where TFile : BaseFileEntity

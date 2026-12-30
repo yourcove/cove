@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Cove.Core.Common;
 using Cove.Core.Entities;
-using Cove.Core.Interfaces;
 using Cove.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -23,17 +22,16 @@ internal static class ScanExistingFileIndex
         IReadOnlySet<string> galleryExts,
         IReadOnlySet<string> audioExts,
         IReadOnlySet<string> textExts,
-        IJobProgress progress,
         ILogger logger,
         CancellationToken ct)
     {
         var index = new Dictionary<string, ExistingFileScanInfo>(FilesystemPaths.PathComparer);
-        await AddExistingBaseFilesAsync(db, index, files, progress, logger, ct);
-        await AddExistingFilesForExtensionsAsync(db, index, files, videoExts, "videos", AddExistingVideoFilesAsync, progress, logger, ct);
-        await AddExistingFilesForExtensionsAsync(db, index, files, imageExts, "images", AddExistingImageFilesAsync, progress, logger, ct);
-        await AddExistingFilesForExtensionsAsync(db, index, files, galleryExts, "galleries", AddExistingGalleryFilesAsync, progress, logger, ct);
-        await AddExistingFilesForExtensionsAsync(db, index, files, audioExts, "audio", AddExistingAudioFilesAsync, progress, logger, ct);
-        await AddExistingFilesForExtensionsAsync(db, index, files, textExts, "texts", AddExistingTextFilesAsync, progress, logger, ct);
+        await AddExistingBaseFilesAsync(db, index, files, logger, ct);
+        await AddExistingFilesForExtensionsAsync(db, index, files, videoExts, "videos", AddExistingVideoFilesAsync, logger, ct);
+        await AddExistingFilesForExtensionsAsync(db, index, files, imageExts, "images", AddExistingImageFilesAsync, logger, ct);
+        await AddExistingFilesForExtensionsAsync(db, index, files, galleryExts, "galleries", AddExistingGalleryFilesAsync, logger, ct);
+        await AddExistingFilesForExtensionsAsync(db, index, files, audioExts, "audio", AddExistingAudioFilesAsync, logger, ct);
+        await AddExistingFilesForExtensionsAsync(db, index, files, textExts, "texts", AddExistingTextFilesAsync, logger, ct);
 
         return index;
     }
@@ -105,7 +103,6 @@ internal static class ScanExistingFileIndex
         CoveContext db,
         Dictionary<string, ExistingFileScanInfo> index,
         IReadOnlyCollection<DiscoveredFile> files,
-        IJobProgress progress,
         ILogger logger,
         CancellationToken ct)
     {
@@ -124,11 +121,6 @@ internal static class ScanExistingFileIndex
         foreach (var chunk in storedPaths.Chunk(1000))
         {
             chunkIndex++;
-            if (chunkIndex == 1 || chunkIndex % 25 == 0)
-            {
-                progress.Report(0.10, $"Loading existing file index ({Math.Min(chunkIndex * 1000, storedPaths.Length):N0}/{storedPaths.Length:N0})");
-            }
-
             var rows = await db.Set<BaseFileEntity>()
                 .AsNoTracking()
                 .Where(file => chunk.Contains(file.Path))
@@ -167,7 +159,6 @@ internal static class ScanExistingFileIndex
         IReadOnlySet<string> extensions,
         string mediaType,
         Func<CoveContext, Dictionary<string, ExistingFileScanInfo>, string[], CancellationToken, Task> addExistingFiles,
-        IJobProgress progress,
         ILogger logger,
         CancellationToken ct)
     {
@@ -187,11 +178,6 @@ internal static class ScanExistingFileIndex
         foreach (var chunk in storedPaths.Chunk(1000))
         {
             chunkIndex++;
-            if (chunkIndex == 1 || chunkIndex % 25 == 0)
-            {
-                progress.Report(0.10, $"Loading existing {mediaType} index ({Math.Min(chunkIndex * 1000, storedPaths.Length):N0}/{storedPaths.Length:N0})");
-            }
-
             await addExistingFiles(db, index, chunk, ct);
         }
 
