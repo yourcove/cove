@@ -3,13 +3,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { UNCOUNTED_TOTAL, type FindFilter, type PaginatedResponse } from "../api/types";
 import { fetchAllMatchingIds } from "../utils/selectAllMatching";
 import { getLoadError } from "../utils/queryLoadState";
-import { usePaginatedInfiniteQuery } from "./usePaginatedInfiniteQuery";
+import { usePaginatedInfiniteQuery, type PageQueryContext } from "./usePaginatedInfiniteQuery";
 import { useSettledListKey } from "./useSettledListKey";
 
 interface UseInfiniteListDataOptions<TItem extends { id: string | number }> {
   queryKey: readonly unknown[];
   filter: FindFilter;
-  queryPage: (filter: FindFilter) => Promise<PaginatedResponse<TItem>>;
+  queryPage: (filter: FindFilter, context?: PageQueryContext) => Promise<PaginatedResponse<TItem>>;
   enabled?: boolean;
   chunkSize?: number;
   /**
@@ -43,7 +43,7 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
 
   const pageQuery = useQuery({
     queryKey: [...queryKey, "page", filter, ...(separateTotal ? ["uncounted"] : [])],
-    queryFn: () => queryPage(filter),
+    queryFn: (context) => queryPage(filter, context),
     enabled: enabled && !infinitePageSize,
     placeholderData: keepPreviousData,
   });
@@ -53,7 +53,7 @@ export function useInfiniteListData<TItem extends { id: string | number }>({
     enabled: enabled && infinitePageSize,
     chunkSize: infiniteChunkSize,
     knownTotalCount: separateTotal?.count,
-    queryFn: (page, perPage) => queryPage({ ...filter, page, perPage }),
+    queryFn: (page, perPage, context) => queryPage({ ...filter, page, perPage }, context),
   });
 
   const { fetchNextPage, hasNextPage, isFetchingNextPage, isPlaceholderData } = infiniteQuery;

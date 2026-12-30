@@ -33,7 +33,7 @@ describe("useInfiniteListData", () => {
     );
 
     await waitFor(() => expect(result.current.items).toEqual([{ id: 1 }]));
-    expect(queryPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, perPage: 40 }));
+    expect(queryPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, perPage: 40 }), expect.anything());
   });
 
   it("takes the total of uncounted pages from a separate request and counts again when that fails", async () => {

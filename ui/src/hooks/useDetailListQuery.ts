@@ -1,11 +1,12 @@
 import type { QueryKey } from "@tanstack/react-query";
 import type { FindFilter, PaginatedResponse } from "../api/types";
 import { useInfiniteListData } from "./useInfiniteListData";
+import type { PageQueryContext } from "./usePaginatedInfiniteQuery";
 
 interface UseDetailListQueryOptions<TItem extends { id: string | number }> {
   queryKey: QueryKey;
   filter: FindFilter;
-  queryFn: (filter: FindFilter) => Promise<PaginatedResponse<TItem>>;
+  queryFn: (filter: FindFilter, context?: PageQueryContext) => Promise<PaginatedResponse<TItem>>;
   enabled?: boolean;
   chunkSize?: number;
 }

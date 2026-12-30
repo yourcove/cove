@@ -10,6 +10,8 @@ here. Keep the `## [version] - date` heading format below so the parser can read
 
 ## [Unreleased]
 
+- Fixed: **Review Faces** no longer stops with a timeout after 15 seconds when Cove needs longer to compare the faces of a performer. It now waits up to two minutes, or longer if you set a longer request timeout. Cove also no longer loads **Needs a look** first when it opens **Ready to link**.
+- **Review Faces** now opens the next page, and switches between **Ready to link** and **Needs a look**, much faster after the first comparison. Cove reuses the comparison for up to 60 seconds, unless something in the library changes. It always compares the faces again before it links a group.
 - Cove now makes the thumbnails of large JPEG photos several times faster and with much less memory.
 - Cove now uses less memory and processor time when it processes many images at once, such as while it generates thumbnails. This helps most on computers with many processor cores. Pictures of faces in large JPEG photos also appear faster.
 - Fixed: the Docker images no longer keep gigabytes of memory after Cove makes thumbnails of many large photos. Cove also uses less memory while it reads an image file, including one in a zip archive. If you run Cove on Linux without Docker, set the environment variables `MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_` to `131072` to get the same result.

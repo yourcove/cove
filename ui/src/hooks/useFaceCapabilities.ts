@@ -9,7 +9,7 @@ import { faces } from "../api/client";
  * Cached for the session: installing an extension requires a restart, so this cannot change under us.
  */
 export function useFaceCapabilities(enabled = true) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetchedAfterMount } = useQuery({
     queryKey: ["faces", "capabilities"],
     queryFn: () => faces.capabilities(),
     enabled,
@@ -19,6 +19,11 @@ export function useFaceCapabilities(enabled = true) {
 
   return {
     isLoading,
+    /**
+     * Whether the check has answered or failed, so the values below can be acted on. Unlike `isLoading`, this does
+     * not change back while a failed check runs again in the background.
+     */
+    isSettled: data !== undefined || isFetchedAfterMount,
     canEditOccurrences: data?.canEditOccurrences ?? false,
     canSuggest: data?.canSuggest ?? false,
     canReviewHeldFaces: data?.canReviewHeldFaces ?? false,

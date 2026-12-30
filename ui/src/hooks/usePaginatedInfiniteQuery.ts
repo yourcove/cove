@@ -2,9 +2,18 @@ import { useCallback } from "react";
 import { keepPreviousData, useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
 import { UNCOUNTED_TOTAL, type PaginatedResponse } from "../api/types";
 
+/**
+ * Handed to a list's page request. Reading `signal` opts the list in to cancellation: TanStack Query then aborts the
+ * request when nothing shows the list any more, instead of letting it finish and caching the result. Pass this object
+ * on as it is; spreading or destructuring it reads the signal.
+ */
+export interface PageQueryContext {
+  readonly signal: AbortSignal;
+}
+
 interface UsePaginatedInfiniteQueryOptions<TItem extends { id: string | number }> {
   queryKey: QueryKey;
-  queryFn: (page: number, perPage: number) => Promise<PaginatedResponse<TItem>>;
+  queryFn: (page: number, perPage: number, context?: PageQueryContext) => Promise<PaginatedResponse<TItem>>;
   enabled?: boolean;
   chunkSize?: number;
   /**
@@ -42,7 +51,7 @@ export function usePaginatedInfiniteQuery<TItem extends { id: string | number }>
     queryKey,
     enabled,
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => queryFn(pageParam, chunkSize),
+    queryFn: (context) => queryFn(context.pageParam, chunkSize, context),
     placeholderData: keepPreviousData,
     getNextPageParam: (lastPage) => {
       const loadedThrough = lastPage.page * lastPage.perPage;

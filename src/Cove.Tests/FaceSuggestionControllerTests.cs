@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Cove.Api.Controllers;
+using Cove.Api.Services;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
@@ -138,6 +139,164 @@ public sealed class FaceSuggestionControllerTests
         var saved = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>(limited.Result).Value);
         Assert.Equal([second.Id], saved.Linked);
         Assert.Equal(shared.Id, Assert.Single(saved.Skipped).FaceId);
+    }
+
+    [Fact]
+    public async Task PerformerReview_ReusesOneComparisonForPreviewsButNotForSaving()
+    {
+        var writes = new LibraryWriteSignal();
+        await using var scope = await CreateContextAsync(new LibraryWriteSignalInterceptor(writes));
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Target" };
+        context.Add(target);
+        await context.SaveChangesAsync(ct);
+        var first = SuggestedFace("First", target);
+        var second = SuggestedFace("Second", target);
+        var weak = SuggestedFace("Weak", target);
+        var unsupported = SuggestedFace("Unsupported", target);
+        Face[] faces = [first, second, weak, unsupported];
+        context.AddRange(faces);
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        var evidence = new ReviewEvidence();
+        evidence.Matches[first.Id] = new(.65f, .3f, 4, false, Strong: true);
+        evidence.Matches[second.Id] = new(.75f, .3f, 4, false, Strong: true);
+        evidence.Matches[weak.Id] = new(.55f, .3f, 1, false, Strong: false);
+        var exchange = new Cove.Plugins.ExtensionServiceExchange();
+        exchange.Publish<IFaceReviewEvidenceProvider>("test", evidence);
+        FacesController Controller(FaceReviewPreviewCache? previews) => new(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor, serviceExchange: exchange, reviewPreviews: previews)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() },
+        };
+        var controller = Controller(new FaceReviewPreviewCache(writes, TimeProvider.System));
+        var uncached = Controller(null);
+
+        async Task<(int Total, (int Id, FaceReviewSupport? Support)[] Faces)> Page(FacesController from, string category, int page = 1, string? q = null)
+        {
+            var result = Assert.IsType<PaginatedResponse<FaceReviewItemDto>>(Assert.IsType<OkObjectResult>(
+                (await from.GetPerformerReview(target.Id, category, q: q, page: page, perPage: 1, cancellationToken: ct)).Result).Value);
+            return (result.TotalCount, result.Items.Select(item => (item.Face.Id, item.Support)).ToArray());
+        }
+
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        (string Category, int Page)[] requests = [("ready", 1), ("ready", 2), ("review", 1), ("review", 2), ("ready", 1)];
+        foreach (var (category, page) in requests)
+        {
+            var cached = await Page(controller, category, page);
+            var callsBefore = evidence.Calls;
+            var fresh = await Page(uncached, category, page);
+            evidence.Calls = callsBefore;
+            Assert.Equal(2, cached.Total);
+            Assert.Equal(fresh.Total, cached.Total);
+            Assert.Equal(fresh.Faces, cached.Faces);
+        }
+        Assert.Equal(1, evidence.Calls);
+
+        // A filter changes the candidates, and another reviewer has other confirmed links.
+        Assert.Equal(second.Id, Assert.Single((await Page(controller, "ready", q: "second")).Faces).Id);
+        Assert.Equal(2, evidence.Calls);
+        SetCurrentUser(scope.PrincipalAccessor, 11, "linker", administrator: true);
+        await Page(controller, "ready");
+        Assert.Equal(3, evidence.Calls);
+        // Losing access hides the scores at once.
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        Assert.Equal(0, (await Page(controller, "ready")).Total);
+        Assert.All((await Page(controller, "review")).Faces, face => Assert.Null(face.Support));
+        Assert.Equal(3, evidence.Calls);
+
+        // The evidence changes in a way that Cove does not see. The preview still shows the earlier scores, but
+        // saving exactly the previewed faces compares them again.
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester", administrator: true);
+        evidence.Matches.Clear();
+        Assert.Equal(2, (await Page(controller, "ready")).Total);
+        Assert.Equal(3, evidence.Calls);
+        var saved = Assert.IsType<FaceBatchLinkResultDto>(Assert.IsType<OkObjectResult>((await controller.BatchLink(
+            new FaceBatchLinkDto(target.Id, faces.Select(face => face.Id).ToArray()) { ReviewCategory = "ready" }, ct)).Result).Value);
+        Assert.Empty(saved.Linked);
+        Assert.Equal(4, saved.Skipped.Count);
+        Assert.Equal(4, evidence.Calls);
+
+        // Any write through the context, here of an unrelated performer, ends the reuse.
+        context.Add(new Performer { Name = "New competitor" });
+        await context.SaveChangesAsync(ct);
+        Assert.Equal(0, (await Page(controller, "ready")).Total);
+        Assert.Equal(5, evidence.Calls);
+    }
+
+    // Linking a face turns an earlier reject into an accept with a bulk update, which runs after the save and which
+    // the context's write signal does not see. The accept makes the face confirmed evidence.
+    [Fact]
+    public async Task LinkingARejectedFaceEndsReviewPreviewsStartedBeforeItsDecisionChanged()
+    {
+        var writes = new LibraryWriteSignal();
+        await using var scope = await CreateContextAsync(new LibraryWriteSignalInterceptor(writes));
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var target = new Performer { Name = "Target" };
+        var face = new Face { Label = "Rejected before" };
+        context.AddRange(target, face);
+        await context.SaveChangesAsync(ct);
+        context.Add(new FaceSuggestionDecision { FaceId = face.Id, PerformerId = target.Id, UserId = 7, Decision = FaceSuggestionDecisionValues.Reject });
+        await context.SaveChangesAsync(ct);
+        context.ChangeTracker.Clear();
+
+        // The link is announced after it is saved and before the decision changes.
+        var eventBus = new EventBus();
+        Microsoft.Extensions.Primitives.IChangeToken? afterSave = null;
+        using var subscription = eventBus.Subscribe<EntityEvent>(_ => afterSave = writes.GetChangeToken());
+        SetCurrentUser(scope.PrincipalAccessor, 7, "tester");
+        var controller = new FacesController(context, new EmbeddingService(context, []), new StubBlobService(),
+            new FacePerformerPropagationService(context), [], NullLogger<FacesController>.Instance, [],
+            principalAccessor: scope.PrincipalAccessor, eventBus: eventBus,
+            reviewPreviews: new FaceReviewPreviewCache(writes, TimeProvider.System));
+
+        Assert.IsType<OkObjectResult>((await controller.Update(face.Id, new FaceUpdateDto(face.Label, target.Id, false, null), ct)).Result);
+
+        Assert.Equal(FaceSuggestionDecisionValues.Accept, (await context.FaceSuggestionDecisions.AsNoTracking().SingleAsync(ct)).Decision);
+        Assert.NotNull(afterSave);
+        Assert.True(afterSave.HasChanged);
+    }
+
+    // Clearing the stored suggestion of a face outside a filter can change the shared media of the faces inside it,
+    // while their IDs stay the same. The clearing is a bulk update, which the context's write signal does not see.
+    [Theory]
+    [InlineData("faces")]
+    [InlineData("all")]
+    [InlineData("link")]
+    public async Task ClearingStoredSuggestionsSignalsAWriteOnlyWhenRowsChange(string invalidation)
+    {
+        var writes = new LibraryWriteSignal();
+        await using var scope = await CreateContextAsync(new LibraryWriteSignalInterceptor(writes));
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+        var service = new FaceTopSuggestionService(context, [], writes: writes);
+        Task InvalidateAsync(int faceId) => invalidation switch
+        {
+            "faces" => service.InvalidateAsync([faceId], ct),
+            "all" => service.InvalidateAllUnlinkedAsync(ct),
+            _ => service.InvalidateForLinkChangeAsync(faceId, ct),
+        };
+
+        var unchanged = writes.GetChangeToken();
+        await InvalidateAsync(int.MaxValue);
+        Assert.False(unchanged.HasChanged);
+
+        var performer = new Performer { Name = "Target" };
+        context.Add(performer);
+        await context.SaveChangesAsync(ct);
+        var face = SuggestedFace("Outside the filter", performer);
+        context.Add(face);
+        await context.SaveChangesAsync(ct);
+
+        var token = writes.GetChangeToken();
+        await InvalidateAsync(face.Id);
+
+        Assert.True(token.HasChanged);
+        Assert.Null((await context.Faces.AsNoTracking().SingleAsync(ct)).TopSuggestionPerformerId);
     }
 
     [Fact]
@@ -2148,7 +2307,7 @@ public sealed class FaceSuggestionControllerTests
         });
     }
 
-    private static async Task<TestContextScope> CreateContextAsync(DbCommandInterceptor? interceptor = null)
+    private static async Task<TestContextScope> CreateContextAsync(IInterceptor? interceptor = null)
     {
         var ct = TestContext.Current.CancellationToken;
         var database = await CovePostgresDatabase.CreateAsync(ct);

@@ -1198,6 +1198,7 @@ export const faces: {
       path?: string;
       pathModifier?: string;
     },
+    requestOptions?: Pick<ServerAwareFetchOptions, "signal">,
   ) => Promise<PaginatedResponse<FaceReviewCandidate>>;
   similar: (
     id: number,
@@ -1441,11 +1442,14 @@ export const faces: {
       method: "POST",
       body: JSON.stringify(data),
     }),
-  review: async (performerId, opts) => {
+  review: async (performerId, opts, requestOptions) => {
     const { page, perPage, q, ...filters } = opts;
     const result = await request<
       PaginatedResponse<{ face: Face; distance?: number; support?: FaceReviewCandidate["support"] }>
-    >(`/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`);
+    >(`/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`, {
+      ...REVIEW_REQUEST,
+      signal: requestOptions?.signal,
+    });
     return {
       ...result,
       items: result.items.map(({ face, distance, support }) => ({
