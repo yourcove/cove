@@ -262,6 +262,15 @@ describe("duplicates groups", () => {
     expect((await runCli(["duplicates", "groups", SEARCH, "--no-color"], { env })).stdout).toContain("\n        harbor-walk.mp4");
   });
 
+  test("calls the message of a resolved group a warning and that of a failed group an error", async () => {
+    const { env } = await fakeCove({ [groupsRoute]: () => json(page([{ ...videoGroup, status: "resolved", resolvedAt: "2026-07-01T11:00:00Z", error: "1 file(s) could not be deleted." }, { ...videoGroup, id: 14, status: "resolved", resolvedAt: null, error: "No video in this group is marked to keep." }, { ...fileGroup, status: "failed", error: "The footage differs." }])) });
+    const { stdout } = await runCli(["duplicates", "groups", SEARCH, "--status", "all", "--no-color"], { env });
+    expect(stdout).toContain("  Warning: 1 file(s) could not be deleted.");
+    expect(stdout).toContain("  Error: The footage differs.");
+    // Cove lists a failed group as resolved when one copy is left.
+    expect(stdout).toContain("  Error: No video in this group is marked to keep.");
+  });
+
   test("passes the filters on and reads pages of at most 50", async () => {
     const all = Array.from({ length: 120 }, (_, index) => ({ ...videoGroup, id: index + 1 }));
     const { env, requests } = await fakeCove({ [groupsRoute]: ({ query }) => json(page(all.slice((Number(query.page) - 1) * Number(query.perPage), Number(query.page) * Number(query.perPage)), 120)) });

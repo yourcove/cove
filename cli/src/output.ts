@@ -713,7 +713,9 @@ function renderDuplicateGroup(group: DuplicateGroup, paint: UiPalette): string {
     `${fileSize(group.reclaimableBytes)} reclaimable`,
   ].join(" · ");
   const lines = [`${paint.bold(`Group ${group.id}`)} ${paint.dim(`· ${summary}`)}`];
-  if (group.error) lines.push(`  ${paint.error("Error:")} ${clean(group.error)}`);
+  // Cove stores the warnings of a group that it resolved in the same field. It also lists a failed
+  // group as resolved when fewer than two copies are left, but then without a time.
+  if (group.error) lines.push(`  ${group.status === "resolved" && group.resolvedAt ? paint.warning("Warning:") : paint.error("Error:")} ${clean(group.error)}`);
   const rows = duplicateRows(group);
   const cells = rows.map(({ file }) => file ? [resolution(file), duration(file.duration), bitrate(file.bitRate), codec(file.videoCodec), fileSize(file.size)] : []);
   const labelWidth = Math.max(0, ...rows.map(row => Bun.stringWidth(row.label)));

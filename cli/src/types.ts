@@ -403,6 +403,7 @@ export interface DuplicateGroup extends CoveRecord {
   keptElsewhereVideoIds?: number[];
   fileIds: number[];
   keepFileIds: number[];
+  resolvedAt?: string | null;
 }
 
 export interface JobInfo extends CoveRecord {
