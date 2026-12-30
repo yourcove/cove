@@ -280,6 +280,14 @@ describe("api mutations", () => {
     expect(JSON.parse(result.stdout)).toEqual({ id: 4, title: "Example" });
   });
 
+  test("send PATCH requests", async () => {
+    const server = recordingServer({ "PATCH /api/system/log-level": () => json({ level: "Debug" }) });
+    const result = await cli(server.url, ["api", "patch", "system/log-level", "--data", "{\"level\":\"Debug\"}", "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(server.requests[0]).toMatchObject({ method: "PATCH", contentType: "application/json", body: { level: "Debug" } });
+    expect(JSON.parse(result.stdout)).toEqual({ level: "Debug" });
+  });
+
   test("upload a file under the chosen form field", async () => {
     const directory = await resources.tempDirectory();
     const file = join(directory, "archive.zip");

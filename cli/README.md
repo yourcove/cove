@@ -117,6 +117,43 @@ cove-cli tags list --remote-id 3a1c7f0e-5b2d-4c8e-9f61-0d4b7a2e8c13
 
 `--remote-id` works on `videos`, `performers`, `studios`, and `tags`, in both `list` and `show`. The endpoint is the metadata server's GraphQL URL; a bare host such as `stashdb.org` stands for `https://stashdb.org/graphql`, and leaving out `endpoint=` matches the ID on any endpoint. `list` returns every match, including none. `show` fails with `PERFORMER_NOT_FOUND` (or `VIDEO_`, `STUDIO_`, `TAG_`) when nothing matches and `PERFORMER_AMBIGUOUS` with up to 10 candidate IDs when several records share the ID.
 
+Find duplicate videos and choose which copies to keep. Start a search and wait for it:
+
+```sh
+cove-cli duplicates search --match-type phash --keeper-rule resolution --keeper-rule codec:av1,hevc --wait
+```
+
+The output gives the search ID. Use it to list the groups:
+
+```sh
+search=3f2b8c1e-7a54-4d0b-9c66-5e1f0a2d4b83
+cove-cli duplicates groups "$search" --sort-by reclaimable
+```
+
+```text
+Group 12 · no. 1 in the web UI · 2 videos · Auto: highest resolution · 580 MB reclaimable
+  KEEP  video 101  1920×1080  24:10  8.1 Mbps  H.264  1.5 GB
+        /media/videos/sorted/harbor-walk.mp4
+        video 102  1280×720   24:10  3.2 Mbps  H.264  580 MB
+        /media/videos/incoming/harbor-walk-720.mp4
+```
+
+Keep a different video in one group, mark another group as not duplicates, and check the result:
+
+```sh
+cove-cli duplicates keep "$search" 12 --video 102
+cove-cli duplicates ignore "$search" 14
+cove-cli duplicates groups "$search" --group 12 --group 14
+```
+
+Group 12 now shows `Chosen by you`, and group 14 shows `Not duplicates`. These commands record choices only. They remove no videos or files. To resolve the groups, open the Duplicates page in Cove. That page numbers the groups of a search from 1, so look for the number after `no.`, not for the group ID.
+
+Keeper rules run in the order you give. Each rule keeps only the best copies, and the next rule decides between those that are left. `path:<path-text>` prefers copies with that text anywhere in the path, ignoring case; it does not match whole folder names only. To choose keepers again with other rules, use `duplicates auto-select`. It skips groups that you chose by hand unless you add `--overwrite-manual`.
+
+A search with `--match-type files` compares the files on one video. For its groups, use `duplicates keep` with `--file` instead of `--video`.
+
+`--json` and `--output jsonl` print a compact form of each group. `--full` prints the API objects, which contain image URLs that can carry access tokens. Do not share that output.
+
 List the items you saved for later:
 
 ```sh
@@ -131,6 +168,7 @@ For endpoints without a dedicated command, `api` sends authenticated requests un
 ```sh
 cove-cli api get videos/42
 cove-cli api put videos/42 --data '{"organized":true}'
+cove-cli api patch system/log-level --data '{"level":"Debug"}'
 cove-cli api post studios/9/image --file logo.png
 cove-cli api delete videos/42/image --yes
 ```

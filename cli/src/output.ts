@@ -1,7 +1,9 @@
-import type { ApiTokenRecord, Audio, GalleryRecord, GlobalSearchResponse, GroupItem, GroupRecord, ImageRecord, IssuedApiToken, MetadataServerSummary, Performer, PerformerSummary, RemoteId, SavedFilter, SegmentRecord, SimilarImageResult, SimilarVideoResult, StudioRecord, Tag, TagGroup, TagReference, TextRecord, Video } from "./types";
+import type { ApiTokenRecord, Audio, DuplicateGroup, DuplicateKeeperRule, DuplicateSearch, DuplicateSearchListItem, GalleryRecord, GlobalSearchResponse, GroupItem, GroupRecord, ImageRecord, IssuedApiToken, MetadataServerSummary, Performer, PerformerSummary, RemoteId, SavedFilter, SegmentRecord, SimilarImageResult, SimilarVideoResult, StudioRecord, Tag, TagGroup, TagReference, TextRecord, Video } from "./types";
 import { savedFilterDefaultSort } from "./saved-filters";
 import { cleanInline as clean, colorizeHex, stripTerminalSequences, terminalColorsEnabled, terminalHyperlinksEnabled, uiPalette } from "./ui";
 import type { UiColor, UiPalette } from "./ui";
+import { isPrimaryFile, KEEPER_RULES } from "./duplicates";
+import type { AutoSelectResult, KeepResult } from "./duplicates";
 import type { InstalledExtension } from "./extensions";
 
 export interface RenderContext {
@@ -578,6 +580,183 @@ export function renderTagGroupAssignment(group: TagGroup | null, tags: TagRefere
   const noun = tags.length === 1 ? "tag" : "tags";
   if (!group) return renderStatusCard(`Removed ${formatCount(tags.length)} ${noun} from their tag group`, [["Tags", names]], "success", resolved);
   return renderStatusCard(`Moved ${formatCount(tags.length)} ${noun} to ${clean(group.name)}`, [["Tags", names]], "success", resolved);
+}
+
+/** The web UI's names for the match types. */
+const DUPLICATE_MATCH_LABELS: Record<string, string> = {
+  fingerprint: "Identical files", phash: "Looks the same", title: "Same title", remoteId: "Same scene ID", files: "Files on one video",
+};
+/** The web UI's names for the group states, where they differ from the API's. */
+const DUPLICATE_GROUP_STATUS_LABELS: Record<string, string> = {
+  unresolved: "To review", queued: "In progress", processing: "In progress", resolved: "Resolved", ignored: "Not duplicates", failed: "Failed", all: "All groups",
+};
+
+export function duplicateGroupStatusLabel(status: string): string {
+  return DUPLICATE_GROUP_STATUS_LABELS[status] ?? clean(status);
+}
+
+function duplicateMatchLabel(search: { matchType: string; distance: number }): string {
+  const label = DUPLICATE_MATCH_LABELS[search.matchType] ?? clean(search.matchType);
+  return search.matchType === "phash" ? `${label} · distance ${search.distance}` : label;
+}
+
+/** Sizes use the same 1,024-based units as the web UI. */
+function fileSize(bytes: unknown): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+  const unit = bytes < 1 ? 0 : Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${Number.parseFloat((bytes / 1024 ** unit).toFixed(1))} ${units[unit]}`;
+}
+
+function bitrate(bitsPerSecond: unknown): string {
+  if (typeof bitsPerSecond !== "number" || !(bitsPerSecond > 0)) return "—";
+  return bitsPerSecond >= 1_000_000 ? `${(bitsPerSecond / 1_000_000).toFixed(1)} Mbps` : `${Math.round(bitsPerSecond / 1000)} kbps`;
+}
+
+const CODEC_LABELS: Record<string, string> = { h264: "H.264", avc1: "H.264", hevc: "HEVC", h265: "HEVC", av1: "AV1", vp9: "VP9", mpeg4: "MPEG-4", wmv3: "WMV", mpeg2video: "MPEG-2" };
+
+function codec(value: unknown): string {
+  if (typeof value !== "string" || !value) return "—";
+  return CODEC_LABELS[value.toLowerCase()] ?? clean(value).toUpperCase();
+}
+
+function keeperRuleSummary(rules: DuplicateKeeperRule[]): string {
+  if (!rules.length) return "None";
+  // Written as --keeper-rule takes them: codecs share one option, and each path text has its own.
+  return rules.flatMap(rule => {
+    if (!rule.values?.length) return [clean(rule.type)];
+    return rule.type === "path" ? rule.values.map(value => `path:${clean(value)}`) : [`${clean(rule.type)}:${rule.values.map(clean).join(",")}`];
+  }).join(" → ");
+}
+
+function duplicateDecision(group: DuplicateGroup): string {
+  if (group.decisionSource === "manual") return "Chosen by you";
+  if (group.decisionRule === "tiebreak") return "Auto: all rules tied";
+  const label = group.decisionRule && Object.hasOwn(KEEPER_RULES, group.decisionRule) ? KEEPER_RULES[group.decisionRule]!.label.toLowerCase() : group.decisionRule;
+  return label ? `Auto: ${clean(label)}` : "No keeper chosen";
+}
+
+export function renderDuplicateSearchStarted(started: { searchId: string; jobId: string }, context: RenderContext = {}): string {
+  return renderStatusCard("Duplicate search started", [["Search ID", clean(started.searchId)], ["Job ID", clean(started.jobId)]], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicateSearches(items: DuplicateSearchListItem[], context: RenderContext = {}): string {
+  const columns: Column<DuplicateSearchListItem>[] = [
+    // The ID is the only way to name a search, so it is never shortened.
+    { label: "SEARCH ID", width: 36, value: item => item.id },
+    { label: "MATCH", width: 18, value: item => DUPLICATE_MATCH_LABELS[item.matchType] ?? item.matchType },
+    { label: "SCOPE", width: 7, value: item => item.scoped ? "Limited" : "All" },
+    { label: "STATUS", width: 11, value: item => item.status },
+    { label: "GROUPS", width: 6, value: item => formatCount(item.groupCount) },
+    { label: "TO REVIEW", width: 9, value: item => formatCount(item.unresolvedCount) },
+    { label: "CREATED", width: 10, value: item => calendarDay(item.createdAt) },
+  ];
+  const resolved = resolveRenderContext(context);
+  const width = columns.reduce((sum, column) => sum + column.width + 2, -2);
+  return renderCompactList("Duplicate searches", ["search", "searches"], items, items.length, columns, { ...resolved, terminalWidth: Math.max(width, resolved.terminalWidth) }, "Run `cove-cli duplicates search` to start one.");
+}
+
+export function renderDuplicateSearch(search: DuplicateSearch, context: RenderContext = {}): string {
+  const copies = search.matchType === "files" ? "files" : "videos";
+  const counts = search.counts;
+  const values: Array<[string, string]> = [
+    ["ID", clean(search.id)],
+    ["Status", clean(search.status)],
+    ...(search.error ? [["Error", clean(search.error)] as [string, string]] : []),
+    ...(search.jobId ? [["Job ID", clean(search.jobId)] as [string, string]] : []),
+    ["Match", duplicateMatchLabel(search)],
+    ...(search.matchType === "phash" ? [["Durations", `may differ by ${search.durationDiff} s`] as [string, string]] : []),
+    ...(search.includePaths.length ? [["Only in", search.includePaths.map(clean).join(", ")] as [string, string]] : []),
+    ...(search.excludePaths.length ? [["Except", search.excludePaths.map(clean).join(", ")] as [string, string]] : []),
+    ...(search.minimumDuration > 0 ? [["Minimum", `${search.minimumDuration} s`] as [string, string]] : []),
+    ["Keeper rules", keeperRuleSummary(search.keeperRules)],
+    ["Compared", `${countLabel(search.candidateCount, "video", "videos")}`],
+    ["Groups", `${formatCount(search.groupCount)} · ${formatCount(counts.unresolved)} to review · ${formatCount(counts.failed)} failed · ${formatCount(counts.queued)} in progress · ${formatCount(counts.resolved)} resolved · ${formatCount(counts.ignored)} not duplicates`],
+    ["Reclaimable", `${fileSize(search.reclaimableBytes)} in ${formatCount(search.removableVideoCount)} ${search.removableVideoCount === 1 ? copies.slice(0, -1) : copies}`],
+    ["Expires", calendarDay(search.expiresAt)],
+  ];
+  return renderStatusCard("Duplicate search", values, "neutral", resolveRenderContext(context));
+}
+
+interface DuplicateRow { marker: "keep" | "elsewhere" | "none"; label: string; file?: Video["files"][number]; primary: boolean; note?: string }
+
+function duplicateRows(group: DuplicateGroup): DuplicateRow[] {
+  const video = group.videos[0];
+  if (group.fileIds.length && video) {
+    return group.fileIds.flatMap((id): DuplicateRow[] => {
+      const file = video.files.find(item => item.id === id);
+      return file ? [{ marker: group.keepFileIds.includes(id) ? "keep" : "none", label: `file ${id}`, file, primary: isPrimaryFile(video, file) }] : [];
+    });
+  }
+  return group.videos.flatMap((item): DuplicateRow[] => {
+    const marker = group.keepVideoIds.includes(item.id) ? "keep" : group.keptElsewhereVideoIds?.includes(item.id) ? "elsewhere" : "none";
+    const label = `video ${item.id}`;
+    if (!item.files.length) return [{ marker, label, primary: false, note: `${item.title ? `${clean(item.title)} · ` : ""}no files` }];
+    if (item.files.length === 1) return [{ marker, label, file: item.files[0], primary: false }];
+    const total = item.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+    return [
+      { marker, label, primary: false, note: `${item.files.length} files · ${fileSize(total)}` },
+      ...item.files.map((file): DuplicateRow => ({ marker: "none", label: `  file ${file.id ?? "—"}`, file, primary: isPrimaryFile(item, file) })),
+    ];
+  });
+}
+
+function renderDuplicateGroup(group: DuplicateGroup, paint: UiPalette): string {
+  const subject = group.fileIds.length
+    ? `${countLabel(group.fileIds.length, "file", "files")} on video ${group.videos[0]?.id ?? "—"}`
+    : `${countLabel(group.videos.length, "video", "videos")}`;
+  const summary = [
+    `no. ${formatCount(group.position + 1)} in the web UI`,
+    subject,
+    ...(group.status === "unresolved" ? [] : [duplicateGroupStatusLabel(group.status)]),
+    duplicateDecision(group),
+    `${fileSize(group.reclaimableBytes)} reclaimable`,
+  ].join(" · ");
+  const lines = [`${paint.bold(`Group ${group.id}`)} ${paint.dim(`· ${summary}`)}`];
+  if (group.error) lines.push(`  ${paint.error("Error:")} ${clean(group.error)}`);
+  const rows = duplicateRows(group);
+  const cells = rows.map(({ file }) => file ? [resolution(file), duration(file.duration), bitrate(file.bitRate), codec(file.videoCodec), fileSize(file.size)] : []);
+  const labelWidth = Math.max(0, ...rows.map(row => Bun.stringWidth(row.label)));
+  const widths = [0, 1, 2, 3, 4].map(index => Math.max(0, ...cells.map(row => Bun.stringWidth(row[index] ?? ""))));
+  rows.forEach((row, index) => {
+    const marker = row.marker === "keep" ? paint.success("KEEP") : "    ";
+    const details = row.file ? cells[index]!.map((cell, column) => fit(cell, widths[column]!)).join("  ") : row.note ?? "";
+    const suffix = [row.primary ? "primary" : "", row.marker === "elsewhere" ? "kept in another group" : ""].filter(Boolean).join(" · ");
+    lines.push(`  ${marker}  ${paint.accent(row.label.padEnd(labelWidth))}  ${details}${suffix ? `  ${paint.dim(suffix)}` : ""}`.trimEnd());
+    // Paths stay whole, because the folder and the name are often what tells two copies apart.
+    if (row.file) lines.push(`${" ".repeat(row.label.startsWith(" ") ? 10 : 8)}${paint.dim(clean(row.file.path || row.file.basename || "Path hidden"))}`);
+  });
+  return lines.join("\n");
+}
+
+export function renderDuplicateGroups(groups: DuplicateGroup[], context: RenderContext = {}): string {
+  const resolved = resolveRenderContext(context);
+  const paint = uiPalette(resolved.color);
+  const { title, footer } = listChrome("Duplicate groups", ["group", "groups"], groups.length, resolved.totalCount ?? groups.length, resolved);
+  if (!groups.length) return `${title}\n\nNo groups found.${footer}`;
+  return `${title}\n\n${groups.map(group => renderDuplicateGroup(group, paint)).join("\n\n")}${footer}`;
+}
+
+export function renderDuplicateAutoSelect(result: AutoSelectResult, context: RenderContext = {}): string {
+  const requested = result.requestedGroupCount === undefined ? "" : ` of ${formatCount(result.requestedGroupCount)} named`;
+  return renderStatusCard("Keepers selected", [
+    ["Groups", `${formatCount(result.updatedGroupCount)}${requested} updated · ${formatCount(result.changedGroupCount)} with a different keeper`],
+    ["Manual", result.overwriteManual ? "Manual choices were overwritten" : "Groups with a manual choice were skipped"],
+    ["Keeper rules", keeperRuleSummary(result.keeperRules)],
+  ], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicatesKept(result: KeepResult, context: RenderContext = {}): string {
+  const files = result.keepFileIds.length > 0;
+  return renderStatusCard("Keepers saved", [["Group", String(result.groupId)], [files ? "Keep files" : "Keep videos", (files ? result.keepFileIds : result.keepVideoIds).join(", ")]], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicateGroupIgnored(groupId: number, ignored: boolean, context: RenderContext = {}): string {
+  return renderStatusCard(ignored ? "Marked as not duplicates" : "Returned to review", [["Group", String(groupId)]], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicateSearchDeleted(id: string, context: RenderContext = {}): string {
+  return renderStatusCard("Duplicate search deleted", [["ID", clean(id)]], "success", resolveRenderContext(context));
 }
 
 export function renderAudios(audios: Audio[], context: RenderContext = {}): string {
