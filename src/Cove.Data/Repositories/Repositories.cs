@@ -3387,7 +3387,12 @@ public class GroupRepository : IGroupRepository
             query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, g => g.FrontImageBlobId != null && g.FrontImageBlobId != string.Empty);
             query = FilterHelpers.ApplyNullableTimestamp(query, filter.LastResolvedAtCriterion, g => g.LastResolvedAt);
             query = FilterHelpers.ApplyInt(query, filter.SortOrderCriterion, g => g.SortOrder);
-            query = FilterHelpers.ApplyInt(query, filter.CachedItemCountCriterion, g => g.CachedItemCount ?? 0);
+            if (filter.CachedItemCountCriterion != null)
+            {
+                // A group whose items depend on the user has no shared count, so no value matches it.
+                query = _db.SharesGroupItemCounts ? query.Where(g => g.CachedItemCount != null) : query.Where(_ => false);
+                query = FilterHelpers.ApplyInt(query, filter.CachedItemCountCriterion, g => g.CachedItemCount ?? 0);
+            }
 
             // Count criteria
             query = FilterHelpers.ApplyInt(query, filter.ItemCountCriterion, g => g.GroupItems.Count);
@@ -3424,7 +3429,7 @@ public class GroupRepository : IGroupRepository
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
 
         var totalCount = await query.CountAsync(ct);
-        var multiSortRegistry = CreateGroupMultiSortRegistry();
+        var multiSortRegistry = CreateGroupMultiSortRegistry(_db.SharesGroupItemCounts);
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
         var primarySort = sortClauses.FirstOrDefault();
         var hasExplicitSort = sortClauses.Count > 0 || !string.IsNullOrWhiteSpace(findFilter?.Sort);
@@ -3459,7 +3464,7 @@ public class GroupRepository : IGroupRepository
             "segment_count" => ApplyGroupIntSort(query, g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Segment), desc),
             "subgroup_count" => ApplyGroupIntSort(query, g => g.SubGroupRelations.Count, desc),
             "containing_group_count" => ApplyGroupIntSort(query, g => g.ContainingGroupRelations.Count, desc),
-            "cached_item_count" => ApplyGroupIntSort(query, g => g.CachedItemCount ?? 0, desc),
+            "cached_item_count" => ApplyGroupIntSort(query, SharedItemCountKey(_db.SharesGroupItemCounts), desc),
             "last_resolved_at" => desc ? query.OrderByDescending(g => g.LastResolvedAt ?? DateTime.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.LastResolvedAt ?? DateTime.MaxValue).ThenBy(g => g.Id),
             "query_source_key" => desc ? query.OrderByDescending(g => NaturalSort.Key(g.QuerySourceKey ?? string.Empty)).ThenByDescending(g => g.Id) : query.OrderBy(g => NaturalSort.Key(g.QuerySourceKey ?? string.Empty)).ThenBy(g => g.Id),
             "show_in_video_lists" => desc ? query.OrderByDescending(g => g.ShowInVideoLists).ThenByDescending(g => g.Id) : query.OrderBy(g => g.ShowInVideoLists).ThenBy(g => g.Id),
@@ -3526,7 +3531,7 @@ public class GroupRepository : IGroupRepository
     }
 
     // Every single-sort key but random; each clause orders by the same value its single sort uses.
-    internal static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
+    internal static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry(bool sharesItemCounts = true)
         => new(new Dictionary<string, Action<CompoundSortQuery<Group>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["sort_order"] = (compound, desc) => compound.Append(g => g.SortOrder, desc),
@@ -3549,7 +3554,7 @@ public class GroupRepository : IGroupRepository
             ["segment_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Segment), desc),
             ["subgroup_count"] = (compound, desc) => compound.Append(g => g.SubGroupRelations.Count, desc),
             ["containing_group_count"] = (compound, desc) => compound.Append(g => g.ContainingGroupRelations.Count, desc),
-            ["cached_item_count"] = (compound, desc) => compound.Append(g => g.CachedItemCount ?? 0, desc),
+            ["cached_item_count"] = (compound, desc) => compound.Append(SharedItemCountKey(sharesItemCounts), desc),
             ["last_resolved_at"] = (compound, desc) => compound.Append(g => g.LastResolvedAt ?? (desc ? DateTime.MinValue : DateTime.MaxValue), desc),
             ["query_source_key"] = (compound, desc) => compound.Append(g => g.QuerySourceKey ?? string.Empty, desc),
             ["show_in_video_lists"] = (compound, desc) => compound.Append(g => g.ShowInVideoLists, desc),
@@ -3566,6 +3571,10 @@ public class GroupRepository : IGroupRepository
 
         return compound.Finish(g => g.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
     }
+
+    // Groups without a shared count sort as 0. So do all groups for a user the stored counts may not be shown to.
+    private static System.Linq.Expressions.Expression<Func<Group, int>> SharedItemCountKey(bool sharesItemCounts)
+        => sharesItemCounts ? g => g.CachedItemCount ?? 0 : g => 0;
 
     private static IQueryable<Group> ApplyGroupIntSort(IQueryable<Group> query, System.Linq.Expressions.Expression<Func<Group, int>> selector, bool desc)
         => desc
