@@ -74,7 +74,7 @@
             "Wait for scans, imports, downloads and extension jobs that write data to finish.",
             "Open Settings → Operations → Backup & Restore.",
             "On Backup Database, select Run.",
-            "Record the path to cove_backup_<timestamp>_manual.sql.",
+            "Record the path to cove_backup_<timestamp>_<unique-id>_manual.sql.",
             "Check that the file contains data.",
             "On Backup Config, select Run.",
             "Record the path to cove_config_<timestamp>_manual.json.",
@@ -188,7 +188,7 @@
             "Open Settings → Operations → Backup & Restore.",
             "Under Restore Backup, enter the database backup path. In Docker, use /backups/<filename>.",
             "Confirm that you want to replace the current database.",
-            "Select Run. Cove backs up the current database, replaces it and reloads.",
+            "Select Run. Cove creates a pre_restore backup, replaces the database and reloads. Use a complete, trusted single-database pg_dump (plain UTF-8 SQL or custom archive). Allow space for two copies of the SQL in the backup directory and up to two expanded copies in temporary storage for custom archives. If a SQL statement fails, PostgreSQL rolls back the replacement. Check the Cove logs and the source and target PostgreSQL versions before retrying.",
             "If necessary, restore the configuration under Restore Config. Cove saves a snapshot before it replaces cove-config.json and reloads.",
             "If you backed up the config/home and generated directories, restore them with the original ownership and permissions."
           ]
