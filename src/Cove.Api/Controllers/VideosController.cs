@@ -1012,7 +1012,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
-        if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto.Reviewed, ct) is { } outdated)
+        if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto, ct) is { } outdated)
             return ReviewOutdated(outdated);
         if (await VideoReviewEdits.ValidateAsync(db, dto.Edits, ct) is { } editError)
             return BadRequest(new { code = "INVALID_EDIT", message = editError });
@@ -1033,7 +1033,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 var imported = await metadataServerService.MergeVideoWithWarningsAsync(video, dto.Endpoint, dto.VideoId, dto, ct);
                 if (!imported.Imported) return NotFound();
                 // Fetching the record takes a while; a run or a rejection may have come in between.
-                if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto.Reviewed, ct) is { } replaced)
+                if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto, ct) is { } replaced)
                     return ReviewOutdated(replaced);
                 await db.SaveChangesAsync(ct);
                 importWarnings = imported.Warnings;

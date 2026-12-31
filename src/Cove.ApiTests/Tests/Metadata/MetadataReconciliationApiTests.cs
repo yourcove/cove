@@ -226,8 +226,10 @@ public sealed class MetadataReconciliationApiTests(
         scope.LinkedVideoIds.Should().Equal(video.Id);
     }
 
-    [Fact]
-    public async Task GivenLinkInQuestion_WhenTheStoredMatchIsApplied_ThenItTakesTheLinksPlace()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenLinkInQuestion_WhenTheStoredMatchIsApplied_ThenOnlyTheReviewedLinkCanBeReplaced(bool changed)
     {
         // Arrange: the video is linked to one scene, and its file is the other one.
         var ct = TestContext.Current.CancellationToken;
@@ -257,6 +259,17 @@ public sealed class MetadataReconciliationApiTests(
             RunId = result.RunId,
             Records = [new ReviewedResearchRecordDto { Endpoint = candidate.Endpoint, RemoteId = candidate.Id, Title = candidate.Title }],
         };
+        if (changed)
+        {
+            await member.UpdateVideoAsync(video.Id, new { remoteIds = new[] { new VideoRemoteIdDto(candidate.Endpoint, "manual") } }, ct);
+            var apply = () => member.ImportReviewedVideoAsync(video.Id, foundScene, reviewed, ct, candidate.ReplacesLinks);
+            await apply.Should().ThrowAsync<Exception>().WithMessage("*RESEARCH_RESULT_REPLACED*");
+            var untouched = await member.GetVideoByIdAsync(video.Id, ct);
+            untouched.RemoteIds.Should().ContainSingle().Which.RemoteId.Should().Be("manual");
+            untouched.Title.Should().Be(afterRun.Title);
+            return;
+        }
+
         await member.ImportReviewedVideoAsync(video.Id, foundScene, reviewed, ct, candidate.ReplacesLinks);
         var applied = await member.GetVideoByIdAsync(video.Id, ct);
 

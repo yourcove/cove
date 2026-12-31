@@ -348,13 +348,28 @@ public sealed class MatchEvidenceService(CoveContext db)
     /// <summary>
     /// Why the stored result a person reviewed can no longer be applied as they saw it; null when it can.
     /// </summary>
-    public async Task<string?> FindReviewProblemAsync(int videoId, ReviewedResearchDto reviewed, CancellationToken ct)
+    public async Task<string?> FindReviewProblemAsync(int videoId, MetadataServerVideoImportRequestDto request, CancellationToken ct)
     {
+        if (request.Reviewed is not { } reviewed)
+            return null;
         var result = await GetResultAsync(videoId, ct);
         if (result == null || !string.Equals(result.RunId, reviewed.RunId, StringComparison.Ordinal))
             return "A newer Research run has replaced this result. Review the new one before applying it.";
         if (result.Outcome == VideoMatchOutcomes.Applied)
             return "A match has already been applied to this video. Reload the list to see it.";
+
+        // GetResultAsync filters out replacements that are no longer safe, including on secondary servers.
+        if (result.Outcome == VideoMatchOutcomes.LinkQuestioned || request.ReplacesLinks is { Count: > 0 })
+        {
+            static string LinkKey(MatchServerRecordDto link) => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId);
+            var expected = (request.ReplacesLinks ?? []).Select(LinkKey).ToHashSet();
+            bool StillMatches(string key) => result.Candidates.Any(candidate =>
+                KeyOf(candidate) == key && candidate.ReplacesLinks is { Count: > 0 } links && expected.SetEquals(links.Select(LinkKey)));
+
+            if (!StillMatches(MatchScorer.CandidateKey(request.Endpoint, request.VideoId))
+                || request.SameSceneOn?.Any(record => !StillMatches(LinkKey(record))) == true)
+                return "The reviewed links can no longer be replaced. Reload the result or search again.";
+        }
 
         var rejections = (await db.VideoMatchRejections.AsNoTracking()
                 .Where(rejection => rejection.VideoId == videoId)

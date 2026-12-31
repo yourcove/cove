@@ -231,10 +231,25 @@ public sealed class VideoResearchResultTests
         // The third server's link was not questioned, and a match from that server would overwrite it.
         Assert.Equal(["found", "found-too"], await ReplacingAsync());
 
+        var request = new MetadataServerVideoImportRequestDto
+        {
+            Endpoint = First,
+            VideoId = "found",
+            ReplacesLinks = [linked],
+            SameSceneOn = [new MatchServerRecordDto { Endpoint = Second, RemoteId = "found-too" }],
+            Reviewed = new ReviewedResearchDto { RunId = "run", Records = [
+                new ReviewedResearchRecordDto { Endpoint = First, RemoteId = "found" },
+                new ReviewedResearchRecordDto { Endpoint = Second, RemoteId = "found-too" },
+            ] },
+        };
+        Assert.Null(await evidence.FindReviewProblemAsync(1, request, Ct));
+
         // Linked by hand to the same scene on another server: that link is no reason to replace itself.
         video.RemoteIds.Add(new VideoRemoteId { Endpoint = Second, RemoteId = "found-too" });
         await context.SaveChangesAsync(Ct);
         Assert.Equal(["found"], await ReplacingAsync());
+        Assert.Contains("no longer be replaced", await evidence.FindReviewProblemAsync(1, request, Ct));
+        Assert.Null(await evidence.FindReviewProblemAsync(1, request with { SameSceneOn = null }, Ct));
 
         // The questioned link has given way to another one, which the run did not know.
         video.RemoteIds.Single(link => link.Endpoint == First).RemoteId = "chosen-since";
@@ -253,11 +268,12 @@ public sealed class VideoResearchResultTests
         await context.SaveChangesAsync(Ct);
         var evidence = new MatchEvidenceService(context);
         var reviewed = new ReviewedResearchDto { RunId = "run", Records = [new ReviewedResearchRecordDto { Endpoint = First, RemoteId = "a" }] };
+        var request = new MetadataServerVideoImportRequestDto { Reviewed = reviewed, Endpoint = First, VideoId = "a" };
 
-        Assert.Null(await evidence.FindReviewProblemAsync(1, reviewed, Ct));
-        Assert.Contains("newer Research run", await evidence.FindReviewProblemAsync(1, reviewed with { RunId = "earlier" }, Ct));
+        Assert.Null(await evidence.FindReviewProblemAsync(1, request, Ct));
+        Assert.Contains("newer Research run", await evidence.FindReviewProblemAsync(1, request with { Reviewed = reviewed with { RunId = "earlier" } }, Ct));
         await RejectAsync(context, evidence, First, "a");
-        Assert.Contains("not a match", await evidence.FindReviewProblemAsync(1, reviewed, Ct));
+        Assert.Contains("not a match", await evidence.FindReviewProblemAsync(1, request, Ct));
     }
 
     [Fact]
