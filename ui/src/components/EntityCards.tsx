@@ -2159,31 +2159,19 @@ export function ImageTile({
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative cursor-pointer overflow-hidden rounded-lg border bg-card text-left shadow-md shadow-black/20 flex flex-col h-full transition-colors ${selected ? "ring-2 ring-accent border-accent" : "border-border hover:border-accent/60"}`}
     >
-      {!onPreview ? (
-        <RouteCardLinkOverlay
-          route={{ page: "image", id: image.id }}
-          onClick={detailsClick}
-          label={`Open image ${displayTitle}`}
-          disabled={selecting}
-          selectionSafeZone={selected !== undefined || selecting}
-        />
-      ) : null}
+      <RouteCardLinkOverlay
+        route={{ page: "image", id: image.id }}
+        onClick={detailsClick}
+        onPreview={onPreview}
+        label={onPreview ? displayTitle : `Open image ${displayTitle}`}
+        disabled={selecting}
+        selectionSafeZone={selected !== undefined || selecting}
+      />
+      {/* Keep the thumbnail above the details link when pointer clicks open the lightbox. */}
       <div
-        className="card-media aspect-square overflow-hidden bg-surface relative"
+        className={`card-media aspect-square overflow-hidden bg-surface relative ${onPreview ? "z-[2]" : ""}`}
         onClick={selecting ? undefined : () => previewClick()}
       >
-        {onPreview && !selecting && (
-          <button
-            type="button"
-            data-result-open
-            aria-label={"Preview image " + displayTitle}
-            className="sr-only"
-            onClick={(event) => {
-              event.stopPropagation();
-              previewClick();
-            }}
-          />
-        )}
         <EntityMedia
           entityType="image"
           entityId={image.id}
@@ -2224,22 +2212,12 @@ export function ImageTile({
         )}
       </div>
       <div className="card-body border-t border-border/50 p-2 flex-1 flex flex-col gap-1">
-        {!selecting && onPreview ? (
-          <a
-            {...createRouteLinkProps<HTMLAnchorElement>({ page: "image", id: image.id }, detailsClick)}
-            className="relative z-10 card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
-            title={displayTitle}
-          >
-            {displayTitle}
-          </a>
-        ) : (
-          <p
-            className="card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
-            title={displayTitle}
-          >
-            {displayTitle}
-          </p>
-        )}
+        <p
+          className="card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
+          title={displayTitle}
+        >
+          {displayTitle}
+        </p>
       </div>
       {hasFooter && (
         <>

@@ -4,6 +4,29 @@ const ITEM = "[data-result-item]";
 const OPEN = "[data-result-open]";
 const SELECT = "[data-result-select]";
 
+// Keep native Enter and modified link activation, except for an explicit lightbox shortcut.
+export function imagePreviewShortcut(onPreview?: () => void) {
+  if (!onPreview) return;
+  return {
+    "aria-keyshortcuts": "Shift+Enter",
+    onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+      if (
+        event.key !== "Enter" ||
+        !event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) onPreview();
+    },
+  };
+}
+
 // Selection mode replaces overlay links with selection buttons. Keep the item, not the
 // transient link, as the return point when jumping between results and the toolbar.
 function primary(item: HTMLElement) {

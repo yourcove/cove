@@ -29,6 +29,9 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
 
   if (!open) return null;
 
+  const imageHint = (
+    <p className="mt-1">On images with a lightbox, Enter opens details and Shift+Enter opens the lightbox.</p>
+  );
   const sections = Array.from(
     actions
       .reduce((groups, action) => {
@@ -82,6 +85,7 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
             to move across and between rows. Page Up and Page Down jump between widgets. Home and End reach the first
             and last cards in the current row. Tab reaches the card’s actions. Escape returns to the card, then leaves
             card navigation.
+            {imageHint}
           </section>
         )}
         {activeActionIds.has("list.focus.results") && activeActionIds.has("list.search") && (
@@ -91,6 +95,7 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
             item. Enter activates the focused control. Space toggles selection and Shift+Space selects a range. Tab
             reaches other controls. Escape clears a grid selection. With nothing selected, Escape leaves result
             navigation and the arrow keys change pages again.
+            {imageHint}
           </section>
         )}
         {activeActionIds.has("player.playPause") && (

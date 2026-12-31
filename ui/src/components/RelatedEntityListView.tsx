@@ -1,4 +1,4 @@
-import { resultListProps } from "../keyboard/resultNavigation";
+import { imagePreviewShortcut, resultListProps } from "../keyboard/resultNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { entityTagCount, useEntityTags } from "../hooks/useEntityTags";
 import type { Dispatch, SetStateAction } from "react";
@@ -209,6 +209,11 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
   const minCardWidthPx = getEntityCardMinWidthPx(cardSizeEntityType, effectiveZoomLevel);
   const wallColumns = useWallColumns(items, getWallColumnCountFromSizeLevel(effectiveZoomLevel));
   const itemIndexes = useMemo(() => new Map(items.map((item, index) => [item.id, index])), [items]);
+  // Use the source order even when a wall distributes images into separate columns.
+  const previewFor = (item: RelatedEntityItem) =>
+    entityType === "images" && onImagePreview && !selecting
+      ? () => onImagePreview(item as Image, itemIndexes.get(item.id) ?? 0)
+      : undefined;
   // Batch-load engagement for the materialized items so grid/wall tiles can show their rating banner
   // (and favorite/play state) wherever this shared view is used — every detail page and list view.
   const engagementHostType = RELATED_ENTITY_AFFINITY_HOST[entityType];
@@ -231,7 +236,6 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
     renderRelatedTile({
       entityType,
       item,
-      itemIndex: itemIndexes.get(item.id) ?? 0,
       engagement: engagementById.get(item.id),
       selectedIds,
       selecting,
@@ -239,7 +243,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
       onNavigate,
       onVideoQuickView,
       onImageQuickView,
-      onImagePreview,
+      onPreview: previewFor(item),
       onImageDetails,
     });
 
@@ -271,6 +275,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
     return (
       <RelatedEntityListRows
         entityType={entityType}
+        previewFor={previewFor}
         items={items}
         zoomLevel={effectiveZoomLevel}
         selectedIds={selectedIds}
@@ -287,6 +292,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
     return (
       <RelatedEntityFeed
         entityType={entityType}
+        previewFor={previewFor}
         items={items as Array<Video | Image>}
         selectedIds={selectedIds}
         selecting={selecting}
@@ -329,7 +335,15 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
         estimateItemHeight={getWallEstimateHeight(entityType)}
         {...loadingState}
         renderItem={(item) =>
-          renderRelatedWallTile({ entityType, item, selectedIds, selecting, onToggle, onNavigate }) ?? renderItem(item)
+          renderRelatedWallTile({
+            entityType,
+            item,
+            selectedIds,
+            selecting,
+            onToggle,
+            onNavigate,
+            onPreview: previewFor(item),
+          }) ?? renderItem(item)
         }
       />
     );
@@ -353,7 +367,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
 function renderRelatedTile<TItem extends RelatedEntityItem>({
   entityType,
   item,
-  itemIndex,
+  onPreview,
   engagement,
   selectedIds,
   selecting,
@@ -361,12 +375,11 @@ function renderRelatedTile<TItem extends RelatedEntityItem>({
   onNavigate,
   onVideoQuickView,
   onImageQuickView,
-  onImagePreview,
   onImageDetails,
 }: {
   entityType: RelatedEntityType;
   item: TItem;
-  itemIndex: number;
+  onPreview?: () => void;
   engagement?: EntityEngagement;
   selectedIds?: Set<number>;
   selecting: boolean;
@@ -374,7 +387,6 @@ function renderRelatedTile<TItem extends RelatedEntityItem>({
   onNavigate: (route: any) => void;
   onVideoQuickView?: (id: number) => void;
   onImageQuickView?: (id: number) => void;
-  onImagePreview?: (image: Image, index: number) => void;
   onImageDetails?: (image: Image) => void;
 }) {
   const selected = selectedIds?.has(item.id) ?? false;
@@ -409,11 +421,7 @@ function renderRelatedTile<TItem extends RelatedEntityItem>({
           engagement={engagement}
           onClick={onClick}
           onNavigate={onNavigate}
-          onPreview={
-            onImagePreview
-              ? () => (selecting && onToggle ? onToggle(image.id) : onImagePreview(image, itemIndex))
-              : undefined
-          }
+          onPreview={onPreview}
           onDetails={
             onImageDetails ? () => (selecting && onToggle ? onToggle(image.id) : onImageDetails(image)) : undefined
           }
@@ -528,6 +536,7 @@ function renderRelatedTile<TItem extends RelatedEntityItem>({
 
 export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   entityType,
+  previewFor,
   items,
   zoomLevel,
   selectedIds,
@@ -541,6 +550,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   loadMore,
 }: {
   entityType: RelatedEntityType;
+  previewFor?: (item: TItem) => (() => void) | undefined;
   items: TItem[];
   zoomLevel?: number;
   selectedIds?: Set<number>;
@@ -555,6 +565,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   const renderRow = (item: TItem) => (
     <RelatedEntityListRow
       key={item.id}
+      onPreview={previewFor?.(item)}
       entityType={entityType}
       item={item}
       density={density}
@@ -596,6 +607,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
 
 export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
   entityType,
+  onPreview,
   item,
   density,
   selected,
@@ -605,6 +617,7 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
   onNavigate,
 }: {
   entityType: RelatedEntityType;
+  onPreview?: () => void;
   item: TItem;
   density?: RelatedListDensity;
   selected?: boolean;
@@ -656,6 +669,7 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
 
       <button
         data-result-open
+        {...imagePreviewShortcut(onPreview)}
         type="button"
         onClick={(event) => {
           event.stopPropagation();
@@ -992,6 +1006,7 @@ function toTagGraphNode(tag: Tag): TagGraphNode {
 
 function renderRelatedWallTile<TItem extends RelatedEntityItem>({
   entityType,
+  onPreview,
   item,
   selectedIds,
   selecting,
@@ -999,6 +1014,7 @@ function renderRelatedWallTile<TItem extends RelatedEntityItem>({
   onNavigate,
 }: {
   entityType: RelatedEntityType;
+  onPreview?: () => void;
   item: TItem;
   selectedIds?: Set<number>;
   selecting: boolean;
@@ -1027,6 +1043,7 @@ function renderRelatedWallTile<TItem extends RelatedEntityItem>({
       return (
         <RelatedImageWallCard
           image={item as Image}
+          onPreview={onPreview}
           selected={selected}
           selecting={selecting}
           onSelect={onSelect}
@@ -1124,12 +1141,14 @@ function RelatedVideoWallCard({
 
 function RelatedImageWallCard({
   image,
+  onPreview,
   selected,
   selecting,
   onSelect,
   onClick,
 }: {
   image: Image;
+  onPreview?: () => void;
   selected?: boolean;
   selecting?: boolean;
   onSelect?: (options?: MultiSelectToggleOptions) => void;
@@ -1150,6 +1169,7 @@ function RelatedImageWallCard({
       <RouteCardLinkOverlay
         route={{ page: "image", id: image.id }}
         onClick={onClick}
+        onPreview={onPreview}
         label={`Open image ${title}`}
         disabled={selecting}
         selectionSafeZone
@@ -1252,6 +1272,7 @@ function RelatedGalleryWallCard({
 
 function RelatedEntityFeed({
   entityType,
+  previewFor,
   items,
   selectedIds,
   selecting,
@@ -1269,6 +1290,7 @@ function RelatedEntityFeed({
   loadMore,
 }: {
   entityType: "videos" | "images";
+  previewFor: (item: Image) => (() => void) | undefined;
   items: Array<Video | Image>;
   selectedIds?: Set<number>;
   selecting: boolean;
@@ -1303,6 +1325,7 @@ function RelatedEntityFeed({
     ) : (
       <RelatedImageFeedCard
         image={item as Image}
+        onPreview={previewFor(item as Image)}
         selected={selectedIds?.has(item.id) ?? false}
         selecting={selecting}
         onSelect={onToggle ? (toggleOptions?: MultiSelectToggleOptions) => onToggle(item.id, toggleOptions) : undefined}
@@ -1493,12 +1516,14 @@ function RelatedVideoFeedCard({
 
 function RelatedImageFeedCard({
   image,
+  onPreview,
   selected,
   selecting,
   onSelect,
   onNavigate,
 }: {
   image: Image;
+  onPreview?: () => void;
   selected?: boolean;
   selecting?: boolean;
   onSelect?: (options?: MultiSelectToggleOptions) => void;
@@ -1517,6 +1542,7 @@ function RelatedImageFeedCard({
       <RouteCardLinkOverlay
         route={{ page: "image", id: image.id }}
         onClick={openOrSelect}
+        onPreview={onPreview}
         label={`Open image ${title}`}
         disabled={selecting}
         selectionSafeZone
@@ -1570,6 +1596,7 @@ function RelatedImageFeedCard({
       title={
         <button
           type="button"
+          {...imagePreviewShortcut(onPreview)}
           onClick={(event) => {
             event.stopPropagation();
             openOrSelect(toggleOptionsFromEvent(event));
