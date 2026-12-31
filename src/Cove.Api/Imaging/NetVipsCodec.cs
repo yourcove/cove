@@ -397,7 +397,8 @@ public sealed class NetVipsCodec : IImageCodec
                     image = Keep(image.ExtractBand(0, n: image.Bands - 1));
                 // ImageSharp re-encoded a JPEG with the chroma subsampling it was read with.
                 var fullChroma = image.Contains("jpeg-chroma-subsample") && (string)image.Get("jpeg-chroma-subsample") == "4:4:4";
-                return image.JpegsaveBuffer(q: output.Quality, subsampleMode: fullChroma ? Enums.ForeignSubsample.Off : Enums.ForeignSubsample.On);
+                return image.JpegsaveBuffer(q: output.Quality, keep: output.StripMetadata ? Enums.ForeignKeep.None : null,
+                    subsampleMode: fullChroma ? Enums.ForeignSubsample.Off : Enums.ForeignSubsample.On);
             }
             finally
             {

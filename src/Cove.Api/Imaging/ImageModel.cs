@@ -58,6 +58,7 @@ public enum ImageOutputFormat
 
 public readonly record struct ImageOutput(ImageOutputFormat Format, int Quality)
 {
+    public bool StripMetadata { get; init; }
     public static ImageOutput Jpeg(int quality) => new(ImageOutputFormat.Jpeg, quality);
     public static ImageOutput Png { get; } = new(ImageOutputFormat.Png, 0);
 
