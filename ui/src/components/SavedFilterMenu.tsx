@@ -1,3 +1,4 @@
+import { useKeySequence } from "../hooks/useKeySequence";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import {
   composeFilters,
@@ -255,6 +256,17 @@ export function SavedFilterMenu({
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  useKeySequence(
+    [
+      {
+        id: "list.savedFilters",
+        keys: "Shift+f",
+        surface: "list",
+        action: () => setOpen(true),
+      },
+    ],
+    !open && !transferOpen,
+  );
   const [confirmation, setConfirmation] = useState<{ action: "delete" | "overwrite"; filter: SavedFilter } | null>(
     null,
   );

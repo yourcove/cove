@@ -26,7 +26,7 @@ import { BulkEditDialog, GALLERY_BULK_FIELDS } from "../components/BulkEditDialo
 import { getDefaultFilter, resolveSavedDisplayMode } from "../components/SavedFilterMenu";
 import { useListUrlState } from "../hooks/useListUrlState";
 import { useInfiniteListData } from "../hooks/useInfiniteListData";
-import { CardSelectionToggle } from "../components/RouteCardLinkOverlay";
+import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
 import { useWallColumns } from "../hooks/useWallColumns";
 import { GALLERY_MULTI_SORT_KEYS, GALLERY_SORT_OPTIONS } from "../components/gallerySortOptions";
 import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
@@ -400,13 +400,20 @@ function GalleryWallCard({
 
   return (
     <WallMediaCard
-      onClick={(event) => onClick(toggleOptionsFromEvent(event))}
+      onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       title={getGalleryDisplayTitle(gallery)}
       imageSrc={galleryCoverSrc}
       aspectRatio="1 / 1"
       fallback={<FolderOpen className="w-10 h-10 text-muted opacity-30" />}
       className={`${selected ? "border-accent ring-2 ring-accent" : ""} group`.trim()}
     >
+      <RouteCardLinkOverlay
+        route={{ page: "gallery", id: gallery.id }}
+        onClick={onClick}
+        disabled={selecting}
+        label={"Open gallery " + getGalleryDisplayTitle(gallery)}
+        selectionSafeZone
+      />
       <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
       <RatingBanner rating={rating} />
       <div className="absolute bottom-1 left-1 right-1 z-10 flex items-end justify-between gap-2">

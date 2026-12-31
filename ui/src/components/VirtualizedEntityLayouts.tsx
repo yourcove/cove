@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import { Fragment, type ReactNode } from "react";
 import { EntityCardGrid } from "./EntityCardGrid";
 import { VirtualizedInfiniteList } from "./VirtualizedInfiniteList";
@@ -120,7 +121,7 @@ export function VirtualizedWallColumns<TItem>({
 }: VirtualizedWallColumnsProps<TItem>) {
   if (infinitePageSize && columns.some((column) => column.length > 0)) {
     return (
-      <div className={className}>
+      <div {...resultListProps} className={className}>
         {columns.map((column, columnIndex) => (
           <div key={columnIndex} className="min-w-0 flex-1">
             <VirtualizedInfiniteList
@@ -142,7 +143,7 @@ export function VirtualizedWallColumns<TItem>({
   }
 
   return (
-    <div className={className}>
+    <div {...resultListProps} className={className}>
       {columns.map((column, columnIndex) => (
         <div key={columnIndex} className={columnClassName}>
           {column.map((item, index) => (

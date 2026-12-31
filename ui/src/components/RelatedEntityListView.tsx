@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { entityTagCount, useEntityTags } from "../hooks/useEntityTags";
 import type { Dispatch, SetStateAction } from "react";
@@ -567,7 +568,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
 
   if (infinitePageSize && items.length > 0) {
     return (
-      <div className="mx-auto w-full max-w-7xl px-2">
+      <div {...resultListProps} className="mx-auto w-full max-w-7xl px-2">
         <VirtualizedInfiniteList
           items={items}
           getItemKey={(item) => item.id}
@@ -584,7 +585,10 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   }
 
   return (
-    <div className={`mx-auto flex w-full max-w-7xl flex-col px-2 ${density.containerGapClassName}`}>
+    <div
+      {...resultListProps}
+      className={`mx-auto flex w-full max-w-7xl flex-col px-2 ${density.containerGapClassName}`}
+    >
       {items.map(renderRow)}
     </div>
   );
@@ -621,12 +625,15 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
 
   return (
     <article
+      data-result-item
       className={`group flex w-full items-stretch ${resolvedDensity.rowGapClassName} rounded-lg border border-border/70 bg-card/70 ${resolvedDensity.rowPaddingClassName} text-left shadow-sm shadow-black/10 transition-colors hover:border-accent/45 hover:bg-card ${selected ? "border-accent/70 bg-accent/10 ring-1 ring-accent/35" : ""}`}
       style={{ minHeight: resolvedDensity.minHeight }}
       onClick={(event) => onClick(toggleOptionsFromEvent(event))}
     >
       {onToggle && selectable ? (
         <button
+          data-result-select
+          aria-pressed={selected}
           type="button"
           onClick={(event) => {
             event.stopPropagation();
@@ -648,6 +655,7 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
       ) : null}
 
       <button
+        data-result-open
         type="button"
         onClick={(event) => {
           event.stopPropagation();
@@ -1304,7 +1312,7 @@ function RelatedEntityFeed({
 
   if (infinitePageSize && items.length > 0) {
     return (
-      <div className="mx-auto w-full max-w-[64rem] px-3 sm:px-4">
+      <div {...resultListProps} className="mx-auto w-full max-w-[64rem] px-3 sm:px-4">
         <VirtualizedInfiniteList
           items={items}
           getItemKey={(item) => item.id}
@@ -1321,7 +1329,7 @@ function RelatedEntityFeed({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[64rem] space-y-5 px-3 sm:px-4">
+    <div {...resultListProps} className="mx-auto w-full max-w-[64rem] space-y-5 px-3 sm:px-4">
       {items.map((item) => (
         <div key={item.id}>{renderFeedItem(item)}</div>
       ))}
@@ -1688,6 +1696,7 @@ function RelatedVideoVerticalViewer({
 
   return (
     <div
+      {...resultListProps}
       ref={viewerRef}
       style={{ height: viewerHeight != null ? `${viewerHeight}px` : "calc(100dvh - 10rem)" }}
       className="relative -mx-2 snap-y snap-mandatory overflow-y-auto bg-black px-0 py-0 sm:-mx-3 md:-mx-4"

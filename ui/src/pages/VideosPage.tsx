@@ -1350,7 +1350,10 @@ export function VideosPage({ onNavigate }: Props) {
 
 function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate: (r: any) => void }) {
   return (
-    <div className="entity-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded border border-border bg-card transition-colors hover:border-accent/60 group">
+    <div
+      data-result-item
+      className="entity-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded border border-border bg-card transition-colors hover:border-accent/60 group"
+    >
       <RouteCardLinkOverlay
         route={{ page: "compilation", id: group.id }}
         onClick={() => onNavigate({ page: "compilation", id: group.id })}

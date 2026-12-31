@@ -1,3 +1,4 @@
+import { useResultEscape } from "../hooks/useResultEscape";
 import {
   ArrowDown,
   ArrowUp,
@@ -239,6 +240,7 @@ export function DetailListToolbar({
   const end = infinitePageSize ? totalCount : Math.min(clampedPage * effectivePerPage, totalCount);
   // Sort displaced by a relevance search, restored when the query is cleared.
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
+  useResultEscape(selectedCount && (displayMode == null || displayMode === "grid") ? onSelectNone : undefined);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
   const { activeObjectFilter, composition, filterButton, filterChips, filterDialog } = useObjectFilterControls({
     criteriaDefinitions,

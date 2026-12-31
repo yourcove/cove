@@ -415,7 +415,7 @@ export function WallMediaCard({
   const mediaContainerClassName = chromeless ? "bg-transparent" : "bg-surface";
 
   return (
-    <div {...props} className={wrapperClassName} title={title}>
+    <div data-result-item={children ? true : undefined} {...props} className={wrapperClassName} title={title}>
       <div
         ref={mediaRef}
         className={`relative w-full ${mediaContainerClassName} ${fillMedia ? "h-full" : ""}`.trim()}

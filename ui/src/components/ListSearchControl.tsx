@@ -6,6 +6,7 @@ export type ListSearchCommitSource = "debounce" | "submit" | "clear";
 
 interface ListSearchControlProps {
   query?: string;
+  onFocusResults?: () => void;
   onQueryChange: (query: string | undefined, source: ListSearchCommitSource) => void;
   placeholder?: string;
   className?: string;
@@ -18,6 +19,7 @@ const LIST_SEARCH_DEBOUNCE_MS = 350;
 
 export function ListSearchControl({
   query,
+  onFocusResults,
   onQueryChange,
   placeholder = "Search names, titles, tags...",
   className = "",
@@ -96,6 +98,19 @@ export function ListSearchControl({
           value={searchText}
           onChange={(event) => setSearchText(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (
+              event.key === "ArrowDown" &&
+              onFocusResults &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey
+            ) {
+              event.preventDefault();
+              if (searchText.trim() === (query ?? "").trim()) onFocusResults();
+              else commitSearch(searchText, "submit");
+            }
             if (event.key === "Escape" && searchText.trim().length > 0) {
               event.preventDefault();
               clearSearch();

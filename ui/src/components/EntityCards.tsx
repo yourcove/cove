@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import {
   useCallback,
   useEffect,
@@ -193,6 +194,7 @@ export function EntityTileFrame({
 }: EntityTileFrameProps) {
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-left transition-colors ${selected ? "border-accent ring-2 ring-accent" : "border-border hover:border-accent/60"} ${isDragging ? "opacity-50" : ""} ${isOver ? "outline outline-2 outline-accent" : ""} ${className}`}
     >
@@ -680,7 +682,7 @@ export function PopoverButton({
   /** Colour classes for the trigger button, for surfaces that do not follow the card palette. */
   buttonClassName?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean | "keyboard">(false);
   const buttonRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const enterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -688,43 +690,60 @@ export function PopoverButton({
   const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
-  const openNow = useCallback(() => {
-    clearTimeout(enterTimer.current);
-    clearTimeout(leaveTimer.current);
-    if (buttonRef.current) {
-      const rect = buttonRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const showBelow = preferBelow ? spaceBelow > 100 : rect.top < 220;
-      const style: React.CSSProperties = { position: "fixed", zIndex: 9999 };
-      if (showBelow) {
-        style.top = rect.bottom + 4;
-      } else {
-        style.bottom = window.innerHeight - rect.top + 4;
+  useOverlayFocus(open === "keyboard" && Boolean(children), popoverRef, () => setOpen(false));
+  useEffect(() => {
+    if (open !== "keyboard") return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !popoverRef.current?.contains(event.target) &&
+        !buttonRef.current?.contains(event.target)
+      )
+        setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => document.removeEventListener("pointerdown", dismissOutside, true);
+  }, [open]);
+  const openNow = useCallback(
+    (keyboard = false) => {
+      clearTimeout(enterTimer.current);
+      clearTimeout(leaveTimer.current);
+      if (buttonRef.current) {
+        const rect = buttonRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const showBelow = preferBelow ? spaceBelow > 100 : rect.top < 220;
+        const style: React.CSSProperties = { position: "fixed", zIndex: 9999 };
+        if (showBelow) {
+          style.top = rect.bottom + 4;
+        } else {
+          style.bottom = window.innerHeight - rect.top + 4;
+        }
+        const centerX = rect.left + rect.width / 2;
+        const popWidth = wide ? 300 : 220;
+        // Content can widen the popover to its max-width class. Where that could cross the right edge,
+        // align it to the trigger's right edge instead so it grows leftward and stays beside the trigger.
+        const maxPopWidth = wide ? 360 : 280;
+        if (centerX + maxPopWidth / 2 > window.innerWidth - 8) {
+          style.right = Math.max(8, window.innerWidth - rect.right);
+        } else {
+          style.left = Math.max(8, centerX - popWidth / 2);
+        }
+        setPopoverStyle(style);
+        setPortalTarget(fullscreenContainerFor(buttonRef.current));
       }
-      const centerX = rect.left + rect.width / 2;
-      const popWidth = wide ? 300 : 220;
-      // Content can widen the popover to its max-width class. Where that could cross the right edge,
-      // align it to the trigger's right edge instead so it grows leftward and stays beside the trigger.
-      const maxPopWidth = wide ? 360 : 280;
-      if (centerX + maxPopWidth / 2 > window.innerWidth - 8) {
-        style.right = Math.max(8, window.innerWidth - rect.right);
-      } else {
-        style.left = Math.max(8, centerX - popWidth / 2);
-      }
-      setPopoverStyle(style);
-      setPortalTarget(fullscreenContainerFor(buttonRef.current));
-    }
-    setOpen(true);
-  }, [preferBelow, wide]);
+      setOpen(keyboard ? "keyboard" : true);
+    },
+    [preferBelow, wide],
+  );
 
   const handleMouseEnter = useCallback(() => {
     clearTimeout(leaveTimer.current);
-    enterTimer.current = setTimeout(openNow, 200);
-  }, [openNow]);
+    if (open !== "keyboard") enterTimer.current = setTimeout(openNow, 200);
+  }, [openNow, open]);
 
   const handleMouseLeave = useCallback(() => {
     clearTimeout(enterTimer.current);
-    leaveTimer.current = setTimeout(() => setOpen(false), 200);
+    leaveTimer.current = setTimeout(() => setOpen((current) => (current === "keyboard" ? current : false)), 200);
   }, []);
 
   useEffect(
@@ -740,11 +759,13 @@ export function PopoverButton({
       <button
         className={`flex items-center gap-1 px-1.5 py-1 ${buttonClassName} rounded text-xs transition-colors`}
         title={title}
-        aria-expanded={children ? open : undefined}
+        aria-label={title + " (" + count + ")"}
+        aria-expanded={children ? Boolean(open) : undefined}
         onClick={(e) => {
           e.stopPropagation();
           // Touch has no hover to leave, so a tap toggles: the first opens the list, the next closes it.
-          if (open) {
+          if (e.detail === 0 && open !== "keyboard") openNow(true);
+          else if (open) {
             clearTimeout(enterTimer.current);
             setOpen(false);
           } else openNow();
@@ -760,6 +781,9 @@ export function PopoverButton({
         createPortal(
           <div
             ref={popoverRef}
+            role={open === "keyboard" ? "dialog" : undefined}
+            aria-label={title}
+            tabIndex={-1}
             style={popoverStyle}
             className={`bg-surface border border-border rounded-lg shadow-2xl shadow-black/40 p-2.5 ${wide ? "min-w-[280px] max-w-[360px]" : "min-w-[180px] max-w-[min(280px,calc(100vw-1rem))]"} max-h-[320px] overflow-y-auto`}
             onClick={(e) => e.stopPropagation()}
@@ -1390,6 +1414,7 @@ export function VideoCard({
 
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`video-card relative cursor-pointer group rounded border bg-card overflow-hidden flex flex-col h-full ${selected ? "ring-2 ring-accent border-accent" : "border-border"}`}
     >
@@ -2130,6 +2155,7 @@ export function ImageTile({
   const previewClick = onPreview ?? detailsClick;
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative cursor-pointer overflow-hidden rounded-lg border bg-card text-left shadow-md shadow-black/20 flex flex-col h-full transition-colors ${selected ? "ring-2 ring-accent border-accent" : "border-border hover:border-accent/60"}`}
     >
@@ -2146,6 +2172,18 @@ export function ImageTile({
         className="card-media aspect-square overflow-hidden bg-surface relative"
         onClick={selecting ? undefined : () => previewClick()}
       >
+        {onPreview && !selecting && (
+          <button
+            type="button"
+            data-result-open
+            aria-label={"Preview image " + displayTitle}
+            className="sr-only"
+            onClick={(event) => {
+              event.stopPropagation();
+              previewClick();
+            }}
+          />
+        )}
         <EntityMedia
           entityType="image"
           entityId={image.id}
@@ -2904,6 +2942,7 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
 
   return (
     <article
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       onMouseEnter={schedulePreview}
       onMouseLeave={stopPreview}
@@ -3036,6 +3075,7 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
 
   return (
     <article
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-left transition-colors ${selected ? "border-accent ring-2 ring-accent" : "border-border hover:border-accent/60"}`}
     >
@@ -3721,6 +3761,7 @@ export function SegmentTile({
 
   return (
     <article
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card video-card group relative flex h-full flex-col overflow-hidden rounded border bg-card transition-all ${selected ? "border-accent ring-2 ring-accent" : "border-border hover:border-accent/60"}`}
     >

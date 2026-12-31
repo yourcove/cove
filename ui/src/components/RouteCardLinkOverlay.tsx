@@ -46,6 +46,7 @@ export function RouteCardLinkOverlay({
   return (
     <a
       {...linkProps}
+      data-result-open
       aria-label={label}
       onMouseMove={(event) => {
         syncTooltipFromCard(event.currentTarget, event.clientX, event.clientY);
@@ -92,6 +93,7 @@ export function CardSelectionToggle({
       <button
         type="button"
         aria-label={selected ? `Deselect ${label}` : `Select ${label}`}
+        data-result-select
         aria-pressed={selected}
         onClick={(event) => {
           event.preventDefault();

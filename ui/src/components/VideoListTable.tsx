@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import {
   useEffect,
   useMemo,
@@ -17,6 +18,8 @@ import {
   DEFAULT_VIDEO_LIST_COLUMN_IDS,
   getVideoListTitle,
   VIDEO_LIST_CELL_PADDING_PX,
+  VIDEO_LIST_MIN_COLUMN_WIDTH_PX,
+  VIDEO_LIST_MAX_COLUMN_WIDTH_PX,
   VIDEO_LIST_COLUMN_BY_ID,
   VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX,
   VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX,
@@ -247,13 +250,39 @@ export function VideoListTable({
                   {column.id === "thumbnail" ? <span className="sr-only">{column.label}</span> : column.label}
                   {resizable && (
                     <div
-                      aria-hidden="true"
-                      title={`Resize ${column.label} column: drag to resize, double-click to reset`}
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={"Resize " + column.label + " column"}
+                      tabIndex={0}
+                      aria-valuemin={VIDEO_LIST_MIN_COLUMN_WIDTH_PX}
+                      aria-valuemax={VIDEO_LIST_MAX_COLUMN_WIDTH_PX}
+                      aria-valuenow={
+                        getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ??
+                        VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX
+                      }
+                      onKeyDown={(event) => {
+                        if (event.ctrlKey || event.metaKey || event.altKey) return;
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          resetResize(column);
+                          return;
+                        }
+                        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                        event.preventDefault();
+                        const width =
+                          getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ??
+                          event.currentTarget.parentElement!.getBoundingClientRect().width;
+                        onColumnWidthsChange?.({
+                          ...columnWidths,
+                          [column.id]: clampVideoListColumnWidth(width + (event.key === "ArrowLeft" ? -10 : 10)),
+                        });
+                      }}
+                      title={`Resize ${column.label} column: drag or use Left and Right to resize, double-click or press Enter to reset`}
                       data-resize-handle={column.id}
                       onPointerDown={(event) => startResize(event, column)}
                       onDoubleClick={() => resetResize(column)}
                       onClick={(event) => event.stopPropagation()}
-                      className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none select-none after:absolute after:inset-y-1.5 after:left-1/2 after:w-px after:bg-border/80 after:content-[''] hover:after:bg-accent"
+                      className="absolute inset-y-0 -right-1 z-10 w-2 focus-visible:bg-accent cursor-col-resize touch-none select-none after:absolute after:inset-y-1.5 after:left-1/2 after:w-px after:bg-border/80 after:content-[''] hover:after:bg-accent"
                     />
                   )}
                 </th>
@@ -261,7 +290,7 @@ export function VideoListTable({
               {showFiller && <th scope="col" aria-hidden="true" className="p-0" />}
             </tr>
           </thead>
-          <tbody>
+          <tbody {...resultListProps}>
             {entries.map((entry) => {
               if (entry.kind === "compilation" && entry.group) {
                 return (
@@ -280,6 +309,7 @@ export function VideoListTable({
               return (
                 <tr
                   key={`video-${video.id}`}
+                  data-result-item
                   data-video-id={video.id}
                   aria-selected={showSelection ? selected : undefined}
                   onClick={(event) =>
@@ -295,6 +325,7 @@ export function VideoListTable({
                     <td className="px-3 py-2 align-middle">
                       <input
                         type="checkbox"
+                        data-result-select
                         checked={selected}
                         onChange={() => {}}
                         onClick={(event) => {
@@ -336,6 +367,7 @@ function CompilationRow({
 }) {
   return (
     <tr
+      data-result-item
       data-compilation-id={group.id}
       onClick={() => onNavigate({ page: "compilation", id: group.id })}
       className="cursor-pointer border-b border-border/60 bg-surface/40 transition-colors last:border-b-0 hover:bg-card"
@@ -347,6 +379,7 @@ function CompilationRow({
           </div>
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
             <a
+              data-result-open
               {...createNestedRouteLinkProps<HTMLAnchorElement>({ page: "compilation", id: group.id }, () =>
                 onNavigate({ page: "compilation", id: group.id }),
               )}

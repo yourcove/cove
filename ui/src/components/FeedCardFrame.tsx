@@ -34,6 +34,7 @@ export function FeedPortraitMediaFrame({
 }: FeedPortraitMediaFrameProps) {
   return (
     <div
+      data-result-item
       className={`relative h-[min(82dvh,58rem)] overflow-hidden rounded-2xl border border-border/70 bg-black/90 shadow-[0_18px_40px_rgba(0,0,0,0.35)] ${className ?? ""}`.trim()}
       title={title}
     >

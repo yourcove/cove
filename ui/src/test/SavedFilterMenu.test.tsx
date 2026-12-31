@@ -36,6 +36,15 @@ afterEach(() => {
 });
 
 describe("SavedFilterMenu", () => {
+  it("opens Saved filters with Shift+F", async () => {
+    vi.mocked(savedFilters.list).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderMenu();
+    await user.keyboard("{Shift>}f{/Shift}");
+    expect(screen.getByLabelText("Search saved filters")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("closes when clicking outside the menu", async () => {
     vi.mocked(savedFilters.list).mockResolvedValue([]);
     const user = userEvent.setup();
