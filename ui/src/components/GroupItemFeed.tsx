@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import { createRouteLinkProps } from "./cardNavigation";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Film, Image as ImageIcon, Layers, RotateCcw } from "lucide-react";
@@ -264,6 +265,7 @@ export function GroupFeedList({
   const entityStates = useGroupFeedEntities(items, hasPermission, principalKey);
   return (
     <div
+      {...resultListProps}
       ref={scrollRef}
       className={`mx-auto w-full max-w-[64rem] px-3 sm:px-4 ${contained ? "max-h-[80dvh] overflow-y-auto" : ""}`}
     >
@@ -564,6 +566,7 @@ function GroupVideoFeedMedia({
   const clickable = (
     <button
       type="button"
+      data-result-open
       onClick={onOpen}
       className="block w-full cursor-pointer text-left"
       aria-label={`Open ${title}`}
@@ -571,7 +574,11 @@ function GroupVideoFeedMedia({
       {media}
     </button>
   );
-  return mediaStyle ? <FeedPortraitMediaFrame title={title} backgroundSrc={coverUrl} media={clickable} /> : clickable;
+  return mediaStyle ? (
+    <FeedPortraitMediaFrame title={title} backgroundSrc={coverUrl} media={clickable} />
+  ) : (
+    <div data-result-item>{clickable}</div>
+  );
 }
 
 function GroupImageFeedMedia({ item, image, onOpen }: { item: GroupItem; image: Image; onOpen: () => void }) {
@@ -598,6 +605,7 @@ function GroupImageFeedMedia({ item, image, onOpen }: { item: GroupItem; image: 
   const clickable = (
     <button
       type="button"
+      data-result-open
       onClick={onOpen}
       className="block w-full cursor-pointer text-left"
       aria-label={`Open ${title}`}
@@ -605,7 +613,11 @@ function GroupImageFeedMedia({ item, image, onOpen }: { item: GroupItem; image: 
       {media}
     </button>
   );
-  return mediaStyle ? <FeedPortraitMediaFrame title={title} backgroundSrc={imageSrc} media={clickable} /> : clickable;
+  return mediaStyle ? (
+    <FeedPortraitMediaFrame title={title} backgroundSrc={imageSrc} media={clickable} />
+  ) : (
+    <div data-result-item>{clickable}</div>
+  );
 }
 
 function renderEntityTile(

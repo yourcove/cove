@@ -166,16 +166,20 @@ vi.mock("../hooks/useEntityEngagementBatch", () => ({
 vi.mock("../components/EntityCards", () => {
   const href = (route: any) =>
     route.page === "video-span" ? `/video/${route.id}/span/${route.spanKey}` : `/${route.page}/${route.id}`;
-  const link = (label: string, route: any, onClick: () => void) => (
-    <a
-      href={href(route)}
-      onClick={(event) => {
-        event.preventDefault();
-        onClick();
-      }}
-    >
-      {label}
-    </a>
+  const link = (label: string, route: any, onClick: () => void, actions?: React.ReactNode) => (
+    <span data-result-item>
+      <a
+        data-result-open
+        href={href(route)}
+        onClick={(event) => {
+          event.preventDefault();
+          onClick();
+        }}
+      >
+        {label}
+      </a>
+      {actions}
+    </span>
   );
   return {
     VideoCard: ({ video, onClick }: any) =>
@@ -191,16 +195,17 @@ vi.mock("../components/EntityCards", () => {
       link(audio.title || `Audio #${audio.id}`, { page: "audio", id: audio.id }, onClick),
     TextTile: ({ text, onClick }: any) =>
       link(text.title || `Text #${text.id}`, { page: "text", id: text.id }, onClick),
-    ImageTile: ({ image, onClick, onPreview }: any) => (
-      <div>
-        {link(image.title || `Image #${image.id}`, { page: "image", id: image.id }, onClick)}
-        {onPreview ? (
+    ImageTile: ({ image, onClick, onPreview }: any) =>
+      link(
+        image.title || "Image #" + image.id,
+        { page: "image", id: image.id },
+        onClick,
+        onPreview ? (
           <button type="button" onClick={() => onPreview()}>
             Preview {image.title}
           </button>
-        ) : null}
-      </div>
-    ),
+        ) : null,
+      ),
     FaceTile: ({ face, onClick }: any) => link(`Face #${face.id}`, { page: "face", id: face.id }, onClick),
     SegmentTile: ({ segment, route, label, eyebrow, onClick }: any) => (
       <div data-image-version={segment.updatedAt}>
@@ -1799,7 +1804,7 @@ describe("HomePage dashboards", () => {
     await act(async () => resolveItems({ items: [{ id: 8, name: "Avery", imagePath: "/p/8.jpg" }], totalCount: 1 }));
     const card = await screen.findByRole("link", { name: /Avery/ });
     // The shared tile fills a fixed-width cell that is sized exactly like the skeleton it replaced.
-    const cell = card.parentElement!;
+    const cell = card.closest("[data-result-item]")!.parentElement!;
     const sizing = (element: Element) => [...element.classList].filter((name) => name.startsWith("w-[")).sort();
     expect(sizing(skeleton)).toEqual(["w-[var(--dashboard-card-width)]"]);
     expect(sizing(cell)).toEqual(sizing(skeleton));
@@ -1945,6 +1950,15 @@ describe("HomePage dashboards", () => {
     });
     expect(mocks.imagesFind).not.toHaveBeenCalled();
 
+    const user = userEvent.setup();
+    await user.keyboard("gr{ArrowRight}");
+    const second = screen.getByRole("link", { name: "Loose image two" });
+    expect(second).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Preview Loose image two" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Preview Loose image one" }).tabIndex).toBe(-1);
+    await user.keyboard("{Escape}");
+    expect(second).toHaveFocus();
     fireEvent.click(screen.getByRole("link", { name: "Loose image one" }));
     expect(onNavigate).toHaveBeenCalledWith({ page: "image", id: 51 });
 
@@ -2187,6 +2201,128 @@ describe("HomePage dashboards", () => {
 
     fireEvent.change(search, { target: { value: "nothing here" } });
     expect(within(dialog).getByText("No widgets match “nothing here”.")).toBeInTheDocument();
+  });
+
+  it("navigates dashboard links with one Tab stop and activates the focused dashboard", async () => {
+    const user = userEvent.setup();
+    state.dashboards.push(summary(2, "Second"));
+    const { onNavigate } = renderHome();
+    const first = await findCurrentDashboard("Home");
+    const second = screen.getByRole("link", { name: "Second" });
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "New Dashboard" })).toHaveFocus();
+    await user.tab({ shift: true });
+    await user.keyboard("{ArrowRight}");
+    expect(second).toHaveFocus();
+    expect(first.tabIndex).toBe(-1);
+    expect(second.tabIndex).toBe(0);
+    expect(onNavigate).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(onNavigate).toHaveBeenCalledWith({ page: "dashboard", id: 2 });
+  });
+
+  it("navigates dashboard cards across rows, leaves other cards out of Tab and resumes after Escape", async () => {
+    const user = userEvent.setup();
+    const widgets = ["First", "Second"].map((header, i) => ({
+      instanceId: header,
+      owner: "cove.core",
+      widgetKey: "collection",
+      label: header,
+      configuration: { source: "premade", mode: "videos", sortBy: i ? "rating" : "date", direction: "desc", header },
+    }));
+    state.active = dashboard(1, "Home", true, widgets);
+    mocks.videosFind
+      .mockResolvedValueOnce({ items: videoPage(1, 3), totalCount: 3 })
+      .mockResolvedValueOnce({ items: videoPage(4, 2), totalCount: 2 });
+    const { onNavigate } = renderHome();
+    await screen.findByText("Queued video 5");
+    const card = (id: number) => screen.getByText("Queued video " + id);
+    await user.keyboard("gr");
+    expect(card(1)).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(card(2)).toHaveFocus();
+    await user.keyboard("{PageDown}");
+    expect(card(4)).toHaveFocus();
+    await user.keyboard("{PageUp}");
+    expect(card(2)).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(card(3)).toHaveFocus();
+    await user.keyboard("{Home}{ArrowDown}");
+    expect(card(4)).toHaveFocus();
+    await user.keyboard("{ArrowUp}{ArrowRight}{Escape}");
+    expect(document.body).toHaveFocus();
+    await user.keyboard("gr");
+    expect(card(2)).toHaveFocus();
+    await user.tab();
+    expect(screen.getAllByRole("link", { name: "View All" })[1]).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(card(2)).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{Enter}");
+    expect(onNavigate).toHaveBeenCalledWith({ page: "video", id: 1 });
+  });
+
+  it("returns up to a partially populated widget and enters a carousel on its visible card after paging", async () => {
+    const user = userEvent.setup();
+    const widgets = ["First", "Second"].map((header, i) => ({
+      instanceId: header,
+      owner: "cove.core",
+      widgetKey: "collection",
+      label: header,
+      layout: { rows: i ? 1 : 2 },
+      configuration: { source: "premade", mode: "videos", sortBy: i ? "rating" : "date", direction: "desc", header },
+    }));
+    state.active = dashboard(1, "Home", true, widgets);
+    mocks.videosFind
+      .mockResolvedValueOnce({ items: videoPage(1, 1), totalCount: 1 })
+      .mockResolvedValueOnce({ items: videoPage(2, 2), totalCount: 2 });
+    const { container } = renderHome();
+    await screen.findByText("Queued video 3");
+    await user.keyboard("gr{ArrowDown}");
+    const second = screen.getByText("Queued video 2");
+    expect(second).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByText("Queued video 1")).toHaveFocus();
+
+    const track = container.querySelectorAll<HTMLElement>("[data-dashboard-rows]")[1];
+    const third = screen.getByText("Queued video 3");
+    const box = (left: number) =>
+      ({ left, right: left + 250, width: 250, top: 0, bottom: 200, height: 200 }) as DOMRect;
+    track.getBoundingClientRect = () => box(0);
+    second.closest<HTMLElement>("[data-result-item]")!.getBoundingClientRect = () => box(-250);
+    third.closest<HTMLElement>("[data-result-item]")!.getBoundingClientRect = () => box(0);
+    fireEvent.scroll(track);
+    expect(third.tabIndex).toBe(0);
+    expect(second.tabIndex).toBe(-1);
+  });
+
+  it("navigates a multi-row dashboard grid in column order", async () => {
+    const user = userEvent.setup();
+    const widget = {
+      instanceId: "row",
+      owner: "cove.core",
+      widgetKey: "collection",
+      label: "First",
+      configuration: { source: "premade", mode: "videos", sortBy: "date", direction: "desc", header: "First" },
+      layout: { rows: 2 },
+    };
+    state.active = dashboard(1, "Home", true, [widget]);
+    mocks.videosFind.mockResolvedValueOnce({ items: videoPage(1, 6), totalCount: 6 });
+    const { container } = renderHome();
+    const first = await screen.findByText("Queued video 1");
+    const track = container.querySelector<HTMLElement>("[data-dashboard-rows]")!;
+    Object.defineProperty(track, "clientWidth", { configurable: true, value: 620 });
+    fireEvent.scroll(track);
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByText("Queued video 2")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByText("Queued video 4")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByText("Queued video 6")).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowUp}");
+    expect(screen.getByText("Queued video 1")).toHaveFocus();
   });
 
   it("keeps the final partial carousel page selected after scrolling", async () => {

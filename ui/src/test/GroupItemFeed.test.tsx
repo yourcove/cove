@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { focusResults } from "../keyboard/resultNavigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -170,6 +172,31 @@ describe("GroupItemFeed", () => {
     fireEvent.keyDown(rating, { key: "ArrowRight" });
     expect(setRating).toHaveBeenCalledWith(20);
   });
+  it("navigates between landscape and portrait media in a contained dashboard feed", async () => {
+    const user = userEvent.setup();
+    mocks.getImage.mockResolvedValueOnce({
+      id: 22,
+      title: "Portrait",
+      files: [{ width: 500, height: 900 }],
+      tags: [],
+      performers: [],
+    });
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <GroupItemFeed groupId={4} contained onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const first = await screen.findByRole("button", { name: "Open Video entry" });
+    const second = await screen.findByRole("button", { name: "Open Portrait" });
+    expect(container.querySelectorAll("[data-result-item]")).toHaveLength(2);
+    focusResults(container, null);
+    expect(first).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(second).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(first).toHaveFocus();
+  });
+
   it("renders an ordered mixed group as native feed cards and navigates to an item", async () => {
     const onNavigate = vi.fn();
     render(
