@@ -1811,6 +1811,8 @@ public record CoveConfigDto
     public int Port { get; init; } = 5073;
     /// <summary>Memory the managed database keeps for caching, in MB; applied on restart.</summary>
     public int DatabaseCacheMb { get; init; } = PostgresConfig.DefaultSharedBuffersMb;
+    public int? VisualSearchMemoryMb { get; init; }
+    public int VisualSearchMemoryLimitMb => CoveConfiguration.VisualSearchMemoryLimitMb;
     /// <summary>How long the browser waits for a normal request, in seconds; 0 means no limit. Null keeps the current value.</summary>
     public int? RequestTimeoutSeconds { get; init; }
     // Mirrors CoveConfiguration: fresh-install default leaves ~3 logical processors free.

@@ -1,3 +1,5 @@
+using Cove.Core.Auth;
+using Cove.Data;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 using Cove.Data.Services;
@@ -293,6 +295,201 @@ public sealed class EmbeddingAnnIndexReconcilerTests
         var found = await new Cove.Data.Repositories.FaceRepository(context).FindFacesAsync(new FaceFilter { PerformerId = performer.Id }, ct: ct);
 
         Assert.Equal(own.Id, Assert.Single(found).Id);
+    }
+
+    [Fact]
+    public async Task RankOnly_RespectsTheReadersEmbeddingPermissions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await AddAsync(database, ct, Section(Asset(EmbeddingModality.Visual, EmbeddingKinds.VisualSemanticKind,
+            EmbeddingKinds.VisualSemanticFamily, 1, 1f, 0f, 0f), 1));
+        await CreateReconciler(database).ReconcileAsync(ct);
+        await using var db = new CoveContext(database.CreateOptions(), new ReaderWithoutEmbeddings());
+        var results = await new EmbeddingService(db, []).KnnAsync(new Vector(new[] { 1f, 0f, 0f }), 5,
+            new EmbeddingSearchOptions
+            {
+                RankOnly = true, HostType = EmbeddingHostType.Video, Modality = EmbeddingModality.Visual,
+                KindFamily = EmbeddingKinds.VisualSemanticFamily
+            }, ct);
+        Assert.Empty(results);
+    }
+
+    private sealed class ReaderWithoutEmbeddings : ICurrentPrincipalAccessor
+    {
+        public CovePrincipal? Current { get; private set; } = new()
+        {
+            UserId = 1, Username = "viewer", Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(), Permissions = new HashSet<string> { Permissions.VideosRead }
+        };
+
+        public void Set(CovePrincipal? principal) => Current = principal;
+    }
+
+    [Fact]
+    public async Task RamRanks_TrackChangesAndRespectPermissionsWithoutRebuilding()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        static Embedding Row(int host, float x, float y, int section)
+        {
+            var v = new float[1024];
+            v[0] = x; v[1] = y;
+            var item = Section(Asset(EmbeddingModality.Visual, EmbeddingKinds.VisualSemanticKind,
+                EmbeddingKinds.VisualSemanticFamily, host, v), section);
+            item.IsSemantic = true;
+            item.SourceKey = "ext:ai.visual";
+            return item;
+        }
+        var query = Row(1, 1, 0, 0).Vector;
+        var section = Row(1, 1, 0, 9);
+        await AddAsync(database, ct, Row(1, 0, 1, 0), Row(2, .9f, .1f, 0), section);
+        using var snapshot = new ExactVideoSearch(database.DataSource, NullLogger<ExactVideoSearch>.Instance, 32);
+        await snapshot.RefreshAsync(ct);
+        Assert.Equal(3, snapshot.Count);
+        await using var db = database.CreateContext();
+        var service = new EmbeddingService(db, [], exactVideoSearch: snapshot);
+        Task<IReadOnlyList<EmbeddingSearchResult>> Rank(EmbeddingService search, int[]? ids = null) =>
+            search.KnnAsync(query, 2, new EmbeddingSearchOptions
+            {
+                HostType = EmbeddingHostType.Video, Modality = EmbeddingModality.Visual,
+                KindFamily = EmbeddingKinds.VisualSemanticFamily, Kind = EmbeddingKinds.VisualSemanticKind,
+                RankOnly = true, HostIds = ids, SourceKey = "ext:ai.visual", IsSemantic = true
+            }, ct);
+        var results = await Rank(service);
+        Assert.Equal(2, results.Count);
+        Assert.Equal(9, results[0].Embedding.SectionIndex);
+        Assert.Empty(results[0].Embedding.Vector.ToArray());
+        Assert.Equal(0f, results[0].Distance);
+        Assert.Empty(await Rank(service, []));
+        Assert.Equal(2, Assert.Single(await Rank(service, [2])).Embedding.HostId);
+        Assert.Equal(2, Assert.Single(await Rank(service, Enumerable.Range(2, 130).ToArray())).Embedding.HostId);
+        await using var restricted = new CoveContext(database.CreateOptions(), new ReaderWithoutEmbeddings());
+        Assert.Empty(await Rank(new EmbeddingService(restricted, [], exactVideoSearch: snapshot)));
+
+        db.Embeddings.Remove(section);
+        db.Embeddings.Add(Row(3, 1, 0, 12));
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(3, (await Rank(service))[0].Embedding.HostId);
+        Assert.Equal(3, snapshot.Count);
+        await ExecuteAsync(database, """UPDATE embeddings SET "HostId" = 7 WHERE "HostId" = 3""", ct);
+        Assert.Equal(7, (await Rank(service))[0].Embedding.HostId);
+        await ExecuteAsync(database, """UPDATE embeddings SET "IsSemantic" = false WHERE "HostId" = 7""", ct);
+        Assert.Equal(2, (await Rank(service))[0].Embedding.HostId);
+        Assert.Equal(2, snapshot.Count);
+        await ExecuteAsync(database, """BEGIN; DELETE FROM embeddings; ROLLBACK;""", ct);
+        Assert.Equal(2, (await Rank(service)).Count);
+        var restarted = new ExactVideoSearch(database.DataSource, NullLogger<ExactVideoSearch>.Instance, 32);
+        await restarted.RefreshAsync(ct);
+        Assert.Equal(2, restarted.Count);
+        using var tiny = new ExactVideoSearch(database.DataSource, NullLogger<ExactVideoSearch>.Instance, 0);
+        await tiny.RefreshAsync(ct);
+        Assert.Equal(0, tiny.Count);
+        Assert.Equal(2, (await Rank(new EmbeddingService(db, [], exactVideoSearch: tiny)))[0].Embedding.HostId);
+        // The disposable fixture also has foreign keys from the face analysis tables.
+        await ExecuteAsync(database, "TRUNCATE embeddings CASCADE", ct);
+        Assert.Empty(await Rank(service));
+        Assert.Equal(0, snapshot.Count);
+        await AddAsync(database, ct, Row(10, 1, 0, 0));
+        Assert.Equal(10, Assert.Single(await Rank(service)).Embedding.HostId);
+        Assert.Equal(1, snapshot.Count);
+        await ExecuteAsync(database, "ALTER TABLE embeddings DISABLE TRIGGER cove_video_embedding_change", ct);
+        await AddAsync(database, ct, Row(11, 1, 0, 6));
+        Assert.Equal(2, (await Rank(service)).Count);
+        Assert.Equal(0, snapshot.Count);
+    }
+
+    [Fact]
+    public async Task RamRanks_MatchEveryExhaustiveResultForTiesAndMixedSections()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        var random = new Random(617);
+        float[] Coordinates() => Enumerable.Range(0, 1024).Select(_ => 2 * random.NextSingle() - 1).ToArray();
+        var tied = Coordinates();
+        var rows = Enumerable.Range(1, 2111).Select(i =>
+        {
+            var row = Section(Asset(EmbeddingModality.Visual, EmbeddingKinds.VisualSemanticKind,
+                EmbeddingKinds.VisualSemanticFamily, 1 + i / 7, i <= 10 ? tied : Coordinates()), i % 7);
+            row.IsSemantic = true;
+            row.SourceKey = "ext:ai.visual";
+            return row;
+        }).ToArray();
+        await AddAsync(database, ct, rows);
+        var config = new CoveConfiguration { VisualSearchMemoryMb = 5 };
+        using var snapshot = new ExactVideoSearch(database.DataSource, NullLogger<ExactVideoSearch>.Instance, 32, config);
+        await snapshot.RefreshAsync(ct);
+        Assert.Equal(2, snapshot.DiskBlocks);
+        var temp = snapshot.OverflowPath;
+        Assert.NotNull(temp);
+        await using var db = database.CreateContext();
+        var sql = new EmbeddingService(db, []);
+        var ram = new EmbeddingService(db, [], exactVideoSearch: snapshot);
+        foreach (var k in new[] { 5, 100, 2000, 3000 })
+        {
+            config.VisualSearchMemoryMb = k switch { 5 => 5, 100 => 1, 2000 => 9, _ => 32 };
+            var query = new Vector(k == 5 ? tied : Coordinates());
+            var options = new EmbeddingSearchOptions
+            {
+                HostType = EmbeddingHostType.Video, Modality = EmbeddingModality.Visual,
+                KindFamily = EmbeddingKinds.VisualSemanticFamily, Kind = EmbeddingKinds.VisualSemanticKind,
+                RankOnly = true, IsSemantic = true, SourceKey = "ext:ai.visual",
+                HostIds = k == 100 ? Enumerable.Range(50, 150).ToArray() : null
+            };
+            var expected = await sql.KnnAsync(query, k, options, ct);
+            var result = await ram.KnnAsync(query, k, options, ct);
+            Assert.Equal(expected.Select(r => (r.Embedding.HostId, r.Embedding.SectionIndex, r.Distance)),
+                result.Select(r => (r.Embedding.HostId, r.Embedding.SectionIndex, r.Distance)));
+            Assert.Equal(rows.Length, snapshot.Count);
+            Assert.Equal(k switch { 5 => 2, 100 => 3, 2000 => 1, _ => 0 }, snapshot.DiskBlocks);
+        }
+        Assert.Null(snapshot.OverflowPath);
+        Assert.False(File.Exists(temp));
+    }
+
+    [Fact]
+    public async Task RamRanks_GrowingPastTheLimitKeepsNewAndReplacedRowsSearchable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        static Embedding Item(int id, int axis)
+        {
+            var vector = new float[1024];
+            vector[axis] = 1;
+            var item = Asset(EmbeddingModality.Visual, EmbeddingKinds.VisualSemanticKind,
+                EmbeddingKinds.VisualSemanticFamily, id, vector);
+            item.SourceKey = "ext:ai.visual";
+            item.IsSemantic = true;
+            return item;
+        }
+        await AddAsync(database, ct, Enumerable.Range(1, 1024).Select(i => Item(i, 1)).ToArray());
+        var config = new CoveConfiguration { VisualSearchMemoryMb = 5 };
+        using var snapshot = new ExactVideoSearch(database.DataSource, NullLogger<ExactVideoSearch>.Instance, 5, config);
+        await snapshot.RefreshAsync(ct);
+        Assert.Equal(1024, snapshot.Count);
+        Assert.Equal(0, snapshot.DiskBlocks);
+        var query = Item(1025, 0);
+        await AddAsync(database, ct, query);
+        var first = await snapshot.TrySearchAsync(query.Vector, 1, null, ct);
+        Assert.Equal(1025, Assert.Single(first!).Embedding.HostId);
+        Assert.Equal(1, snapshot.DiskBlocks);
+        Assert.Equal(1025, snapshot.Count);
+        await ExecuteAsync(database, """DELETE FROM embeddings WHERE "HostId" = 1025""", ct);
+        await AddAsync(database, ct, Item(2000, 0));
+        var second = await snapshot.TrySearchAsync(query.Vector, 1, null, ct);
+        Assert.Equal(2000, Assert.Single(second!).Embedding.HostId);
+        Assert.Equal(1025, snapshot.Count);
+        var path = snapshot.OverflowPath;
+        Assert.NotNull(path);
+        config.VisualSearchMemoryMb = 0;
+        await snapshot.RefreshAsync(ct);
+        Assert.Null(snapshot.OverflowPath);
+        Assert.False(File.Exists(path));
+        Assert.Null(await snapshot.TrySearchAsync(query.Vector, 1, null, ct));
+        config.VisualSearchMemoryMb = 32;
+        await snapshot.RefreshAsync(ct);
+        Assert.Equal(1025, snapshot.Count);
+        Assert.Equal(0, snapshot.DiskBlocks);
     }
 
     [Fact]

@@ -10,7 +10,8 @@ namespace Cove.Data.Services;
 public sealed class EmbeddingService(
     CoveContext db,
     IEnumerable<ITextEncoder> encoders,
-    IExtensionServiceExchange? serviceExchange = null) : IEmbeddingService, ITextEncoderRegistry
+    IExtensionServiceExchange? serviceExchange = null,
+    ExactVideoSearch? exactVideoSearch = null) : IEmbeddingService, ITextEncoderRegistry
 {
     // Text encoders arrive from two places: host registrations resolved through DI (the `encoders`
     // enumerable) and extension-published encoders surfaced through the cross-extension service
@@ -55,19 +56,60 @@ public sealed class EmbeddingService(
             return [];
 
         options ??= new EmbeddingSearchOptions();
+        if (options.HostIds is { Count: 0 })
+            return [];
         var dimensions = query.ToArray().Length;
 
         var embeddings = ApplyFilters(db.Embeddings.AsNoTracking(), options)
             .Where(embedding => embedding.Dim == dimensions);
 
-        if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true
-            && db.CanUseUnfilteredEmbeddingAnn(options.HostType))
+        var postgres = db.Database.IsNpgsql();
+        var unrestricted = db.CanUseUnfilteredEmbeddingAnn(options.HostType);
+        if (postgres && options.RankOnly)
+        {
+            if (unrestricted && exactVideoSearch != null && dimensions == 1024
+                && options.HostType == EmbeddingHostType.Video && options.Modality == EmbeddingModality.Visual
+                && options.Kind == EmbeddingKinds.VisualSemanticKind && options.KindFamily == EmbeddingKinds.VisualSemanticFamily
+                && options.SourceKey == "ext:ai.visual" && options.IsSemantic == true
+                && options.SectionIndex == null && options.HostId == null && options.ExcludeHostId == null
+                && db.Database.CurrentTransaction == null && System.Transactions.Transaction.Current == null
+                && (options.HostIds == null || options.HostIds.Count > 128))
+            {
+                var ranks = await exactVideoSearch.TrySearchAsync(query, k, options.HostIds?.ToArray(), cancellationToken);
+                if (ranks != null)
+                    return ranks;
+            }
+
+            // Keep all EF authorization predicates for restricted readers. Small host sets can
+            // use the host B-tree directly. Never load the entire vector collection into .NET.
+            var timeout = db.Database.GetCommandTimeout();
+            try
+            {
+                // A full fallback scan can take longer than the normal command deadline.
+                // Superseded searches and client disconnects still cancel through the token.
+                if (options.HostType == EmbeddingHostType.Video &&
+                    options.KindFamily == EmbeddingKinds.VisualSemanticFamily)
+                    db.Database.SetCommandTimeout(0);
+                var exact = await embeddings
+                    .Select(e => new RankRow
+                    {
+                        HostType = e.HostType, HostId = e.HostId, SectionIndex = e.SectionIndex,
+                        Distance = e.Vector.CosineDistance(query)
+                    })
+                    .OrderBy(e => e.Distance).ThenBy(e => e.HostId).ThenBy(e => e.SectionIndex)
+                    .Take(k).ToListAsync(cancellationToken);
+                return ToRanks(exact);
+            }
+            finally { db.Database.SetCommandTimeout(timeout); }
+        }
+
+        if (postgres && unrestricted)
         {
             try
             {
                 return await NpgsqlKnnAsync(query, k, options, dimensions, cancellationToken);
             }
-            catch
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
                 // Safety net: any issue with the cast/index path → the proven pgvector EF path (correct,
                 // just without the ANN index).
@@ -90,6 +132,20 @@ public sealed class EmbeddingService(
             .Take(k)
             .ToList();
     }
+
+    private sealed class RankRow
+    {
+        public EmbeddingHostType HostType { get; set; }
+        public int HostId { get; set; }
+        public int SectionIndex { get; set; }
+        public double Distance { get; set; }
+    }
+
+    private static List<EmbeddingSearchResult> ToRanks(IEnumerable<RankRow> rows)
+        => rows.Select(row => new EmbeddingSearchResult(new Embedding
+        {
+            HostType = row.HostType, HostId = row.HostId, SectionIndex = row.SectionIndex
+        }, SanitizeDistance((float)row.Distance))).ToList();
 
     // KNN via raw SQL with an explicit vector(N) cast on both column and parameter, so the planner can
     // use a matching partial HNSW index (the Vector column is untyped, so EF's "Vector" <=> q can't).

@@ -252,6 +252,7 @@ export function NumberField({
   min,
   max,
   description,
+  commitOnBlur = false,
 }: {
   label: string;
   value?: number;
@@ -259,15 +260,32 @@ export function NumberField({
   min?: number;
   max?: number;
   description?: string;
+  commitOnBlur?: boolean;
 }) {
   return (
     <SettingsField label={label} description={description}>
       <input
         type="number"
-        value={value ?? ""}
+        key={commitOnBlur ? value : undefined}
+        value={commitOnBlur ? undefined : value ?? ""}
+        defaultValue={commitOnBlur ? value : undefined}
         min={min}
         max={max}
-        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : undefined)}
+        onChange={commitOnBlur ? undefined : (event) => onChange(event.target.value ? Number(event.target.value) : undefined)}
+        onKeyDown={commitOnBlur ? (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        } : undefined}
+        onBlur={commitOnBlur ? (event) => {
+          const input = event.currentTarget;
+          if (!input.value || !input.validity.valid) {
+            input.value = String(value ?? "");
+            return;
+          }
+          if (input.valueAsNumber !== value) onChange(input.valueAsNumber);
+        } : undefined}
         className="themed-number-input w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
       />
     </SettingsField>
