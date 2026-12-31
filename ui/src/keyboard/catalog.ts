@@ -93,6 +93,13 @@ export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
   { id: "detail.gallery.images", group: "Gallery Detail", label: "Open images", defaultBindings: ["a"] },
   { id: "detail.gallery.videos", group: "Gallery Detail", label: "Open videos", defaultBindings: ["s"] },
   { id: "detail.fileInfo", group: "Detail Pages", label: "Open file information", defaultBindings: ["i"] },
+  {
+    id: "detail.video.save",
+    group: "Video Detail",
+    label: "Save video edits",
+    defaultBindings: ["Ctrl+s"],
+    allowInEditable: "modified",
+  },
   { id: "detail.video.details", group: "Video Detail", label: "Open details", defaultBindings: ["a"] },
   { id: "detail.video.segments", group: "Video Detail", label: "Open segments", defaultBindings: ["s"] },
   {

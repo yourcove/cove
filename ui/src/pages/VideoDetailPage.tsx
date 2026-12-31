@@ -1,3 +1,6 @@
+import { isPlainEscape } from "../keyboard/keybindings";
+import { useKeySequence } from "../hooks/useKeySequence";
+import { hasPageKeyboardOverlay } from "../utils/overlayState";
 import { VideoMergeEditor } from "../components/VideoMergeEditor";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
@@ -2586,10 +2589,22 @@ function VideoEditPanel({
       selectedPerformerIds,
     );
 
+  const saveDisabled = mutation.isPending || !customFieldsValid || groupsAwaitingPlacement.length > 0;
   const handleSave = () => {
+    if (saveDisabled) return;
     pendingSave.current = { values: currentValues, baseline };
     mutation.mutate(changedUpdateFields(baselinePayload, currentPayload));
   };
+
+  useKeySequence([
+    {
+      id: "detail.video.save",
+      keys: "Ctrl+s",
+      surface: "detail",
+      global: true,
+      action: handleSave,
+    },
+  ]);
 
   const setPerformerContextTagIds = (performerId: number, tagIds: number[]) => {
     setContextTagIdsByPerformer((current) => ({ ...current, [performerId]: Array.from(new Set(tagIds)) }));
@@ -2655,15 +2670,31 @@ function VideoEditPanel({
     "w-full bg-input border border-border rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-accent";
 
   return (
-    <div className="space-y-3">
+    <div
+      className="space-y-3"
+      onKeyDown={(event) => {
+        if (!isPlainEscape(event.nativeEvent)) return;
+        const target = event.target;
+        if (
+          !(target instanceof HTMLElement) ||
+          !event.currentTarget.contains(target) ||
+          !(target.isContentEditable || target.matches("input,textarea,select")) ||
+          hasPageKeyboardOverlay(target)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        target.blur();
+      }}
+    >
       <div className="grid grid-cols-2 gap-3">
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="title" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="title" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Title</span>
             <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
           </label>
         </FieldProvenanceHover>
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="date" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="date" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Date</span>
             <IsoDateInput value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
@@ -2671,7 +2702,7 @@ function VideoEditPanel({
         </FieldProvenanceHover>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="productionDate" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="productionDate" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Production Date</span>
             <IsoDateInput
@@ -2683,20 +2714,20 @@ function VideoEditPanel({
         </FieldProvenanceHover>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="code" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="code" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Studio Code</span>
             <input value={code} onChange={(e) => setCode(e.target.value)} className={inputCls} />
           </label>
         </FieldProvenanceHover>
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="director" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="director" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Director</span>
             <input value={director} onChange={(e) => setDirector(e.target.value)} className={inputCls} />
           </label>
         </FieldProvenanceHover>
       </div>
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="details" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="details" block editable>
         <label className="block space-y-1">
           <span className="text-xs text-secondary">Details</span>
           <textarea value={details} onChange={(e) => setDetails(e.target.value)} rows={3} className={inputCls} />
@@ -2720,13 +2751,13 @@ function VideoEditPanel({
           compact
         />
       ) : null}
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="studio" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="studio" block editable>
         <div className="space-y-1">
           <span className="text-xs text-secondary">Studio</span>
           <StudioSelector value={studioId} onChange={setStudioId} placeholder="Search studios..." />
         </div>
       </FieldProvenanceHover>
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="urls" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="urls" block editable>
         <div className="space-y-1">
           <span className="text-xs text-secondary">URLs</span>
           <StringListEditor
@@ -2759,7 +2790,7 @@ function VideoEditPanel({
       </div>
 
       {/* Performers */}
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="performers" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="performers" block editable>
         <div className="space-y-1">
           <span className="text-xs text-secondary">Performers</span>
           <EntityReferenceMultiSelector
@@ -2887,7 +2918,7 @@ function VideoEditPanel({
         </button>
         <button
           onClick={handleSave}
-          disabled={mutation.isPending || !customFieldsValid || groupsAwaitingPlacement.length > 0}
+          disabled={saveDisabled}
           className={`px-4 py-2 text-sm ${saveButtonTone(hasChanges)} rounded disabled:opacity-50`}
         >
           {mutation.isPending ? "Saving…" : "Save"}
