@@ -77,6 +77,13 @@ export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
   { id: "list.page.last", group: "List Pages", label: "Last page", defaultBindings: ["Mod+End"] },
   { id: "list.filters", group: "List Pages", label: "Filters", defaultBindings: ["f"] },
   { id: "list.savedFilters", group: "List Pages", label: "Saved filters", defaultBindings: ["Shift+f"] },
+  {
+    id: "list.saveFilter",
+    group: "List Pages",
+    label: "Save current filter",
+    defaultBindings: ["Ctrl+s"],
+    allowInEditable: "modified",
+  },
   { id: "list.zoom.in", group: "List Pages", label: "Zoom in", defaultBindings: ["+"], repeatable: true },
   { id: "list.zoom.out", group: "List Pages", label: "Zoom out", defaultBindings: ["-"], repeatable: true },
   { id: "detail.back", group: "Detail Pages", label: "Go back", defaultBindings: ["b"] },

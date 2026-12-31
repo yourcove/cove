@@ -1,3 +1,7 @@
+import { savedFilters } from "../api/client";
+import type { FindFilter } from "../api/types";
+import { SavedFilterMenu } from "../components/SavedFilterMenu";
+import { editableComposition } from "../utils/savedFilterComposition";
 import { MainContent } from "../components/MainContent";
 import { InteractiveRating } from "../components/Rating";
 import { BatchDownloadOptionsDialog } from "../components/BatchDownloadOptionsDialog";
@@ -7,7 +11,7 @@ import { WallMediaCard } from "../components/WallMediaCard";
 import { VirtualizedWallColumns } from "../components/VirtualizedEntityLayouts";
 import { RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -134,6 +138,90 @@ describe("Keyboard navigation", () => {
     expect(save).toHaveBeenCalledTimes(2);
     expect(filters).toHaveBeenCalledOnce();
   });
+
+  it("saves pending list search text before the debounce expires", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(["saved-filters", "videos"], []);
+    function SearchPage() {
+      const [filter, setFilter] = useState<FindFilter>({ page: 1, q: "previous" });
+      return (
+        <ListPage
+          title="Videos"
+          savedFilterScope="videos"
+          filter={filter}
+          totalCount={0}
+          isLoading={false}
+          onFilterChange={setFilter}
+        >
+          <div />
+        </ListPage>
+      );
+    }
+    const create = vi.spyOn(savedFilters, "create").mockImplementation(() => new Promise(() => {}));
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <RouteRegistryProvider>
+            <KeyboardShortcutProvider>
+              <SearchPage />
+            </KeyboardShortcutProvider>
+          </RouteRegistryProvider>
+        </QueryClientProvider>,
+      );
+      const search = screen.getByLabelText("Search list");
+      search.focus();
+      fireEvent.change(search, { target: { value: "  new request  " } });
+      fireEvent.keyDown(search, { key: "s", metaKey: true });
+      const name = screen.getByLabelText("Filter name");
+      fireEvent.change(name, { target: { value: "Test" } });
+      fireEvent.keyDown(name, { key: "Enter" });
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      expect(JSON.parse(create.mock.calls[0][0].findFilter ?? "{}")).toMatchObject({ q: "new request" });
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it("saves from list search and keeps combination shortcuts inside the saved filters dialog", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(
+      ["saved-filters", "videos"],
+      [
+        { id: 1, mode: "videos", name: "One", findFilter: '{"q":"sample"}' },
+        { id: 2, mode: "videos", name: "Two", findFilter: "{}" },
+      ],
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <KeyboardShortcutProvider>
+          <input aria-label="Search list" />
+          <SavedFilterMenu
+            mode="videos"
+            currentFilter={{ page: 1 }}
+            onApplyFilter={vi.fn()}
+            composition={editableComposition({})}
+          />
+        </KeyboardShortcutProvider>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText("Search list"));
+    await user.keyboard("{Control>}s{/Control}");
+    expect(screen.getByLabelText("Filter name")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.getByLabelText("Search saved filters")).toHaveFocus();
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(screen.getByLabelText("Filter name")).toHaveFocus();
+    await user.keyboard("{Escape}{Tab}{ArrowDown}{ArrowRight}");
+    expect(screen.getByRole("button", { name: 'Actions for saved filter "Two"' })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{ArrowRight}");
+    expect(screen.getByRole("button", { name: 'Add "One" to combination' })).toHaveFocus();
+    await user.keyboard("{Enter}{Control>}s{/Control}");
+    expect(screen.queryByLabelText("Filter name")).not.toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByLabelText("Combine included filters")).toHaveFocus();
+  });
+
   it("keeps the selection behind a batch download overlay", async () => {
     const { user } = setupResults();
     await user.keyboard("gr ");

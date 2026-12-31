@@ -1,3 +1,4 @@
+import { normalizeShortcutEvent } from "../keyboard/keybindings";
 import { useKeySequence } from "../hooks/useKeySequence";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import {
@@ -142,6 +143,8 @@ interface SavedFilterMenuProps {
   currentFilter: FindFilter;
   currentObjectFilter?: Record<string, unknown>;
   currentUIOptions?: SavedFilterUIOptions;
+  /** Submit any pending list search before the user names the filter. */
+  onBeginSave?: () => void;
   onApplyFilter: (filter: FindFilter) => void;
   onApplyObjectFilter?: (filter: Record<string, unknown>) => void;
   onApplyUIOptions?: (options: SavedFilterUIOptions) => void;
@@ -153,11 +156,13 @@ const NO_CRITERIA: CriterionDefinition[] = [];
 
 function SavedFilterName({
   id,
+  tabIndex,
   name,
   label,
   onClick,
 }: {
-  id?: string;
+  id: string;
+  tabIndex: number;
   name: string;
   label?: ReactNode;
   onClick: () => void;
@@ -202,6 +207,9 @@ function SavedFilterName({
       <button
         ref={buttonRef}
         id={id}
+        tabIndex={tabIndex}
+        data-filter-nav
+        data-filter-name
         onClick={onClick}
         onPointerEnter={showTooltipIfTruncated}
         onPointerLeave={hideTooltip}
@@ -232,6 +240,51 @@ function SavedFilterName({
   );
 }
 
+// The list has one Tab stop. Vertical arrows visit filters and collapsed groups.
+// Left from a name reaches its group. Right reaches the row's available actions.
+function navigateSavedFilters(event: ReactKeyboardEvent<HTMLDivElement>) {
+  if (
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.altKey ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey
+  )
+    return;
+  const button = event.target;
+  if (!(button instanceof HTMLButtonElement) || !button.hasAttribute("data-filter-nav")) return;
+  const key = event.key;
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
+  event.preventDefault();
+  const group = button.closest('[role="group"]')?.querySelector<HTMLButtonElement>("[data-filter-group]:enabled");
+  const row = button.closest("[data-saved-filter-id]");
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    const right = key === "ArrowRight";
+    if (button === group) {
+      if ((button.ariaExpanded === "true") !== right) button.click();
+      else if (right) button.parentElement?.querySelector<HTMLButtonElement>("[data-filter-name]")?.focus();
+      return;
+    }
+    const cells = Array.from(row?.querySelectorAll<HTMLButtonElement>("[data-filter-nav]:enabled") ?? []);
+    const index = cells.indexOf(button);
+    if (index >= 0) (cells[index + (right ? 1 : -1)] ?? (right ? null : group))?.focus();
+    return;
+  }
+
+  const entries = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-filter-name], [data-filter-group]:enabled"),
+  );
+  const current = row?.querySelector<HTMLButtonElement>("[data-filter-name]") ?? button;
+  const down = key === "ArrowDown" || key === "Home";
+  if (!down) entries.reverse();
+  const start = key === "Home" || key === "End" ? 0 : entries.indexOf(current) + 1;
+  entries
+    .slice(start)
+    .find((entry) => entry.ariaExpanded !== "true")
+    ?.focus();
+}
+
 function revealActions(node: HTMLDivElement | null) {
   node?.scrollIntoView?.({ block: "nearest" });
 }
@@ -248,6 +301,7 @@ export function SavedFilterMenu({
   currentFilter,
   currentObjectFilter,
   currentUIOptions,
+  onBeginSave,
   onApplyFilter,
   onApplyObjectFilter,
   onApplyUIOptions,
@@ -287,6 +341,8 @@ export function SavedFilterMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [listFocus, setListFocus] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const focusRenameInputRef = useRef(false);
   const idPrefix = useId();
@@ -337,16 +393,23 @@ export function SavedFilterMenu({
   };
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // The standalone shortcut listener runs on window after this dialog.
+    if (normalizeShortcutEvent(event.nativeEvent) === "Ctrl+s" && !event.repeat) return;
     event.stopPropagation();
     if (event.nativeEvent.isComposing || confirmation) return;
     if (event.key === "Escape") {
       if (actions != null) {
         panelRef.current?.querySelector<HTMLButtonElement>("[data-actions-trigger][aria-expanded=true]")?.focus();
         setActions(null);
+      } else if (showSave) {
+        setShowSave(false);
+        focusDialog();
       } else closeMenu();
     }
     if (event.key !== "Tab") return;
-    const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled");
+    const controls = event.currentTarget.querySelectorAll<HTMLElement>(
+      "button:enabled:not([tabindex='-1']),input:enabled,select:enabled",
+    );
     const first = controls[0];
     const last = controls[controls.length - 1];
     if (document.activeElement === event.currentTarget || document.activeElement === (event.shiftKey ? first : last)) {
@@ -367,6 +430,7 @@ export function SavedFilterMenu({
       setQuery("");
       setActiveId(null);
       setRenamingId(null);
+      setListFocus(null);
     } else {
       // Another menu for the same mode may have collapsed or expanded groups since this one was last open.
       setCollapsedGroups(readCollapsedSavedFilterGroups(mode));
@@ -459,12 +523,16 @@ export function SavedFilterMenu({
   const highlightedIndex = activeIndex >= 0 ? activeIndex : searching && selectableFilters.length > 0 ? 0 : -1;
   const highlightedId = highlightedIndex >= 0 ? selectableFilters[highlightedIndex].id : null;
 
+  const entryId = highlightedId ?? selectableFilters[0]?.id;
+  const tabStop = listFocus ?? (entryId != null ? filterButtonId(entryId) : idPrefix + "-group-0");
+  const navButton = (id: string) => ({ id, "data-filter-nav": true, tabIndex: tabStop === id ? 0 : -1 });
+
   function focusDialog() {
     (prefersTouch() ? closeRef : searchRef).current?.focus({ preventScroll: true });
   }
   useEffect(() => {
-    if (open) focusDialog();
-  }, [open]);
+    if (open && !showSave) focusDialog();
+  }, [open, showSave]);
 
   useEffect(() => {
     if (highlightedId == null) return;
@@ -482,6 +550,7 @@ export function SavedFilterMenu({
   };
 
   const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (selectableFilters.length === 0) return;
@@ -576,6 +645,46 @@ export function SavedFilterMenu({
   const hasDuplicateName =
     !!normalizedSaveName && !!filters?.some((filter) => filter.name.trim().toLocaleLowerCase() === normalizedSaveName);
 
+  const canCreate = Boolean(normalizedSaveName) && !hasDuplicateName && !createMut.isPending;
+  const createFilter = () => {
+    if (canCreate) createMut.mutate();
+  };
+  const beginSave = () => {
+    onBeginSave?.();
+    setActions(null);
+    setShowSave(true);
+    setOpen(true);
+  };
+  const canSaveCurrent = !draft && !applied.length;
+  const handleSaveShortcut = () => {
+    const rename = filters?.find((filter) => filter.id === renamingId);
+    if (
+      rename &&
+      document.activeElement?.closest<HTMLElement>("[data-saved-filter-id]")?.dataset.savedFilterId ===
+        String(rename.id)
+    ) {
+      commitRename(rename);
+      return;
+    }
+    if (!canSaveCurrent) return;
+    if (showSave) {
+      if (document.activeElement === nameRef.current) createFilter();
+      else nameRef.current?.focus();
+    } else beginSave();
+  };
+  useKeySequence(
+    [
+      {
+        id: "list.saveFilter",
+        keys: "Ctrl+s",
+        surface: open ? "overlay" : "list",
+        global: true,
+        action: handleSaveShortcut,
+      },
+    ],
+    !transferOpen && !confirmation && (canSaveCurrent || renamingId != null),
+  );
+
   const chooseFilter = (filter: SavedFilter) => {
     if (draft) {
       const group = sources.get(filter.id);
@@ -648,6 +757,7 @@ export function SavedFilterMenu({
       <div key={f.id} data-saved-filter-id={f.id} className={rowClassName}>
         <SavedFilterName
           id={filterButtonId(f.id)}
+          tabIndex={tabStop === filterButtonId(f.id) ? 0 : -1}
           name={f.name}
           label={highlightSavedFilterMatch(label, query)}
           onClick={() => chooseFilter(f)}
@@ -656,6 +766,7 @@ export function SavedFilterMenu({
           <button
             type="button"
             className="shrink-0 rounded-md p-2.5 text-muted hover:bg-card hover:text-accent aria-pressed:text-accent disabled:opacity-40"
+            {...navButton(filterButtonId(f.id) + "-combine")}
             disabled={!group}
             aria-pressed={picked}
             title={
@@ -675,6 +786,7 @@ export function SavedFilterMenu({
           <button
             type="button"
             data-actions-trigger
+            {...navButton(filterButtonId(f.id) + "-actions")}
             aria-label={`Actions for saved filter "${f.name}"`}
             aria-expanded={actions === f.id}
             className="shrink-0 rounded-md p-2.5 text-muted hover:bg-card hover:text-foreground"
@@ -802,6 +914,7 @@ export function SavedFilterMenu({
                   placeholder="Search saved filters…"
                   aria-label="Search saved filters"
                   aria-controls={listId}
+                  aria-describedby={listId + "-hint"}
                   aria-activedescendant={highlightedId != null ? filterButtonId(highlightedId) : undefined}
                   autoComplete="off"
                   spellCheck={false}
@@ -819,12 +932,28 @@ export function SavedFilterMenu({
               </label>
 
               {/* Existing filters */}
-              <div ref={listRef} id={listId} className="min-h-16 flex-1 overflow-y-auto overscroll-contain px-3 pb-2">
+              <p id={listId + "-hint"} className="mx-4 mb-2 text-xs text-muted">
+                Tab to the list. Use ↑ ↓ to browse, ← → for groups and actions, and Enter to choose.
+              </p>
+              <div
+                ref={listRef}
+                id={listId}
+                className="min-h-16 flex-1 overflow-y-auto overscroll-contain px-3 pb-2"
+                onKeyDown={navigateSavedFilters}
+                onFocusCapture={(event) => {
+                  const target = event.target;
+                  if (!target.hasAttribute("data-filter-nav")) return;
+                  setListFocus(target.id);
+                  if (target.hasAttribute("data-filter-name"))
+                    setActiveId(Number(target.closest<HTMLElement>("[data-saved-filter-id]")?.dataset.savedFilterId));
+                }}
+                onBlurCapture={() => setListFocus(null)}
+              >
                 {(!filters || filters.length === 0) && <p className="px-3 py-2 text-xs text-muted">No saved filters</p>}
                 {searching && matchCount === 0 && !!filters?.length && (
                   <p className="px-3 py-2 text-xs text-muted">No saved filters match</p>
                 )}
-                {sections.map((section) => {
+                {sections.map((section, index) => {
                   const collapsed = section.group != null && isCollapsed(section.group);
                   return (
                     <div
@@ -840,6 +969,8 @@ export function SavedFilterMenu({
                       {section.group != null && (
                         <button
                           type="button"
+                          data-filter-group
+                          {...navButton(idPrefix + "-group-" + index)}
                           onClick={() => toggleGroup(section.group!)}
                           disabled={searching}
                           aria-expanded={!collapsed}
@@ -1023,18 +1154,15 @@ export function SavedFilterMenu({
                     <div className="flex gap-1">
                       <input
                         type="text"
+                        ref={nameRef}
                         value={saveName}
                         onChange={(e) => {
                           setSaveName(e.target.value);
                           createMut.reset();
                         }}
-                        onKeyDown={(e) =>
-                          e.key === "Enter" &&
-                          !e.nativeEvent.isComposing &&
-                          normalizedSaveName &&
-                          !hasDuplicateName &&
-                          createMut.mutate()
-                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.repeat) createFilter();
+                        }}
                         aria-label="Filter name"
                         placeholder="Filter name..."
                         className="min-w-0 flex-1 rounded border border-border bg-card/70 px-2 py-1 text-xs text-foreground focus:outline-none focus:border-accent placeholder:text-muted"
@@ -1051,8 +1179,8 @@ export function SavedFilterMenu({
                         Cancel
                       </button>
                       <button
-                        onClick={() => normalizedSaveName && !hasDuplicateName && createMut.mutate()}
-                        disabled={!normalizedSaveName || hasDuplicateName || createMut.isPending}
+                        onClick={createFilter}
+                        disabled={!canCreate}
                         aria-label="Create saved filter"
                         className="px-2 py-1 rounded text-xs bg-accent text-white hover:bg-accent-hover disabled:opacity-60"
                       >
@@ -1106,10 +1234,7 @@ export function SavedFilterMenu({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => {
-                          setActions(null);
-                          setShowSave(true);
-                        }}
+                        onClick={beginSave}
                         className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 font-medium text-white hover:bg-accent-hover"
                       >
                         <Save className="size-4" />

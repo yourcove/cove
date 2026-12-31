@@ -1,10 +1,11 @@
 import { Search, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { toolbarControlClass } from "./listToolbarStyles";
 
 export type ListSearchCommitSource = "debounce" | "submit" | "clear";
 
 interface ListSearchControlProps {
+  ref?: Ref<HTMLFormElement>;
   query?: string;
   onFocusResults?: () => void;
   onQueryChange: (query: string | undefined, source: ListSearchCommitSource) => void;
@@ -18,6 +19,7 @@ interface ListSearchControlProps {
 const LIST_SEARCH_DEBOUNCE_MS = 350;
 
 export function ListSearchControl({
+  ref,
   query,
   onFocusResults,
   onQueryChange,
@@ -70,6 +72,7 @@ export function ListSearchControl({
 
   return (
     <form
+      ref={ref}
       onSubmit={(event) => {
         event.preventDefault();
         commitSearch(searchText, "submit");

@@ -421,6 +421,7 @@ export function ListPage({
   );
 
   const perPage = filter.perPage ?? 25;
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
   const infinitePageSize = allowInfinitePageSize && (perPage === 0 || infinitePageSizeOnly);
@@ -937,6 +938,7 @@ export function ListPage({
             <div className="list-page-controls flex min-w-0 flex-1 basis-0 flex-wrap items-center gap-2 max-sm:contents lg:flex-initial">
               {/* Search */}
               <ListSearchControl
+                ref={searchFormRef}
                 query={filter.q}
                 onFocusResults={jumpToResults}
                 onQueryChange={handleSearchChange}
@@ -960,6 +962,7 @@ export function ListPage({
               {/* Saved filters */}
               {resolvedSavedFilterScope && (
                 <SavedFilterMenu
+                  onBeginSave={() => searchFormRef.current?.requestSubmit()}
                   mode={resolvedSavedFilterScope}
                   currentFilter={filter}
                   currentObjectFilter={objectFilter}

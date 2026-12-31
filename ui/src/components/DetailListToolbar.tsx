@@ -239,6 +239,7 @@ export function DetailListToolbar({
   const start = totalCount > 0 ? (infinitePageSize ? 1 : (clampedPage - 1) * effectivePerPage + 1) : 0;
   const end = infinitePageSize ? totalCount : Math.min(clampedPage * effectivePerPage, totalCount);
   // Sort displaced by a relevance search, restored when the query is cleared.
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
   useResultEscape(selectedCount && (displayMode == null || displayMode === "grid") ? onSelectNone : undefined);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
@@ -383,6 +384,7 @@ export function DetailListToolbar({
           {vrListSource && onNavigate ? <ViewInVrButton source={vrListSource} onNavigate={onNavigate} /> : null}
           {showSearch && (
             <ListSearchControl
+              ref={searchFormRef}
               query={filter.q}
               onQueryChange={handleSearchChange}
               placeholder="Search…"
@@ -456,6 +458,7 @@ export function DetailListToolbar({
 
           {filterMode ? (
             <SavedFilterMenu
+              onBeginSave={() => searchFormRef.current?.requestSubmit()}
               mode={filterMode}
               defaultFilterKey={filterDefaultKey}
               criteria={criteriaDefinitions}
