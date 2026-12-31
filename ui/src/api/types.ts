@@ -3590,6 +3590,7 @@ export interface VideoMatchResult {
   runId: string;
   evaluatedAt: string;
   outcome: string;
+  runOutcome?: string;
   bestConfidence?: number;
   threshold: number;
   appliedSource?: string;

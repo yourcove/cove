@@ -746,6 +746,19 @@ describe("Tagger rows from stored Research results", () => {
     expect(api.importRecord.mock.calls[0][1]).toMatchObject({ videoId: "found", replacesLinks: [linkedRecord] });
   });
 
+  it("requires a search after undoing Keep the link on a reloaded legacy result", async () => {
+    renderRows([{ ...questioned({ rejected: true }), outcome: "NoCandidates", runOutcome: "LinkQuestioned" }]);
+
+    await userEvent.click(screen.getByRole("button", { name: /1 other match/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByRole("button", { name: "Adjust…" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Apply( \d+ changes?)?$/ })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search query...")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Keep the link" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply 0 on this page" })).toBeDisabled();
+  });
+
   it("does not apply another match of a questioned video, which replaces no link", async () => {
     renderRows([questioned({ replacesLinks: [linkedRecord] }, [candidate(SECOND, "third", 0.3)])]);
     await userEvent.click(screen.getByRole("button", { name: /1 other match/ }));

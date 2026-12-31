@@ -134,6 +134,7 @@ public sealed class VideoResearchResultTests
         var result = await evidence.GetResultAsync(1, Ct);
         // Only what is on the video is left, so nothing waits for a person.
         Assert.Equal(VideoMatchOutcomes.NoCandidates, result!.Outcome);
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, result.RunOutcome);
         Assert.True(result.Candidates.Single(candidate => candidate.Id == "linked").Linked);
         Assert.Equal(VideoMatchOutcomes.Applied, (await evidence.GetResultAsync(2, Ct))!.Outcome);
     }

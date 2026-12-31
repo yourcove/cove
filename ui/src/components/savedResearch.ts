@@ -55,7 +55,7 @@ export const replacesQuestionedLink = (match?: Pick<SavedMatch, "saved" | "repla
  * ruled out keeps its outcome when the person takes that back.
  */
 export const isLinkQuestioned = (result: VideoMatchResult, matches: SavedMatch[]) =>
-  result.outcome === "LinkQuestioned" || matches.some(replacesQuestionedLink);
+  (result.runOutcome ?? result.outcome) === "LinkQuestioned" || matches.some(replacesQuestionedLink);
 
 /**
  * Why Apply all leaves the video's stored result alone; undefined when the choice at any threshold is

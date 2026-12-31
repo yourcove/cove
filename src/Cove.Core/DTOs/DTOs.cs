@@ -2469,6 +2469,8 @@ public record VideoMatchResultDto
     public string RunId { get; init; } = string.Empty;
     public DateTime EvaluatedAt { get; init; }
     public string Outcome { get; init; } = string.Empty;
+    /// <summary>The original outcome when rejections changed the displayed outcome.</summary>
+    public string? RunOutcome { get; init; }
     public double? BestConfidence { get; init; }
     /// <summary>The confidence a candidate had to reach in that run, 0 to 1.</summary>
     public double Threshold { get; init; }

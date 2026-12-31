@@ -390,6 +390,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         RunId = result.RunId,
         EvaluatedAt = result.EvaluatedAt,
         Outcome = result.Outcome,
+        RunOutcome = result.RunOutcome,
         BestConfidence = result.BestConfidence,
         Threshold = result.Threshold,
         Candidates = JsonSerializer.Deserialize<List<VideoMatchResultCandidateDto>>(result.CandidatesJson, JsonOptions) ?? [],
