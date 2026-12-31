@@ -6095,3 +6095,37 @@ describe("FilterDialog", () => {
     });
   });
 });
+
+it("applies sanitized custom sections alongside an advanced expression", () => {
+  const onApply = vi.fn();
+  const section = {
+    id: "custom",
+    filterKey: "customFieldCriteria",
+    label: "Custom Fields",
+    defaultValue: [],
+    isActive: Array.isArray,
+    sanitize: () => ["normalized"],
+    renderEditor: () => null,
+  };
+  renderWithQueryClient(
+    <FilterDialog
+      open
+      onClose={vi.fn()}
+      criteria={VIDEO_CRITERIA}
+      customSections={[section]}
+      onApply={onApply}
+      activeFilter={{
+        customFieldCriteria: ["draft"],
+        _filterExpression: {
+          operator: "OR",
+          children: [
+            { filter: { titleCriterion: { modifier: "EQUALS", value: "a" } } },
+            { filter: { titleCriterion: { modifier: "EQUALS", value: "b" } } },
+          ],
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ customFieldCriteria: ["normalized"] }));
+});
