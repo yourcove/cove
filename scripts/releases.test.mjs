@@ -12,6 +12,7 @@ const check = (tag) =>
 
 test("index matches articles and the release body works outside Cove", () => {
   const notes = check("v1.9.0");
+  assert.match(notes, /Duplicate Finder/);
   assert.match(notes, /docs\/releases\/1\.9\.0\.md/);
   assert.doesNotMatch(notes, /#try-|assets\//);
   assert.throws(() => check("v0.0.0"), /Missing release article/);
