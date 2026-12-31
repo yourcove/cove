@@ -1373,7 +1373,7 @@ export function VideoCard({
   onQuickView?: () => void;
 }) {
   const appConfig = useOptionalAppConfig();
-  const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
+  const file = video.files.find((candidate) => candidate.id === video.primaryFileId) ?? video.files[0];
   const clipDuration =
     typeof video.clipStartSec === "number" && typeof video.clipEndSec === "number"
       ? Math.max(0, video.clipEndSec - video.clipStartSec)
@@ -1492,7 +1492,7 @@ interface VideoTileProps {
 }
 
 export function VideoTile({ video, onClick }: VideoTileProps) {
-  const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
+  const file = video.files.find((candidate) => candidate.id === video.primaryFileId) ?? video.files[0];
   const clipDuration =
     typeof video.clipStartSec === "number" && typeof video.clipEndSec === "number"
       ? Math.max(0, video.clipEndSec - video.clipStartSec)
