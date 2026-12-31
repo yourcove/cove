@@ -370,6 +370,22 @@ public sealed partial class CoveClient
             $"POST {requestUri} returned {(int)response.StatusCode} ({response.StatusCode}). Response: {body}");
     }
 
+    public async Task<FaceIdentificationDto> IdentifyFacesAsync(
+        byte[] jpeg,
+        bool includeAnnotatedImage,
+        CancellationToken cancellationToken = default)
+    {
+        const string requestUri = "/api/faces/identify";
+        using var content = new MultipartFormDataContent();
+        using var image = new ByteArrayContent(jpeg);
+        image.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        content.Add(image, "image", "portrait.jpg");
+        content.Add(new StringContent(includeAnnotatedImage.ToString()), "includeAnnotatedImage");
+
+        using var response = await _client.PostAsync(requestUri, content, cancellationToken);
+        return await ApiResponse.ReadAsync<FaceIdentificationDto>(response, $"POST {requestUri}", cancellationToken);
+    }
+
     public async Task UploadFaceImageAsync(
         FaceDto face,
         byte[] image,

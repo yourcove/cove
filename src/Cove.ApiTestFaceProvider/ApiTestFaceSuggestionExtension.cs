@@ -91,7 +91,10 @@ public sealed class ApiTestFaceSuggestionExtension : CoveExtensionBase, IStatefu
     }
 
     public override void ConfigureServices(IServiceCollection services, Cove.Plugins.ExtensionContext context)
-        => services.AddSingleton<IFaceSuggester, PlannedFaceSuggester>();
+    {
+        services.AddSingleton<IFaceSuggester, PlannedFaceSuggester>();
+        services.AddSingleton<IFaceIdentificationProvider, UnknownFaceProvider>();
+    }
 
     public override async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
@@ -105,6 +108,7 @@ public sealed class ApiTestFaceSuggestionExtension : CoveExtensionBase, IStatefu
         }
 
         PublishContributions<IFaceSuggester>(services);
+        PublishContributions<IFaceIdentificationProvider>(services);
     }
 
     public override Task OnInstallAsync(IServiceProvider services, CancellationToken ct = default)
@@ -247,6 +251,16 @@ public sealed record ApiTestExternalLoginBrowser(string BrowserBinding);
 public sealed record ApiTestExternalLoginCompletionRequest(
     string BrowserBinding,
     ApiTestExternalIdentityRequest Identity);
+
+internal sealed class UnknownFaceProvider : IFaceIdentificationProvider
+{
+    public Task<IReadOnlyList<FaceProbe>> IdentifyAsync(
+        Stream jpeg, int width, int height, double? minSimilarity, CancellationToken ct)
+    {
+        var box = new FaceBox(width / 4, height / 4, width / 2, height / 2);
+        return Task.FromResult<IReadOnlyList<FaceProbe>>([new FaceProbe(0.95, box, [])]);
+    }
+}
 
 internal sealed class PlannedFaceSuggester(IConfiguration configuration) : IFaceSuggester
 {
