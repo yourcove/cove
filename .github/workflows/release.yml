@@ -263,6 +263,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '^26.15.1'
+      - run: node scripts/releases.mjs preflight "$GITHUB_REF_NAME" > /dev/null
+
       - name: Check release version and lineage
         id: check
         env:
@@ -520,18 +525,18 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           echo "VERSION=${TAG#v}" >> $GITHUB_OUTPUT
 
-      - name: Extract changelog entry for this version
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '^26.15.1'
+      - name: Prepare release article
         id: changelog
         run: |
-          VERSION="${{ steps.version.outputs.VERSION }}"
+          node scripts/releases.mjs preflight "$GITHUB_REF_NAME" > notes.md
+          delimiter="$(uuidgen)"
           {
-            echo 'CHANGELOG<<EOF'
-            awk -v ver="$VERSION" '
-              index($0, "## [" ver "]") == 1 { found=1; print; next }
-              found && /^## \[/ { exit }
-              found { print }
-            ' CHANGELOG.md
-            echo 'EOF'
+            echo "CHANGELOG<<$delimiter"
+            cat notes.md
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
       - name: Generate combined checksums
@@ -550,13 +555,13 @@ jobs:
           --channel "$CHANNEL"
           --assets-dir release-files
           --migrations-dir src/Cove.Data/Migrations
-          --changelog CHANGELOG.md
+          --notes-file notes.md
           --notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
           --output release-files/cove-release.json
 
       - uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
+          generate_release_notes: false
           prerelease: ${{ needs.check-version.outputs.is_stable != 'true' }}
           make_latest: ${{ needs.check-version.outputs.is_latest == 'true' }}
           files: release-files/*

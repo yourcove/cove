@@ -5,8 +5,7 @@ COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY ui/ ./
 RUN mkdir -p /build/src/Cove.Api/wwwroot
-# Changelog lives at repo root and is imported by the UI build (src/data/changelog.ts).
-COPY CHANGELOG.md /build/CHANGELOG.md
+COPY docs/releases/ /build/docs/releases/
 # Shared feature guides are consumed by both the UI manual and documentation site.
 COPY docs/feature-guides/ /build/docs/feature-guides/
 RUN npm run build

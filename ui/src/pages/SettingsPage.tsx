@@ -56,7 +56,7 @@ import {
   usersApi,
   entityEngagement,
 } from "../api/client";
-import { recentChangelog } from "../data/changelog";
+import { visibleReleases, releaseTitle, releaseUrl } from "../data/changelog";
 import type {
   ExternalIdentityLinkRow,
   ScanOptions,
@@ -4941,24 +4941,33 @@ export function SettingsPage() {
               </div>
             </SectionCard>
 
-            <SectionCard title="Release History" description="Recent releases and what changed.">
-              <div className="space-y-6">
-                {recentChangelog(3).map((entry) => (
-                  <div key={entry.version} className="border-l-2 border-accent pl-4">
-                    <h3 className="text-lg font-semibold text-foreground">v{entry.version}</h3>
-                    <p className="text-xs text-muted mt-1">
-                      {entry.date}
-                      {entry.summary ? ` — ${entry.summary}` : ""}
-                    </p>
-                    <ul className="mt-3 space-y-2 text-sm text-secondary">
-                      {entry.highlights.map((highlight, index) => (
-                        <li key={index} className="flex items-start gap-2">
-                          <span className="text-emerald-400 mt-0.5">•</span> {highlight}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+            <SectionCard title="What’s new" description="Explore recent releases and try examples in your library.">
+              <div className="divide-y divide-border">
+                {visibleReleases(status?.version)
+                  .slice(0, 3)
+                  .map((entry) => (
+                    <a key={entry.version} href={releaseUrl(entry.version)} className="group block py-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-semibold text-foreground">{releaseTitle(entry.version)}</h3>
+                        {entry.version === "next" ? (
+                          <span className="rounded bg-accent/15 px-2 py-1 text-xs text-accent">In development</span>
+                        ) : (
+                          <time className="text-xs text-muted">{entry.date}</time>
+                        )}
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-secondary">{entry.summary}</p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {entry.highlights.map((h) => (
+                          <span key={h} className="rounded bg-surface px-2 py-1 text-xs text-secondary">
+                            {h}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="mt-3 inline-block text-sm font-medium text-accent group-hover:underline">
+                        {entry.version === "next" ? "Preview upcoming changes" : "Read release notes"} →
+                      </span>
+                    </a>
+                  ))}
               </div>
             </SectionCard>
           </>

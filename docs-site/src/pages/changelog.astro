@@ -1,6 +1,8 @@
 ---
+import { getCollection } from "astro:content";
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import { COVE_RELEASES, COVE_RELEASES_LATEST } from '../lib/site';
+const articles = (await getCollection("docs", entry => entry.id.startsWith("docs/releases/"))).sort((a,b) => b.id.localeCompare(a.id,"en",{numeric:true}));
 ---
 
 <MarketingLayout
@@ -20,6 +22,16 @@ import { COVE_RELEASES, COVE_RELEASES_LATEST } from '../lib/site';
       </div>
     </div>
   </section>
+
+  <section class="marketing-section">
+    <div class="marketing-section-inner info-grid">
+      {articles.map(({id,data}) => <article class="info-card">
+        <h2><a href={import.meta.env.BASE_URL.replace(/\/$/, "") + "/" + id + "/"}>{data.title}</a></h2>
+        <p>{data.description}</p>
+      </article>)}
+    </div>
+  </section>
+
 
   <section class="marketing-section">
     <div class="marketing-section-inner info-grid">

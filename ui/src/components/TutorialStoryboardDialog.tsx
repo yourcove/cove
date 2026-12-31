@@ -437,6 +437,9 @@ export function TutorialStoryboardDialog({
               </h2>
             </div>
           </div>
+          <a className="ml-auto shrink-0 text-sm text-accent hover:underline" href="/releases">
+            What’s new
+          </a>
           <button
             type="button"
             onClick={markCompleteAndClose}
