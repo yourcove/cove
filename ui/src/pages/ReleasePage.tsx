@@ -1,7 +1,9 @@
+import { createPortal } from "react-dom";
 import { useRef } from "react";
 import Markdown from "react-markdown";
 import { useAuth } from "../auth/AuthContext";
-import { releases, releaseUrl } from "../data/changelog";
+import { useAppConfig } from "../state/AppConfigContext";
+import { visibleReleases, releaseTitle, releaseUrl } from "../data/changelog";
 import { documentAction } from "../data/documentActions";
 
 const images = import.meta.glob<string>("../../../docs/feature-guides/assets/*", {
@@ -21,16 +23,19 @@ function Screenshot({ src, alt }: { src: string; alt: string }) {
         <img src={src} alt={alt} loading="lazy" className="mx-auto max-h-96 object-contain" />
         <span className="block p-2 text-xs text-secondary">{alt} · Enlarge</span>
       </button>
-      <dialog
-        ref={ref}
-        aria-label={alt}
-        className="m-auto max-h-[95dvh] max-w-[96vw] rounded-xl bg-card text-foreground backdrop:bg-black/80"
-      >
-        <form method="dialog" className="sticky top-0 flex justify-end bg-card p-2">
-          <button className="rounded bg-surface px-4 py-2">Close</button>
-        </form>
-        <img src={src} alt={alt} className="max-h-[83dvh] object-contain" />
-      </dialog>
+      {createPortal(
+        <dialog
+          ref={ref}
+          aria-label={alt}
+          className="m-auto max-h-[95dvh] max-w-[96vw] rounded-xl bg-card text-foreground backdrop:bg-black/80"
+        >
+          <form method="dialog" className="sticky top-0 flex justify-end bg-card p-2">
+            <button className="rounded bg-surface px-4 py-2">Close</button>
+          </form>
+          <img src={src} alt={alt} className="max-h-[83dvh] object-contain" />
+        </dialog>,
+        document.body,
+      )}
     </>
   );
 }
@@ -83,8 +88,12 @@ export function ReleaseMarkdown({ text }: { text: string }) {
   );
 }
 export default function ReleasePage() {
+  const { status, statusLoading } = useAppConfig();
+  const releases = visibleReleases(status?.version);
   const version = new URLSearchParams(location.search).get("version");
   const release = version ? releases.find((r) => r.version === version) : releases[0];
+  if (!status && statusLoading && (!version || version === "next"))
+    return <p role="status">Loading release history…</p>;
   if (!release)
     return (
       <a href="/releases" className="text-accent">
@@ -105,14 +114,23 @@ export default function ReleasePage() {
         >
           {releases.map((r) => (
             <option key={r.version} value={r.version}>
-              Cove {r.version} · {r.date}
+              {releaseTitle(r.version)} · {r.date || "In development"}
             </option>
           ))}
         </select>
       </nav>
       <header className="border-b border-border pb-7">
-        <p className="text-xs font-semibold uppercase tracking-widest text-accent">What’s new · {release.date}</p>
-        <h1 className="my-3 text-4xl font-bold tracking-tight text-foreground sm:text-5xl">Cove {release.version}</h1>
+        <p className="text-xs font-semibold uppercase tracking-widest text-accent">
+          What’s new · {release.date || "In development"}
+        </p>
+        <h1 className="my-3 text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
+          {releaseTitle(release.version)}
+        </h1>
+        {release.version === "next" && (
+          <p className="mb-4 text-sm text-secondary">
+            This preview covers work in progress. Features may change before release.
+          </p>
+        )}
         {release.summary && (
           <p className="text-lg leading-7 sm:text-xl sm:leading-8 text-secondary">{release.summary}</p>
         )}

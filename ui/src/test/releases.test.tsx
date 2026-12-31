@@ -1,11 +1,13 @@
 import { render, screen, renderHook } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { parseRelease, releaseHistory } from "../data/releaseFormat";
+import { parseDraft, parseRelease, releaseHistory } from "../data/releaseFormat";
 import { documentAction } from "../data/documentActions";
-import { releases, releaseUrl } from "../data/changelog";
+import { releases, releaseUrl, visibleReleases } from "../data/changelog";
 import ReleasePage, { ReleaseMarkdown } from "../pages/ReleasePage";
 import { useListUrlState } from "../hooks/useListUrlState";
 
+const config = vi.hoisted(() => vi.fn(() => ({ status: { version: "1.9.0" } })));
+vi.mock("../state/AppConfigContext", () => ({ useAppConfig: config }));
 vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: (key: string) => key === "videos.read" }) }));
 
 describe("Release articles", () => {
@@ -15,6 +17,29 @@ describe("Release articles", () => {
     expect(releaseHistory([sample], "## [1.9.0] - 2026-12-20\n\n- Old")[0].version).toBe("1.10.0");
     expect(() => parseRelease(sample.replace("12-29", "02-30"))).toThrow(/Invalid release/);
     expect(() => parseRelease(sample + " [run](#try-missing)")).toThrow(/Unknown example/);
+  });
+  it("shows a separate upcoming article only for development and nightly versions", () => {
+    const sha = "a".repeat(40);
+    const source = sample.replace("1.10.0 | 2026-12-29", "next | " + sha);
+    const draft = parseDraft(source);
+    expect(draft.reviewedThrough).toBe(sha);
+    expect(() => parseDraft(source.replace(sha, "HEAD"))).toThrow(/Invalid draft/);
+    expect(() => parseRelease(source)).toThrow(/Invalid release/);
+    expect(visibleReleases("1.9.1-dev.367", draft)[0]).toBe(draft);
+    for (const build of [undefined, "1.9.1", "1.9.1-rc.1"]) expect(visibleReleases(build, draft)).toBe(releases);
+    history.replaceState(null, "", releaseUrl("next"));
+    render(<ReleasePage />);
+    expect(screen.getByText(/Release unavailable/)).toBeTruthy();
+  });
+  it("opens the bundled draft on development builds when present", () => {
+    const files = import.meta.glob("../../../docs/releases/*.md");
+    const hasDraft = Object.keys(files).some((path) => path.endsWith("/next.md"));
+    config.mockReturnValueOnce({ status: { version: "1.9.1-dev.1" } });
+    history.replaceState(null, "", "/releases");
+    render(<ReleasePage />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      hasDraft ? "Upcoming release" : "Cove " + releases[0].version,
+    );
   });
   it("renders the archive and handles missing versions", () => {
     history.replaceState(null, "", releaseUrl("1.6.1"));
