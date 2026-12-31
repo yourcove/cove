@@ -95,6 +95,7 @@ const BUILT_IN_PAGES = new Set<string>([
   "home",
   "dashboard",
   "manual",
+  "releases",
   "videos",
   "video",
   "audios",
@@ -159,6 +160,7 @@ const BUILTIN_ROUTE_PERMISSIONS: Partial<Record<Route["page"], string>> = {
 };
 
 // Lazy-loaded page components for code splitting
+const ReleasePage = lazy(() => import("./pages/ReleasePage"));
 const VideosPage = lazy(() => import("./pages/VideosPage").then((m) => ({ default: m.VideosPage })));
 const AudiosPage = lazy(() => import("./pages/AudiosPage").then((m) => ({ default: m.AudiosPage })));
 const TextsPage = lazy(() => import("./pages/TextsPage").then((m) => ({ default: m.TextsPage })));
@@ -788,6 +790,7 @@ export function AppRoutes({ route, navigate }: { route: Route; navigate: (r: Rou
         <HomePage dashboardId={route.page === "dashboard" ? route.id : undefined} onNavigate={navigate} />
       )}
       {route.page === "manual" && <HomePage onNavigate={navigate} />}
+      {route.page === "releases" && <ReleasePage />}
       {route.page === "videos" && <VideosPage onNavigate={navigate} />}
       {route.page === "video" && route.id !== undefined && (
         <VideoDetailPage

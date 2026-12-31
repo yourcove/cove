@@ -1,0 +1,82 @@
+import { render, screen, renderHook } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { parseRelease, releaseHistory } from "../data/releaseFormat";
+import { documentAction } from "../data/documentActions";
+import { releases, releaseUrl } from "../data/changelog";
+import ReleasePage, { ReleaseMarkdown } from "../pages/ReleasePage";
+import { useListUrlState } from "../hooks/useListUrlState";
+
+vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: (key: string) => key === "videos.read" }) }));
+
+describe("Release articles", () => {
+  const sample = "# Cove 1.10.0 | 2026-12-29\n\nSummary\n\n## Feature\n\nTry it\n\n## Detailed changelog\n\n- Change";
+  it("splits optional sections and sorts numeric versions", () => {
+    expect(parseRelease(sample)).toMatchObject({ highlights: ["Feature"], details: "- Change", summary: "Summary" });
+    expect(releaseHistory([sample], "## [1.9.0] - 2026-12-20\n\n- Old")[0].version).toBe("1.10.0");
+    expect(() => parseRelease(sample.replace("12-29", "02-30"))).toThrow(/Invalid release/);
+    expect(() => parseRelease(sample + " [run](#try-missing)")).toThrow(/Unknown example/);
+  });
+  it("renders the archive and handles missing versions", () => {
+    history.replaceState(null, "", releaseUrl("1.6.1"));
+    expect(location.pathname).toBe("/releases");
+    const { rerender } = render(<ReleasePage />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Cove 1.6.1");
+    expect(releases.find((r) => r.version === "1.6.1")?.body).toContain("- ");
+    history.replaceState(null, "", releaseUrl("missing"));
+    rerender(<ReleasePage />);
+    expect(screen.getByText(/Release unavailable/)).toBeTruthy();
+  });
+  it("allows only registered, authorized examples and local images", () => {
+    render(
+      <ReleaseMarkdown
+        text={
+          "[search](#try-large) [blocked](#try-duplicates) [x](javascript:alert) [nav](/settings) ![remote](https://example.com/photo) <script>alert()</script>"
+        }
+      />,
+    );
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(document.querySelector("script")).toBeNull();
+    expect(documentAction("constructor", () => true)).toBeUndefined();
+    expect(documentAction("duplicates", () => true)).toBe("/duplicates");
+  });
+  it.each([
+    ["linked-faces", "/faces", { linkedCriterion: { value: true } }],
+    ["below-confidence", "/videos", { researchOutcomeCriterion: { value: "BelowThreshold", modifier: "EQUALS" } }],
+  ] as const)("opens %s with a temporary filter", (id, path, filters) => {
+    expect(documentAction(id, () => false)).toBeUndefined();
+    const url = new URL(
+      documentAction(id, () => true)!,
+      location.origin,
+    );
+    expect(url.pathname).toBe(path);
+    expect(JSON.parse(url.searchParams.get("filters")!)).toEqual(filters);
+  });
+  it("limits settings and guide examples to the relevant permissions", () => {
+    expect(documentAction("maintenance", (key) => key === "system.read")).toBeUndefined();
+    expect(documentAction("updates", (key) => key === "system.update")).toBe("/settings/system-info/updates");
+    expect(documentAction("matching-guide", () => false)).toBeUndefined();
+    expect(documentAction("images", () => false)).toBeUndefined();
+  });
+  it.each(["large", "wall", "production"])("reads %s through real list state", (id) => {
+    history.replaceState(
+      null,
+      "",
+      documentAction(id, () => true),
+    );
+    const { result } = renderHook(() =>
+      useListUrlState({
+        resetKey: "videos",
+        defaultFilter: { page: 1 },
+        defaultDisplayMode: "grid",
+        allowedDisplayModes: ["grid", "wall", "list"],
+      }),
+    );
+    expect(result.current.displayMode).toBe(id === "production" ? "list" : id === "wall" ? "wall" : "grid");
+    expect(result.current.filter.sort).toBe(id === "production" ? "production_date" : undefined);
+    expect(result.current.filter.direction).toBe(id === "production" ? "desc" : undefined);
+    expect(result.current.objectFilter).toEqual(
+      id === "large" ? { fileSizeCriterion: { modifier: "GREATER_THAN", value: 2147483648 } } : {},
+    );
+  });
+});
