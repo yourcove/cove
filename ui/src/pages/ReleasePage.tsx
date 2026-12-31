@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useRef } from "react";
 import Markdown from "react-markdown";
 import { useAuth } from "../auth/AuthContext";
+import { LoadedImage } from "../components/LoadedImage";
 import { useAppConfig } from "../state/AppConfigContext";
 import { visibleReleases, releaseTitle, releaseUrl } from "../data/changelog";
 import { documentAction } from "../data/documentActions";
@@ -20,7 +21,7 @@ function Screenshot({ src, alt }: { src: string; alt: string }) {
         className="my-4 block w-full cursor-zoom-in overflow-hidden rounded-xl border border-border bg-surface hover:border-accent"
         onClick={() => ref.current?.showModal()}
       >
-        <img src={src} alt={alt} loading="lazy" className="mx-auto max-h-96 object-contain" />
+        <LoadedImage src={src} alt={alt} loading="lazy" className="mx-auto max-h-96 object-contain" />
         <span className="block p-2 text-xs text-secondary">{alt} · Enlarge</span>
       </button>
       {createPortal(
@@ -32,7 +33,7 @@ function Screenshot({ src, alt }: { src: string; alt: string }) {
           <form method="dialog" className="sticky top-0 flex justify-end bg-card p-2">
             <button className="rounded bg-surface px-4 py-2">Close</button>
           </form>
-          <img src={src} alt={alt} className="max-h-[83dvh] object-contain" />
+          <LoadedImage src={src} alt={alt} className="max-h-[83dvh] object-contain" />
         </dialog>,
         document.body,
       )}
