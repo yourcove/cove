@@ -2281,6 +2281,48 @@ public partial class CoveContext : DbContext
         }
     }
 
+    private static void ApplyVideoMetrics(Video video, IReadOnlyCollection<VideoFile> files)
+    {
+        if (files.Count == 0)
+        {
+            video.FileCount = 0;
+            video.MaxDuration = 0;
+            video.MaxResolution = 0;
+            video.MaxHeight = 0;
+            video.MaxFrameRate = 0;
+            video.MaxBitRate = 0;
+            video.MaxFileSize = 0;
+            video.MaxFileModTime = null;
+            video.MinPath = null;
+            video.MaxPath = null;
+            video.FileSearchText = null;
+            video.HasDimensionData = false;
+            video.HasLandscapeFiles = false;
+            video.HasPortraitFiles = false;
+            video.HasSquareFiles = false;
+            return;
+        }
+
+        var maxDuration = files.Max(file => file.Duration);
+        video.FileCount = files.Count;
+        video.MaxDuration = video.ParentVideoId.HasValue
+            ? Math.Max(0, Math.Min(video.ClipEndSec ?? maxDuration, maxDuration) - Math.Max(0, video.ClipStartSec ?? 0))
+            : maxDuration;
+        video.MaxResolution = files.Max(file => Math.Max(file.Width, file.Height));
+        video.MaxHeight = files.Max(file => file.Height);
+        video.MaxFrameRate = files.Max(file => file.FrameRate);
+        video.MaxBitRate = files.Max(file => file.BitRate);
+        video.MaxFileSize = files.Max(file => file.Size);
+        video.MaxFileModTime = files.Max(file => file.ModTime);
+        video.MinPath = files.Min(file => file.Path);
+        video.MaxPath = files.Max(file => file.Path);
+        video.FileSearchText = BuildFileSearchText(files.Select(file => file.Path));
+        video.HasDimensionData = files.Any(file => file.Width > 0 && file.Height > 0);
+        video.HasLandscapeFiles = files.Any(file => file.Width > file.Height);
+        video.HasPortraitFiles = files.Any(file => file.Height > file.Width);
+        video.HasSquareFiles = files.Any(file => file.Width > 0 && file.Width == file.Height);
+    }
+
     private void RefreshVideoMetrics(HashSet<int> affectedVideoIds)
     {
         var videos = Videos.Where(BuildIdContainsPredicate<Video>(affectedVideoIds.ToArray())).ToDictionary(video => video.Id);
@@ -2291,83 +2333,22 @@ public partial class CoveContext : DbContext
         var sourceIds = ids.Concat(videos.Values.Select(video => video.ParentVideoId).Where(parentId => parentId.HasValue).Select(parentId => parentId!.Value)).Distinct().ToArray();
         var fileRows = VideoFiles.AsNoTracking()
             .Where(file => file.VideoId.HasValue && sourceIds.Contains(file.VideoId.Value))
-            .Select(file => new
+            .Select(file => new VideoFile
             {
-                VideoId = file.VideoId!.Value,
-                file.Path,
-                file.Duration,
-                file.Width,
-                file.Height,
-                file.FrameRate,
-                file.BitRate,
-                file.Size,
-                file.ModTime,
+                VideoId = file.VideoId,
+                Path = file.Path,
+                Duration = file.Duration,
+                Width = file.Width,
+                Height = file.Height,
+                FrameRate = file.FrameRate,
+                BitRate = file.BitRate,
+                Size = file.Size,
+                ModTime = file.ModTime,
             })
             .ToList();
-        var summaries = fileRows
-            .GroupBy(file => file.VideoId)
-            .ToDictionary(
-                group => group.Key,
-                group => new
-                {
-                    FileCount = group.Count(),
-                    MaxDuration = group.Max(file => file.Duration),
-                    MaxResolution = group.Max(file => Math.Max(file.Width, file.Height)),
-                    MaxHeight = group.Max(file => file.Height),
-                    MaxFrameRate = group.Max(file => file.FrameRate),
-                    MaxBitRate = group.Max(file => file.BitRate),
-                    MaxFileSize = group.Max(file => file.Size),
-                    MaxFileModTime = group.Max(file => (DateTime?)file.ModTime),
-                    MinPath = group.Min(file => file.Path),
-                    MaxPath = group.Max(file => file.Path),
-                    FileSearchText = BuildFileSearchText(group.Select(file => file.Path)),
-                    HasDimensionData = group.Any(file => file.Width > 0 && file.Height > 0),
-                    HasLandscapeFiles = group.Any(file => file.Width > file.Height),
-                    HasPortraitFiles = group.Any(file => file.Height > file.Width),
-                    HasSquareFiles = group.Any(file => file.Width > 0 && file.Width == file.Height),
-                });
-
+        var filesByVideo = fileRows.ToLookup(file => file.VideoId!.Value);
         foreach (var video in videos.Values)
-        {
-            var sourceVideoId = video.ParentVideoId ?? video.Id;
-            if (!summaries.TryGetValue(sourceVideoId, out var summary))
-            {
-                video.FileCount = 0;
-                video.MaxDuration = 0;
-                video.MaxResolution = 0;
-                video.MaxHeight = 0;
-                video.MaxFrameRate = 0;
-                video.MaxBitRate = 0;
-                video.MaxFileSize = 0;
-                video.MaxFileModTime = null;
-                video.MinPath = null;
-                video.MaxPath = null;
-                video.FileSearchText = null;
-                video.HasDimensionData = false;
-                video.HasLandscapeFiles = false;
-                video.HasPortraitFiles = false;
-                video.HasSquareFiles = false;
-                continue;
-            }
-
-            video.FileCount = summary.FileCount;
-            video.MaxDuration = video.ParentVideoId.HasValue
-                ? Math.Max(0, Math.Min(video.ClipEndSec ?? summary.MaxDuration, summary.MaxDuration) - Math.Max(0, video.ClipStartSec ?? 0))
-                : summary.MaxDuration;
-            video.MaxResolution = summary.MaxResolution;
-            video.MaxHeight = summary.MaxHeight;
-            video.MaxFrameRate = summary.MaxFrameRate;
-            video.MaxBitRate = summary.MaxBitRate;
-            video.MaxFileSize = summary.MaxFileSize;
-            video.MaxFileModTime = summary.MaxFileModTime;
-            video.MinPath = summary.MinPath;
-            video.MaxPath = summary.MaxPath;
-            video.FileSearchText = summary.FileSearchText;
-            video.HasDimensionData = summary.HasDimensionData;
-            video.HasLandscapeFiles = summary.HasLandscapeFiles;
-            video.HasPortraitFiles = summary.HasPortraitFiles;
-            video.HasSquareFiles = summary.HasSquareFiles;
-        }
+            ApplyVideoMetrics(video, [.. filesByVideo[video.ParentVideoId ?? video.Id]]);
     }
 
     private async Task RefreshVideoMetricsAsync(HashSet<int> affectedVideoIds, CancellationToken cancellationToken)
@@ -2380,83 +2361,22 @@ public partial class CoveContext : DbContext
         var sourceIds = ids.Concat(videos.Values.Select(video => video.ParentVideoId).Where(parentId => parentId.HasValue).Select(parentId => parentId!.Value)).Distinct().ToArray();
         var fileRows = await VideoFiles.AsNoTracking()
             .Where(file => file.VideoId.HasValue && sourceIds.Contains(file.VideoId.Value))
-            .Select(file => new
+            .Select(file => new VideoFile
             {
-                VideoId = file.VideoId!.Value,
-                file.Path,
-                file.Duration,
-                file.Width,
-                file.Height,
-                file.FrameRate,
-                file.BitRate,
-                file.Size,
-                file.ModTime,
+                VideoId = file.VideoId,
+                Path = file.Path,
+                Duration = file.Duration,
+                Width = file.Width,
+                Height = file.Height,
+                FrameRate = file.FrameRate,
+                BitRate = file.BitRate,
+                Size = file.Size,
+                ModTime = file.ModTime,
             })
             .ToListAsync(cancellationToken);
-        var summaries = fileRows
-            .GroupBy(file => file.VideoId)
-            .ToDictionary(
-                group => group.Key,
-                group => new
-                {
-                    FileCount = group.Count(),
-                    MaxDuration = group.Max(file => file.Duration),
-                    MaxResolution = group.Max(file => Math.Max(file.Width, file.Height)),
-                    MaxHeight = group.Max(file => file.Height),
-                    MaxFrameRate = group.Max(file => file.FrameRate),
-                    MaxBitRate = group.Max(file => file.BitRate),
-                    MaxFileSize = group.Max(file => file.Size),
-                    MaxFileModTime = group.Max(file => (DateTime?)file.ModTime),
-                    MinPath = group.Min(file => file.Path),
-                    MaxPath = group.Max(file => file.Path),
-                    FileSearchText = BuildFileSearchText(group.Select(file => file.Path)),
-                    HasDimensionData = group.Any(file => file.Width > 0 && file.Height > 0),
-                    HasLandscapeFiles = group.Any(file => file.Width > file.Height),
-                    HasPortraitFiles = group.Any(file => file.Height > file.Width),
-                    HasSquareFiles = group.Any(file => file.Width > 0 && file.Width == file.Height),
-                });
-
+        var filesByVideo = fileRows.ToLookup(file => file.VideoId!.Value);
         foreach (var video in videos.Values)
-        {
-            var sourceVideoId = video.ParentVideoId ?? video.Id;
-            if (!summaries.TryGetValue(sourceVideoId, out var summary))
-            {
-                video.FileCount = 0;
-                video.MaxDuration = 0;
-                video.MaxResolution = 0;
-                video.MaxHeight = 0;
-                video.MaxFrameRate = 0;
-                video.MaxBitRate = 0;
-                video.MaxFileSize = 0;
-                video.MaxFileModTime = null;
-                video.MinPath = null;
-                video.MaxPath = null;
-                video.FileSearchText = null;
-                video.HasDimensionData = false;
-                video.HasLandscapeFiles = false;
-                video.HasPortraitFiles = false;
-                video.HasSquareFiles = false;
-                continue;
-            }
-
-            video.FileCount = summary.FileCount;
-            video.MaxDuration = video.ParentVideoId.HasValue
-                ? Math.Max(0, Math.Min(video.ClipEndSec ?? summary.MaxDuration, summary.MaxDuration) - Math.Max(0, video.ClipStartSec ?? 0))
-                : summary.MaxDuration;
-            video.MaxResolution = summary.MaxResolution;
-            video.MaxHeight = summary.MaxHeight;
-            video.MaxFrameRate = summary.MaxFrameRate;
-            video.MaxBitRate = summary.MaxBitRate;
-            video.MaxFileSize = summary.MaxFileSize;
-            video.MaxFileModTime = summary.MaxFileModTime;
-            video.MinPath = summary.MinPath;
-            video.MaxPath = summary.MaxPath;
-            video.FileSearchText = summary.FileSearchText;
-            video.HasDimensionData = summary.HasDimensionData;
-            video.HasLandscapeFiles = summary.HasLandscapeFiles;
-            video.HasPortraitFiles = summary.HasPortraitFiles;
-            video.HasSquareFiles = summary.HasSquareFiles;
-        }
+            ApplyVideoMetrics(video, [.. filesByVideo[video.ParentVideoId ?? video.Id]]);
     }
 
     private void RefreshImageMetrics(HashSet<int> affectedImageIds)
