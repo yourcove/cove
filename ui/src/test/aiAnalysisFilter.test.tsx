@@ -318,3 +318,11 @@ describe("AI analysis in the filter dialog", () => {
     expect(screen.getByRole("tab", { name: /AI Analysis/ })).toBeInTheDocument();
   });
 });
+
+it("keeps a single day as a range for analysis filters without equality", () => {
+  const saved = sanitizeAiAnalysisCriterion({
+    analysedAtCriterion: { modifier: "BETWEEN", value: "2026-07-01", value2: "2026-07-01" },
+  });
+  expect(saved?.analysedAtCriterion?.value).toBe(new Date(2026, 6, 1).toISOString());
+  expect(formatAiAnalysisSummary(saved)).toBe("last analysed between 2026-07-01 and 2026-07-01");
+});

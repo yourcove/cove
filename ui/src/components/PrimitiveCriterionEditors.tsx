@@ -1,3 +1,4 @@
+import { isDay, localDay, displayTimestampDays, timestampInputValue } from "./timestampFilter";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Star } from "lucide-react";
@@ -849,33 +850,28 @@ export function DateEditor({
 
 // ===== Timestamp Editor =====
 
-function getDefaultLocalTimestampValue() {
-  const date = new Date();
-  date.setHours(12, 0, 0, 0);
-
-  const pad = (part: number) => String(part).padStart(2, "0");
-
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 export function TimestampEditor({
-  value,
+  dateFirst = true,
+  value: storedValue,
   onChange,
   modifiers,
   allowRelative = true,
   modifierLabels,
 }: {
   value?: TimestampCriterion;
+  dateFirst?: boolean;
   onChange: (v: unknown) => void;
   modifiers: CriterionModifier[];
   allowRelative?: boolean;
   modifierLabels?: Partial<Record<CriterionModifier, string>>;
 }) {
+  const value =
+    dateFirst && storedValue ? displayTimestampDays(storedValue, modifiers.includes("EQUALS")) : storedValue;
   const modifier = value?.modifier ?? "EQUALS";
   const isBetween = modifier === "BETWEEN" || modifier === "NOT_BETWEEN";
   const isNull = modifier === "IS_NULL" || modifier === "NOT_NULL";
   const ensureTimestampValue = (current?: string) =>
-    current && current.length > 0 ? current : getDefaultLocalTimestampValue();
+    current && current.length > 0 ? current : dateFirst ? localDay() : localDay() + "T12:00";
 
   return (
     <div className="space-y-2">
@@ -901,8 +897,16 @@ export function TimestampEditor({
                 allowRelative={allowRelative}
                 aria-label={isBetween ? "Minimum" : "Value"}
                 pickerType="datetime-local"
+                dateFirst={dateFirst}
+                pickerValue={dateFirst ? (value?.value ?? "") : undefined}
                 value={value?.value ?? ensureTimestampValue(value?.value)}
-                onChange={(e) => onChange({ value: e.target.value, value2: value?.value2, modifier })}
+                onChange={(e) =>
+                  onChange({
+                    value: dateFirst ? timestampInputValue(e.target) : e.target.value,
+                    value2: value?.value2,
+                    modifier,
+                  })
+                }
                 className="min-h-11 w-full rounded-lg border border-border bg-input px-3 py-2 text-base text-foreground focus:border-accent focus:outline-none md:text-sm"
               />
             </LabeledControl>
@@ -912,8 +916,16 @@ export function TimestampEditor({
                   allowRelative={allowRelative}
                   aria-label="Maximum"
                   pickerType="datetime-local"
+                  dateFirst={dateFirst}
+                  pickerValue={dateFirst ? (value?.value2 ?? "") : undefined}
                   value={value?.value2 ?? ensureTimestampValue(value?.value2)}
-                  onChange={(e) => onChange({ value: value?.value, value2: e.target.value, modifier })}
+                  onChange={(e) =>
+                    onChange({
+                      value: value?.value,
+                      value2: dateFirst ? timestampInputValue(e.target) : e.target.value,
+                      modifier,
+                    })
+                  }
                   className="min-h-11 w-full rounded-lg border border-border bg-input px-3 py-2 text-base text-foreground focus:border-accent focus:outline-none md:text-sm"
                 />
               </LabeledControl>
@@ -921,8 +933,13 @@ export function TimestampEditor({
           </div>
           {allowRelative && (
             <p className="text-sm text-muted-foreground">
-              Use an exact date and time or an offset such as -6h, -1h30min, -90s, or -1y3m. Combine y, m, w, d, h, min,
-              and s from largest to smallest; use 0d for now.
+              {dateFirst &&
+                modifier === "NOT_EQUALS" &&
+                isDay(value?.value) &&
+                "Excluding a whole day uses Not Between. "}
+              {dateFirst ? "Use a local date, an exact date and time," : "Use an exact date and time"} or an offset such
+              as -6h, -1h30min, -90s, or -1y3m. Combine y, m, w, d, h, min, and s from largest to smallest; use 0d for
+              now.
             </p>
           )}
         </div>
