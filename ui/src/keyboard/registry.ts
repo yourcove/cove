@@ -23,7 +23,8 @@ export interface KeyboardActionDefinition {
   source?: "cove" | "extension";
   extensionId?: string;
   repeatable?: boolean;
-  allowInEditable?: boolean;
+  /** Use "modified" to keep unmodified key overrides available for typing. */
+  allowInEditable?: boolean | "modified";
   requiredPermission?: string;
 }
 

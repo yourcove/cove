@@ -13,6 +13,7 @@ export interface DragHandleProps {
   role: "button";
   "aria-label": string;
   "aria-pressed": boolean;
+  "data-reordering": boolean;
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
   onPointerDown: (event: PointerEvent<HTMLElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLElement>) => void;
@@ -114,6 +115,7 @@ export function SortableList<T>({
           role: "button",
           "aria-label": keyboardDragging ? "Drop item" : "Pick up item to reorder",
           "aria-pressed": keyboardDragging,
+          "data-reordering": keyboardDragging,
           style: {
             display: "inline-flex",
             alignItems: "center",

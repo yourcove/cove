@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useCallback } from "react";
-import { normalizeShortcutEvent, normalizeShortcutSequence } from "../keyboard/keybindings";
-import { isOverlayOpen } from "../utils/overlayState";
+import { focusedControlOwnsKey, normalizeShortcutEvent, normalizeShortcutSequence } from "../keyboard/keybindings";
+import { isOverlayOpen, isNestedKeyboardOverlay, hasPageKeyboardOverlay } from "../utils/overlayState";
 import {
   useOptionalKeyboardShortcuts,
   useRegisterKeyboardActions,
@@ -64,8 +64,19 @@ export function useKeySequence(bindings: KeyBinding[], enabled = true) {
       // without that provider; preserve their former local-handler behavior in that case.
       if (isOverlayOpen() && normalizedBindings.every((binding) => !binding.id)) return;
 
+      if (
+        normalizedBindings.every((b) => b.surface === "list" || b.surface === "detail") &&
+        hasPageKeyboardOverlay(e.target)
+      )
+        return;
+      if (isNestedKeyboardOverlay(e.target) && normalizedBindings.every((binding) => binding.surface !== "overlay"))
+        return;
+      if (e.defaultPrevented || e.isComposing || focusedControlOwnsKey(e)) return;
       const tag = (e.target as HTMLElement)?.tagName;
-      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const inInput =
+        (tag === "INPUT" && !(e.target as HTMLElement).hasAttribute("data-result-select")) ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT";
 
       const fullKey = normalizeShortcutEvent(e);
       if (!fullKey) return;

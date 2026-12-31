@@ -13,8 +13,8 @@ import { useAuth } from "../auth/AuthContext";
 import { useAppConfig } from "../state/AppConfigContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { updateAuthenticatedUserUiPreferences } from "../utils/userUiPreferences";
-import { hasDocumentKeyboardOverlay } from "../utils/overlayState";
-import { normalizeShortcutEvent, normalizeShortcutSequence } from "./keybindings";
+import { hasBlockingBackdrop, hasDocumentKeyboardOverlay, isNestedKeyboardOverlay } from "../utils/overlayState";
+import { focusedControlOwnsKey, normalizeShortcutEvent, normalizeShortcutSequence } from "./keybindings";
 import { BUILTIN_KEYBOARD_PRESETS, COVE_KEYBOARD_ACTIONS, COVE_KEYBOARD_PRESET_ID } from "./catalog";
 import {
   flattenKeyboardPreset,
@@ -362,6 +362,10 @@ export function KeyboardShortcutProvider({ children }: { children: ReactNode }) 
     };
     const handler = (event: KeyboardEvent) => {
       if (dispatchSuspended) return;
+      if (event.isComposing || event.defaultPrevented || focusedControlOwnsKey(event)) {
+        clearBuffer();
+        return;
+      }
       const stroke = normalizeShortcutEvent(event);
       if (!stroke) return;
       if (stroke === "Escape" && sequenceBufferRef.current.length > 0) {
@@ -371,12 +375,20 @@ export function KeyboardShortcutProvider({ children }: { children: ReactNode }) 
         return;
       }
       const target = event.target as HTMLElement | null;
-      const editable = target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "");
+      const editable =
+        target?.isContentEditable ||
+        (["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "") &&
+          !target?.hasAttribute("data-result-select"));
+      const nestedOverlay = isNestedKeyboardOverlay(target);
+      const overlayOpen = hasDocumentKeyboardOverlay(target);
+      const pageCovered = overlayOpen || hasBlockingBackdrop();
       const candidates = registrationsRef.current.flatMap((registration) => {
         if (registration.enabled === false) return [];
         const definition = actionById.get(registration.id);
         if (!definition && !registration.id.startsWith("legacy:")) return [];
         if (editable && !definition?.allowInEditable) return [];
+        if (editable && definition?.allowInEditable === "modified" && !event.ctrlKey && !event.metaKey && !event.altKey)
+          return [];
         if (event.repeat && definition && !definition.repeatable) return [];
         if (
           registration.surface &&
@@ -386,7 +398,9 @@ export function KeyboardShortcutProvider({ children }: { children: ReactNode }) 
         )
           return [];
         const surface = registration.surface ?? definition?.scopes?.[0]?.surface ?? "page";
-        if (hasDocumentKeyboardOverlay(event.target) && SURFACE_PRIORITY[surface] < SURFACE_PRIORITY.viewer) return [];
+        if (surface === "viewer" && nestedOverlay) return [];
+        if (pageCovered && (surface === "list" || surface === "detail")) return [];
+        if (overlayOpen && SURFACE_PRIORITY[surface] < SURFACE_PRIORITY.viewer) return [];
         const alternatives =
           registration.bindings ?? effectiveBindings[registration.id] ?? definition?.defaultBindings ?? [];
         return alternatives
