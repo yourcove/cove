@@ -26,10 +26,13 @@ public partial class CoveContext : DbContext
     private static readonly SemaphoreSlim[] DerivedArrayWriteStripes =
         Enumerable.Range(0, 257).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private static readonly SemaphoreSlim TagNamespaceWriteLock = new(1, 1);
+    private const int MaxDerivedCountAttempts = 3;
     private bool _persistingDerivedCounts;
     private int _tagNameValidationSuppressionDepth;
     private int _authorizationFilterSuppressionDepth;
     private int _embeddingReadAuthorizationFilterSuppressionDepth;
+    private EntityEntry<Video>[] _videosAwaitingPrimaryFile = [];
+    private Dictionary<int, int?> _storedPrimaryFiles = [];
 
     /// <summary>
     /// Monotonic token that changes whenever the set of loaded data extensions changes. Consumed by
@@ -163,6 +166,9 @@ public partial class CoveContext : DbContext
     public DbSet<FileFingerprint> FileFingerprints => Set<FileFingerprint>();
     public DbSet<VideoCaption> VideoCaptions => Set<VideoCaption>();
     public DbSet<GroupItem> GroupItems => Set<GroupItem>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        => optionsBuilder.AddInterceptors(InitialPrimaryFileInterceptor.Instance);
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -642,6 +648,7 @@ public partial class CoveContext : DbContext
                 ClearReplacedFaceCoverSources();
                 UpdateTimestamps();
                 ComputeFilePaths();
+                InitializeAddedVideoMetrics();
                 MaintainDenormalizedIdArrays(arrayTargets);
                 CleanupEngagementRowsForDeletedEntities();
                 var derivedCountTargets = CollectDerivedCountTargets();
@@ -660,13 +667,7 @@ public partial class CoveContext : DbContext
                 }
                 var tagApplicationHosts = CollectTagApplicationHosts();
                 var facesNeedSuggestions = FacesNeedSuggestions();
-                var result = SaveChangesWithNameConstraintTranslation();
-                AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
-                MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
-                AssignInitialPrimaryFiles(newVideosWithoutPrimary);
-                PersistDerivedCounts(derivedCountTargets);
-                if (ChangeTracker.HasChanges())
-                    base.SaveChanges();
+                var result = SaveChangesWithDerivedCounts(derivedCountTargets, postSaveDerivedCountTargets, newVideosWithoutPrimary);
                 StampTagApplicationHosts(tagApplicationHosts);
                 if (facesNeedSuggestions)
                     FaceTopSuggestionBacklog.Signal();
@@ -712,6 +713,7 @@ public partial class CoveContext : DbContext
                 ClearReplacedFaceCoverSources();
                 UpdateTimestamps();
                 ComputeFilePaths();
+                InitializeAddedVideoMetrics();
                 MaintainDenormalizedIdArrays(arrayTargets);
                 await CleanupEngagementRowsForDeletedEntitiesAsync(cancellationToken);
                 var derivedCountTargets = CollectDerivedCountTargets();
@@ -731,7 +733,7 @@ public partial class CoveContext : DbContext
                 var tagApplicationHosts = CollectTagApplicationHosts();
                 var facesNeedSuggestions = FacesNeedSuggestions();
                 var result = await SaveChangesWithDerivedCountsAsync(derivedCountTargets, postSaveDerivedCountTargets, newVideosWithoutPrimary, cancellationToken);
-                await StampTagApplicationHostsAsync(tagApplicationHosts, cancellationToken);
+                await StampTagApplicationHostsAsync(tagApplicationHosts, Database.CurrentTransaction == null ? CancellationToken.None : cancellationToken);
                 if (facesNeedSuggestions)
                     FaceTopSuggestionBacklog.Signal();
                 return result;
@@ -1474,37 +1476,167 @@ public partial class CoveContext : DbContext
         RatingHostType RatingHostType,
         int HostId);
 
+    private int SaveChangesWithDerivedCounts(DerivedCountTargets derivedCountTargets, PostSaveDerivedCountTargets postSaveDerivedCountTargets, IReadOnlyCollection<Video> newVideosWithoutPrimary)
+    {
+        int result;
+        try
+        {
+            _videosAwaitingPrimaryFile = AddedEntries(newVideosWithoutPrimary);
+            result = SaveChangesWithNameConstraintTranslation();
+            AcceptStoredPrimaryFiles();
+        }
+        finally
+        {
+            _videosAwaitingPrimaryFile = [];
+            _storedPrimaryFiles = [];
+        }
+
+        AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
+        var committed = Database.CurrentTransaction == null;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
+                AssignInitialPrimaryFiles(newVideosWithoutPrimary);
+                PersistDerivedCounts(derivedCountTargets);
+                if (ChangeTracker.HasChanges())
+                    base.SaveChanges();
+                return result;
+            }
+            catch (DbUpdateConcurrencyException) when (committed && attempt < MaxDerivedCountAttempts)
+            {
+                foreach (var entry in ModifiedEntries())
+                    AcceptDatabaseValues(entry, entry.GetDatabaseValues());
+            }
+        }
+    }
+
     private async Task<int> SaveChangesWithDerivedCountsAsync(DerivedCountTargets derivedCountTargets, PostSaveDerivedCountTargets postSaveDerivedCountTargets, IReadOnlyCollection<Video> newVideosWithoutPrimary, CancellationToken cancellationToken)
     {
-        var result = await SaveChangesWithNameConstraintTranslationAsync(cancellationToken);
+        int result;
+        try
+        {
+            _videosAwaitingPrimaryFile = AddedEntries(newVideosWithoutPrimary);
+            result = await SaveChangesWithNameConstraintTranslationAsync(cancellationToken);
+            AcceptStoredPrimaryFiles();
+        }
+        finally
+        {
+            _videosAwaitingPrimaryFile = [];
+            _storedPrimaryFiles = [];
+        }
+
         AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
-        MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
-        await AssignInitialPrimaryFilesAsync(newVideosWithoutPrimary, cancellationToken);
-        await PersistDerivedCountsAsync(derivedCountTargets, cancellationToken);
-        if (ChangeTracker.HasChanges())
-            await base.SaveChangesAsync(cancellationToken);
-        return result;
+        // The caller's changes are committed here, unless the caller holds the transaction. A cancelled or
+        // failed count would report them as not stored and leave the counts wrong.
+        var committed = Database.CurrentTransaction == null;
+        if (committed)
+            cancellationToken = CancellationToken.None;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
+                await AssignInitialPrimaryFilesAsync(newVideosWithoutPrimary, cancellationToken);
+                await PersistDerivedCountsAsync(derivedCountTargets, cancellationToken);
+                if (ChangeTracker.HasChanges())
+                    await base.SaveChangesAsync(cancellationToken);
+                return result;
+            }
+            catch (DbUpdateConcurrencyException) when (committed && attempt < MaxDerivedCountAttempts)
+            {
+                foreach (var entry in ModifiedEntries())
+                    AcceptDatabaseValues(entry, await entry.GetDatabaseValuesAsync(cancellationToken));
+            }
+        }
+    }
+
+    private EntityEntry<Video>[] AddedEntries(IReadOnlyCollection<Video> videos)
+        => [.. videos.Select(video => Entry(video)).Where(entry => entry.State == EntityState.Added)];
+
+    private EntityEntry[] ModifiedEntries()
+        => [.. ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified)];
+
+    // Detached and not reloaded: a reload marks a row that is gone as deleted, and that cascades.
+    private static void AcceptDatabaseValues(EntityEntry entry, PropertyValues? stored)
+    {
+        if (stored == null)
+        {
+            entry.State = EntityState.Detached;
+            return;
+        }
+
+        entry.CurrentValues.SetValues(stored);
+        entry.OriginalValues.SetValues(stored);
+        entry.State = EntityState.Unchanged;
+    }
+
+    /// <summary>
+    /// Called just before the commit of the save. The tracked videos stay as they are until the commit
+    /// succeeded, because EF sends the same changes again when it retries the save.
+    /// </summary>
+    internal void StoreInitialPrimaryFiles()
+    {
+        if (_videosAwaitingPrimaryFile.Length == 0) return;
+        var videos = VideosAwaitingPrimaryFile();
+        videos.ExecuteUpdate(set => set.SetProperty(video => video.PrimaryFileId,
+            video => VideoFiles.Where(file => file.VideoId == video.Id).Min(file => (int?)file.Id)));
+        _storedPrimaryFiles = videos.Where(video => video.PrimaryFileId != null).Select(video => new { video.Id, video.PrimaryFileId })
+            .ToDictionary(video => video.Id, video => video.PrimaryFileId);
+    }
+
+    /// <inheritdoc cref="StoreInitialPrimaryFiles"/>
+    internal async Task StoreInitialPrimaryFilesAsync(CancellationToken cancellationToken)
+    {
+        if (_videosAwaitingPrimaryFile.Length == 0) return;
+        var videos = VideosAwaitingPrimaryFile();
+        await videos.ExecuteUpdateAsync(set => set.SetProperty(video => video.PrimaryFileId,
+            video => VideoFiles.Where(file => file.VideoId == video.Id).Min(file => (int?)file.Id)), cancellationToken);
+        _storedPrimaryFiles = await videos.Where(video => video.PrimaryFileId != null).Select(video => new { video.Id, video.PrimaryFileId })
+            .ToDictionaryAsync(video => video.Id, video => video.PrimaryFileId, cancellationToken);
+    }
+
+    // The entry holds the new id at this point; the entity gets it when the save is done.
+    private IQueryable<Video> VideosAwaitingPrimaryFile()
+    {
+        var ids = _videosAwaitingPrimaryFile.Select(entry => entry.Property(video => video.Id).CurrentValue).ToArray();
+        return Videos.IgnoreQueryFilters().Where(video => ids.Contains(video.Id));
+    }
+
+    private void AcceptStoredPrimaryFiles()
+    {
+        foreach (var entry in _videosAwaitingPrimaryFile)
+        {
+            if (!_storedPrimaryFiles.TryGetValue(entry.Entity.Id, out var fileId)) continue;
+            var primaryFile = entry.Property(video => video.PrimaryFileId);
+            primaryFile.OriginalValue = fileId;
+            primaryFile.CurrentValue = fileId;
+            primaryFile.IsModified = false;
+        }
     }
 
     // Set through the entry so the follow-up save sees the change even when the caller has turned
     // automatic change detection off, as the Stash import does for its bulk phases.
     private void AssignInitialPrimaryFiles(IReadOnlyCollection<Video> videos)
     {
+        videos = [.. videos.Where(video => video.PrimaryFileId == null)];
         if (videos.Count == 0) return;
         var ids = videos.Select(video => video.Id).Where(id => id > 0).ToArray();
         var firstFiles = VideoFiles.Where(file => file.VideoId.HasValue && ids.Contains(file.VideoId.Value))
             .GroupBy(file => file.VideoId!.Value).Select(group => new { VideoId = group.Key, FileId = group.Min(file => file.Id) }).ToDictionary(item => item.VideoId, item => item.FileId);
-        foreach (var video in videos.Where(video => video.PrimaryFileId == null))
+        foreach (var video in videos)
             if (firstFiles.TryGetValue(video.Id, out var fileId)) Entry(video).Property(item => item.PrimaryFileId).CurrentValue = fileId;
     }
 
     private async Task AssignInitialPrimaryFilesAsync(IReadOnlyCollection<Video> videos, CancellationToken cancellationToken)
     {
+        videos = [.. videos.Where(video => video.PrimaryFileId == null)];
         if (videos.Count == 0) return;
         var ids = videos.Select(video => video.Id).Where(id => id > 0).ToArray();
         var firstFiles = await VideoFiles.Where(file => file.VideoId.HasValue && ids.Contains(file.VideoId.Value))
             .GroupBy(file => file.VideoId!.Value).Select(group => new { VideoId = group.Key, FileId = group.Min(file => file.Id) }).ToDictionaryAsync(item => item.VideoId, item => item.FileId, cancellationToken);
-        foreach (var video in videos.Where(video => video.PrimaryFileId == null))
+        foreach (var video in videos)
             if (firstFiles.TryGetValue(video.Id, out var fileId)) Entry(video).Property(item => item.PrimaryFileId).CurrentValue = fileId;
     }
 
@@ -2278,6 +2410,17 @@ public partial class CoveContext : DbContext
             tag.GroupCount = groupCounts.GetValueOrDefault(tag.Id, 0);
             tag.PerformerCount = performerCounts.GetValueOrDefault(tag.Id, 0);
             tag.StudioCount = studioCounts.GetValueOrDefault(tag.Id, 0);
+        }
+    }
+
+    // A clip has no files of its own; it gets its metrics from its parent after the save.
+    private void InitializeAddedVideoMetrics()
+    {
+        foreach (var entry in ChangeTracker.Entries<Video>())
+        {
+            var video = entry.Entity;
+            if (entry.State == EntityState.Added && video.ParentVideoId == null && video.ParentVideo == null && video.Files.Count > 0)
+                ApplyVideoMetrics(video, [.. video.Files]);
         }
     }
 
