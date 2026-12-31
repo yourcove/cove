@@ -41,6 +41,18 @@ describe("Release articles", () => {
       hasDraft ? "Upcoming release" : "Cove " + releases[0].version,
     );
   });
+  it("requires access to every part of related examples", () => {
+    expect(documentAction("unlinked-performers", (key) => key === "performers.read")).toBeUndefined();
+    expect(documentAction("group-photos", (key) => key === "images.read")).toBeUndefined();
+    expect(documentAction("gallery-gaps", (key) => key !== "galleries.read")).toBeUndefined();
+    const url = new URL(
+      documentAction("unlinked-performers", () => true)!,
+      location.origin,
+    );
+    expect(JSON.parse(url.searchParams.get("filters")!)).toEqual({
+      faceCountCriterion: { modifier: "EQUALS", value: 0 },
+    });
+  });
   it("renders the archive and handles missing versions", () => {
     history.replaceState(null, "", releaseUrl("1.6.1"));
     expect(location.pathname).toBe("/releases");
@@ -77,7 +89,60 @@ describe("Release articles", () => {
     expect(url.pathname).toBe(path);
     expect(JSON.parse(url.searchParams.get("filters")!)).toEqual(filters);
   });
+  it("requires three distinct performers and a favorite woman in the video example", () => {
+    for (const permission of ["videos.read", "performers.read"]) {
+      expect(documentAction("favorite-trio", (key) => key === permission)).toBeUndefined();
+    }
+    const url = documentAction("favorite-trio", (key) => ["videos.read", "performers.read"].includes(key));
+    expect(url).toMatch(/^\/videos\?/);
+    history.replaceState(null, "", url);
+    const { result } = renderHook(() =>
+      useListUrlState({
+        resetKey: "videos",
+        defaultFilter: { page: 4, q: "saved search" },
+        defaultDisplayMode: "grid",
+        allowedDisplayModes: ["grid"],
+      }),
+    );
+    expect(result.current.filter).toMatchObject({ page: 1, q: "" });
+    const woman = { modifier: "MATCHES_REGEX", value: "^(?:Female)$", _selectedValues: ["Female"] };
+    const man = { modifier: "MATCHES_REGEX", value: "^(?:Male)$", _selectedValues: ["Male"] };
+    const related = (objectFilter: Record<string, unknown>) => ({
+      filter: { performerFilterCriterion: { objectFilter } },
+    });
+    expect(result.current.objectFilter).toEqual({
+      _filterExpression: {
+        operator: "AND",
+        children: [
+          { filter: { performerCountCriterion: { modifier: "EQUALS", value: 3 } } },
+          {
+            group: {
+              operator: "AND",
+              relatedScope: { filterKey: "performerFilterCriterion", matchMode: "distinct" },
+              children: [
+                related({ genderCriterion: woman, favoriteCriterion: { value: true } }),
+                related({ genderCriterion: woman }),
+                related({ genderCriterion: man }),
+              ],
+            },
+          },
+        ],
+      },
+    });
+  });
+  it("opens waiting matches in the Research view with read access", () => {
+    expect(documentAction("waiting-research", () => false)).toBeUndefined();
+    const url = new URL(
+      documentAction("waiting-research", (key) => key === "videos.read")!,
+      location.origin,
+    );
+    expect(url.pathname).toBe("/videos");
+    expect(url.searchParams.get("view")).toBe("research");
+    expect(JSON.parse(url.searchParams.get("filters")!)).toEqual({ researchWaitingCriterion: { value: true } });
+  });
   it("limits settings and guide examples to the relevant permissions", () => {
+    expect(documentAction("scanning", (key) => key === "system.read")).toBeUndefined();
+    expect(documentAction("scanning", (key) => key === "system.settings.write")).toBe("/settings/library/scanning");
     expect(documentAction("maintenance", (key) => key === "system.read")).toBeUndefined();
     expect(documentAction("updates", (key) => key === "system.update")).toBe("/settings/system-info/updates");
     expect(documentAction("matching-guide", () => false)).toBeUndefined();

@@ -8,7 +8,32 @@ function exampleList(page: string, filters: Record<string, unknown>, view?: stri
   return "/" + page + "?" + params;
 }
 
+function performer(gender: "Female" | "Male", favorite = false) {
+  const objectFilter = {
+    genderCriterion: { modifier: "MATCHES_REGEX", value: "^(?:" + gender + ")$", _selectedValues: [gender] },
+    ...(favorite ? { favoriteCriterion: { value: true } } : {}),
+  };
+  return { filter: { performerFilterCriterion: { objectFilter } } };
+}
+
+const favoriteTrio = exampleList("videos", {
+  _filterExpression: {
+    operator: "AND",
+    children: [
+      { filter: { performerCountCriterion: { modifier: "EQUALS", value: 3 } } },
+      {
+        group: {
+          operator: "AND",
+          relatedScope: { filterKey: "performerFilterCriterion", matchMode: "distinct" },
+          children: [performer("Female", true), performer("Female"), performer("Male")],
+        },
+      },
+    ],
+  },
+});
+
 const actions = new Map<string, [string, ...string[]]>([
+  ["favorite-trio", [favoriteTrio, "videos.read", "performers.read"]],
   ["large", ["/videos?" + largeFiles, "videos.read"]],
   ["wall", ["/videos?view=wall", "videos.read"]],
   ["videos", ["/videos", "videos.read"]],
@@ -32,6 +57,42 @@ const actions = new Map<string, [string, ...string[]]>([
   ["matching-guide", ["/manual/match-your-library", "videos.read"]],
   ["interface", ["/settings/my/interface"]],
   ["images", ["/images", "images.read"]],
+  [
+    "unlinked-performers",
+    [
+      exampleList("performers", { faceCountCriterion: { modifier: "EQUALS", value: 0 } }),
+      "performers.read",
+      "faces.read",
+    ],
+  ],
+  [
+    "group-photos",
+    [
+      exampleList("images", { faceCountCriterion: { modifier: "GREATER_THAN", value: 1 } }),
+      "images.read",
+      "faces.read",
+    ],
+  ],
+  [
+    "gallery-gaps",
+    [
+      exampleList("images", {
+        performerCountCriterion: { modifier: "EQUALS", value: 0 },
+        galleryFilterCriterion: { objectFilter: { performerCountCriterion: { modifier: "GREATER_THAN", value: 0 } } },
+      }),
+      "images.read",
+      "galleries.read",
+      "performers.read",
+    ],
+  ],
+  ["scanning", ["/settings/library/scanning", "system.settings.write"]],
+  [
+    "waiting-research",
+    [exampleList("videos", { researchWaitingCriterion: { value: true } }, "research"), "videos.read"],
+  ],
+  ["research", ["/videos?view=research", "videos.read"]],
+  ["audios", ["/audios", "audios.read"]],
+  ["texts", ["/texts", "texts.read"]],
   ["home", ["/"]],
 ]);
 
