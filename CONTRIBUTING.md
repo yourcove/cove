@@ -178,3 +178,11 @@ first.
 
 Cove is licensed under the [GNU AGPL v3](LICENSE). By contributing, you agree that your contributions
 are licensed under the same terms.
+
+## Release notes
+
+Write meaningful commit subjects and explain the user impact in the commit or PR. Leave the generated CHANGELOG.md alone during development. For useful context that could get lost across PRs, add one file under `releases/pending/<slug>.md`.
+
+For security, breaking changes, migrations or upgrade steps, **add a separate `releases/pending/<slug>.required.md`**. Describe who is affected, the previous and new behavior, the action to take and how to verify it. Coordinate sensitive disclosures privately. Tag validation blocks unresolved required notes.
+
+At release time follow the [release preparation skill](.agents/skills/prepare-release/SKILL.md). The article, screenshots and regenerated index must be in the commit **before** tagging. Use Node 26 as in CI.

@@ -34,3 +34,7 @@ The compiler will not warn you. In-repo call sites keep compiling precisely beca
 source-compatible; only already-built extensions break. The builds of those three projects therefore
 run ApiCompat against the latest stable release's packages. Treat a `CP` error as a real break to fix,
 not as a suppression to generate.
+
+## Release notes
+
+Follow CONTRIBUTING.md for release impact. Do not edit CHANGELOG.md during development. Add required notes for security, compatibility breaks, migrations or upgrade steps. Use the prepare-release skill for release preparation.

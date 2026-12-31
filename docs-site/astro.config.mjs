@@ -1,3 +1,4 @@
+import { buildReleaseDocs } from '../scripts/releases.mjs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
@@ -223,6 +224,7 @@ export default defineConfig({
             { link: '/docs/user/troubleshooting/', label: 'Troubleshooting' },
           ],
         },
+        { label: 'Release notes', collapsed: true, items: buildReleaseDocs() },
         {
           label: 'Developer',
           items: [

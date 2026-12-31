@@ -70,7 +70,7 @@ jobs:
                 frontend=true
                 cli=true
                 ;;
-              docs/feature-guides/*)
+              docs/feature-guides/*|docs/releases/*|CHANGELOG.md)
                 frontend=true
                 ;;
               docs/*|docs-site/*|.github/workflows/docs-site.yml|*.md)
@@ -238,6 +238,7 @@ jobs:
           scripts/prepare-coverage-gutters.test.mjs
           scripts/generate-release-manifest.test.mjs
           scripts/retry-nightly.test.mjs
+          scripts/releases.test.mjs
 
       - name: Test (Fluent API)
         if: ${{ !inputs.api_coverage }}
@@ -320,6 +321,8 @@ jobs:
           node-version: '^26.15.1'
           cache: 'npm'
           cache-dependency-path: ui/package-lock.json
+      - name: Validate release articles and index
+        run: node scripts/releases.mjs check
 
       - name: Install
         working-directory: ui

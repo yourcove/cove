@@ -6,12 +6,20 @@ on:
     paths:
       - 'docs-site/**'
       - 'docs/feature-guides/**'
+      - 'docs/releases/**'
+      - 'scripts/releases.mjs'
+      - 'ui/src/data/releaseFormat.ts'
+      - 'ui/src/data/documentActions.ts'
       - '.github/workflows/docs-site.yml'
   pull_request:
     branches: [main]
     paths:
       - 'docs-site/**'
       - 'docs/feature-guides/**'
+      - 'docs/releases/**'
+      - 'scripts/releases.mjs'
+      - 'ui/src/data/releaseFormat.ts'
+      - 'ui/src/data/documentActions.ts'
       - '.github/workflows/docs-site.yml'
   workflow_dispatch:
 
