@@ -1,7 +1,14 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { entityEngagement } from "../api/client";
 import type { AffinityHostType, EntityEngagement, EntityRatings } from "../api/types";
+
+interface RatingChange {
+  id: number;
+  aspect: string;
+  value: number | null;
+  scope: string;
+}
 
 interface Options {
   enabled?: boolean;
@@ -39,9 +46,17 @@ export function useEntityEngagement(hostType: AffinityHostType, hostId: number, 
     },
   });
 
+  const ratingKey = [...queryKey, "rating"];
+  const ratingScope = JSON.stringify(ratingKey);
+  // Each aspect can have a different outstanding value while tabbing across the breakdown.
+  const [requests, setRequests] = useState<RatingChange[]>([]);
   const setRatingMutation = useMutation({
-    mutationFn: ({ id, ...payload }: { id: number; value: number | null; aspect?: string }) =>
-      entityEngagement.setRating(hostType, id, payload),
+    // Arrow keys may advance several steps before the first write returns.
+    // Keep writes in order and detach the pending state when the viewer changes items.
+    mutationKey: ratingKey,
+    scope: { id: ratingScope },
+    mutationFn: ({ id, aspect, value }: RatingChange) => entityEngagement.setRating(hostType, id, { aspect, value }),
+    onSettled: (_, __, request) => setRequests((current) => current.filter((change) => change !== request)),
     onSuccess: (updated, { id, value, aspect }) => {
       queryClient.setQueryData(engagementKey(hostType, id, queryScope), (prev?: EntityEngagement) =>
         mergePreservingResume(prev, updated),
@@ -51,7 +66,7 @@ export function useEntityEngagement(hostType: AffinityHostType, hostId: number, 
       }
       queryClient.setQueryData(
         [...engagementKey(hostType, id, queryScope), "ratings"],
-        (current: EntityRatings | undefined) => syncRatings(current, id, aspect ?? "overall", value),
+        (current: EntityRatings | undefined) => syncRatings(current, id, aspect, value),
       );
     },
   });
@@ -65,21 +80,29 @@ export function useEntityEngagement(hostType: AffinityHostType, hostId: number, 
 
   const setRating = useCallback(
     (value: number | undefined, aspect = "overall") => {
-      setRatingMutation.mutate({ id: hostId, value: value ?? null, aspect });
+      const request = { id: hostId, value: value ?? null, aspect, scope: ratingScope };
+      setRequests((current) => [
+        ...current.filter((change) => change.scope !== ratingScope || change.aspect !== aspect),
+        request,
+      ]);
+      setRatingMutation.mutate(request);
     },
-    [hostId, setRatingMutation],
+    [hostId, ratingScope, setRatingMutation],
   );
 
+  const pendingRatings = requests.filter((change) => change.scope === ratingScope);
+  const overall = pendingRatings.find((change) => change.aspect === "overall");
   return {
     engagement: data,
     /** True once the engagement has been read on this mount (or that read failed), so an absent field is known to be absent; an older cached copy does not count. */
     engagementLoaded: isFetchedAfterMount,
     favorite: data?.isFavorite ?? options?.fallbackFavorite ?? false,
-    rating: data?.rating ?? options?.fallbackRating,
+    rating: overall ? (overall.value ?? undefined) : (data?.rating ?? options?.fallbackRating),
+    pendingRatings,
     setFavorite,
     setRating,
     favoritePending: setFavoriteMutation.isPending,
-    ratingPending: setRatingMutation.isPending,
+    ratingPending: pendingRatings.length > 0,
   };
 }
 

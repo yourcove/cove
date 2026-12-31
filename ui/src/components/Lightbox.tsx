@@ -1257,7 +1257,8 @@ export function Lightbox({
                 value={shownRating}
                 onChange={rateImage}
                 readOnly={!canEngage}
-                disabled={(loading && Boolean(displayed)) || ratingPending}
+                disabled={loading && Boolean(displayed)}
+                pending={ratingPending}
                 compact
               />
             </div>

@@ -1,7 +1,8 @@
 import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from "react";
 import { useEntityTags } from "../hooks/useEntityTags";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { entityEngagement, images } from "../api/client";
+import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { useQuery } from "@tanstack/react-query";
+import { images } from "../api/client";
 import type { EntityEngagement, FindFilter, Image, ImageFilterCriteria } from "../api/types";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import {
@@ -630,16 +631,11 @@ function ImageFeedCard({
   const mediaIsPortrait = Boolean(mediaStyle);
   const likeCount = engagement?.likeCount ?? 0;
   const visitCount = engagement?.pageVisitCount ?? 0;
-  const queryClient = useQueryClient();
-  const ratingMut = useMutation({
-    mutationFn: (value: number | undefined) =>
-      entityEngagement.setRating("image", image.id, { value: value ?? null, aspect: "overall" }),
-    onSuccess: (nextEngagement) => {
-      queryClient.setQueryData(["engagement", "image", image.id], nextEngagement);
-      queryClient.invalidateQueries({ queryKey: ["engagement", "image", "batch"] });
-    },
-  });
-  const ratingValue = ratingMut.data?.rating ?? engagement?.rating;
+  const {
+    rating: ratingValue,
+    setRating,
+    ratingPending,
+  } = useEntityEngagement("image", image.id, { enabled: false, fallbackRating: engagement?.rating });
   const openOrSelect = (toggleOptions?: MultiSelectToggleOptions) => {
     if (selecting) {
       onSelect?.(toggleOptions);
@@ -677,12 +673,7 @@ function ImageFeedCard({
       }
       headerActions={
         <>
-          <FeedInlineRating
-            value={ratingValue}
-            onChange={(value) => ratingMut.mutate(value)}
-            readOnly={!canEngage}
-            pending={ratingMut.isPending}
-          />
+          <FeedInlineRating value={ratingValue} onChange={setRating} readOnly={!canEngage} pending={ratingPending} />
           <FeedActionPill>
             <ThumbsUp className={["h-3.5 w-3.5", likeCount > 0 ? "fill-accent text-accent" : ""].join(" ")} />
             {likeCount}

@@ -236,7 +236,7 @@ export function FeedInlineRating({
       onClick={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <InteractiveRating value={value} onChange={onChange} readOnly={readOnly || pending} />
+      <InteractiveRating value={value} onChange={onChange} readOnly={readOnly} pending={pending} />
       {pending ? <span className="text-[10px] text-muted">Saving</span> : null}
     </span>
   );

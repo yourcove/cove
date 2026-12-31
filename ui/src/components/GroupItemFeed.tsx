@@ -445,12 +445,7 @@ function GroupFeedItemCard({
       }
       headerActions={
         readable ? (
-          <FeedInlineRating
-            value={rating ?? engagement?.rating}
-            onChange={setRating}
-            readOnly={!canEngage}
-            pending={ratingPending}
-          />
+          <FeedInlineRating value={rating} onChange={setRating} readOnly={!canEngage} pending={ratingPending} />
         ) : undefined
       }
       media={renderGroupFeedMedia(item, entity, entityState, active, open, onNavigate, engagement)}

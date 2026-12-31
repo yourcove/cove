@@ -152,6 +152,24 @@ describe("GroupItemFeed", () => {
     expect(screen.queryByText("Custom title")).not.toBeInTheDocument();
   });
 
+  it("steps from zero after clearing a feed rating while the previous value is cached", async () => {
+    const setRating = vi.fn();
+    mocks.useEntityEngagement.mockReturnValue({
+      engagement: { rating: 60 },
+      rating: undefined,
+      ratingPending: true,
+      setRating,
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GroupItemFeed groupId={4} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const rating = (await screen.findAllByRole("slider", { name: "Rating" }))[0];
+    expect(rating).toHaveValue("0");
+    fireEvent.keyDown(rating, { key: "ArrowRight" });
+    expect(setRating).toHaveBeenCalledWith(20);
+  });
   it("renders an ordered mixed group as native feed cards and navigates to an item", async () => {
     const onNavigate = vi.fn();
     render(
