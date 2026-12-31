@@ -40,6 +40,7 @@ describe("StringListEditor", () => {
 
     expect(screen.queryByDisplayValue("first")).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("third")).toBe(third);
+    expect(screen.getByDisplayValue("second")).toHaveFocus();
   });
 
   it("gives an added entry its own input without remounting the existing ones", async () => {
@@ -52,5 +53,6 @@ describe("StringListEditor", () => {
 
     expect(screen.getAllByPlaceholderText("https://...")).toHaveLength(2);
     expect(screen.getByDisplayValue("first")).toBe(first);
+    expect(screen.getByDisplayValue("")).toHaveFocus();
   });
 });

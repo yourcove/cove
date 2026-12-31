@@ -1,5 +1,7 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { X } from "lucide-react";
-import { useEffect, useId, type ReactNode } from "react";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
+import { useRef, useId, type ReactNode } from "react";
 import type { FieldProvenance } from "../api/types";
 import { FieldProvenanceHover } from "./FieldProvenanceHover";
 
@@ -13,19 +15,9 @@ interface Props {
 
 export function EditModal({ title, open, onClose, children, maxWidthClassName = "sm:max-w-2xl" }: Props) {
   const titleId = useId();
-  useEffect(() => {
-    if (open) {
-      document.body.style.overflow = "hidden";
-      const handleEsc = (e: KeyboardEvent) => {
-        if (e.key === "Escape") onClose();
-      };
-      window.addEventListener("keydown", handleEsc);
-      return () => {
-        document.body.style.overflow = "";
-        window.removeEventListener("keydown", handleEsc);
-      };
-    }
-  }, [open, onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open, panelRef, onClose);
+  useBodyScrollLock(open);
 
   if (!open) return null;
 
@@ -33,6 +25,8 @@ export function EditModal({ title, open, onClose, children, maxWidthClassName = 
     <div className="fixed inset-0 z-[100] flex items-center justify-center">
       <div className="absolute inset-0 bg-black/70" onClick={onClose} />
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -42,7 +36,7 @@ export function EditModal({ title, open, onClose, children, maxWidthClassName = 
           <h2 id={titleId} className="text-lg font-semibold">
             {title}
           </h2>
-          <button onClick={onClose} className="text-secondary hover:text-foreground p-1">
+          <button aria-label="Close" onClick={onClose} className="text-secondary hover:text-foreground p-1">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -72,7 +66,7 @@ export function Field({
   );
 
   return fieldKey ? (
-    <FieldProvenanceHover fieldProvenance={fieldProvenance} fieldKey={fieldKey} block>
+    <FieldProvenanceHover fieldProvenance={fieldProvenance} fieldKey={fieldKey} block editable>
       {content}
     </FieldProvenanceHover>
   ) : (

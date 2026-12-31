@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useConfirmation } from "./useConfirmation";
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, Clapperboard } from "lucide-react";
@@ -152,9 +153,13 @@ export function VideoAlignmentDialog({
     operation.current?.abort();
     onClose();
   };
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(true, panelRef, close);
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-3">
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="alignment-title"

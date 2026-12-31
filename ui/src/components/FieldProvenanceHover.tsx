@@ -9,12 +9,15 @@ export function FieldProvenanceHover({
   children,
   className,
   block = false,
+  editable = false,
 }: {
   fieldProvenance?: FieldProvenance[];
   fieldKey: string | string[];
   children: ReactNode;
   className?: string;
   block?: boolean;
+  /** Form controls already open the source tooltip via bubbling focus. */
+  editable?: boolean;
 }) {
   const wrapperRef = useRef<HTMLElement>(null);
   const [showProvenance, setShowProvenance] = useState(false);
@@ -96,7 +99,7 @@ export function FieldProvenanceHover({
             setShowProvenance(false);
           }
         }}
-        tabIndex={0}
+        tabIndex={editable ? undefined : 0}
       >
         {content}
       </div>
@@ -115,7 +118,7 @@ export function FieldProvenanceHover({
           setShowProvenance(false);
         }
       }}
-      tabIndex={0}
+      tabIndex={editable ? undefined : 0}
     >
       {content}
     </span>

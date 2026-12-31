@@ -92,6 +92,17 @@ beforeEach(() => {
   api.apply.mockResolvedValue({ primaryFileId: 1 });
 });
 describe("VideoMergeEditor", () => {
+  it("keeps keyboard focus in the review after loading and offers Escape to go back", async () => {
+    const { onClose } = setup();
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole("dialog", { name: "Merge videos" });
+    await screen.findByLabelText("Title from source");
+    expect(dialog).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
   it("labels remote IDs with configured server names without changing merge identity", () => {
     const source = {
       ...video(1),

@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useRef, useId, useState, type ReactNode } from "react";
 import { QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Merge, Loader2, X, ArrowRight } from "lucide-react";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
@@ -47,6 +48,8 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
     },
   });
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open && items.length >= 2 && !review, panelRef, onClose);
   if (!open || items.length < 2) return null;
 
   const reviewable = renderReview != null && items.length <= MAX_REVIEWED_ITEMS;
@@ -64,6 +67,8 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
     <div className="fixed inset-0 z-[100] flex items-center justify-center">
       <div className="absolute inset-0 bg-black/70" onClick={onClose} />
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -74,7 +79,7 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
             <Merge className="w-5 h-5" />
             Merge {entityType.charAt(0).toUpperCase() + entityType.slice(1)}s
           </h2>
-          <button onClick={onClose} className="text-secondary hover:text-white p-1">
+          <button aria-label="Close merge dialog" onClick={onClose} className="text-secondary hover:text-white p-1">
             <X className="w-5 h-5" />
           </button>
         </div>
