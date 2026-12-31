@@ -185,4 +185,6 @@ Write meaningful commit subjects and explain the user impact in the commit or PR
 
 For security, breaking changes, migrations or upgrade steps, **add a separate `releases/pending/<slug>.required.md`**. Describe who is affected, the previous and new behavior, the action to take and how to verify it. Coordinate sensitive disclosures privately. Tag validation blocks unresolved required notes.
 
-At release time follow the [release preparation skill](.agents/skills/prepare-release/SKILL.md). The article, screenshots and regenerated index must be in the commit **before** tagging. Use Node 26 as in CI.
+To prepare, refresh or finalize the next article, follow the [release preparation skill](.agents/skills/prepare-release/SKILL.md). The article, screenshots and regenerated index must be in the commit **before** tagging. Use Node 26 as in CI.
+
+The optional `docs/releases/next.md` is an editorial draft. Only update it during an explicit release notes pass. Its heading records the last reviewed commit. Development and nightly builds show it in What’s New, and preview documentation builds include it at `/docs/releases/next/`. Production documentation and the published index exclude it. Leave pending notes for the final audit. Run `node scripts/releases.mjs check` to validate the draft without publishing it.

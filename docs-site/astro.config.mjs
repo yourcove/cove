@@ -224,7 +224,7 @@ export default defineConfig({
             { link: '/docs/user/troubleshooting/', label: 'Troubleshooting' },
           ],
         },
-        { label: 'Release notes', collapsed: true, items: buildReleaseDocs() },
+        { label: 'Release notes', collapsed: true, items: buildReleaseDocs(!isProduction) },
         {
           label: 'Developer',
           items: [

@@ -10,14 +10,25 @@ export function parseRelease(raw: string) {
   )
     throw Error("Invalid release heading, date or summary");
   const [, version, date, summary] = header;
-  const [body, details = "", extra] = text.slice(header[0].length).split(/^## Detailed changelog\s*$/m);
+  return { version, date, ...parseContent(text, header[0], summary) };
+}
+
+export function parseDraft(raw: string) {
+  const text = raw.replaceAll("\r\n", "\n").trim();
+  const header = /^# Cove next \| ([a-f0-9]{40})\n\n([^\n]+)(?:\n|$)/.exec(text);
+  if (!header) throw Error("Invalid draft heading, reviewed commit or summary");
+  return { version: "next", date: "", reviewedThrough: header[1], ...parseContent(text, header[0], header[2]) };
+}
+
+function parseContent(text: string, heading: string, summary: string) {
+  const [body, details = "", extra] = text.slice(heading.length).split(/^## Detailed changelog\s*$/m);
   if (extra !== undefined) throw Error("Repeated detailed changelog");
   for (const [, id] of text.matchAll(/\]\(#try-([^)]*)\)/g))
     if (!documentAction(id, () => true)) throw Error("Unknown example " + id);
   const highlights = Array.from(body.matchAll(/^## (.+)$/gm), (m) => m[1])
     .filter((h) => !/^(Security|Upgrade|Breaking)/i.test(h))
     .slice(0, 3);
-  return { version, date, summary, body: body.trim(), details: details.trim(), highlights };
+  return { summary, body: body.trim(), details: details.trim(), highlights };
 }
 export function releaseHistory(articles: string[], archive: string) {
   const history = articles.map(parseRelease);
