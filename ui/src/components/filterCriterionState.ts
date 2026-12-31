@@ -1,3 +1,4 @@
+import { expandTimestampDays } from "./timestampFilter";
 import type {
   BoolCriterion,
   CountryCriterion,
@@ -9,6 +10,7 @@ import type {
   StringCriterion,
   TagDurationClause,
   TagDurationCriterion,
+  TimestampCriterion,
 } from "../api/types";
 import { FILTER_EXPRESSION_STATE_KEY, type EditableFilterExpression } from "../utils/filterExpressionTree";
 import { getRelatedCriteria } from "./filterCriteriaCatalogs";
@@ -309,7 +311,9 @@ export function sanitizeFilterCriteria(
       continue;
     }
 
-    if (criterion.customFieldKey || criterion.type === "remoteId") {
+    if (criterion.type === "timestamp" && supportsRelativeDateInput(criterion)) {
+      sanitized = setCriterionFilterValue(sanitized, criterion, expandTimestampDays(value as TimestampCriterion));
+    } else if (criterion.customFieldKey || criterion.type === "remoteId") {
       sanitized = setCriterionFilterValue(sanitized, criterion, value);
     } else if (criterion.type === "related") {
       const related = sanitizeRelatedFilterCriterion(value, criterion);
@@ -550,7 +554,11 @@ function sanitizeRelatedFilterCriterion(
   const contextValues = (criterion.relatedContextCriteria ?? []).reduce<Record<string, unknown>>(
     (result, contextCriterion) => {
       const contextValue = (raw as Record<string, unknown>)[contextCriterion.filterKey];
-      if (isCriterionValueValid(contextValue, contextCriterion)) result[contextCriterion.filterKey] = contextValue;
+      if (isCriterionValueValid(contextValue, contextCriterion))
+        result[contextCriterion.filterKey] =
+          contextCriterion.type === "timestamp" && supportsRelativeDateInput(contextCriterion)
+            ? expandTimestampDays(contextValue as TimestampCriterion)
+            : contextValue;
       return result;
     },
     {},

@@ -203,6 +203,7 @@ export function CriterionEditor({
       return (
         <TimestampEditor
           allowRelative={supportsRelativeDateInput(criterion)}
+          dateFirst={supportsRelativeDateInput(criterion)}
           value={value as TimestampCriterion | undefined}
           onChange={onChange}
           modifiers={modifiers}

@@ -1,3 +1,4 @@
+import { timestampChip, expandTimestampDays } from "./timestampFilter";
 import type { AiAnalysisCriterion, AiAnalysisState, CriterionModifier, TimestampCriterion } from "../api/types";
 import { describeRelativeDate, isValidRelativeDate, looksLikeRelativeDate } from "../utils/relativeDate";
 import { formatSourceKeyLabel } from "../utils/sourceKeyLabel";
@@ -69,7 +70,7 @@ export function sanitizeAiAnalysisCriterion(value: unknown): AiAnalysisCriterion
     ...(modelKeys.length > 0
       ? { modelKeys, modelModifier: raw.modelModifier === "EXCLUDES" ? "EXCLUDES" : "INCLUDES" }
       : {}),
-    ...(analysedAtCriterion ? { analysedAtCriterion } : {}),
+    ...(analysedAtCriterion ? { analysedAtCriterion: expandTimestampDays(analysedAtCriterion) } : {}),
     ...(sourceKey && raw._singleSource ? { _singleSource: true } : {}),
   };
 }
@@ -133,6 +134,6 @@ export function formatAiAnalysisSummary(value: unknown, modelLabels?: ReadonlyMa
     );
   }
 
-  if (criterion.analysedAtCriterion) parts.push(formatAnalysedAt(criterion.analysedAtCriterion));
+  if (criterion.analysedAtCriterion) parts.push(formatAnalysedAt(timestampChip(criterion.analysedAtCriterion, false)));
   return parts.join(" · ");
 }

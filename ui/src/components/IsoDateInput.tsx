@@ -1,10 +1,13 @@
+import { localTimestamp } from "./timestampFilter";
 import { useCallback, useEffect, useRef, type ChangeEventHandler, type InputHTMLAttributes } from "react";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, Clock } from "lucide-react";
 import { isValidRelativeDate, looksLikeRelativeDate } from "../utils/relativeDate";
 
 export { isValidRelativeDate } from "../utils/relativeDate";
 
 type IsoDateInputProps = InputHTMLAttributes<HTMLInputElement> & {
+  dateFirst?: boolean;
+  pickerValue?: string;
   pickerType?: "date" | "datetime-local";
   allowRelative?: boolean;
 };
@@ -26,6 +29,8 @@ export function isValidPartialIsoDate(value: string): boolean {
 }
 
 export function IsoDateInput({
+  dateFirst = false,
+  pickerValue,
   pickerType = "date",
   allowRelative = false,
   className = "",
@@ -38,15 +43,17 @@ export function IsoDateInput({
   ...props
 }: IsoDateInputProps) {
   const pickerRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLInputElement>(null);
-  const absolutePlaceholder = pickerType === "date" ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss";
+  const absolutePlaceholder = dateFirst || pickerType === "date" ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss";
   const allowTime = pickerType === "datetime-local";
   const placeholder = allowRelative
     ? `${absolutePlaceholder} or ${allowTime ? "-1h30min" : "-1y3m"}`
     : absolutePlaceholder;
   const presentLabel = pickerType === "date" ? "today" : "now";
   const absoluteMessage = allowTime
-    ? "YYYY-MM-DDTHH:mm or YYYY-MM-DDTHH:mm:ss, optionally followed by Z or an offset such as +02:00"
+    ? (dateFirst ? "YYYY-MM-DD, " : "") +
+      "YYYY-MM-DDTHH:mm or YYYY-MM-DDTHH:mm:ss, optionally followed by Z or an offset such as +02:00"
     : "YYYY, YYYY-MM, or YYYY-MM-DD";
   const dateMessage = allowRelative
     ? `Use ${absoluteMessage}, or an offset such as -7d, -1y3m, or ${allowTime ? "-1h30min" : "+2w"}; combine y, m, w, d${allowTime ? ", h, min, and s" : ""} from largest to smallest. Use 0d for ${presentLabel}.`
@@ -69,14 +76,15 @@ export function IsoDateInput({
     onChange?.(event);
   };
 
-  const openPicker = () => {
-    const picker = pickerRef.current;
+  const openPicker = (type: "date" | "datetime-local") => {
+    const picker = dateFirst && type === "date" ? dateRef.current : pickerRef.current;
     if (!picker) return;
-    const current = typeof value === "string" ? value : "";
+    const current = pickerValue ?? (typeof value === "string" ? value : "");
     // datetime-local rejects offsets and fractions, so prime it with the wall-clock prefix of an ISO value.
+    // Leave incompatible values empty so selecting the same day at a new precision fires change.
     picker.value =
-      pickerType === "datetime-local"
-        ? (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?/.exec(current)?.[0] ?? current)
+      type === "datetime-local"
+        ? (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?/.exec(dateFirst ? localTimestamp(current) : current)?.[0] ?? "")
         : current;
     if (typeof picker.showPicker === "function") picker.showPicker();
     else picker.click();
@@ -93,7 +101,7 @@ export function IsoDateInput({
         value={value}
         onChange={handleChange}
         disabled={disabled}
-        className={`${className} w-full pr-10`.trim()}
+        className={`${className} w-full ${dateFirst ? "pr-20" : "pr-10"}`.trim()}
         title={allowRelative || pickerType === "date" ? dateMessage : props.title}
       />
       <button
@@ -101,20 +109,35 @@ export function IsoDateInput({
         aria-label="Choose date"
         title="Choose date"
         disabled={disabled}
-        onClick={openPicker}
+        onClick={() => openPicker(dateFirst ? "date" : pickerType)}
         className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
       >
         <CalendarDays className="h-4 w-4" />
       </button>
-      <input
-        ref={pickerRef}
-        type={pickerType}
-        step={pickerType === "datetime-local" ? 1 : undefined}
-        tabIndex={-1}
-        aria-hidden="true"
-        className="pointer-events-none absolute h-px w-px opacity-0"
-        onChange={onChange}
-      />
+      {dateFirst && (
+        <button
+          type="button"
+          aria-label="Choose date and time"
+          title="Choose date and time"
+          disabled={disabled}
+          onClick={() => openPicker("datetime-local")}
+          className="absolute inset-y-0 right-10 flex w-10 items-center justify-center text-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Clock className="h-4 w-4" />
+        </button>
+      )}
+      {(dateFirst ? ["date", "datetime-local"] : [pickerType]).map((type) => (
+        <input
+          key={type}
+          ref={dateFirst && type === "date" ? dateRef : pickerRef}
+          type={type}
+          step={type === "datetime-local" ? 1 : undefined}
+          tabIndex={-1}
+          aria-hidden="true"
+          className="pointer-events-none absolute h-px w-px opacity-0"
+          onChange={onChange}
+        />
+      ))}
     </span>
   );
 }

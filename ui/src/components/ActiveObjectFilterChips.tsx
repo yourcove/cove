@@ -1,3 +1,5 @@
+import { timestampChip } from "./timestampFilter";
+import type { TimestampCriterion } from "../api/types";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { relatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
@@ -259,7 +261,9 @@ export function formatFilterChipValue(
   if (Array.isArray(value)) return value.map((item) => formatChipScalar(item)).join(", ");
   if (!value || typeof value !== "object") return String(value ?? "");
 
-  const criterion = value as {
+  const criterion = (
+    def?.type === "timestamp" && supportsRelativeDateInput(def) ? timestampChip(value as TimestampCriterion) : value
+  ) as {
     value?: unknown;
     values?: string[];
     value2?: unknown;

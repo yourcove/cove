@@ -1055,12 +1055,14 @@ export function FilterDialog({
     const mergedExpression = expressionDraft
       ? sanitizeFilterExpression(toEditableFilterExpression(expressionDraft, criteria), criteria)
       : undefined;
-    return hasExpression
-      ? {
-          ...expressionPassthroughFilter(draft, criteria),
-          ...(mergedExpression ? { [FILTER_EXPRESSION_STATE_KEY]: mergedExpression } : {}),
-        }
-      : activeEditFilter;
+    if (!hasExpression) return activeEditFilter;
+    const result = expressionPassthroughFilter(draft, criteria);
+    for (const { filterKey } of customSections ?? []) {
+      if (Object.hasOwn(activeEditFilter, filterKey)) result[filterKey] = activeEditFilter[filterKey];
+      else delete result[filterKey];
+    }
+    if (mergedExpression) result[FILTER_EXPRESSION_STATE_KEY] = mergedExpression;
+    return result;
   };
   const handleApply = () => {
     const result = appliedFilter(editFilter);
