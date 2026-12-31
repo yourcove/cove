@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -234,6 +235,11 @@ describe("VideoPlayer source lifecycle", () => {
 
     expect(source).toHaveAttribute("src", "/api/stream/video/1");
     expect(video.currentTime).toBe(7);
+
+    const seek = screen.getByRole("slider", { name: "Seek" });
+    seek.focus();
+    fireEvent.keyDown(seek, { key: "Escape" });
+    expect(seek).toHaveFocus();
   });
 
   it("seeks to an explicit timestamp without playing when automatic resume is disabled", () => {
@@ -3233,6 +3239,20 @@ describe("VideoPlayer idle controls", () => {
     return { ...result, video, seekBar, controls, speedButton, movePointer };
   }
 
+  it("opens playback options, navigates them and restores focus", () => {
+    const { speedButton } = renderPlaying();
+    speedButton.focus();
+    fireEvent.click(speedButton);
+    const menu = screen.getByRole("menu", { name: "Playback speed" });
+    const options = menu.querySelectorAll("button");
+    expect(options[0]).toHaveFocus();
+    fireEvent.keyDown(options[0], { key: "ArrowDown" });
+    expect(options[1]).toHaveFocus();
+    fireEvent.keyDown(options[1], { key: "Escape" });
+    expect(speedButton).toHaveFocus();
+    fireEvent.keyDown(speedButton, { key: "Escape" });
+    expect(document.body).toHaveFocus();
+  });
   it("keeps playing controls visible while the pointer rests on the timeline or the buttons", () => {
     const { video, seekBar, controls, speedButton, movePointer } = renderPlaying();
 
@@ -3475,6 +3495,77 @@ describe("VideoPlayer touch and long-skip seeking", () => {
     expect(video.currentTime).toBe(100);
     expect(play).toHaveBeenCalledOnce();
     expect(pause).toHaveBeenCalledOnce();
+  });
+
+  it("continues into the timeline and playback controls after clicking the picture", async () => {
+    vi.useRealTimers();
+    const { video } = renderPlayer();
+    const user = userEvent.setup();
+    tap(video, 150, "mouse");
+    expect(video).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("slider", { name: "Seek" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: /^Play$|^Pause$/ })).toHaveFocus();
+  });
+
+  it("releases Tab focus on Escape so Space plays and pauses from the timeline and nearby controls", async () => {
+    vi.useRealTimers();
+    const { video, isPaused } = renderPlayer();
+    const user = userEvent.setup();
+    render(<input type="range" aria-label="Rating" />);
+    tap(video, 150, "mouse");
+    await user.tab();
+    expect(screen.getByRole("slider", { name: "Seek" })).toHaveFocus();
+    expect(isPaused()).toBe(false);
+    await user.keyboard("{Escape} ");
+    expect(document.body).toHaveFocus();
+    expect(isPaused()).toBe(true);
+
+    screen.getByRole("slider", { name: "Rating" }).focus();
+    await user.keyboard("{Escape} ");
+    expect(document.body).toHaveFocus();
+    expect(isPaused()).toBe(false);
+
+    const mute = screen.getByRole("button", { name: /^Mute$|^Unmute$/ });
+    mute.focus();
+    const wasMuted = video.muted;
+    await user.keyboard(" ");
+    expect(video.muted).toBe(!wasMuted);
+    expect(isPaused()).toBe(false);
+    await user.keyboard("{Escape} ");
+    expect(video.muted).toBe(!wasMuted);
+    expect(isPaused()).toBe(true);
+  });
+
+  it("leaves focus alone for modified or handled Escape and while a dialog owns the keyboard", () => {
+    renderPlayer();
+    const volume = screen.getByRole("slider", { name: "Volume" });
+    volume.focus();
+    fireEvent.keyDown(volume, { key: "Escape", shiftKey: true });
+    expect(volume).toHaveFocus();
+    volume.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+    fireEvent.keyDown(volume, { key: "Escape" });
+    expect(volume).toHaveFocus();
+    render(
+      <div role="dialog">
+        <button>Close dialog</button>
+      </div>,
+    );
+    const close = screen.getByRole("button", { name: "Close dialog" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(close).toHaveFocus();
+  });
+
+  it("offers keyboard sliders for the timeline and volume", () => {
+    const { video } = renderPlayer();
+    const seek = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(seek, { target: { value: "42" } });
+    expect(video.currentTime).toBe(42);
+    fireEvent.change(screen.getByRole("slider", { name: "Volume" }), { target: { value: "25" } });
+    expect(video.volume).toBe(0.25);
+    expect(video.muted).toBe(false);
   });
 
   it("skips a minute forward and back with Shift+Up and Shift+Down", () => {
