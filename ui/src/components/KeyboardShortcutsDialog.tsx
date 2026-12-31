@@ -75,6 +75,30 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
           </button>
         </div>
 
+        {activeActionIds.has("list.focus.results") && !activeActionIds.has("list.search") && (
+          <section className="mx-6 mt-4 rounded-lg border border-border p-3 text-sm text-secondary">
+            <h3 className="mb-1 font-semibold text-accent">Browsing dashboards</h3>
+            Use Left and Right to choose a dashboard or carousel page, then Enter to open it. On a card, use the arrows
+            to move across and between rows. Page Up and Page Down jump between widgets. Home and End reach the first
+            and last cards in the current row. Tab reaches the card’s actions. Escape returns to the card, then leaves
+            card navigation.
+          </section>
+        )}
+        {activeActionIds.has("list.focus.results") && activeActionIds.has("list.search") && (
+          <section className="mx-6 mt-4 rounded-lg border border-border p-3 text-sm text-secondary">
+            <h3 className="mb-1 font-semibold text-accent">Browsing results</h3>From list search, press Down to reach
+            results. On a card or row, use the arrow keys to move and Home or End to jump to the first or last rendered
+            item. Enter activates the focused control. Space toggles selection and Shift+Space selects a range. Tab
+            reaches other controls. Escape clears a grid selection. With nothing selected, Escape leaves result
+            navigation and the arrow keys change pages again.
+          </section>
+        )}
+        {activeActionIds.has("player.playPause") && (
+          <p className="mx-6 mt-4 text-sm text-secondary">
+            Press Escape to leave a focused control and use playback shortcuts. If a menu is open, Escape closes it
+            first.
+          </p>
+        )}
         {/* Content */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6">
           {sections.length === 0 ? (
