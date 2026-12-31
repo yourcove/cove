@@ -1,5 +1,6 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { Keyboard, X } from "lucide-react";
-import { useEffect } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { useKeyboardShortcuts } from "../keyboard/KeyboardShortcutProvider";
 
@@ -23,17 +24,8 @@ function formatKeys(keys: string) {
 export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { actions, effectiveBindings, activeActionIds } = useKeyboardShortcuts();
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, open]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open, panelRef, onClose);
 
   if (!open) return null;
 
@@ -55,6 +47,8 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       onClick={onClose}
+      ref={panelRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="keyboard-shortcuts-title"

@@ -2,6 +2,7 @@ import { ConfirmationProvider } from "./components/ConfirmationProvider";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Database, Loader2 } from "lucide-react";
+import { MainContent } from "./components/MainContent";
 import { Navbar } from "./components/Navbar";
 import { TUTORIAL_STORYBOARD_EVENT, openTutorialStoryboard } from "./components/tutorialStoryboardEvents";
 import type { TutorialOpenRequest } from "./components/ManualContext";
@@ -663,8 +664,18 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
 
   return (
     <div className="cove-app-shell min-h-screen bg-background text-foreground">
+      <a
+        href="#main-content"
+        className="keyboard-skip"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
       <Navbar currentPage={route.page} navigate={navigate} />
-      <main className="w-full px-(--main-gutter-x) py-(--main-gutter-y) [--main-gutter-x:--spacing(3)] [--main-gutter-y:--spacing(3)] sm:[--main-gutter-x:--spacing(4)] sm:[--main-gutter-y:--spacing(5)] md:[--main-gutter-x:--spacing(6)]">
+      <MainContent route={route}>
         <ErrorBoundary>
           <Suspense
             fallback={
@@ -681,7 +692,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
             <AppRoutes route={route} navigate={navigate} />
           </Suspense>
         </ErrorBoundary>
-      </main>
+      </MainContent>
       {tutorialLoaded ? (
         <Suspense fallback={null}>
           <TutorialStoryboardDialog
