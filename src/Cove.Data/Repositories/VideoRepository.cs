@@ -100,7 +100,8 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
         using var relativeDates = RelativeDateEvaluation.Begin();
         var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
         var hasRelatedFilter = filter?.PerformerFilterCriterion != null
-            || FilterExpressionQuery.Contains(expression, leaf => leaf.PerformerFilterCriterion != null);
+            || filter?.GroupsCriterion != null
+            || FilterExpressionQuery.Contains(expression, leaf => leaf.PerformerFilterCriterion != null || leaf.GroupsCriterion != null);
         var readScopePlan = !allowReadScopeOptimization || hasRelatedFilter
             ? null
             : await ReadScopeListOptimization.TryBuildPlanAsync<Video>(
@@ -435,6 +436,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.FavoriteCriterion);
             query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.SaveForLaterCriterion);
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, currentUserId, AffinityHostType.Video, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+            query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, InteractionHostType.Video, filter.LikedAtCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.FavoriteCriterion);
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, currentUserId, AffinityHostType.Video, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
 

@@ -50,6 +50,24 @@ function expectUnique(criteria: CriterionDefinition[], key: keyof CriterionDefin
 }
 
 describe("filter criteria definitions", () => {
+  it("preserves Liked at ranges in saved filters and expressions for direct and attributed likes", () => {
+    const filter = { likedAtCriterion: { modifier: "BETWEEN", value: "2026-03-01T00:00", value2: "2026-03-02T00:00" } };
+    for (const criteria of [
+      VIDEO_CRITERIA,
+      IMAGE_CRITERIA,
+      AUDIO_CRITERIA,
+      TEXT_CRITERIA,
+      PERFORMER_CRITERIA,
+      GALLERY_CRITERIA,
+    ]) {
+      expect(criteria).toContainEqual(
+        expect.objectContaining({ id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" }),
+      );
+      expect(sanitizeFilterCriteria(filter, criteria)).toEqual(filter);
+      expect(filterToExpression(filter, criteria)).toEqual({ operator: "AND", children: [{ filter }] });
+    }
+  });
+
   it("labels media performer tags as occurrence tags without changing their stable keys", () => {
     for (const criteria of [VIDEO_CRITERIA, GALLERY_CRITERIA, IMAGE_CRITERIA, AUDIO_CRITERIA, TEXT_CRITERIA]) {
       const criterion = criteria.find((item) => item.id === "performerTags");

@@ -3796,6 +3796,7 @@ export interface VideoFilterCriteria {
   performerIds?: number[];
   ratingCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   durationCriterion?: IntCriterion;
@@ -3931,6 +3932,7 @@ export interface PerformerFilterCriteria {
   deathDateCriterion?: DateCriterion;
   playCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   groupsCriterion?: MultiIdCriterion;
   tagCountCriterion?: IntCriterion;
   videoFilterCriterion?: RelatedFilterCriterion<VideoFilterCriteria>;
@@ -4039,6 +4041,7 @@ export interface GalleryFilterCriteria {
   studiosCriterion?: MultiIdCriterion;
   imageCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   lastLikedAtCriterion?: TimestampCriterion;
@@ -4082,6 +4085,7 @@ export interface ImageFilterCriteria {
   galleriesCriterion?: MultiIdCriterion;
   titleCriterion?: StringCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   resolutionCriterion?: IntCriterion;
@@ -4139,6 +4143,7 @@ export interface AudioFilterCriteria {
   channelsCriterion?: IntCriterion;
   playCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   playDurationCriterion?: IntCriterion;
   lastPlayedAtCriterion?: TimestampCriterion;
   tagCountCriterion?: IntCriterion;
@@ -4176,6 +4181,7 @@ export interface TextFilterCriteria {
   fileCountCriterion?: IntCriterion;
   playCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   playDurationCriterion?: IntCriterion;
   lastReadAtCriterion?: TimestampCriterion;
   tagCountCriterion?: IntCriterion;

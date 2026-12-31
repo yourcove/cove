@@ -419,6 +419,7 @@ public class VideoFilter
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
@@ -556,6 +557,7 @@ public class PerformerFilter
     public DateCriterion? DeathDateCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public MultiIdCriterion? GroupsCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
     public RelatedFilterCriterion<VideoFilter>? VideoFilterCriterion { get; set; }
@@ -685,6 +687,7 @@ public class GalleryFilter
     public MultiIdCriterion? StudiosCriterion { get; set; }
     public IntCriterion? ImageCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
@@ -735,6 +738,7 @@ public class ImageFilter
     public MultiIdCriterion? GalleriesCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
@@ -799,6 +803,7 @@ public class AudioFilter
     public IntCriterion? ChannelsCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public IntCriterion? PlayDurationCriterion { get; set; }
     public TimestampCriterion? LastPlayedAtCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
@@ -840,6 +845,7 @@ public class TextDocumentFilter
     public IntCriterion? FileCountCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public IntCriterion? PlayDurationCriterion { get; set; }
     public TimestampCriterion? LastReadAtCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }

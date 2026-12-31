@@ -21,6 +21,71 @@ public class DynamicGroupFilterTests
     private const int UserId = 7;
     private const int OtherUserId = 8;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LikedAtGroup_RespectsRelatedReadAccess(bool listPerformers)
+    {
+        await using var scope = await CreateContextAsync();
+        scope.SignIn(UserId);
+        var db = scope.Context;
+        var library = await SeedLibraryAsync(db);
+        db.Interactions.Add(new Interaction
+        {
+            UserId = UserId, HostId = library.Alpha.Id, HostType = InteractionHostType.Video,
+            Kind = InteractionKind.LikeCount,
+        });
+        var filter = new { likedAtCriterion = new { modifier = "NOT_NULL" } };
+        var group = await AddFilterGroupAsync(db, "Liked", listPerformers
+            ? filter
+            : new { performerFilterCriterion = new { objectFilter = filter } });
+        var performers = new PerformerRepository(db);
+        var member = new PerformerFilter { GroupsCriterion = Includes(group).GroupsCriterion };
+        async Task<int> CountAsync() => listPerformers
+            ? (await performers.FindAsync(member, null, Ct)).TotalCount
+            : (await FindVideoIdsAsync(db, Includes(group))).Length;
+
+        Assert.Equal(1, await CountAsync());
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = UserId, Username = "restricted", Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.GroupsRead, listPerformers ? Permissions.PerformersRead : Permissions.VideosRead },
+            ReadRestrictedEntityKinds = new HashSet<string> { listPerformers ? EntityKinds.Performer : EntityKinds.Video },
+        });
+        Assert.Equal(0, await CountAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LikedAtGroup_MatchesAnEarlierLikeOnlyForItsUser(bool viaPerformer)
+    {
+        await using var scope = await CreateContextAsync();
+        scope.SignIn(UserId);
+        var (db, library) = (scope.Context, await SeedLibraryAsync(scope.Context));
+        var day = new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        Interaction Like(int userId, DateTime at) => new()
+        {
+            UserId = userId, HostId = library.Alpha.Id, HostType = InteractionHostType.Video,
+            Kind = InteractionKind.LikeCount, At = at,
+        };
+        db.Interactions.AddRange(Like(UserId, day), Like(UserId, day.AddDays(2)), Like(OtherUserId, day.AddDays(2)));
+        var filter = new
+        {
+            likedAtCriterion = new { modifier = "BETWEEN", value = day, value2 = day.AddDays(1) },
+        };
+        var group = await AddFilterGroupAsync(db, "Liked in range", viaPerformer
+            ? new { performerFilterCriterion = new { objectFilter = filter } }
+            : filter);
+
+        Assert.Equal([library.Alpha.Id], await FindVideoIdsAsync(db, Includes(group)));
+        Assert.Equal([library.Alpha.Id], await GroupPageVideoIdsAsync(scope, group));
+        scope.SignIn(OtherUserId);
+        Assert.Empty(await FindVideoIdsAsync(db, Includes(group)));
+        Assert.Empty(await GroupPageVideoIdsAsync(scope, group));
+    }
+
     [Fact]
     public async Task SaveForLater_IncludeAndExclude_MatchTheCurrentUsersBookmarks()
     {

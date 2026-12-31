@@ -196,6 +196,46 @@ public static class EngagementQueryHelpers
                 .FirstOrDefault());
     }
 
+    public static IQueryable<T> ApplyLikedAtCriterion<T>(CoveContext db, IQueryable<T> query, InteractionHostType hostType, TimestampCriterion? criterion)
+        where T : BaseEntity
+        => ApplyLikedAtCriterion(db, query, criterion, likes =>
+            likes.Where(item => item.HostType == hostType).Select(item => item.HostId));
+
+    public static IQueryable<T> ApplyLikedAtCriterion<T>(CoveContext db, IQueryable<T> query,
+        TimestampCriterion? criterion, Func<IQueryable<Interaction>, IQueryable<int>> attributedIds)
+        where T : BaseEntity
+    {
+        if (criterion == null)
+            return query;
+
+        var userId = CurrentUserId(db);
+        var likes = db.Interactions.Where(item => item.UserId == userId && item.Kind == InteractionKind.LikeCount);
+        if (criterion.Modifier is not (CriterionModifier.IsNull or CriterionModifier.NotNull))
+        {
+            criterion = RelativeDateEvaluation.Resolve(criterion);
+            if (!FilterHelpers.TryParseTimestamp(criterion.Value, out var first))
+                return query;
+            var second = FilterHelpers.TryParseTimestamp(criterion.Value2, out var parsed) ? parsed : first;
+            var (lower, upper) = first <= second ? (first, second) : (second, first);
+            likes = criterion.Modifier switch
+            {
+                CriterionModifier.Equals or CriterionModifier.NotEquals => likes.Where(item => item.At == first),
+                CriterionModifier.GreaterThan => likes.Where(item => item.At > first),
+                CriterionModifier.LessThan => likes.Where(item => item.At < first),
+                CriterionModifier.Between or CriterionModifier.NotBetween => likes.Where(item => item.At >= lower && item.At <= upper),
+                _ => null,
+            };
+            if (likes == null)
+                return query;
+        }
+
+        // Test membership after attribution so multiple likes cannot duplicate an entity.
+        var ids = attributedIds(likes);
+        return criterion.Modifier is CriterionModifier.NotEquals or CriterionModifier.NotBetween or CriterionModifier.IsNull
+            ? query.Where(entity => !ids.Contains(entity.Id))
+            : query.Where(entity => ids.Contains(entity.Id));
+    }
+
     public static IQueryable<T> ApplyAffinityTimestampCriterion<T>(CoveContext db, IQueryable<T> query, int? userId, AffinityHostType hostType, string propertyName, TimestampCriterion? criterion)
         where T : class
     {

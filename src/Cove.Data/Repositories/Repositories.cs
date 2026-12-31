@@ -378,11 +378,15 @@ public class PerformerRepository : IPerformerRepository
 
         var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
         // The root-plan optimization may ignore query filters on the whole query tree, including the
-        // relationship counts below, so keep the normal authorization filters for count queries.
-        var usesRelatedMediaCount = filter?.VideoFilterCriterion != null
+        // related media below, so keep their authorization filters for counts, likes and related filters.
+        var usesRelatedMedia = filter?.VideoFilterCriterion != null
             || filter?.AudioFilterCriterion != null
+            || filter?.LikedAtCriterion != null
+            || filter?.GroupsCriterion != null
             || FilterExpressionQuery.Contains(expression, leaf => leaf.VideoFilterCriterion != null
                 || leaf.AudioFilterCriterion != null
+                || leaf.LikedAtCriterion != null
+                || leaf.GroupsCriterion != null
                 || leaf.AudioCountCriterion != null
                 || leaf.TextCountCriterion != null)
             || filter?.AudioCountCriterion != null
@@ -392,7 +396,7 @@ public class PerformerRepository : IPerformerRepository
             || findFilter?.Sorts?.Any(clause => clause is not null
                 && (clause.Key.Equals("audio_count", StringComparison.OrdinalIgnoreCase)
                     || clause.Key.Equals("text_count", StringComparison.OrdinalIgnoreCase))) == true;
-        var readScopePlan = !allowReadScopeOptimization || usesRelatedMediaCount
+        var readScopePlan = !allowReadScopeOptimization || usesRelatedMedia
             ? null
             : await ReadScopeListOptimization.TryBuildPlanAsync<Performer>(
                 _db,
@@ -702,6 +706,11 @@ public class PerformerRepository : IPerformerRepository
             query = FilterHelpers.ApplyInt(query, filter.TagCountCriterion, p => p.TagCount);
             query = ApplyVideoAffinityIntSumCriterion(query, filter.PlayCountCriterion, nameof(UserEntityAffinity.ViewCount));
             query = ApplyVideoAffinityIntSumCriterion(query, filter.LikeCounterCriterion, nameof(UserEntityAffinity.LikeCount));
+            query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, filter.LikedAtCriterion, likes =>
+                from like in likes
+                where like.HostType == InteractionHostType.Video
+                join link in _db.Set<VideoPerformer>() on like.HostId equals link.VideoId
+                select link.PerformerId);
 
             // Groups criterion: a performer is in a group when one of their videos is.
             query = await GroupMembershipQuery.ApplyAsync(_db, query, filter.GroupsCriterion, GroupMembershipQuery.Performers, ct);
@@ -1916,6 +1925,15 @@ public class GalleryRepository : IGalleryRepository
                         && affinity.HostType == AffinityHostType.Video
                         && affinity.HostId == link.VideoId)
                     .Sum(affinity => (int?)affinity.LikeCount) ?? 0).Sum()));
+            query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, filter.LikedAtCriterion, likes =>
+                (from like in likes
+                 where like.HostType == InteractionHostType.Image
+                 join link in _db.Set<ImageGallery>() on like.HostId equals link.ImageId
+                 select link.GalleryId)
+                .Concat(from like in likes
+                        where like.HostType == InteractionHostType.Video
+                        join link in _db.Set<VideoGallery>() on like.HostId equals link.VideoId
+                        select link.GalleryId));
             query = FilterHelpers.ApplyNullableTimestamp(query, filter.LastLikedAtCriterion, gallery =>
                 gallery.ImageGalleries.Select(link => _db.Interactions
                     .Where(interaction => interaction.UserId == currentUserId
@@ -2939,6 +2957,7 @@ public class ImageRepository : IImageRepository
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, filter.RatingCriterion);
         if (filter.LikeCounterCriterion != null)
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+        query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, InteractionHostType.Image, filter.LikedAtCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, filter.FavoriteCriterion);
         query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, filter.SaveForLaterCriterion);
         if (filter.OrganizedCriterion != null)

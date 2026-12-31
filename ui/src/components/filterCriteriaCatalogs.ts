@@ -100,6 +100,7 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
   },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "likeCounter", label: "Likes", type: "number", filterKey: "likeCounterCriterion" },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
   saveForLaterCriterion("video"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
@@ -508,6 +509,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   {
     id: "groups",
     label: "Groups",
@@ -772,6 +774,7 @@ export const GALLERY_CRITERIA: CriteriaDefinitionList<GalleryFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   { id: "lastLikedAt", label: "Last Liked Date", type: "timestamp", filterKey: "lastLikedAtCriterion" },
   {
     id: "fileCount",
@@ -826,6 +829,7 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   { id: "resolution", label: "Resolution", type: "resolution", filterKey: "resolutionCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
@@ -1020,6 +1024,7 @@ export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   {
     id: "playDuration",
     label: "Play Duration",
@@ -1145,6 +1150,7 @@ export const TEXT_CRITERIA: CriteriaDefinitionList<TextFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   {
     id: "readDuration",
     label: "Read Duration",
