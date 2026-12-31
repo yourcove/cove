@@ -32,12 +32,13 @@ public class SavedFilterPerUserTests
         Assert.Equal(json, Assert.IsType<SavedFilterDto>(Assert.IsType<OkObjectResult>(updated.Result).Value).ObjectFilter);
     }
 
-    [Fact]
-    public async Task RelativeRulesSurviveCreateUpdateAndReload()
+    [Theory]
+    [InlineData("""{"dateCriterion":{"modifier":"GREATER_THAN","value":"-7d"}}""")]
+    [InlineData("""{"likedAtCriterion":{"modifier":"BETWEEN","value":"-7d","value2":"0d"}}""")]
+    public async Task RelativeRulesSurviveCreateUpdateAndReload(string past)
     {
         var repo = new FakeSavedFilterRepo();
         var controller = ControllerFor(7, repo);
-        const string past = """{"dateCriterion":{"modifier":"GREATER_THAN","value":"-7d"}}""";
         var result = await controller.Create(new SavedFilterCreateDto("videos", "relative", null, past, null), TestContext.Current.CancellationToken);
         var created = Assert.IsType<SavedFilterDto>(Assert.IsType<CreatedAtActionResult>(result.Result).Value);
         Assert.Equal(past, created.ObjectFilter);
@@ -47,11 +48,12 @@ public class SavedFilterPerUserTests
         Assert.Equal(next, loaded.ObjectFilter);
     }
 
-    [Fact]
-    public async Task SwitchingToBuiltInModeValidatesRetainedObjectFilter()
+    [Theory]
+    [InlineData("""{"dateCriterion":{"modifier":"GREATER_THAN","value":"+1h"}}""")]
+    [InlineData("""{"likedAtCriterion":{"modifier":"BETWEEN","value":"-7d","value2":"-1invalid"}}""")]
+    public async Task SwitchingToBuiltInModeValidatesRetainedObjectFilter(string invalid)
     {
         var controller = ControllerFor(7, new FakeSavedFilterRepo());
-        const string invalid = """{"dateCriterion":{"modifier":"GREATER_THAN","value":"+1h"}}""";
         var result = await controller.Create(new SavedFilterCreateDto("ext:com.example:view", "extension filter", null, invalid, null), TestContext.Current.CancellationToken);
         var created = Assert.IsType<SavedFilterDto>(Assert.IsType<CreatedAtActionResult>(result.Result).Value);
 

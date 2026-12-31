@@ -52,6 +52,7 @@ public static class FilterGroupDefinition
         nameof(VideoFilter.PerformerFavoriteCriterion),
         nameof(VideoFilter.SaveForLaterCriterion),
         nameof(VideoFilter.LikeCounterCriterion),
+        nameof(VideoFilter.LikedAtCriterion),
         nameof(GalleryFilter.LastLikedAtCriterion),
         nameof(VideoFilter.PlayCountCriterion),
         nameof(VideoFilter.PlayDurationCriterion),

@@ -38,7 +38,7 @@ public static class RelativeDateFilterJson
     };
     private static readonly HashSet<string> TimestampKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "addedAtCriterion", "createdAtCriterion", "updatedAtCriterion", "lastPlayedAtCriterion", "lastLikedAtCriterion",
+        "addedAtCriterion", "createdAtCriterion", "updatedAtCriterion", "lastPlayedAtCriterion", "likedAtCriterion", "lastLikedAtCriterion",
         "lastReadAtCriterion", "lastResolvedAtCriterion", "fileModTimeCriterion", "rawCreatedAtCriterion", "rawUpdatedAtCriterion",
         "analysedAtCriterion",
     };

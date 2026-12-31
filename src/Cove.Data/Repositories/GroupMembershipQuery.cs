@@ -164,6 +164,7 @@ internal static class GroupMembershipQuery
         var videos = await new VideoRepository(db).BuildFilteredQueryAsync(
             FilterGroupDefinition.DeserializeFilter<VideoFilter>(config.ObjectFilter) ?? new VideoFilter(),
             new FindFilter { Q = config.FindFilter?.Q },
+            allowReadScopeOptimization: false,
             ct: ct,
             expression: FilterGroupDefinition.DeserializeExpression<VideoFilter>(config.ObjectFilter));
         return videos.Select(video => video.Id);
