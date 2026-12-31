@@ -1,8 +1,34 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extensions, globalSearch, groups } from "../api/client";
+import { createVisualSimilarityClient, extensions, globalSearch, groups } from "../api/client";
 import { getServerAvailability, resetServerAvailabilityForTests } from "../state/serverAvailability";
 
 describe("api client", () => {
+  it("lets long video searches finish and still forwards caller cancellation", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      let finish!: (value: Response) => void;
+      const fetchMock = vi.fn<typeof fetch>(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const client = createVisualSimilarityClient("/ext/ai-visual");
+      const request = client.searchVideos({ findFilter: { q: "forest" } }, controller.signal);
+      await vi.advanceTimersByTimeAsync(180_000);
+      const signal = fetchMock.mock.calls[0]?.[1]?.signal;
+      expect(signal?.aborted).toBe(false);
+      controller.abort();
+      expect(signal?.aborted).toBe(true);
+      finish(new Response(null, { status: 204 }));
+      await request;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   afterEach(() => {
     localStorage.clear();
     sessionStorage.clear();

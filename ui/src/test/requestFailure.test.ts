@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { getApiValidationFailureDetail, getRequestFailureDetail } from "../utils/requestFailure";
 
 describe("API validation failure details", () => {
+  it("distinguishes an unavailable visual encoder from an empty search", () => {
+    const error = new Error('API Error 422: {"code":"visual_encoder_unavailable"}');
+    expect(getRequestFailureDetail(error, "available")).toContain("AI model server");
+  });
+
   it("shows the first ASP.NET validation problem detail", () => {
     const error = new Error(
       `API Error 400: ${JSON.stringify({
