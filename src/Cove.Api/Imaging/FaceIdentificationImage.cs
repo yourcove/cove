@@ -1,11 +1,37 @@
 using System.Net;
 using Cove.Core.DTOs;
+using Cove.Core.Interfaces;
 using NetVips;
 
 namespace Cove.Api.Imaging;
 
 internal static class FaceIdentificationImage
 {
+    // Tight crops can leave the detector too little context. Limit the added pixels for large uploads.
+    public static byte[] AddBorder(byte[] jpeg, out PixelRect original)
+    {
+        using var source = Image.NewFromBuffer(jpeg);
+        var x = Math.Clamp(source.Width * 3 / 4, 1, 1024);
+        var y = Math.Clamp(source.Height * 3 / 4, 1, 1024);
+        original = new PixelRect(x, y, source.Width, source.Height);
+        using var padded = source.Embed(x, y, source.Width + 2 * x, source.Height + 2 * y,
+            extend: Enums.Extend.Background, background: [128]);
+        return padded.JpegsaveBuffer(q: 95, keep: Enums.ForeignKeep.None);
+    }
+
+    public static IReadOnlyList<FaceProbe> RemoveBorder(IReadOnlyList<FaceProbe> probes, PixelRect original)
+    {
+        var mapped = new List<FaceProbe>(probes.Count);
+        foreach (var probe in probes)
+        {
+            var (x, y, w, h) = probe.BoundingBox;
+            var box = PixelRect.Intersect(original, new PixelRect(x, y, w, h));
+            if (!box.IsEmpty)
+                mapped.Add(probe with { BoundingBox = new FaceBox(box.X - original.X, box.Y - original.Y, box.Width, box.Height) });
+        }
+        return mapped;
+    }
+
     public static byte[] Render(byte[] jpeg, IReadOnlyList<IdentifiedFaceDto> faces)
     {
         if (faces.Count == 0) return jpeg;

@@ -60,10 +60,21 @@ public partial class FacesController
                 return BadRequest("Invalid image.");
             }
 
+            byte[]? originalJpeg = null;
             IReadOnlyList<FaceProbe> probes;
             try
             {
                 probes = await provider.IdentifyAsync(jpeg, width, height, form.MinSimilarity, ct);
+                if (probes.Count == 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    originalJpeg = jpeg.ToArray();
+                    var padded = FaceIdentificationImage.AddBorder(originalJpeg, out var original);
+                    using var retry = new MemoryStream(padded, writable: false);
+                    var detections = await provider.IdentifyAsync(retry, width + 2 * original.X, height + 2 * original.Y,
+                        form.MinSimilarity, ct);
+                    probes = FaceIdentificationImage.RemoveBorder(detections, original);
+                }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -75,7 +86,7 @@ public partial class FacesController
             }
 
             var faces = await ResolveIdentificationsAsync(probes, form, ct);
-            var annotated = form.IncludeAnnotatedImage ? FaceIdentificationImage.Render(jpeg.ToArray(), faces) : null;
+            var annotated = form.IncludeAnnotatedImage ? FaceIdentificationImage.Render(originalJpeg ?? jpeg.ToArray(), faces) : null;
             return Ok(new FaceIdentificationDto(width, height, faces, annotated));
         }
         finally

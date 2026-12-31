@@ -37,12 +37,23 @@ public sealed class FaceIdentificationTests
 
     private sealed class Provider(params FaceProbe[] probes) : IFaceIdentificationProvider
     {
+        public int Calls { get; private set; }
+        public FaceProbe[] Retry { get; init; } = [];
+
         public Task<IReadOnlyList<FaceProbe>> IdentifyAsync(Stream jpeg, int width, int height, double? minSimilarity, CancellationToken ct)
         {
             Assert.Equal(ImageFormat.Jpeg, ImageCodec.Default.Identify(jpeg).Format);
-            Assert.Equal((300, 160), (width, height));
+            Calls++;
+            Assert.Equal(Calls == 1 ? (300, 160) : (750, 400), (width, height));
+            if (Calls == 2)
+            {
+                jpeg.Position = 0;
+                var pixels = ImageCodec.Default.DecodePixels<Rgba32>(jpeg);
+                Assert.InRange(pixels[20, 20].G, 125, 131);
+                Assert.True(pixels[375, 200].G < 5);
+            }
             jpeg.Dispose(); // The upload client disposes its multipart stream.
-            return Task.FromResult<IReadOnlyList<FaceProbe>>(probes);
+            return Task.FromResult<IReadOnlyList<FaceProbe>>(Calls == 1 ? probes : Retry);
         }
     }
 
@@ -59,6 +70,41 @@ public sealed class FaceIdentificationTests
         var stream = new MemoryStream();
         await image.SaveAsync(stream, ImageOutput.Png, TestContext.Current.CancellationToken);
         return new() { Image = new FormFile(stream, 0, stream.Length, "image", "input.png") };
+    }
+
+    [Fact]
+    public async Task RetryClipsBoxesToTheOriginalImageAndDropsPaddingOnlyDetections()
+    {
+        var provider = new Provider
+        {
+            Retry = [
+                new(.92, new(210, 165, 100, 110), []),
+                new(.81, new(450, 160, 110, 150), []),
+                new(.70, new(10, 10, 40, 40), [])
+            ]
+        };
+        var form = await Upload();
+        form.IncludeAnnotatedImage = true;
+        var response = await Controller(null!, provider).Identify(form, TestContext.Current.CancellationToken);
+        var dto = Assert.IsType<FaceIdentificationDto>(Assert.IsType<OkObjectResult>(response.Result).Value);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(2, dto.FaceCount);
+        Assert.Equal(new FaceBox(0, 45, 85, 110), dto.Faces[0].BoundingBox);
+        Assert.Equal(new FaceBox(225, 40, 75, 120), dto.Faces[1].BoundingBox);
+        Assert.Equal(.92, dto.Faces[0].DetectionConfidence);
+        using var annotated = new MemoryStream(dto.AnnotatedImage!);
+        var pixels = ImageCodec.Default.DecodePixels<Rgba32>(annotated);
+        Assert.Equal((300, 160), (pixels.Width, pixels.Height));
+        Assert.True(pixels[0, 100].G > 80);
+    }
+
+    [Fact]
+    public async Task UnknownFaceDoesNotTriggerRetry()
+    {
+        var provider = new Provider(new FaceProbe(.9, new(20, 10, 120, 140), []));
+        var result = await Controller(null!, provider).Identify(await Upload(), TestContext.Current.CancellationToken);
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(1, provider.Calls);
     }
 
     [Fact, RequiresPostgres]
@@ -97,6 +143,7 @@ public sealed class FaceIdentificationTests
         form.IncludeAnnotatedImage = true;
         var response = await Controller(db, provider).Identify(form, ct);
         var result = Assert.IsType<FaceIdentificationDto>(Assert.IsType<OkObjectResult>(response.Result).Value);
+        Assert.Equal(1, provider.Calls);
         Assert.Equal(2, result.FaceCount);
         Assert.Equal(second.Id, Assert.Single(result.Faces[0].Matches).FaceId);
         Assert.Empty(result.Faces[1].Matches);
@@ -113,6 +160,7 @@ public sealed class FaceIdentificationTests
         var ct = TestContext.Current.CancellationToken;
         var provider = new Provider();
         var result = await Controller(null!, provider).Identify(await Upload(), ct);
+        Assert.Equal(2, provider.Calls);
         var dto = Assert.IsType<FaceIdentificationDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
         Assert.Empty(dto.Faces);
         Assert.Null(dto.AnnotatedImage);
