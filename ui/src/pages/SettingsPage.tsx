@@ -4823,7 +4823,10 @@ export function SettingsPage() {
                 min={0}
                 max={draft.visualSearchMemoryLimitMb}
                 onChange={(value) =>
-                  updateDraft((current) => ({ ...current, visualSearchMemoryMb: value ?? current.visualSearchMemoryMb }))
+                  updateDraft((current) => ({
+                    ...current,
+                    visualSearchMemoryMb: value ?? current.visualSearchMemoryMb,
+                  }))
                 }
               />
             </div>

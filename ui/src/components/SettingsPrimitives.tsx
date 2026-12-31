@@ -267,25 +267,35 @@ export function NumberField({
       <input
         type="number"
         key={commitOnBlur ? value : undefined}
-        value={commitOnBlur ? undefined : value ?? ""}
+        value={commitOnBlur ? undefined : (value ?? "")}
         defaultValue={commitOnBlur ? value : undefined}
         min={min}
         max={max}
-        onChange={commitOnBlur ? undefined : (event) => onChange(event.target.value ? Number(event.target.value) : undefined)}
-        onKeyDown={commitOnBlur ? (event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.currentTarget.blur();
-          }
-        } : undefined}
-        onBlur={commitOnBlur ? (event) => {
-          const input = event.currentTarget;
-          if (!input.value || !input.validity.valid) {
-            input.value = String(value ?? "");
-            return;
-          }
-          if (input.valueAsNumber !== value) onChange(input.valueAsNumber);
-        } : undefined}
+        onChange={
+          commitOnBlur ? undefined : (event) => onChange(event.target.value ? Number(event.target.value) : undefined)
+        }
+        onKeyDown={
+          commitOnBlur
+            ? (event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }
+            : undefined
+        }
+        onBlur={
+          commitOnBlur
+            ? (event) => {
+                const input = event.currentTarget;
+                if (!input.value || !input.validity.valid) {
+                  input.value = String(value ?? "");
+                  return;
+                }
+                if (input.valueAsNumber !== value) onChange(input.valueAsNumber);
+              }
+            : undefined
+        }
         className="themed-number-input w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
       />
     </SettingsField>
