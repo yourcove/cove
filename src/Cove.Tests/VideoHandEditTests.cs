@@ -22,6 +22,31 @@ public sealed class VideoHandEditTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RankedVideoPage_PreservesOrderAndFileVisibility(bool canReadFiles)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var db = database.CreateContext();
+        var first = new Video { Title = "First in storage" };
+        var second = new Video();
+        db.AddRange(first, second);
+        await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
+        second.PrimaryFileId = 7;
+        second.Files.Add(new VideoFile { Id = 7, Path = "/library/clip.mp4", Basename = "clip.mp4", Size = 1234 });
+        var presenter = new VideosController.VideoListPresenter(
+            db, new CustomFieldService(db), new DefaultHttpContext(), canReadFiles, null, null);
+        var page = await presenter.MapAsync([second, first], Ct);
+        Assert.Equal(new[] { second.Id, first.Id }, page.Select(dto => dto.Id));
+        Assert.Equal(7, page[0].PrimaryFileId);
+        var file = Assert.Single(page[0].Files);
+        Assert.Equal("clip.mp4", file.Basename);
+        Assert.Equal(1234, file.Size);
+        Assert.Equal(canReadFiles ? "/library/clip.mp4" : "", file.Path);
+    }
+
     [Fact]
     public async Task SavingTheEditForm_MarksOnlyTheFieldsItChanged_OnTheDetailAndTheList()
     {
