@@ -414,7 +414,7 @@ describe("EntityMedia", () => {
     // the trigger's stopPropagation handler opens its own menu.
     fireEvent.click(menuTrigger);
     expect(screen.getAllByText("Tag Sources").every((element) => Boolean(element.closest(".sr-only")))).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: /Adjust when this tag appears/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Adjust when this tag appears/i }));
 
     expect(onAdjustThreshold).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText("Tag Sources").every((element) => Boolean(element.closest(".sr-only")))).toBe(true);
