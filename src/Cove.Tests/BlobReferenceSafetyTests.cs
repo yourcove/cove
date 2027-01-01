@@ -86,6 +86,53 @@ public sealed class BlobReferenceSafetyTests
     }
 
     [Fact]
+    public async Task NewVideoWithABlobAndAFile_IsStoredWithItsMainFileAndReleasesTheBlobLease()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-blob-new-video-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var coordinator = new BlobReferenceCoordinator();
+            var blobService = new BlobService(
+                new CoveConfiguration { GeneratedPath = tempRoot },
+                NullLogger<BlobService>.Instance,
+                new BlockingZeroReferenceCounter(),
+                coordinator);
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<IBlobReferenceCoordinator>(coordinator);
+            services.AddSingleton<IBlobService>(blobService);
+            services.AddScoped<BlobReferenceSaveChangesInterceptor>();
+            services.AddDbContext<CoveContext>((provider, options) =>
+                database.Configure(options)
+                    .AddInterceptors(provider.GetRequiredService<BlobReferenceSaveChangesInterceptor>()));
+            await using var provider = services.BuildServiceProvider();
+            await using var payload = new MemoryStream([1, 2, 3, 4]);
+            var blobId = await blobService.StoreBlobAsync(payload, "image/png", TestContext.Current.CancellationToken);
+
+            foreach (var name in new[] { "first", "second" })
+            {
+                await using var scope = provider.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
+                var file = new VideoFile { Basename = name + ".mp4", ParentFolder = new Folder { Path = "/library/" + name } };
+                var video = new Video { Title = name, ImageBlobId = blobId, Files = [file] };
+                db.Videos.Add(video);
+                await db.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+                var stored = await db.Videos.AsNoTracking().SingleAsync(item => item.Id == video.Id, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal(blobId, stored.ImageBlobId);
+                Assert.Equal(file.Id, stored.PrimaryFileId);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ConcurrentExistingIdAssignment_IsRetainedWhenTheCommitWins()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
