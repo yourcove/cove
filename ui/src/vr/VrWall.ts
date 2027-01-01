@@ -21,7 +21,15 @@ import {
   type SessionPresenter,
   type SessionReturnReason,
 } from "./immersiveVideo";
-import { vrListChoices, type VrListChoice, type VrListSource } from "./vrListRegistry";
+import {
+  nextFilterChoice,
+  vrListChoices,
+  WALL_FILTERS,
+  withWallFilters,
+  type VrListChoice,
+  type VrListSource,
+  type WallFilterChoice,
+} from "./vrListRegistry";
 
 // Layout, in metres. Everything sits on a cylinder around the viewer so it faces them at the same distance.
 const RADIUS = 2.6;
@@ -91,7 +99,7 @@ const RECLINED = (25 * Math.PI) / 180;
 const FLOOR_BELOW_EYES = 1.5;
 const TOOLBAR_Y = 1.0;
 const TOOLBAR_ROW = 0.16;
-const HEADER_Y = 1.34;
+const HEADER_Y = 1.5;
 const BUTTON_HEIGHT = 0.12;
 const FOCUS_SCALE = 1.06;
 const FOCUS_RING = 0.03;
@@ -128,6 +136,7 @@ type Action =
   | { kind: "page"; delta: number }
   | { kind: "stereo" }
   | { kind: "showing" }
+  | { kind: "filter"; key: keyof WallFilterChoice }
   | { kind: "items"; delta: number }
   | { kind: "size"; delta: number }
   | { kind: "distance"; delta: number }
@@ -348,6 +357,8 @@ export class VrWall {
   private stereoCards = readFlag(STEREO_CARDS_KEY, true);
   /** The id of one of {@link vrListChoices}. */
   private showingId = readText(SHOWING_KEY) ?? (readFlag(SHOW_FLAT_KEY, false) ? "all" : "vr");
+  /** All at "any" each time, so that a forgotten filter never hides videos. */
+  private filters: WallFilterChoice = {};
   private countIndex = readChoice(COUNT_KEY, PAGE_COUNTS, DEFAULT_COUNT);
   private sizeIndex = readChoice(
     CARD_SIZE_KEY,
@@ -370,6 +381,8 @@ export class VrWall {
   private lastFrameAt = 0;
   private session: XRSession | null = null;
   private loading = false;
+  /** Counts page loads, so that only the latest one is shown. */
+  private loads = 0;
   private disposed = false;
   private stateValue: WallState = "browsing";
   private hooks: VrWallHooks;
@@ -838,6 +851,11 @@ export class VrWall {
         void this.loadPage(1, true);
         break;
       }
+      case "filter":
+        this.filters = nextFilterChoice(this.filters, action.key);
+        this.refreshToolbar();
+        void this.loadPage(1, true);
+        break;
     }
   }
 
@@ -891,6 +909,15 @@ export class VrWall {
         accent: this.showing.id !== "vr",
       },
     ];
+    const filters: Button[] = WALL_FILTERS.map(({ key, label, width, options }) => {
+      const chosen = options.find(({ id }) => id === this.filters[key]);
+      return {
+        label: `${label}: ${chosen?.label ?? "any"}`,
+        width,
+        action: { kind: "filter", key },
+        accent: chosen != null,
+      };
+    });
     const arrangement: Button[] = [
       { label: "−", width: 0.12, action: { kind: "size", delta: -1 } },
       { label: `Card size: ${CARD_SIZES[this.sizeIndex]!.label}`, width: 0.4, action: { kind: "size", delta: 0 } },
@@ -907,7 +934,7 @@ export class VrWall {
       { label: "+", width: 0.12, action: { kind: "distance", delta: DISTANCE_STEP } },
       { label: "Hold to move", width: 0.42, action: { kind: "move" } },
     ];
-    for (const [row, buttons] of [list, arrangement].entries()) {
+    for (const [row, buttons] of [list, filters, arrangement].entries()) {
       const total = buttons.reduce((sum, button) => sum + button.width, 0) + GAP * (buttons.length - 1);
       let offset = -total / 2;
       for (const { label, width, action, accent } of buttons) {
@@ -1035,12 +1062,13 @@ export class VrWall {
 
   private async loadPage(page: number, announce: boolean): Promise<void> {
     this.loading = true;
+    const load = ++this.loads;
     const source = this.source;
     const size = this.pageSize;
     try {
-      const result = await source.fetchPage(page, size, this.showing.narrow);
-      // The list changed while this page was on its way; whatever replaced it is loading its own.
-      if (this.disposed || this.source !== source) return;
+      const result = await source.fetchPage(page, size, withWallFilters(this.showing.narrow, this.filters));
+      // The list or its filters changed while this page was on its way; whatever replaced it is loading its own.
+      if (this.disposed || this.source !== source || load !== this.loads) return;
       if (size !== this.pageSize) {
         // The wall was moved or resized meanwhile, and holds more or fewer cards now.
         return await this.loadPage(Math.floor(((page - 1) * size) / this.pageSize) + 1, announce);
@@ -1059,9 +1087,9 @@ export class VrWall {
         }
       }
     } catch (error) {
-      this.hooks.onError(error instanceof Error ? error.message : String(error));
+      if (load === this.loads) this.hooks.onError(error instanceof Error ? error.message : String(error));
     } finally {
-      this.loading = false;
+      if (load === this.loads) this.loading = false;
     }
   }
 
@@ -1180,6 +1208,7 @@ function rayOf(controller: THREE.Object3D): THREE.Vector3 {
 }
 
 function sameAction(a: Action, b: Action): boolean {
+  if (a.kind === "filter" && b.kind === "filter") return a.key === b.key;
   return a.kind === b.kind && ("delta" in a ? a.delta : 0) === ("delta" in b ? b.delta : 0);
 }
 

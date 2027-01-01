@@ -1,4 +1,12 @@
-import type { ExtensionFilterCriterion, PaginatedResponse, Video } from "../api/types";
+import type {
+  CriterionModifier,
+  ExtensionFilterCriterion,
+  PaginatedResponse,
+  Video,
+  VideoFilterCriteria,
+} from "../api/types";
+import type { VrProjection } from "./immersiveVideo";
+import { VR_PROJECTIONS, VR_STEREO_MODES } from "./vrLayouts";
 
 /**
  * A video list the headset can show: the same items, page and page size the browser's list shows.
@@ -102,6 +110,120 @@ export function vrOnlyFilter<T extends Record<string, unknown>>(
   objectFilter: T,
 ): T & { isVrCriterion: { value: boolean } } {
   return { ...objectFilter, isVrCriterion: { value: true } };
+}
+
+interface WallFilterOption {
+  id: string;
+  label: string;
+  criterion: { value: string | number | boolean; value2?: number; modifier?: CriterionModifier };
+}
+
+interface WallFilter {
+  key: keyof VideoFilterCriteria;
+  label: string;
+  /** Width of its button in metres. */
+  width: number;
+  /** Only VR videos have a layout, so a list that leaves them out in the browser shows them once one is chosen. */
+  layout?: boolean;
+  options: readonly WallFilterOption[];
+}
+
+const MINUTES = 60;
+const SHORT_LABELS: Partial<Record<VrProjection, string>> = { equirectangular: "Equirect.", flat: "3D film" };
+const is = (value: string | number, label: string): WallFilterOption => ({
+  id: String(value),
+  label,
+  criterion: { value, modifier: "EQUALS" },
+});
+
+/** The filters on the wall's toolbar, each with what its button goes through after "any". */
+export const WALL_FILTERS: readonly WallFilter[] = [
+  {
+    key: "vrProjectionCriterion",
+    label: "Projection",
+    width: 0.62,
+    layout: true,
+    options: VR_PROJECTIONS.map(({ value, label }) => is(value, SHORT_LABELS[value] ?? label)),
+  },
+  {
+    key: "vrFieldOfViewCriterion",
+    label: "Angle",
+    width: 0.38,
+    layout: true,
+    options: [180, 190, 200, 360].map((degrees) => is(degrees, `${degrees}°`)),
+  },
+  {
+    key: "vrStereoModeCriterion",
+    label: "Stereo",
+    width: 0.6,
+    layout: true,
+    options: VR_STEREO_MODES.map(({ value, label }) => is(value, label)),
+  },
+  {
+    key: "ratingCriterion",
+    label: "Rating",
+    width: 0.38,
+    // Ratings are stored out of 100.
+    options: [3, 4, 5].map((stars) => ({
+      id: `${stars}`,
+      label: stars === 5 ? "5★" : `${stars}★+`,
+      criterion: { value: stars * 20 - 1, modifier: "GREATER_THAN" },
+    })),
+  },
+  {
+    key: "favoriteCriterion",
+    label: "Favorites",
+    width: 0.44,
+    options: [{ id: "only", label: "only", criterion: { value: true } }],
+  },
+  {
+    // By time watched: a play is counted only once a video has been watched to its end.
+    key: "playDurationCriterion",
+    label: "Watched",
+    width: 0.42,
+    options: [
+      { id: "no", label: "no", criterion: { value: 0, modifier: "EQUALS" } },
+      { id: "yes", label: "yes", criterion: { value: 0, modifier: "GREATER_THAN" } },
+    ],
+  },
+  {
+    key: "durationCriterion",
+    label: "Length",
+    width: 0.54,
+    options: [
+      { id: "short", label: "< 20 min", criterion: { value: 20 * MINUTES, modifier: "LESS_THAN" } },
+      {
+        id: "medium",
+        label: "20–45 min",
+        criterion: { value: 20 * MINUTES, value2: 45 * MINUTES, modifier: "BETWEEN" },
+      },
+      { id: "long", label: "> 45 min", criterion: { value: 45 * MINUTES, modifier: "GREATER_THAN" } },
+    ],
+  },
+];
+
+/** The id of the chosen option of each filter that is not "any". */
+export type WallFilterChoice = Partial<Record<keyof VideoFilterCriteria, string>>;
+
+/** The next setting of one filter: each option in turn, then any again. */
+export function nextFilterChoice(chosen: WallFilterChoice, key: keyof VideoFilterCriteria): WallFilterChoice {
+  const { options } = WALL_FILTERS.find((filter) => filter.key === key)!;
+  const next = options[options.findIndex(({ id }) => id === chosen[key]) + 1];
+  const { [key]: _previous, ...others } = chosen;
+  return next ? { ...others, [key]: next.id } : others;
+}
+
+/** Narrows further to what the toolbar's filters are set to; these win over the browser's for the same thing. */
+export function withWallFilters(narrow: NarrowFilter | null, chosen: WallFilterChoice): NarrowFilter | null {
+  const active = WALL_FILTERS.filter(({ key }) => chosen[key] != null);
+  if (active.length === 0) return narrow;
+  const criteria = Object.fromEntries(
+    active.map(({ key, options }) => [key, options.find(({ id }) => id === chosen[key])!.criterion]),
+  );
+  return (objectFilter) => {
+    const filter = { ...(narrow ? narrow(objectFilter) : objectFilter), ...criteria };
+    return active.some(({ layout }) => layout) ? vrOnlyFilter(filter) : filter;
+  };
 }
 
 /**

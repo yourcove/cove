@@ -4,6 +4,7 @@ import {
   dropWallSession,
   hasPendingWallSession,
   lastVrList,
+  nextFilterChoice,
   listKey,
   offerWallSession,
   pageLabel,
@@ -11,7 +12,9 @@ import {
   registerVrListChoice,
   vrListChoices,
   vrOnlyFilter,
+  withWallFilters,
   type VrListSource,
+  type WallFilterChoice,
 } from "../vr/vrListRegistry";
 import {
   cardDetails,
@@ -113,6 +116,34 @@ describe("VR wall cards", () => {
     });
     remove();
     expect(labels()).toEqual(["VR only", "all videos"]);
+  });
+
+  it("steps a filter through its options and back to any, leaving the others", () => {
+    let chosen: WallFilterChoice = { vrStereoModeCriterion: "topBottom" };
+    const seen = [];
+    for (let press = 0; press < 5; press++) {
+      chosen = nextFilterChoice(chosen, "vrFieldOfViewCriterion");
+      seen.push(chosen.vrFieldOfViewCriterion);
+    }
+    expect(seen).toEqual(["180", "190", "200", "360", undefined]);
+    expect(chosen).toEqual({ vrStereoModeCriterion: "topBottom" });
+  });
+
+  it("adds the chosen filters to the list's own, and VR videos only when a layout is chosen", () => {
+    expect(withWallFilters(null, {})).toBeNull();
+    expect(withWallFilters(vrOnlyFilter, {})).toBe(vrOnlyFilter);
+    const list = { tagsCriterion: { value: [1] }, isVrCriterion: { value: false } };
+    expect(withWallFilters(null, { ratingCriterion: "4", playDurationCriterion: "no" })!(list)).toEqual({
+      ...list,
+      ratingCriterion: { value: 79, modifier: "GREATER_THAN" },
+      playDurationCriterion: { value: 0, modifier: "EQUALS" },
+    });
+    expect(withWallFilters(null, { vrProjectionCriterion: "fisheye", vrFieldOfViewCriterion: "190" })!(list)).toEqual({
+      ...list,
+      isVrCriterion: { value: true },
+      vrProjectionCriterion: { value: "fisheye", modifier: "EQUALS" },
+      vrFieldOfViewCriterion: { value: 190, modifier: "EQUALS" },
+    });
   });
 
   it("names resolutions by the larger side", () => {
