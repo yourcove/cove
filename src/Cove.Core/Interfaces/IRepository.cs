@@ -435,6 +435,14 @@ public class VideoFilter
     public MultiIdCriterion? GroupsCriterion { get; set; }
     public BoolCriterion? OrganizedCriterion { get; set; }
     public BoolCriterion? IsVrCriterion { get; set; }
+    /// <summary>The projection a VR video plays with, stored or detected: a <c>VrProjection</c> name.</summary>
+    public StringCriterion? VrProjectionCriterion { get; set; }
+    /// <summary>How a VR video packs its two eyes, stored or detected: a <c>VrStereoMode</c> name.</summary>
+    public StringCriterion? VrStereoModeCriterion { get; set; }
+    /// <summary>The field of view a VR video plays with in degrees, stored or detected.</summary>
+    public IntCriterion? VrFieldOfViewCriterion { get; set; }
+    /// <summary>True for VR videos whose layout someone set, false for those that follow detection.</summary>
+    public BoolCriterion? VrLayoutSetCriterion { get; set; }
     public BoolCriterion? HasSegmentsCriterion { get; set; }
     public StringCriterion? PathCriterion { get; set; }
     public FingerprintCriterion? FingerprintCriterion { get; set; }

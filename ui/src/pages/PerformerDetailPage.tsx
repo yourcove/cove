@@ -116,7 +116,7 @@ import { PerformerExternalLinks } from "../components/PerformerExternalLinks";
 import { getPerformerAge, getUtcToday, hasDeathOccurred } from "../utils/performerAge";
 import { getFirstDetailTabByMenuItems, orderDetailTabsByMenuItems } from "../utils/detailTabOrder";
 import { compareNatural } from "../utils/naturalCompare";
-import { listKey, pageLabel, vrOnlyFilter } from "../vr/vrListRegistry";
+import { listKey, pageLabel } from "../vr/vrListRegistry";
 import { LoadedImage } from "../components/LoadedImage";
 
 interface Props {
@@ -1422,19 +1422,15 @@ function PerformerVideosPanel({ performerId, onNavigate }: { performerId: number
         key: listKey({ ...filter }, objectFilter, performerId),
         page: filter.page ?? 1,
         perPage: filter.perPage || 24,
-        fetchPage: (page, perPage, vrOnly) =>
-          vrOnly
+        fetchPage: (page, perPage, narrow, sort) =>
+          narrow
             ? videos.findFiltered({
-                findFilter: { ...filter, page, perPage },
+                findFilter: { ...filter, ...sort, page, perPage },
                 ...splitFilterExpression(
-                  withRequiredMultiId(
-                    vrOnlyFilter(objectFilter) as VideoFilterCriteria,
-                    "performersCriterion",
-                    performerId,
-                  ),
+                  withRequiredMultiId(narrow(objectFilter) as VideoFilterCriteria, "performersCriterion", performerId),
                 ),
               })
-            : queryPage({ ...filter, page, perPage }),
+            : queryPage({ ...filter, ...sort, page, perPage }),
         setPage: (page) => setFilter({ ...filter, page }),
       }}
       aggregateObjectFilter={withRequiredMultiId(objectFilter, "performersCriterion", performerId)}

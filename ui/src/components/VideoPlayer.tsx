@@ -34,6 +34,7 @@ import {
 import { videos } from "../api/client";
 import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import { HLS_MIME_TYPE, supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
+import type { ViewerControls } from "../vr/immersiveVideo";
 import type { Detection, Segment, VideoFileAudioTrack, VideoFileSubtitleTrack, VrDescriptor } from "../api/types";
 import { subtitleOptions, type CaptionFile, type SubtitleOption } from "../utils/subtitleOptions";
 import {
@@ -221,6 +222,7 @@ export function VideoPlayer({
   keyboardShortcutsEnabled = true,
   vr,
   vrTitle,
+  vrControls,
   seekPreviewSprites,
 }: {
   streamUrl: string;
@@ -290,6 +292,8 @@ export function VideoPlayer({
   vr?: VrDescriptor | null;
   /** Shown on the in-headset timeline during immersive playback. */
   vrTitle?: string;
+  /** What a headset's panel offers to do to the video; speed is the player's own. */
+  vrControls?: Pick<ViewerControls, "favorite" | "rating">;
   /** Sprite sheet shown as a frame preview while hovering the seek bar. Times are on the media's own timeline. */
   seekPreviewSprites?: VideoSprites | null;
 }) {
@@ -2430,6 +2434,22 @@ export function VideoPlayer({
     }
   };
 
+  // Faces have a box on nearly every second, which would fill the bar.
+  const vrTimeline = useMemo(
+    () => ({
+      marks: segments
+        .filter((segment) => !isFaceTimelineSegment(segment))
+        .map((segment) => ({
+          start: segment.startSec,
+          end: segment.endSec ?? segment.startSec,
+          label: segment.title || segment.tagName || segment.performerName || segment.refLabel,
+          colour: segment.colorHint,
+        })),
+      previews: seekPreviewSprites,
+    }),
+    [segments, seekPreviewSprites],
+  );
+
   const seekPreviewEntry =
     seekHover && seekPreviewSprites
       ? seekPreviewSprites.entries[
@@ -3308,6 +3328,18 @@ export function VideoPlayer({
                 videoRef={videoRef}
                 vr={vr ?? FLAT_VR}
                 title={vrTitle}
+                timeline={vrTimeline}
+                smoothSource={
+                  !activeEngine && isDirectSource && !compatibilityLookupPending ? effectiveStreamUrl : null
+                }
+                about={{ videoId, fileId }}
+                controls={{
+                  ...vrControls,
+                  speed: {
+                    rate,
+                    next: () => changeRate(PLAYBACK_RATES.find((faster) => faster > rate) ?? PLAYBACK_RATES[0]),
+                  },
+                }}
                 transport={{
                   currentTime: () => toAbsoluteTime(videoRef.current?.currentTime ?? 0),
                   duration: () => duration,

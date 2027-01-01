@@ -12,14 +12,47 @@
  *   upload, so 8K plays as well as in a native player, but equirectangular only and with no zoom,
  *   recentre or timeline.
  *
- * Controls are controller-only: trigger or A/X toggles play, stick left/right seeks, stick up/down
- * zooms, and B/Y or clicking the stick leaves the video (ending the session, or handing back to
- * whoever opened it).
- *
- * Exposed to extensions as `@cove/runtime/webxr`, so a gallery extension hands off to exactly the same
- * playback as the core player. A gallery can also hand a live session *to* the video page
- * ({@link offerSessionHandoff}), so the browser shows the video's page while the headset plays it.
+ * Controls are controller-only: the trigger toggles play, stick left/right seeks, stick up/down zooms,
+ * and B/Y or clicking the stick leaves the video (ending the session, or handing back to whoever opened
+ * it). A/X opens and closes the panel, see {@link PlaybackPanel}. While the panel shows, the controllers
+ * are pointers, and the trigger or A/X works its buttons and drags along its timeline.
  */
+import { AttachedAddons, type PictureEffect, type PictureMoment, type RunningEffect } from "./immersiveAddons";
+import { SmoothPlayback } from "./smoothPlayback";
+import type { SmoothPlayer } from "./smoothPlayer";
+import {
+  PANEL_HEIGHT,
+  PANEL_WIDTH,
+  PlaybackPanel,
+  PlaybackSettings,
+  SHARPNESS_LEVELS,
+  type PanelButton,
+  type TimelineDetails,
+  type ViewerControls,
+} from "./playbackPanel";
+import { SUBTITLE_HEIGHT, SUBTITLE_WIDTH, Subtitles } from "./subtitles";
+import {
+  CAMERA_HALF_SPACING,
+  createCentreSampler,
+  NO_ALIGNMENT,
+  placeWatched,
+  solveNearness,
+  StereoFocus,
+} from "./stereoFocus";
+
+export { formatTime } from "./playbackPanel";
+export { registerImmersiveAddon } from "./immersiveAddons";
+export { registerVrListChoice } from "./vrListRegistry";
+export type {
+  ImmersiveAddon,
+  ImmersiveAttachment,
+  ImmersiveButton,
+  ImmersiveVideoInfo,
+  PictureEffect,
+  PictureMoment,
+  RunningEffect,
+} from "./immersiveAddons";
+export type { TimelineDetails, TimelineMark, TimelinePreviews, ViewerControls } from "./playbackPanel";
 
 /**
  * How a video's frame maps around the viewer. "flat" is a video on a virtual screen: an ordinary one,
@@ -94,10 +127,21 @@ export interface InSessionVideoOptions {
    * for the smoothest 8K, at the cost of zoom, recentre and the timeline. Ignored with a presenter.
    */
   preferMediaLayer?: boolean;
+  /**
+   * The address of the file the element plays, or null while it plays a stream made for it. With this the
+   * file is decoded ahead of time, which keeps 8K smooth; the element then answers for that playback.
+   */
+  smoothSource?: () => string | null;
+  /** Which video this is, for add-ons that have something for it; see {@link registerImmersiveAddon}. */
+  about?: { videoId: number; fileId?: number };
   /** @deprecated WebGL is the default now; kept so extensions that pass it keep compiling. */
   preferWebGl?: boolean;
-  /** Shown on the in-headset timeline. */
+  /** Shown on the in-headset panel. */
   title?: string;
+  /** Marks and previews for the in-headset timeline, read again on every redraw. */
+  timeline?: () => TimelineDetails;
+  /** What the panel offers to do to the video, read again on every redraw. */
+  controls?: () => ViewerControls;
 }
 
 export interface ImmersiveVideoOptions extends Omit<InSessionVideoOptions, "onExit"> {
@@ -145,6 +189,8 @@ export interface XRInputSourceLike {
   handedness: string;
   profiles?: ReadonlyArray<string>;
   gamepad?: XRGamepadLike | null;
+  /** Where the controller points. */
+  targetRaySpace?: object;
 }
 interface XRViewLike {
   eye: "left" | "right" | "none";
@@ -156,6 +202,7 @@ interface XRViewerPoseLike {
 }
 interface XRFrameLike {
   getViewerPose(space: unknown): XRViewerPoseLike | null;
+  getPose(target: object, space: unknown): { transform: { matrix: Float32Array } } | null;
 }
 interface XRWebGlLayerLike {
   framebuffer: WebGLFramebuffer | null;
@@ -426,26 +473,71 @@ export async function playVideoInSession(
 
   let render: ((frame: XRFrameLike) => void) | null = null;
   let dispose: () => void = () => {};
-  let hud: PlaybackHud | null = null;
+  let panel: PlaybackPanel | null = null;
+  let pointers: PanelPointers | null = null;
   let webGlRenderer: ReturnType<typeof createWebGlRenderer> | null = null;
-  const zoom = new ZoomSetting();
+  const settings = new PlaybackSettings();
+  const focus = new StereoFocus();
+  const filmedStereo = isFilmedStereo(vr);
+  const { smoothSource } = options;
+  let smooth: SmoothPlayback | null = null;
+  let addons: AttachedAddons | null = null;
+  let subtitles: Subtitles | null = null;
   if (useLayer) {
     const MediaBinding = xrGlobal<XRMediaBindingCtor>("XRMediaBinding")!;
     const layer = new MediaBinding(xrSession).createEquirectLayer(video, equirectLayerInit(vr, space));
     xrSession.updateRenderState({ layers: [layer] });
   } else {
-    hud = new PlaybackHud(element, transport, zoom, options.title);
+    const attached = (addons = new AttachedAddons({ ...options.about, vr }));
+    subtitles = new Subtitles(element, transport.currentTime);
+    const shownSubtitles = subtitles;
+    panel = new PlaybackPanel(
+      {
+        title: options.title,
+        paused: () => element().paused,
+        currentTime: transport.currentTime,
+        duration: transport.duration,
+        smooth: smoothSource ? () => smooth!.label : undefined,
+        details: options.timeline,
+        controls: options.controls,
+        subtitles: () => shownSubtitles.label,
+        addons: () => attached.buttons(),
+        filmedStereo,
+        backHint: backButtonHint,
+      },
+      settings,
+      focus,
+    );
     webGlRenderer = createWebGlRenderer(
       xrSession,
       element,
       vr,
       space,
-      zoom,
-      hud,
+      settings,
+      focus,
+      panel,
+      () => smooth?.player ?? null,
+      subtitles,
+      attached.effect,
+      (error) => attached.effectFailed(error),
       presenter ? { gl: presenter.gl, layer: presenter.layer as XRWebGlLayerLike } : undefined,
     );
-    render = webGlRenderer.render;
-    dispose = webGlRenderer.dispose;
+    const renderer = webGlRenderer;
+    if (smoothSource) smooth = new SmoothPlayback(renderer.gl, element, smoothSource, () => settings.smooth);
+    pointers = new PanelPointers(xrSession, space, panel, renderer.panelPlacement);
+    const moment = (): PictureMoment => {
+      const currentTime = transport.currentTime();
+      const player = smooth?.player;
+      if (player) return { pictureTime: player.shownTime, currentTime };
+      const taken = isSeeking() ? null : renderer.pictureTime;
+      // A stream made for the video starts its clock where it was asked to begin.
+      return { pictureTime: taken == null ? null : taken + currentTime - element().currentTime, currentTime };
+    };
+    render = (frame) => renderer.render(frame, pointers!.update(frame), moment);
+    dispose = () => {
+      renderer.dispose();
+      attached.dispose();
+    };
   }
   // The page's copy of the video is not looked at while the headset shows it; not painting it saves
   // the compositor some work (decoding happens once either way).
@@ -456,17 +548,89 @@ export async function playVideoInSession(
   let stopped = false;
   // Releasing the trigger after a recentre hold raises "select" too; that one must not toggle playback.
   let ignoreSelectUntil = 0;
-  const onSelect = () => {
-    if (performance.now() < ignoreSelectUntil) return;
+  const togglePlay = () => {
     void togglePlayback(element());
-    hud?.touch();
+    panel?.touch();
+  };
+  const recentre = () => {
+    webGlRenderer?.recenter();
+    panel?.touch();
+  };
+  const press = (button: PanelButton, across: number) => {
+    const controls = options.controls?.();
+    switch (button) {
+      case "favorite":
+        controls?.favorite?.toggle();
+        break;
+      case "rating":
+        panel?.rateAt(across);
+        break;
+      case "speed":
+        controls?.speed?.next();
+        break;
+      case "subtitles":
+        subtitles?.next();
+        break;
+      case "focus":
+        settings.nextFocus();
+        break;
+      case "sharpness":
+        settings.nextSharpness();
+        break;
+      case "zoomReset":
+        settings.resetZoom();
+        break;
+      case "smooth":
+        settings.toggleSmooth();
+        smooth?.retry();
+        break;
+      default:
+        addons?.press(button.slice("addon:".length));
+    }
+  };
+  // The trigger or A belongs to the panel when it went down on it, wherever it is let go.
+  const scrubber = new Scrubber(transport, isSeeking, (target) => panel?.setSeeking(null, target));
+  const hold = (source: XRInputSourceLike): boolean => {
+    const kind = pointers?.capture(source) ?? null;
+    if (kind === "timeline") scrubber.begin();
+    return kind != null;
+  };
+  const release = (source: XRInputSourceLike) => {
+    if (pointers?.release(source) === "timeline") scrubber.end();
+  };
+  const click = (source: XRInputSourceLike) => {
+    const captured = pointers?.captured(source);
+    const across = captured?.kind === "button" ? pointers!.stillOn(source, captured.button) : null;
+    if (captured?.kind === "button" && across != null) press(captured.button, across);
+  };
+  const sourceOf = (event: Event) => (event as Event & { inputSource?: XRInputSourceLike }).inputSource;
+  const onSelectStart = (event: Event) => {
+    const source = sourceOf(event);
+    if (source) hold(source);
+  };
+  const onSelect = (event: Event) => {
+    if (performance.now() < ignoreSelectUntil) return;
+    const source = sourceOf(event);
+    if (source && pointers?.captured(source)) click(source);
+    else togglePlay();
+  };
+  const onSelectEnd = (event: Event) => {
+    const source = sourceOf(event);
+    if (source) release(source);
+  };
+  const exit = () => {
+    stop();
+    options.onExit?.();
   };
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    xrSession.removeEventListener("selectstart", onSelectStart);
     xrSession.removeEventListener("select", onSelect);
+    xrSession.removeEventListener("selectend", onSelectEnd);
     hiddenElement.style.visibility = previousVisibility;
     presenter?.setFrameRenderer(null);
+    smooth?.stop(true);
     dispose();
     if (previousRenderState) {
       try {
@@ -477,48 +641,69 @@ export async function playVideoInSession(
     }
   };
   const controls = createControllerMapping(xrSession, transport, options.seekStepSeconds ?? 10, isSeeking, {
-    exit: () => {
-      stop();
-      options.onExit?.();
+    exit,
+    togglePlay,
+    primary: (source, pressed) => {
+      if (!pressed) {
+        click(source);
+        release(source);
+      } else if (!panel) {
+        togglePlay(); // the media-layer path has no panel to open
+      } else if (!hold(source)) {
+        panel.toggleOpen();
+      }
     },
-    togglePlay: onSelect,
     recenter: () => {
       ignoreSelectUntil = performance.now() + 1500;
-      webGlRenderer?.recenter();
-      hud?.touch();
+      recentre();
     },
     zoom: (direction) => {
       if (useLayer) return; // no zoom on the media-layer path
-      zoom.step(direction);
-      hud?.touch();
+      settings.stepZoom(direction);
+      panel?.touch();
     },
     seeked: (signedStep, target) => {
-      hud?.setSeeking(signedStep, target);
-      hud?.touch();
+      panel?.setSeeking(signedStep, target);
+      panel?.touch();
     },
+    holdsPanel: (source) => pointers?.captured(source) != null,
   });
+  xrSession.addEventListener("selectstart", onSelectStart);
   xrSession.addEventListener("select", onSelect);
+  xrSession.addEventListener("selectend", onSelectEnd);
+  const step = (frame: XRFrameLike) => {
+    smooth?.poll();
+    controls.poll();
+    // Leaving the video, from a button just polled, takes the renderer with it.
+    if (stopped) return;
+    const scrubbed = pointers?.scrubbedTo();
+    if (scrubbed != null) scrubber.moveTo(scrubbed);
+    render?.(frame);
+  };
 
   if (presenter) {
     // The owner's loop calls this every frame; nothing of ours runs outside it.
     presenter.setFrameRenderer((frame) => {
       if (stopped) return;
-      controls.poll();
-      render?.(frame as XRFrameLike);
+      step(frame as XRFrameLike);
     });
   } else {
     const loop = (_time: number, frame: XRFrameLike) => {
       if (stopped) return;
-      controls.poll();
-      render?.(frame);
+      step(frame);
       if (!stopped) xrSession.requestAnimationFrame(loop);
     };
     xrSession.requestAnimationFrame(loop);
   }
-  hud?.touch();
+  panel?.touch();
   void video.play().catch(() => {});
 
   return { mode: useLayer ? "media-layer" : "webgl", stop };
+}
+
+/** Only a filmed stereo surround has two lenses to line the eyes up with. */
+function isFilmedStereo(vr: VrDescriptor): boolean {
+  return vr.stereoMode !== "mono" && vr.projection !== "flat";
 }
 
 function snapshotRenderState(session: XRSessionLike): Record<string, unknown> {
@@ -636,7 +821,7 @@ export function claimHandedOffSession(): ClaimedSession | null {
 // Index's B elsewhere). The grip is deliberately not a button here: on the Valve Index it reads as
 // pressed whenever the controller is held firmly.
 const BACK_BUTTONS = [5, 3];
-const PLAY_BUTTON = 4;
+const PRIMARY_BUTTON = 4;
 const STICK_THRESHOLD = 0.6;
 const SEEK_REPEAT_MS = 400;
 // Holding the stick sideways speeds the seek up in steps, like fast-forward on a remote: the base step
@@ -684,11 +869,15 @@ function describeInputSource(source: XRInputSourceLike) {
 export interface ControlHandlers {
   exit: () => void;
   togglePlay: () => void;
+  /** A/X went down or was let go. Without this, pressing it is `togglePlay`. */
+  primary?: (source: XRInputSourceLike, pressed: boolean) => void;
   zoom: (direction: 1 | -1) => void;
   /** The held stick moved the playhead to `target` in steps of `step`; both null once released. */
   seeked: (step: number | null, target: number | null) => void;
   /** Aim the video at the current gaze again. */
   recenter: () => void;
+  /** Whether this controller's trigger is being held on the panel, where holding it means something else. */
+  holdsPanel?: (source: XRInputSourceLike) => boolean;
 }
 
 const TRIGGER_BUTTON = 0;
@@ -708,7 +897,7 @@ export function createControllerMapping(
   handlers: ControlHandlers,
 ) {
   const exitHeld = new Set<string>();
-  const playHeld = new Set<string>();
+  const primaryHeld = new Set<string>();
   const triggerDownSince = new Map<string, number>();
   const triggerRecentred = new Set<string>();
   const lastSeekAt = new Map<string, number>();
@@ -738,16 +927,19 @@ export function createControllerMapping(
         if (exitPressed) exitHeld.add(key);
         else exitHeld.delete(key);
 
-        const playPressed = gamepad.buttons[PLAY_BUTTON]?.pressed ?? false;
-        if (playPressed && !playHeld.has(key)) handlers.togglePlay();
-        if (playPressed) playHeld.add(key);
-        else playHeld.delete(key);
+        const primaryPressed = gamepad.buttons[PRIMARY_BUTTON]?.pressed ?? false;
+        if (primaryPressed !== primaryHeld.has(key)) {
+          if (handlers.primary) handlers.primary(source, primaryPressed);
+          else if (primaryPressed) handlers.togglePlay();
+        }
+        if (primaryPressed) primaryHeld.add(key);
+        else primaryHeld.delete(key);
 
         const now = performance.now();
 
         // A held trigger recentres; a short pull is the ordinary "select" the runtime raises on release.
         const triggerPressed = gamepad.buttons[TRIGGER_BUTTON]?.pressed ?? false;
-        if (triggerPressed) {
+        if (triggerPressed && !handlers.holdsPanel?.(source)) {
           const since = triggerDownSince.get(key) ?? now;
           triggerDownSince.set(key, since);
           if (now - since >= RECENTER_HOLD_MS && !triggerRecentred.has(key)) {
@@ -798,188 +990,239 @@ export function createControllerMapping(
   };
 }
 
-// ---- Zoom -----------------------------------------------------------------------------------------------
+// ---- Where the head is ------------------------------------------------------------------------------------
 
-const ZOOM_STORAGE_KEY = "cove.vr.zoom";
-const ZOOM_MIN = 0.6;
-const ZOOM_MAX = 2.0;
-const ZOOM_STEP = 0.1;
-
-/** How much closer the scene appears. 1 is the natural size; persisted per browser. */
-class ZoomSetting {
-  value = 1;
-
-  constructor() {
-    try {
-      const stored = Number(localStorage.getItem(ZOOM_STORAGE_KEY));
-      if (Number.isFinite(stored) && stored > 0) this.value = clampZoom(stored);
-    } catch {
-      // Storage may be unavailable; the default is fine.
-    }
-  }
-
-  step(direction: 1 | -1) {
-    this.value = clampZoom(Math.round((this.value + direction * ZOOM_STEP) * 100) / 100);
-    try {
-      localStorage.setItem(ZOOM_STORAGE_KEY, String(this.value));
-    } catch {
-      // Ignore: the value still applies to this session.
-    }
-  }
+function eyePosition({ transform }: Pick<XRViewLike, "transform">): number[] {
+  const m = transform.inverse.matrix; // world to eye, so the eye sits at -R^T t
+  return [0, 4, 8].map((c) => -(m[c] * m[12] + m[c + 1] * m[13] + m[c + 2] * m[14]));
 }
-
-function clampZoom(value: number) {
-  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
-}
-
-// ---- In-headset timeline ---------------------------------------------------------------------------------
-
-const HUD_WIDTH = 1024;
-const HUD_HEIGHT = 150;
-const HUD_VISIBLE_MS = 2500;
-// Where the strip sits once shown: this far ahead of the viewer and this far below eye level, in metres.
-const HUD_DISTANCE = 1.6;
-const HUD_DROP = 0.5;
-const HUD_WORLD_WIDTH = 1.2;
 
 /**
- * A strip with the title, a progress bar, the time, the zoom and the controls. It appears in front of
- * wherever the viewer is looking and then stays put in the room (it does not follow the head), for a
- * moment after any control and for as long as the video is paused.
+ * Where an eye sits relative to the middle of the head, along the video's own axes. `orientation` is the
+ * world-to-video matrix. Exported for tests.
  */
-class PlaybackHud {
-  readonly canvas = document.createElement("canvas");
-  private readonly context: CanvasRenderingContext2D;
-  private visibleUntil = 0;
-  private drawnAt = -1;
-  private drawnKey = "";
-  private seeking: number | null = null;
-  private seekTarget: number | null = null;
+export function eyeOffset(
+  view: Pick<XRViewLike, "transform">,
+  views: readonly Pick<XRViewLike, "transform">[],
+  orientation: ArrayLike<number>,
+): [number, number, number] {
+  const all = views.map(eyePosition);
+  const head = [0, 1, 2].map((axis) => all.reduce((sum, position) => sum + position[axis], 0) / all.length);
+  return toVideo(
+    orientation,
+    eyePosition(view).map((v, axis) => v - head[axis]),
+  );
+}
+
+function toVideo(orientation: ArrayLike<number>, v: readonly number[]): [number, number, number] {
+  const along = (row: number) => orientation[row] * v[0] + orientation[row + 3] * v[1] + orientation[row + 6] * v[2];
+  return [along(0), along(1), along(2)];
+}
+
+/** Zoom spreads angles, and so how far a turned lens moves the picture; a roll stays a roll. */
+function zoomedTurn(turn: readonly [number, number, number], zoom: number): readonly [number, number, number] {
+  return [turn[0] * zoom, turn[1] * zoom, turn[2]];
+}
+
+/** Where the head faces, along the video's own axes: midway between the eyes, whose screens may splay. */
+function headDirection(views: readonly Pick<XRViewLike, "transform">[], orientation: ArrayLike<number>) {
+  const forward = [2, 6, 10].map((at) => -views.reduce((sum, { transform }) => sum + transform.inverse.matrix[at], 0));
+  const length = Math.hypot(...forward) || 1;
+  return toVideo(
+    orientation,
+    forward.map((v) => v / length),
+  );
+}
+
+// ---- Pointing at the panel --------------------------------------------------------------------------------
+
+// Where the panel sits once shown: this far ahead of the viewer and this far below eye level, in metres.
+const HUD_DISTANCE = 1.6;
+const HUD_DROP = 0.5;
+// Just above the panel's dark part, so that neither covers the other.
+const SUBTITLE_DROP = 0.29;
+const HUD_WORLD_WIDTH = 1.4;
+const HUD_WORLD_HEIGHT = (HUD_WORLD_WIDTH * PANEL_HEIGHT) / PANEL_WIDTH;
+
+/** A controller aimed at the panel: the ray's ends in the room, and the spot on the panel from 0 to 1. */
+export interface PanelHit {
+  from: readonly [number, number, number];
+  to: readonly [number, number, number];
+  u: number;
+  v: number;
+}
+
+/**
+ * Where a controller's ray meets the panel's plane, counted from its upper left corner, or null when it
+ * points away from it. The spot may lie outside the panel. Exported for tests.
+ */
+export function aimAtPanel(ray: ArrayLike<number>, placement: HudPlacement): PanelHit | null {
+  const { center, right, up } = placement;
+  const from = [ray[12], ray[13], ray[14]] as const;
+  const direction = [-ray[8], -ray[9], -ray[10]];
+  const normal = [
+    right[1] * up[2] - right[2] * up[1],
+    right[2] * up[0] - right[0] * up[2],
+    right[0] * up[1] - right[1] * up[0],
+  ];
+  const facing = direction[0] * normal[0] + direction[1] * normal[1] + direction[2] * normal[2];
+  if (facing > -0.05) return null; // away from the panel, or along it
+  const away = [center[0] - from[0], center[1] - from[1], center[2] - from[2]];
+  const distance = (away[0] * normal[0] + away[1] * normal[1] + away[2] * normal[2]) / facing;
+  if (distance <= 0) return null;
+  const to = [
+    from[0] + direction[0] * distance,
+    from[1] + direction[1] * distance,
+    from[2] + direction[2] * distance,
+  ] as const;
+  const offset = [to[0] - center[0], to[1] - center[1], to[2] - center[2]];
+  const along = (axis: ArrayLike<number>) => offset[0] * axis[0] + offset[1] * axis[1] + offset[2] * axis[2];
+  return { from, to, u: along(right) / HUD_WORLD_WIDTH + 0.5, v: 0.5 - along(up) / HUD_WORLD_HEIGHT };
+}
+
+/** A controller's ray as drawn, with a dot at its end where it lands on the panel. */
+interface PointerRay {
+  from: readonly [number, number, number];
+  to: readonly [number, number, number];
+  lands: boolean;
+}
+
+function strayRay(m: ArrayLike<number>): PointerRay {
+  const end = (axis: number) => m[12 + axis] - m[8 + axis] * HUD_DISTANCE;
+  return { from: [m[12], m[13], m[14]], to: [end(0), end(1), end(2)], lands: false };
+}
+
+type Captured = { kind: "timeline" } | { kind: "body" } | { kind: "button"; button: PanelButton };
+
+/** Follows what the controllers point at on the panel, and which of them hold their trigger on it. */
+class PanelPointers {
+  private readonly hits = new Map<XRInputSourceLike, PanelHit>();
+  private readonly held = new Map<XRInputSourceLike, Captured>();
+  private restedAt: PanelHit | null = null;
 
   constructor(
-    private readonly element: () => HTMLVideoElement,
-    private readonly transport: PlaybackTransport,
-    private readonly zoom: ZoomSetting,
-    private readonly title?: string,
-  ) {
-    this.canvas.width = HUD_WIDTH;
-    this.canvas.height = HUD_HEIGHT;
-    this.context = this.canvas.getContext("2d")!;
-  }
+    private readonly session: XRSessionLike,
+    private readonly space: unknown,
+    private readonly panel: PlaybackPanel,
+    private readonly placement: () => HudPlacement | null,
+  ) {}
 
-  touch() {
-    this.visibleUntil = performance.now() + HUD_VISIBLE_MS;
-  }
-
-  /** The signed seek step and the position reached while the stick is held; both null once released. */
-  setSeeking(step: number | null, target: number | null) {
-    this.seeking = step;
-    this.seekTarget = target;
-  }
-
-  get visible(): boolean {
-    return this.element().paused || performance.now() < this.visibleUntil;
-  }
-
-  /** Redraws when something changed; returns true when the texture needs re-uploading. */
-  update(): boolean {
-    const now = performance.now();
-    // Progress moves slowly; a few redraws per second is plenty.
-    if (now - this.drawnAt < 200) return false;
-    const key = `${Math.floor(this.seekTarget ?? this.transport.currentTime())}|${this.transport.duration()}|${this.element().paused}|${this.zoom.value}|${backButtonHint()}|${this.seeking}`;
-    if (key === this.drawnKey) return false;
-    this.drawnAt = now;
-    this.drawnKey = key;
-    this.draw();
-    return true;
-  }
-
-  private draw() {
-    const c = this.context;
-    c.clearRect(0, 0, HUD_WIDTH, HUD_HEIGHT);
-    roundedRect(c, 0, 0, HUD_WIDTH, HUD_HEIGHT, 20);
-    c.fillStyle = "rgba(12, 14, 20, 0.82)";
-    c.fill();
-
-    c.fillStyle = "#e8ebf2";
-    c.font = "600 30px system-ui, sans-serif";
-    c.textBaseline = "middle";
-    c.textAlign = "left";
-    const label = this.element().paused ? "❚❚" : "▶";
-    c.fillText(label, 28, 34);
-    if (this.title) c.fillText(ellipsize(c, this.title, HUD_WIDTH - 260), 84, 34);
-
-    c.font = "500 26px system-ui, sans-serif";
-    c.textAlign = "right";
-    c.fillStyle = "#c9cfdb";
-    c.fillText(
-      this.seeking != null
-        ? `${this.seeking < 0 ? "◀◀" : "▶▶"} ${formatStep(Math.abs(this.seeking))}`
-        : `Zoom ${this.zoom.value.toFixed(1)}×`,
-      HUD_WIDTH - 28,
-      34,
-    );
-
-    const duration = Number.isFinite(this.transport.duration()) ? this.transport.duration() : 0;
-    // While the stick is held the strip follows the position being seeked to, ahead of the picture.
-    const currentTime = this.seekTarget ?? this.transport.currentTime();
-    const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
-    const barX = 28;
-    const barY = 70;
-    const barWidth = HUD_WIDTH - 56 - 250;
-    roundedRect(c, barX, barY, barWidth, 12, 6);
-    c.fillStyle = "rgba(255, 255, 255, 0.22)";
-    c.fill();
-    if (progress > 0) {
-      roundedRect(c, barX, barY, Math.max(12, barWidth * progress), 12, 6);
-      c.fillStyle = "#8ab4ff";
-      c.fill();
+  /** Aims every controller again; returns the rays to draw. */
+  update(frame: XRFrameLike): PointerRay[] {
+    this.hits.clear();
+    const placement = this.panel.visible ? this.placement() : null;
+    if (!placement) {
+      this.panel.setPointer(null);
+      return [];
     }
-    c.fillStyle = "#e8ebf2";
-    c.textAlign = "right";
-    c.fillText(`${formatTime(currentTime)} / ${formatTime(duration)}`, HUD_WIDTH - 28, 76);
+    const rays: PointerRay[] = [];
+    let pointer: ReturnType<PlaybackPanel["targetAt"]> = null;
+    let spot: PanelHit | null = null;
+    for (const source of this.session.inputSources) {
+      const pose = source.targetRaySpace ? frame.getPose(source.targetRaySpace, this.space) : null;
+      if (!pose) continue;
+      const hit = aimAtPanel(pose.transform.matrix, placement);
+      if (hit) this.hits.set(source, hit);
+      // A drag along the timeline carries on when the hand strays off it.
+      const target =
+        hit && this.held.get(source)?.kind === "timeline"
+          ? ({ kind: "timeline", fraction: this.panel.fractionAt(hit.u) } as const)
+          : hit && this.panel.targetAt(hit.u, hit.v);
+      if (!hit || !target) {
+        // Shown all the same, or there is no telling where to steer from.
+        if (this.panel.open) rays.push(strayRay(pose.transform.matrix));
+        continue;
+      }
+      rays.push({ from: hit.from, to: hit.to, lands: true });
+      // With both controllers on the panel, the one holding its trigger leads.
+      if (!pointer || this.held.has(source)) {
+        pointer = target;
+        spot = hit;
+      }
+    }
+    // A hand at rest often points at the panel; only one that moves, or holds on, keeps it open.
+    const moved = spot && (!this.restedAt || Math.hypot(spot.u - this.restedAt.u, spot.v - this.restedAt.v) > 0.02);
+    if (moved || !spot) this.restedAt = spot;
+    if (moved || this.held.size > 0) this.panel.touch();
+    this.panel.setPointer(pointer);
+    return rays;
+  }
 
-    c.font = "500 22px system-ui, sans-serif";
-    c.fillStyle = "#7d8597";
-    c.textAlign = "left";
-    c.fillText(
-      `Trigger or A: play / pause   Hold trigger: recentre   ◀ ▶ seek (hold to speed up)   ▲ ▼ zoom   ${backButtonHint()}: back`,
-      28,
-      122,
-    );
+  /** The trigger or A went down: takes hold of what is pointed at, if that is the panel. */
+  capture(source: XRInputSourceLike): Captured["kind"] | null {
+    const hit = this.hits.get(source);
+    const target = hit && this.panel.targetAt(hit.u, hit.v);
+    if (!target) return null;
+    this.held.set(source, target.kind === "button" ? target : { kind: target.kind });
+    return target.kind;
+  }
+
+  captured(source: XRInputSourceLike): Captured | undefined {
+    return this.held.get(source);
+  }
+
+  release(source: XRInputSourceLike): Captured["kind"] | null {
+    const kind = this.held.get(source)?.kind ?? null;
+    this.held.delete(source);
+    return kind;
+  }
+
+  /** How far along the button the controller points, or null when it no longer does. */
+  stillOn(source: XRInputSourceLike, button: PanelButton): number | null {
+    const hit = this.hits.get(source);
+    const target = hit && this.panel.targetAt(hit.u, hit.v);
+    return target?.kind === "button" && target.button === button ? target.across : null;
+  }
+
+  /** How far along the timeline a dragging controller is, 0 to 1. */
+  scrubbedTo(): number | null {
+    for (const [source, { kind }] of this.held) {
+      const hit = kind === "timeline" ? this.hits.get(source) : undefined;
+      if (hit) return this.panel.fractionAt(hit.u);
+    }
+    return null;
   }
 }
 
-function roundedRect(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  c.beginPath();
-  c.moveTo(x + r, y);
-  c.arcTo(x + w, y, x + w, y + h, r);
-  c.arcTo(x + w, y + h, x, y + h, r);
-  c.arcTo(x, y + h, x, y, r);
-  c.arcTo(x, y, x + w, y, r);
-  c.closePath();
-}
+/** Dragging along the timeline: the panel follows at once, the video as fast as it can seek. */
+export class Scrubber {
+  private target: number | null = null;
+  private askedFor: number | null = null;
+  private askedAt = 0;
+  private active = false;
 
-function ellipsize(c: CanvasRenderingContext2D, text: string, maxWidth: number) {
-  if (c.measureText(text).width <= maxWidth) return text;
-  let end = text.length;
-  while (end > 1 && c.measureText(`${text.slice(0, end)}…`).width > maxWidth) end--;
-  return `${text.slice(0, end)}…`;
-}
+  constructor(
+    private readonly transport: PlaybackTransport,
+    private readonly isSeeking: () => boolean,
+    private readonly show: (target: number | null) => void,
+  ) {}
 
-/** "10 s", "30 s", "2 min". */
-function formatStep(seconds: number): string {
-  return seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
-}
+  begin() {
+    this.active = true;
+  }
 
-/** m:ss or h:mm:ss. Exported for tests. */
-export function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const total = Math.floor(seconds);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = String(total % 60).padStart(2, "0");
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+  moveTo(fraction: number, now = performance.now()) {
+    const duration = this.transport.duration();
+    if (!this.active || !Number.isFinite(duration) || duration <= 0) return;
+    this.target = fraction * duration;
+    this.show(this.target);
+    if (this.askedFor == null || (now - this.askedAt >= SEEK_COMMIT_MS && !this.isSeeking())) this.ask(now);
+  }
+
+  end() {
+    this.ask(performance.now());
+    this.active = false;
+    this.target = null;
+    this.askedFor = null;
+    this.show(null);
+  }
+
+  private ask(now: number) {
+    if (this.target == null || this.target === this.askedFor) return;
+    this.transport.seek(this.target);
+    this.askedFor = this.target;
+    this.askedAt = now;
+  }
 }
 
 // ---- WebGL path ---------------------------------------------------------------------------------------
@@ -995,7 +1238,8 @@ void main() {
 // Casts a ray per pixel through the inverse view-projection (rotation only, so the video stays at
 // infinity) and looks the direction up in the source frame for this eye. Zoom scales the angles, which
 // makes the picture larger without moving the viewer off the sphere's centre.
-const FRAGMENT_SHADER = `#version 300 es
+// What an extension's effect does to that lookup goes in as `effectPlace`, see `PictureEffect`.
+const fragmentShader = (effect: string) => `#version 300 es
 precision highp float;
 in vec2 v_ndc;
 out vec4 outColor;
@@ -1008,12 +1252,33 @@ uniform float u_fov;        // radians
 uniform int u_stereo;       // 0 mono, 1 side by side, 2 top/bottom
 uniform float u_eye;        // 0 left, 1 right
 uniform float u_zoom;       // 1 = natural size
+uniform vec3 u_eyeOffset;   // this eye from the middle of the head, video axes, in focus distances; 0 when off
+uniform float u_cameraX;    // the lens that filmed this eye's picture, likewise
+uniform float u_sharpen;    // how much fine detail is brought out; 0 when off
+uniform vec3 u_turn;        // small rotation (axis times radians) that straightens a crooked camera
+uniform float u_hold;       // radians to move the picture sideways, level with both lenses
 uniform mat3 u_orientation; // world to video: the video's centre sits where the viewer looked at the start
 const float PI = 3.141592653589793;
+
+${effect}
+
+bool outside(vec2 uv) {
+  return any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)));
+}
 
 void main() {
   vec4 far = u_inverseViewProjection * vec4(v_ndc, 1.0, 1.0);
   vec3 dir = normalize(u_orientation * (far.xyz / far.w));
+  // Follow the ray from the eye to the focus distance (a unit sphere here), then look that spot up from
+  // the lens. With focus off both offsets are zero and dir is unchanged.
+  float along = dot(u_eyeOffset, dir);
+  dir = u_eyeOffset + dir * (sqrt(along * along + 1.0 - dot(u_eyeOffset, u_eyeOffset)) - along);
+  dir = normalize(dir - vec3(u_cameraX, 0.0, 0.0));
+  dir = normalize(dir + cross(u_turn, dir));
+  if (u_hold != 0.0) {
+    float side = asin(clamp(dir.x, -1.0, 1.0)) + u_hold;
+    dir = vec3(sin(side), normalize(dir.yz) * cos(side));
+  }
   vec2 uv;
   if (u_projection == 2) {
     // A screen on the plane z = -1 in the video's frame, u_screenHalfWidth wide each side of centre.
@@ -1022,24 +1287,52 @@ void main() {
     float x = dir.x * t;
     float y = dir.y * t;
     float halfHeight = u_screenHalfWidth / u_aspect;
-    if (abs(x) > u_screenHalfWidth || abs(y) > halfHeight) { outColor = vec4(0.02, 0.02, 0.03, 1.0); return; }
-    uv = vec2(x / (2.0 * u_screenHalfWidth) + 0.5, 0.5 - y / (2.0 * halfHeight));
+    // Without an effect the screen is infinitely far away: both eyes see it in the same direction.
+    uv = effectPlace(vec2(x / (2.0 * u_screenHalfWidth) + 0.5, 0.5 - y / (2.0 * halfHeight)), u_eye);
+    if (outside(uv)) { outColor = vec4(0.02, 0.02, 0.03, 1.0); return; }
   } else if (u_projection == 0) {
     float lon = atan(dir.x, -dir.z) / u_zoom;
     float lat = asin(clamp(dir.y, -1.0, 1.0)) / u_zoom;
     if (abs(lon) > u_fov * 0.5 || abs(lat) > PI * 0.5) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-    uv = vec2(lon / u_fov + 0.5, 0.5 - lat / PI);
+    uv = effectPlace(vec2(lon / u_fov + 0.5, 0.5 - lat / PI), u_eye);
+    if (outside(uv)) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   } else {
     float theta = acos(clamp(-dir.z, -1.0, 1.0)) / u_zoom;
     float r = theta / u_fov;
     if (r > 0.5) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
     float phi = atan(dir.y, dir.x);
-    uv = vec2(0.5 + r * cos(phi), 0.5 - r * sin(phi));
+    uv = effectPlace(vec2(0.5 + r * cos(phi), 0.5 - r * sin(phi)), u_eye);
+    if (outside(uv)) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   }
   if (u_stereo == 1) uv.x = uv.x * 0.5 + u_eye * 0.5;
   else if (u_stereo == 2) uv.y = uv.y * 0.5 + u_eye * 0.5;
-  outColor = texture(u_video, uv);
+  // Bicubic (Catmull-Rom) rather than the hardware's bilinear, which blurs away a third of the fine detail
+  // of a 4K video. The hardware's blending does part of the work, so 9 lookups stand in for 16.
+  vec2 size = vec2(textureSize(u_video, 0));
+  vec2 at = uv * size;
+  vec2 mid = floor(at - 0.5) + 0.5;
+  vec2 f = at - mid;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = 1.0 - w0 - w3;
+  vec2 p0 = (mid - 1.0) / size;
+  vec2 p12 = (mid + (w12 - w1) / w12) / size;
+  vec2 p3 = (mid + 2.0) / size;
+  vec3 colour =
+    (texture(u_video, vec2(p0.x, p0.y)).rgb * w0.x + texture(u_video, vec2(p12.x, p0.y)).rgb * w12.x + texture(u_video, vec2(p3.x, p0.y)).rgb * w3.x) * w0.y +
+    (texture(u_video, vec2(p0.x, p12.y)).rgb * w0.x + texture(u_video, vec2(p12.x, p12.y)).rgb * w12.x + texture(u_video, vec2(p3.x, p12.y)).rgb * w3.x) * w12.y +
+    (texture(u_video, vec2(p0.x, p3.y)).rgb * w0.x + texture(u_video, vec2(p12.x, p3.y)).rgb * w12.x + texture(u_video, vec2(p3.x, p3.y)).rgb * w3.x) * w3.y;
+  if (u_sharpen > 0.0) {
+    vec2 o = 0.75 / size;
+    vec3 blurred = 0.25 * (texture(u_video, uv + o).rgb + texture(u_video, uv - o).rgb +
+      texture(u_video, uv + vec2(o.x, -o.y)).rgb + texture(u_video, uv + vec2(-o.x, o.y)).rgb);
+    colour += clamp((colour - blurred) * u_sharpen, -0.12, 0.12); // the limit keeps halos off hard edges
+  }
+  outColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
 }`;
+
+const NO_EFFECT = "vec2 effectPlace(vec2 at, float eye) { return at; }";
 
 // The strip is a quad placed in the reference space, so it stays where it was when it appeared.
 const HUD_VERTEX_SHADER = `#version 300 es
@@ -1061,8 +1354,11 @@ precision mediump float;
 in vec2 v_uv;
 out vec4 outColor;
 uniform sampler2D u_hud;
+uniform vec4 u_tint; // a plain colour for the pointer; the panel's picture while its alpha is 0
+uniform bool u_round;
 void main() {
-  outColor = texture(u_hud, v_uv);
+  if (u_round && distance(v_uv, vec2(0.5)) > 0.5) discard;
+  outColor = u_tint.a > 0.0 ? u_tint : texture(u_hud, v_uv);
 }`;
 
 // One WebGL context for every session on the page. Creating a fresh xrCompatible context per session is
@@ -1083,50 +1379,34 @@ function getSharedContext(): WebGL2RenderingContext {
   return gl;
 }
 
-function createWebGlRenderer(
-  session: XRSessionLike,
-  element: () => HTMLVideoElement,
+/** The program that draws the picture, with what never changes set. The vertex array is set up for it. */
+function linkPicture(
+  gl: WebGL2RenderingContext,
   vr: VrDescriptor,
-  space: unknown,
-  zoom: ZoomSetting,
-  hud: PlaybackHud,
-  borrowed?: { gl: WebGL2RenderingContext; layer: object },
+  buffer: WebGLBuffer,
+  vao: WebGLVertexArrayObject,
+  effect: string,
 ) {
-  const gl = borrowed?.gl ?? getSharedContext();
-  const WebGlLayer = xrGlobal<XRWebGlLayerCtor>("XRWebGLLayer");
-  if (!WebGlLayer) throw new Error("This browser cannot render WebXR through WebGL 2.");
-
-  const program = linkProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
-  const buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  const vao = gl.createVertexArray();
+  const program = linkProgram(gl, VERTEX_SHADER, fragmentShader(effect));
   gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   const position = gl.getAttribLocation(program, "a_position");
   gl.enableVertexAttribArray(position);
   gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
   gl.useProgram(program);
   const uniforms = {
     inverse: gl.getUniformLocation(program, "u_inverseViewProjection"),
     eye: gl.getUniformLocation(program, "u_eye"),
     zoom: gl.getUniformLocation(program, "u_zoom"),
+    eyeOffset: gl.getUniformLocation(program, "u_eyeOffset"),
+    cameraX: gl.getUniformLocation(program, "u_cameraX"),
+    turn: gl.getUniformLocation(program, "u_turn"),
+    hold: gl.getUniformLocation(program, "u_hold"),
+    sharpen: gl.getUniformLocation(program, "u_sharpen"),
     orientation: gl.getUniformLocation(program, "u_orientation"),
     screenHalfWidth: gl.getUniformLocation(program, "u_screenHalfWidth"),
     aspect: gl.getUniformLocation(program, "u_aspect"),
   };
-  // Where the video's centre points: the viewer's gaze, pitch included, taken once the head has been
-  // still for a moment after the video appears (the first frames land while the viewer is still looking
-  // at the screen they clicked on), and again whenever they ask to recentre.
-  let orientation: Float32Array | null = null;
-  const gaze = new GazeSettler();
   gl.uniform1i(gl.getUniformLocation(program, "u_video"), 0);
   gl.uniform1i(
     gl.getUniformLocation(program, "u_projection"),
@@ -1137,6 +1417,83 @@ function createWebGlRenderer(
     gl.getUniformLocation(program, "u_stereo"),
     vr.stereoMode === "sideBySide" ? 1 : vr.stereoMode === "topBottom" ? 2 : 0,
   );
+  return { program, uniforms };
+}
+
+/**
+ * Upload state is per context and three.js leaves "flip Y" on for its own textures, which turns a video
+ * uploaded through a borrowed context upside down.
+ */
+function setUploadDefaults(gl: WebGL2RenderingContext) {
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+}
+
+function createWebGlRenderer(
+  session: XRSessionLike,
+  element: () => HTMLVideoElement,
+  vr: VrDescriptor,
+  space: unknown,
+  settings: PlaybackSettings,
+  focus: StereoFocus,
+  hud: PlaybackPanel,
+  /** Where the picture comes from instead of the element, while it does. */
+  smoothPlayer: () => SmoothPlayer | null,
+  subtitles: Subtitles,
+  effect: PictureEffect | null,
+  effectFailed: (error: unknown) => void,
+  borrowed?: { gl: WebGL2RenderingContext; layer: object },
+) {
+  const gl = borrowed?.gl ?? getSharedContext();
+  const WebGlLayer = xrGlobal<XRWebGlLayerCtor>("XRWebGLLayer");
+  if (!WebGlLayer) throw new Error("This browser cannot render WebXR through WebGL 2.");
+
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const vao = gl.createVertexArray();
+
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  let running: RunningEffect | null = null;
+  const stopEffect = () => {
+    const stopped = running;
+    running = null;
+    try {
+      stopped?.dispose?.();
+    } catch (error) {
+      effectFailed(error);
+    }
+  };
+  let { program, uniforms } = linkPicture(gl, vr, buffer, vao, NO_EFFECT);
+  /** Back to the plain picture; the video goes on. */
+  const dropEffect = (error: unknown) => {
+    stopEffect();
+    gl.deleteProgram(program);
+    ({ program, uniforms } = linkPicture(gl, vr, buffer, vao, NO_EFFECT));
+    effectFailed(error);
+  };
+  if (effect) {
+    const plain = program;
+    try {
+      ({ program, uniforms } = linkPicture(gl, vr, buffer, vao, effect.shader));
+      gl.deleteProgram(plain);
+      running = effect.start(gl, program);
+    } catch (error) {
+      dropEffect(error);
+    }
+  }
+  // Where the video's centre points: the viewer's gaze, pitch included, taken once the head has been
+  // still for a moment after the video appears (the first frames land while the viewer is still looking
+  // at the screen they clicked on), and again whenever they ask to recentre.
+  let orientation: Float32Array | null = null;
+  const gaze = new GazeSettler();
 
   // HUD quad: unit square scaled into place per view.
   const hudProgram = linkProgram(gl, HUD_VERTEX_SHADER, HUD_FRAGMENT_SHADER);
@@ -1148,12 +1505,8 @@ function createWebGlRenderer(
   const hudPosition = gl.getAttribLocation(hudProgram, "a_position");
   gl.enableVertexAttribArray(hudPosition);
   gl.vertexAttribPointer(hudPosition, 2, gl.FLOAT, false, 0, 0);
-  const hudTexture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, hudTexture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const hudTexture = createPictureTexture(gl);
+  const subtitleTexture = createPictureTexture(gl);
   gl.useProgram(hudProgram);
   gl.uniform1i(gl.getUniformLocation(hudProgram, "u_hud"), 0);
   const hudUniforms = {
@@ -1162,6 +1515,8 @@ function createWebGlRenderer(
     right: gl.getUniformLocation(hudProgram, "u_right"),
     up: gl.getUniformLocation(hudProgram, "u_up"),
     size: gl.getUniformLocation(hudProgram, "u_size"),
+    tint: gl.getUniformLocation(hudProgram, "u_tint"),
+    round: gl.getUniformLocation(hudProgram, "u_round"),
   };
   let hudPlacement: HudPlacement | null = null;
 
@@ -1179,9 +1534,15 @@ function createWebGlRenderer(
       binding = new Binding(session, gl);
       ownFramebuffer = gl.createFramebuffer();
     }
-  } else if (Binding && "createProjectionLayer" in Binding.prototype) {
-    // Where the Layers module exists, draw the way a gallery's three.js renderer does: into a
-    // projection layer, which is what the Quest Browser composites best.
+  } else if (
+    Binding &&
+    "createProjectionLayer" in Binding.prototype &&
+    (session.enabledFeatures?.includes("layers") ?? false)
+  ) {
+    // Where the session was granted the Layers module, draw the way a gallery's three.js renderer does:
+    // into a projection layer, which is what the Quest Browser composites best. Desktop Chrome exposes
+    // createProjectionLayer whether or not the runtime grants "layers", so the method alone is no
+    // evidence; a SteamVR session without the feature needs the XRWebGLLayer below.
     binding = new Binding(session, gl);
     layer = binding.createProjectionLayer!({ colorFormat: gl.RGBA8, depthFormat: 0, scaleFactor: 1 });
     session.updateRenderState({ layers: [layer] });
@@ -1202,10 +1563,76 @@ function createWebGlRenderer(
     return subImage.viewport;
   };
   let hasFrame = false;
+  let disposed = false;
+  let timesPictures = false;
+  let pictureTime: number | null = null;
+  // Taking a frame from the video waits for its decoder, up to 9 ms with 8K, however little is taken. Within
+  // the headset's frame that wait makes it late, so it is done right after one, while there is time to spare.
+  // Every time, not just for new frames, and no later: both were measured to make more frames late.
+  const afterFrame = new MessageChannel();
+  afterFrame.port1.onmessage = () => {
+    const player = smoothPlayer();
+    if (player && !disposed) {
+      player.afterHeadsetFrame();
+      return;
+    }
+    const video = element();
+    if (disposed || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    setUploadDefaults(gl);
+    if (timesPictures) {
+      // The element's clock runs ahead of its pictures; only the picture itself knows its time.
+      const frame = new VideoFrame(video);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      pictureTime = video.seeking ? null : frame.timestamp / 1e6;
+      frame.close();
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      pictureTime = null;
+    }
+    hasFrame = true;
+  };
   let hudUploaded = false;
+  const subtitlePlace = new FollowingPlacement();
+  const sampler = isFilmedStereo(vr) ? createCentreSampler(gl) : null;
+
+  /** Draws flat things hanging in the room, with whatever texture is bound. */
+  const drawQuads = (views: readonly XRViewLike[], quads: readonly HudQuad[]) => {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(hudProgram);
+    gl.bindVertexArray(hudVao);
+    for (const view of views) {
+      const viewport = targets(view);
+      if (!viewport) continue;
+      gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+      gl.uniformMatrix4fv(
+        hudUniforms.viewProjection,
+        false,
+        multiply4(view.projectionMatrix, view.transform.inverse.matrix),
+      );
+      for (const { center, right, up, width, height, tint, round } of quads) {
+        gl.uniform3fv(hudUniforms.center, center);
+        gl.uniform3fv(hudUniforms.right, right);
+        gl.uniform3fv(hudUniforms.up, up);
+        gl.uniform2f(hudUniforms.size, width, height);
+        gl.uniform4fv(hudUniforms.tint, tint);
+        gl.uniform1i(hudUniforms.round, round ? 1 : 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+    }
+    gl.disable(gl.BLEND);
+  };
 
   return {
-    render(frame: XRFrameLike) {
+    /** Where the panel hangs in the room, while it shows. */
+    panelPlacement: () => hudPlacement,
+    /** The time of the picture taken from the element, on its clock; null when unknown or while it seeks. */
+    get pictureTime(): number | null {
+      return pictureTime;
+    },
+    render(frame: XRFrameLike, pointers: readonly PointerRay[], moment: () => PictureMoment) {
       const pose = frame.getViewerPose(space);
       if (!pose) return;
       // A borrowed context may have any state left from its owner's last draw.
@@ -1215,19 +1642,24 @@ function createWebGlRenderer(
       gl.disable(gl.SCISSOR_TEST);
       gl.disable(gl.STENCIL_TEST);
       gl.colorMask(true, true, true, true);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      // Upload state is per context and three.js leaves "flip Y" on for its own textures, which turns
-      // a video uploaded through a borrowed context upside down.
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
-      const video = element();
-      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-        hasFrame = true;
+      const smoothPicture = smoothPlayer()?.tick() ?? null;
+      const picture = smoothPicture ?? texture;
+      timesPictures = false;
+      if (running) {
+        try {
+          timesPictures = effect?.wantsPictureTime?.() ?? false;
+          setUploadDefaults(gl);
+          gl.useProgram(program);
+          running.prepare(moment());
+        } catch (error) {
+          dropEffect(error);
+        }
       }
-      if (!hasFrame) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, picture);
+      const video = element();
+      afterFrame.port2.postMessage(null);
+      if (!hasFrame && !smoothPicture) {
         for (const view of pose.views) {
           const viewport = targets(view);
           if (!viewport) continue;
@@ -1244,65 +1676,128 @@ function createWebGlRenderer(
       orientation ??= LEVEL_ORIENTATION;
       gl.useProgram(program);
       gl.bindVertexArray(vao);
-      gl.uniform1f(uniforms.zoom, zoom.value);
+      gl.uniform1f(uniforms.zoom, settings.zoom);
       gl.uniformMatrix3fv(uniforms.orientation, false, orientation);
       if (vr.projection === "flat") {
         // Zoom makes the screen larger; the frame's own aspect ratio shapes it.
-        gl.uniform1f(uniforms.screenHalfWidth, Math.tan(FLAT_SCREEN_HALF_ANGLE) * zoom.value);
+        gl.uniform1f(uniforms.screenHalfWidth, Math.tan(FLAT_SCREEN_HALF_ANGLE) * settings.zoom);
         gl.uniform1f(uniforms.aspect, flatEyeAspect(video.videoWidth, video.videoHeight, vr.stereoMode));
       }
+      // Zoom spreads the lenses' pictures apart as if the lenses were.
+      const cameraHalfSpacing = CAMERA_HALF_SPACING * settings.zoom;
+      let alignment = NO_ALIGNMENT;
+      const level = SHARPNESS_LEVELS[settings.sharpness].amount;
+      const sharpen = level == null ? 0 : level + upscaleSharpening(pixelsPerDegree(video, vr, settings.zoom));
+      gl.uniform1f(uniforms.sharpen, sharpen);
+      if (sampler) {
+        const now = performance.now();
+        const reading = sampler.collect();
+        if (reading?.calibrating) {
+          if (reading.match) focus.calibration.add(reading.match, reading.gaze);
+        } else if (reading) {
+          const { match, gaze, wider } = reading;
+          focus.measured(match && solveNearness(match, gaze, cameraHalfSpacing), wider);
+        }
+        if (settings.focus !== "off" && sampler.due(now)) {
+          gl.uniformMatrix3fv(uniforms.orientation, false, LEVEL_ORIENTATION);
+          gl.uniform3f(uniforms.eyeOffset, 0, 0, 0);
+          gl.uniform1f(uniforms.cameraX, 0);
+          gl.uniform1f(uniforms.hold, 0);
+          gl.uniform1f(uniforms.sharpen, 0);
+          // The lenses are measured in the picture as filmed; what is being watched, with their turn taken out.
+          const lensGaze = focus.nextCalibrationGaze(video.currentTime);
+          const [turnX, turnY, turnZ] = lensGaze ? [0, 0, 0] : zoomedTurn(focus.current.turn, settings.zoom);
+          if (lensGaze) gl.uniform1f(uniforms.zoom, 1);
+          const look = {
+            gaze: lensGaze ?? headDirection(pose.views, orientation),
+            calibrating: lensGaze != null,
+            wider: lensGaze == null && focus.wider,
+          };
+          sampler.start(now, look, (eye, inverse) => {
+            const side = eye === 1 ? 1 : -1;
+            gl.uniform3f(uniforms.turn, -side * turnX, -side * turnY, -side * turnZ);
+            gl.uniformMatrix4fv(uniforms.inverse, false, inverse);
+            gl.uniform1f(uniforms.eye, eye);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+          });
+          gl.bindTexture(gl.TEXTURE_2D, picture);
+          gl.uniformMatrix3fv(uniforms.orientation, false, orientation);
+          gl.uniform1f(uniforms.zoom, settings.zoom);
+          gl.uniform1f(uniforms.sharpen, sharpen);
+        }
+        focus.advance(now);
+        if (settings.focus !== "off") alignment = focus.current;
+      }
+      const turn = zoomedTurn(alignment.turn, settings.zoom);
+      const zoomed = { nearness: alignment.nearness, turn, hold: alignment.hold * settings.zoom };
+      const watched = headDirection(pose.views, orientation);
       for (const view of pose.views) {
         const viewport = targets(view);
         if (!viewport) continue;
         gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
         gl.uniformMatrix4fv(uniforms.inverse, false, inverseViewProjection(view));
         gl.uniform1f(uniforms.eye, view.eye === "right" ? 1 : 0);
+        const offset = eyeOffset(view, pose.views, orientation);
+        const { lens, eyes, hold } = placeWatched(
+          zoomed,
+          watched,
+          cameraHalfSpacing,
+          Math.hypot(...offset) || cameraHalfSpacing,
+          settings.focus === "closeUps",
+        );
+        const side = view.eye === "right" ? 1 : -1;
+        gl.uniform3f(uniforms.eyeOffset, offset[0] * eyes, offset[1] * eyes, offset[2] * eyes);
+        gl.uniform1f(uniforms.cameraX, side * lens);
+        gl.uniform1f(uniforms.hold, side * hold);
+        gl.uniform3f(uniforms.turn, -side * turn[0], -side * turn[1], -side * turn[2]);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
-      if (!hud.visible) {
+      const words = subtitles.text;
+      if (words) {
+        gl.bindTexture(gl.TEXTURE_2D, subtitleTexture);
+        if (subtitles.redraw(words)) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, subtitles.canvas);
+        }
+        const place = subtitlePlace.follow(pose.views[0], performance.now());
+        const size = { width: SUBTITLE_WORLD_WIDTH, height: SUBTITLE_WORLD_HEIGHT };
+        drawQuads(pose.views, [{ ...place, ...size, tint: NO_TINT, round: false }]);
+      } else {
+        subtitlePlace.reset();
+      }
+      if (hud.visible) {
+        // Place the panel where the viewer is looking when it appears; it then stays there.
+        hudPlacement ??= placeHud(pose.views[0]);
+        const changed = hud.update();
+        gl.bindTexture(gl.TEXTURE_2D, hudTexture);
+        if (changed || !hudUploaded) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hud.canvas);
+          hudUploaded = true;
+        }
+        drawQuads(pose.views, [
+          { ...hudPlacement, width: HUD_WORLD_WIDTH, height: HUD_WORLD_HEIGHT, tint: NO_TINT, round: false },
+          ...pointers.flatMap((ray) => pointerQuads(ray, hudPlacement!, pose.views[0])),
+        ]);
+      } else {
         hudPlacement = null;
-        gl.bindVertexArray(null);
-        return;
       }
-      // Place the strip where the viewer is looking when it appears; it then stays there.
-      hudPlacement ??= placeHud(pose.views[0]);
-      const changed = hud.update();
-      gl.bindTexture(gl.TEXTURE_2D, hudTexture);
-      if (changed || !hudUploaded) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hud.canvas);
-        hudUploaded = true;
-      }
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(hudProgram);
-      gl.bindVertexArray(hudVao);
-      gl.uniform3fv(hudUniforms.center, hudPlacement.center);
-      gl.uniform3fv(hudUniforms.right, hudPlacement.right);
-      gl.uniform3fv(hudUniforms.up, hudPlacement.up);
-      gl.uniform2f(hudUniforms.size, HUD_WORLD_WIDTH, (HUD_WORLD_WIDTH * HUD_HEIGHT) / HUD_WIDTH);
-      for (const view of pose.views) {
-        const viewport = targets(view);
-        if (!viewport) continue;
-        gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
-        gl.uniformMatrix4fv(
-          hudUniforms.viewProjection,
-          false,
-          multiply4(view.projectionMatrix, view.transform.inverse.matrix),
-        );
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-      }
-      gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
     },
+    gl,
     /** Aim the video at the current gaze on the next frame. */
     recenter() {
       gaze.recaptureNow();
+      hudPlacement = null; // the panel comes along
     },
     dispose() {
+      disposed = true;
+      afterFrame.port1.close();
+      stopEffect();
+      sampler?.dispose();
       if (ownFramebuffer) gl.deleteFramebuffer(ownFramebuffer);
       gl.deleteTexture(texture);
       gl.deleteTexture(hudTexture);
+      gl.deleteTexture(subtitleTexture);
       gl.deleteBuffer(buffer);
       gl.deleteBuffer(hudBuffer);
       gl.deleteVertexArray(vao);
@@ -1311,6 +1806,66 @@ function createWebGlRenderer(
       gl.deleteProgram(hudProgram);
     },
   };
+}
+
+/** How many of the video's pixels one eye gets for each degree of view, side to side. */
+function pixelsPerDegree(video: HTMLVideoElement, vr: VrDescriptor, zoom: number): number {
+  const width = vr.stereoMode === "sideBySide" ? video.videoWidth / 2 : video.videoWidth;
+  const degrees = vr.projection === "flat" ? (2 * FLAT_SCREEN_HALF_ANGLE * 180) / Math.PI : vr.fieldOfView;
+  return width / (degrees * zoom);
+}
+
+/**
+ * How much sharpening makes up for a video with fewer pixels than the headset shows. Measured against 8K
+ * originals: it brings a 4K video's fine detail back to about the original's, and leaves 8K alone.
+ * Exported for tests.
+ */
+export function upscaleSharpening(pixelsPerDegree: number): number {
+  return Math.min(0.5, Math.max(0, (20 - pixelsPerDegree) * 0.035));
+}
+
+const NO_TINT = new Float32Array([0, 0, 0, 0]);
+const RAY_TINT = new Float32Array([0.54, 0.71, 1, 0.55]);
+const DOT_TINT = new Float32Array([1, 1, 1, 0.95]);
+
+interface HudQuad extends HudPlacement {
+  width: number;
+  height: number;
+  tint: Float32Array<ArrayBuffer>;
+  round: boolean;
+}
+
+function createPictureTexture(gl: WebGL2RenderingContext): WebGLTexture {
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return texture;
+}
+
+/** A controller's ray as a thin ribbon turned towards the viewer, and a dot where it meets the panel. */
+function pointerQuads({ from, to, lands }: PointerRay, placement: HudPlacement, view: XRViewLike) {
+  const ray = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  const length = Math.hypot(...ray) || 1;
+  const right = Float32Array.from(ray, (v) => v / length);
+  const center = Float32Array.from(ray, (v, axis) => from[axis] + v / 2);
+  const eye = eyePosition(view);
+  const toEye = [eye[0] - center[0], eye[1] - center[1], eye[2] - center[2]];
+  const across = [
+    toEye[1] * right[2] - toEye[2] * right[1],
+    toEye[2] * right[0] - toEye[0] * right[2],
+    toEye[0] * right[1] - toEye[1] * right[0],
+  ];
+  const size = Math.hypot(...across) || 1;
+  const up = Float32Array.from(across, (v) => v / size);
+  const quads: HudQuad[] = [{ center, right, up, width: length, height: 0.004, tint: RAY_TINT, round: false }];
+  if (lands) {
+    const dot = { ...placement, center: Float32Array.from(to), width: 0.022, height: 0.022 };
+    quads.push({ ...dot, tint: DOT_TINT, round: true });
+  }
+  return quads;
 }
 
 /** No rotation: the video's centre straight ahead in the reference space, horizon level. */
@@ -1400,7 +1955,7 @@ export function gazeOrientation(view: Pick<XRViewLike, "transform">): Float32Arr
   return new Float32Array([right[0], up[0], -f[0], right[1], up[1], -f[1], right[2], up[2], -f[2]]);
 }
 
-interface HudPlacement {
+export interface HudPlacement {
   center: Float32Array;
   right: Float32Array;
   up: Float32Array;
@@ -1411,7 +1966,7 @@ interface HudPlacement {
  * for tests. The view matrix maps world to eye space; its rotation rows give the eye axes in world
  * space and its translation gives the eye position.
  */
-export function placeHud(view: Pick<XRViewLike, "transform">): HudPlacement {
+export function placeHud(view: Pick<XRViewLike, "transform">, drop = HUD_DROP): HudPlacement {
   const m = view.transform.inverse.matrix;
   // Eye position: -R^T t.
   const eye = [
@@ -1427,13 +1982,45 @@ export function placeHud(view: Pick<XRViewLike, "transform">): HudPlacement {
   const forward = [-q[2], -q[5], -q[8]];
   return {
     center: new Float32Array([
-      eye[0] + forward[0] * HUD_DISTANCE - up[0] * HUD_DROP,
-      eye[1] + forward[1] * HUD_DISTANCE - up[1] * HUD_DROP,
-      eye[2] + forward[2] * HUD_DISTANCE - up[2] * HUD_DROP,
+      eye[0] + forward[0] * HUD_DISTANCE - up[0] * drop,
+      eye[1] + forward[1] * HUD_DISTANCE - up[1] * drop,
+      eye[2] + forward[2] * HUD_DISTANCE - up[2] * drop,
     ]),
     right: new Float32Array(right),
     up: new Float32Array(up),
   };
+}
+
+const SUBTITLE_WORLD_WIDTH = 1.3;
+const SUBTITLE_WORLD_HEIGHT = (SUBTITLE_WORLD_WIDTH * SUBTITLE_HEIGHT) / SUBTITLE_WIDTH;
+// Subtitles stay put while the viewer looks around a little, and come along when they look elsewhere.
+const FOLLOW_BEYOND_M = 0.55;
+const FOLLOWED_M = 0.03;
+const FOLLOW_EASE_MS = 180;
+
+/** A place ahead of the viewer that comes along when they turn away from it. Exported for tests. */
+export class FollowingPlacement {
+  private center: Float32Array | null = null;
+  private following = false;
+  private at = 0;
+
+  follow(view: Pick<XRViewLike, "transform">, now: number): HudPlacement {
+    const wanted = placeHud(view, SUBTITLE_DROP);
+    const center = this.center ?? wanted.center;
+    const away = Math.hypot(...wanted.center.map((value, axis) => value - center[axis]));
+    if (away > FOLLOW_BEYOND_M) this.following = true;
+    else if (away < FOLLOWED_M) this.following = false;
+    const share = this.following ? 1 - Math.exp(-(now - this.at) / FOLLOW_EASE_MS) : 0;
+    this.at = now;
+    this.center = center.map((value, axis) => value + (wanted.center[axis] - value) * share);
+    return { ...wanted, center: this.center };
+  }
+
+  /** The next one starts right ahead. */
+  reset() {
+    this.center = null;
+    this.following = false;
+  }
 }
 
 function linkProgram(gl: WebGL2RenderingContext, vertexSource: string, fragmentSource: string) {

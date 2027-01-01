@@ -1,18 +1,5 @@
 import { formatVrLayout, type VrDescriptor, type VrProjection, type VrStereoMode } from "../vr/immersiveVideo";
-
-const PROJECTIONS: { value: VrProjection; label: string; defaultFov: number }[] = [
-  { value: "equirectangular", label: "Equirectangular", defaultFov: 180 },
-  { value: "fisheye", label: "Fisheye", defaultFov: 190 },
-  { value: "mkx200", label: "MKX200", defaultFov: 200 },
-  // A 3D film: a screen in front of the viewer rather than a sphere around them.
-  { value: "flat", label: "Flat screen (3D film)", defaultFov: 0 },
-];
-
-const STEREO_MODES: { value: VrStereoMode; label: string }[] = [
-  { value: "sideBySide", label: "Side by side" },
-  { value: "topBottom", label: "Top / bottom" },
-  { value: "mono", label: "Mono" },
-];
+import { VR_PROJECTIONS, VR_STEREO_MODES } from "../vr/vrLayouts";
 
 /** The layout a video would play with when no explicit one is stored: what the server detected. */
 export function detectedVrLayout(video: { vr?: VrDescriptor | null }): VrDescriptor | null {
@@ -77,14 +64,14 @@ export function VrLayoutFields({
               value={current.projection}
               onChange={(event) => {
                 const projection = event.target.value as VrProjection;
-                const preset = PROJECTIONS.find((candidate) => candidate.value === projection);
+                const preset = VR_PROJECTIONS.find((candidate) => candidate.value === projection);
                 const keepFov =
                   projection === "equirectangular" && (current.fieldOfView === 180 || current.fieldOfView === 360);
                 update({ projection, fieldOfView: keepFov ? current.fieldOfView : (preset?.defaultFov ?? 180) });
               }}
               className={inputClassName}
             >
-              {PROJECTIONS.map((projection) => (
+              {VR_PROJECTIONS.map((projection) => (
                 <option key={projection.value} value={projection.value}>
                   {projection.label}
                 </option>
@@ -126,7 +113,7 @@ export function VrLayoutFields({
               onChange={(event) => update({ stereoMode: event.target.value as VrStereoMode })}
               className={inputClassName}
             >
-              {STEREO_MODES.map((stereo) => (
+              {VR_STEREO_MODES.map((stereo) => (
                 <option key={stereo.value} value={stereo.value}>
                   {stereo.label}
                 </option>

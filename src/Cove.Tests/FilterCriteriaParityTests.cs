@@ -34,6 +34,10 @@ public class FilterCriteriaParityTests
         Assert.Null(filter.StudiosCriterion);
         Assert.Null(filter.GroupsCriterion);
         Assert.Null(filter.OrganizedCriterion);
+        Assert.Null(filter.VrProjectionCriterion);
+        Assert.Null(filter.VrStereoModeCriterion);
+        Assert.Null(filter.VrFieldOfViewCriterion);
+        Assert.Null(filter.VrLayoutSetCriterion);
         Assert.Null(filter.PathCriterion);
         Assert.Null(filter.VideoCodecCriterion);
         Assert.Null(filter.AudioCodecCriterion);

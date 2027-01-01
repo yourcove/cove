@@ -69,7 +69,7 @@ import { usePaginatedImageLightbox } from "../hooks/usePaginatedImageLightbox";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { useAppConfig } from "../state/AppConfigContext";
 import { getFirstDetailTabByMenuItems, orderDetailTabsByMenuItems } from "../utils/detailTabOrder";
-import { listKey, pageLabel, vrOnlyFilter } from "../vr/vrListRegistry";
+import { listKey, pageLabel } from "../vr/vrListRegistry";
 
 interface Props {
   id: number;
@@ -726,19 +726,15 @@ function GalleryVideosPanel({ galleryId, onNavigate }: { galleryId: number; onNa
         key: listKey({ ...filter }, objectFilter, galleryId),
         page: filter.page ?? 1,
         perPage: filter.perPage || 24,
-        fetchPage: (page, perPage, vrOnly) =>
-          vrOnly
+        fetchPage: (page, perPage, narrow, sort) =>
+          narrow
             ? videos.findFiltered({
-                findFilter: { ...filter, page, perPage },
+                findFilter: { ...filter, ...sort, page, perPage },
                 ...splitFilterExpression(
-                  withRequiredMultiId(
-                    vrOnlyFilter(objectFilter) as VideoFilterCriteria,
-                    "galleriesCriterion",
-                    galleryId,
-                  ),
+                  withRequiredMultiId(narrow(objectFilter) as VideoFilterCriteria, "galleriesCriterion", galleryId),
                 ),
               })
-            : queryPage({ ...filter, page, perPage }),
+            : queryPage({ ...filter, ...sort, page, perPage }),
         setPage: (page) => setFilter({ ...filter, page }),
       }}
       aggregateObjectFilter={withRequiredMultiId(objectFilter, "galleriesCriterion", galleryId)}

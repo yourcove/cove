@@ -3,7 +3,8 @@
  * curved grid of cards. Move around with the thumbstick or by pointing; the focused card plays its
  * preview; the trigger opens it. Opening a card takes the browser to the video's page and hands the
  * session to its player, which draws into this wall's renderer from inside this wall's frame loop;
- * back in the video returns to the wall and brings the browser back to the list.
+ * back in the video returns to the wall and brings the browser back to the list. Holding the trigger puts
+ * the wall in front of the viewer again, and the Move button drags it to where they want it.
  *
  * Loaded on demand, since three.js is the only reason this file is heavy.
  */
@@ -14,12 +15,23 @@ import { mediaCacheRevision } from "../api/mediaCacheRevisions";
 import {
   cancelSessionHandoff,
   formatVrLayout,
+  GazeSettler,
   offerSessionHandoff,
   requestImmersiveSession,
   type SessionPresenter,
   type SessionReturnReason,
 } from "./immersiveVideo";
-import type { VrListSource } from "./vrListRegistry";
+import {
+  nextFilterChoice,
+  vrListChoices,
+  WALL_FILTERS,
+  WALL_SORTS,
+  wallSort,
+  withWallFilters,
+  type VrListChoice,
+  type VrListSource,
+  type WallFilterChoice,
+} from "./vrListRegistry";
 
 // Layout, in metres. Everything sits on a cylinder around the viewer so it faces them at the same distance.
 const RADIUS = 2.6;
@@ -27,27 +39,69 @@ const GAP = 0.05;
 // Cards keep a 16:9 cover with a band under it for the title, details and performers.
 const BAND_RATIO = 0.15 / 0.66;
 const COVER_RATIO = 9 / 16;
-// The rows sit around this height.
+// The rows sit around this height, unless they need the room down to GRID_TOP - GRID_HEIGHT.
 const GRID_CENTRE_Y = -0.02;
-// The band of heights the focused row is kept within by scrolling the grid.
-const VIEW_TOP = 0.62;
-const VIEW_BOTTOM = -0.66;
+const GRID_TOP = 0.87;
+const GRID_HEIGHT = 2.05;
 
-/** Card sizes to pick from on the toolbar; every page fits in view at once. */
-interface CardSize {
-  label: string;
-  width: number;
+/** How many videos a page can hold, and how wide a card can be, in metres. */
+const PAGE_COUNTS = [8, 12, 18, 24, 32, 40, 60];
+const DEFAULT_COUNT = 3;
+export const CARD_SIZES = [
+  { label: "XS", width: 0.4 },
+  { label: "S", width: 0.5 },
+  { label: "M", width: 0.65 },
+  { label: "L", width: 0.8 },
+  { label: "XL", width: 1 },
+] as const;
+const DEFAULT_SIZE = 2;
+// The wall gets more rows once it would be wider than this, and wraps further around the viewer only
+// when there is no room for another row. It stops where they would have to turn right around.
+const EASY_ARC = (130 * Math.PI) / 180;
+const WIDEST_ARC = (240 * Math.PI) / 180;
+// The first card to get the focus is at most this far to the left, so that it is in view.
+const FIRST_FOCUS_ANGLE = -(50 * Math.PI) / 180;
+
+interface Grid {
   columns: number;
   rows: number;
+  /** How many of the wanted cards there is room for. */
+  count: number;
 }
-export const CARD_SIZES: readonly CardSize[] = [
-  { label: "S", width: 0.5, columns: 8, rows: 3 },
-  { label: "M", width: 0.66, columns: 6, rows: 3 },
-  { label: "L", width: 0.9, columns: 4, rows: 2 },
-];
-const DEFAULT_SIZE = 1;
+
+/** How to arrange cards of this width on a wall this far away. Exported for tests. */
+export function gridFor(wanted: number, cardWidth: number, radius: number): Grid {
+  const mostRows = Math.max(1, Math.floor((GRID_HEIGHT + GAP) / (cardHeightFor(cardWidth) + GAP)));
+  const columnsWithin = (arc: number) => Math.max(1, Math.floor((arc * radius) / (cardWidth + GAP)));
+  let rows = Math.min(2, mostRows);
+  while (rows < mostRows && Math.ceil(wanted / rows) > columnsWithin(EASY_ARC)) rows++;
+  const columns = Math.min(columnsWithin(WIDEST_ARC), Math.ceil(wanted / rows));
+  return { columns, rows, count: Math.min(wanted, columns * rows) };
+}
+
+function cardHeightFor(width: number): number {
+  return width * (COVER_RATIO + BAND_RATIO);
+}
+
+// How far the wall hangs above eye level, and how much further away than RADIUS; the viewer can move both.
+// Lower than eye level by default, since looking slightly down is what stays comfortable.
+const DEFAULT_HEIGHT = -0.35;
+const HEIGHT_LIMITS = [-1.4, 0.8] as const;
+const DISTANCE_LIMITS = [-1.4, 2.5] as const;
+// Metres per second at which a fully pushed stick moves the wall while it is held.
+const DISTANCE_SPEED = 1.2;
+const DISTANCE_STEP = 0.2;
+// A button that moves the wall slides out from under the pointer. Until the controller turns this far,
+// pulling the trigger again presses the same button, not whatever is now behind it.
+const REPEAT_WITHIN = Math.cos((3 * Math.PI) / 180);
+// Hold the trigger this long to recentre, as in a video.
+const RECENTRE_HOLD_MS = 700;
+// Looking up or down more than this while recentring means lying back, so the wall tilts along.
+const RECLINED = (25 * Math.PI) / 180;
+const FLOOR_BELOW_EYES = 1.5;
 const TOOLBAR_Y = 1.0;
-const HEADER_Y = 1.2;
+const TOOLBAR_ROW = 0.16;
+const HEADER_Y = 1.5;
 const BUTTON_HEIGHT = 0.12;
 const FOCUS_SCALE = 1.06;
 const FOCUS_RING = 0.03;
@@ -71,15 +125,27 @@ const BACK_BUTTONS = [5, 3];
 const OPEN_BUTTON = 4;
 
 const STEREO_CARDS_KEY = "cove.vr.wall.stereo";
+const SHOWING_KEY = "cove.vr.wall.showing";
+/** What "all videos" was remembered as before there were more choices. */
 const SHOW_FLAT_KEY = "cove.vr.wall.flat";
-const SIZE_KEY = "cove.vr.wall.size";
+const COUNT_KEY = "cove.vr.wall.items";
+const CARD_SIZE_KEY = "cove.vr.wall.card";
+const HEIGHT_KEY = "cove.vr.wall.height";
+const DISTANCE_KEY = "cove.vr.wall.distance";
 
 type Action =
   | { kind: "video"; video: Video }
   | { kind: "page"; delta: number }
   | { kind: "stereo" }
-  | { kind: "flat" }
-  | { kind: "size"; index: number };
+  | { kind: "showing" }
+  | { kind: "sort" }
+  | { kind: "filter"; key: keyof WallFilterChoice }
+  | { kind: "items"; delta: number }
+  | { kind: "size"; delta: number }
+  | { kind: "distance"; delta: number }
+  | { kind: "move" };
+
+type SelectEvent = "selectstart" | "select" | "selectend";
 
 type Plane = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
@@ -87,10 +153,9 @@ type Plane = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 interface Widget {
   mesh: Plane;
   action: Action;
-  /** Where it is on the wall, for stick navigation; cards' y is before scrolling. */
-  angle: number;
+  /** Where it is on the wall: metres along it from the middle, and height. */
+  along: number;
   y: number;
-  scrolls: boolean;
   ring: Plane;
   /** The plane a card's preview clip plays on, made when the card is first focused. */
   preview: Plane | null;
@@ -135,6 +200,25 @@ function getRenderer(): THREE.WebGLRenderer {
   return renderer;
 }
 
+/**
+ * Runs `setSession` with `createProjectionLayer` hidden when the session was not granted "layers".
+ * three.js draws into a projection layer whenever that method exists, and offers no option to turn this
+ * off. Desktop Chrome has the method even where SteamVR does not grant the feature, and the headset then
+ * never gets a frame. Without the method three.js uses an XRWebGLLayer. Exported for tests.
+ */
+export async function withGrantedLayersOnly(session: object, setSession: () => Promise<void>): Promise<void> {
+  const prototype = (globalThis as { XRWebGLBinding?: { prototype: object } }).XRWebGLBinding?.prototype;
+  const method = prototype && Object.getOwnPropertyDescriptor(prototype, "createProjectionLayer");
+  const granted = (session as { enabledFeatures?: readonly string[] }).enabledFeatures?.includes("layers") ?? false;
+  if (!prototype || !method || granted) return setSession();
+  Reflect.deleteProperty(prototype, "createProjectionLayer");
+  try {
+    await setSession();
+  } finally {
+    Object.defineProperty(prototype, "createProjectionLayer", method);
+  }
+}
+
 // ---- Theme: the same colours as the page, read from Cove's CSS variables -------------------------------------
 
 interface Theme {
@@ -161,6 +245,14 @@ function readTheme(): Theme {
   };
 }
 
+function readText(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function readFlag(key: string, fallback: boolean): boolean {
   try {
     const value = localStorage.getItem(key);
@@ -178,13 +270,57 @@ function writeFlag(key: string, value: boolean) {
   }
 }
 
-function readSize(): number {
+/** The index of the stored choice in `choices`. */
+function readChoice(key: string, choices: readonly (string | number)[], fallback: number): number {
   try {
-    const value = Number(localStorage.getItem(SIZE_KEY));
-    return Number.isInteger(value) && value >= 0 && value < CARD_SIZES.length ? value : DEFAULT_SIZE;
+    const index = choices.map(String).indexOf(localStorage.getItem(key) ?? "");
+    return index >= 0 ? index : fallback;
   } catch {
-    return DEFAULT_SIZE;
+    return fallback;
   }
+}
+
+function readMetres(key: string, fallback: number, [low, high]: readonly [number, number]): number {
+  try {
+    const stored = localStorage.getItem(key);
+    const value = stored == null ? NaN : Number(stored);
+    return Number.isFinite(value) ? clamp(value, low, high) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.min(high, Math.max(low, value));
+}
+
+/**
+ * Where to put the wall for a viewer whose head has this pose: their position and heading, and with
+ * `reclining` also their pitch when they are clearly lying back. Angles in radians, `yaw` to the left and
+ * `pitch` up, as three.js turns things. Exported for tests.
+ */
+export function placementFor(head: ArrayLike<number>, reclining: boolean) {
+  const forward = [-head[8]!, -head[9]!, -head[10]!] as const;
+  const pitch = Math.asin(clamp(forward[1], -1, 1));
+  return {
+    position: [head[12]!, head[13]!, head[14]!] as const,
+    yaw: Math.atan2(-forward[0], -forward[2]),
+    pitch: reclining && Math.abs(pitch) > RECLINED ? pitch : 0,
+  };
+}
+
+/** The wall while a controller drags it: what it was when the drag began, and where the controller aimed. */
+interface WallDrag {
+  controller: THREE.XRTargetRaySpace;
+  turn: THREE.Quaternion;
+  height: number;
+  aim: WallAim;
+}
+
+interface WallAim {
+  heading: number;
+  /** Rise per metre away. */
+  slope: number;
 }
 
 export class VrWall {
@@ -192,10 +328,18 @@ export class VrWall {
   private readonly theme = readTheme();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(70, 1, 0.05, 100);
-  private readonly cardGroup = new THREE.Group();
+  /** Sits at the viewer's head, turned the way they faced when the wall was last put in front of them. */
+  private readonly anchor = new THREE.Group();
+  /** Everything on the wall, at the height the viewer chose. */
+  private readonly wall = new THREE.Group();
+  private readonly floorRing: THREE.Object3D;
   private readonly raycaster = new THREE.Raycaster();
   private readonly controllers: THREE.XRTargetRaySpace[] = [];
-  private readonly controllerListeners: { controller: THREE.XRTargetRaySpace; listener: () => void }[] = [];
+  private readonly controllerListeners: {
+    controller: THREE.XRTargetRaySpace;
+    type: SelectEvent;
+    listener: () => void;
+  }[] = [];
   private readonly exitHeld = new Set<string>();
   private readonly openHeld = new Set<string>();
   private readonly stickMovedAt = new Map<string, number>();
@@ -213,13 +357,38 @@ export class VrWall {
   /** The browser page we last asked for, so its echo is not taken for the user paging in the browser. */
   private announcedBrowserPage: number | null = null;
   private totalCount = 0;
-  private scrollTarget = 0;
   private stereoCards = readFlag(STEREO_CARDS_KEY, true);
-  private showFlat = readFlag(SHOW_FLAT_KEY, false);
-  private sizeIndex = readSize();
+  /** The id of one of {@link vrListChoices}. */
+  private showingId = readText(SHOWING_KEY) ?? (readFlag(SHOW_FLAT_KEY, false) ? "all" : "vr");
+  /** All at "any" each time, so that a forgotten filter never hides videos. */
+  private filters: WallFilterChoice = {};
+  /** Where in {@link WALL_SORTS} the order is; null for the browser's. */
+  private sortIndex: number | null = null;
+  private sortSeed = 0;
+  private countIndex = readChoice(COUNT_KEY, PAGE_COUNTS, DEFAULT_COUNT);
+  private sizeIndex = readChoice(
+    CARD_SIZE_KEY,
+    CARD_SIZES.map((size) => size.label),
+    DEFAULT_SIZE,
+  );
   private hasBackButton = false;
+  private height = readMetres(HEIGHT_KEY, DEFAULT_HEIGHT, HEIGHT_LIMITS);
+  private distance = readMetres(DISTANCE_KEY, 0, DISTANCE_LIMITS);
+  private grid = this.fittingGrid();
+  /** Puts the wall in front of the viewer once the headset is on and still. */
+  private readonly gaze = new GazeSettler();
+  private placed = false;
+  /** The viewer has begun to use the wall, so it must no longer move by itself. */
+  private used = false;
+  private recentreWanted = false;
+  private triggerHeld: { controller: THREE.XRTargetRaySpace; since: number; recentred: boolean } | null = null;
+  private drag: WallDrag | null = null;
+  private repeat: { action: Action; aims: Map<THREE.XRTargetRaySpace, THREE.Vector3> } | null = null;
+  private lastFrameAt = 0;
   private session: XRSession | null = null;
   private loading = false;
+  /** Counts page loads, so that only the latest one is shown. */
+  private loads = 0;
   private disposed = false;
   private stateValue: WallState = "browsing";
   private hooks: VrWallHooks;
@@ -235,8 +404,10 @@ export class VrWall {
     this.hooks = hooks;
     this.page = wallPageFor(source, this.pageSize);
     this.scene.background = new THREE.Color(this.theme.background);
-    this.scene.add(this.cardGroup);
-    this.scene.add(createFloorRing(this.theme.border));
+    this.floorRing = createFloorRing(this.theme.border);
+    this.anchor.add(this.wall);
+    this.scene.add(this.anchor, this.floorRing);
+    this.placeWall();
 
     this.previewVideo.muted = true;
     this.previewVideo.loop = true;
@@ -252,9 +423,15 @@ export class VrWall {
       const controller = this.renderer.xr.getController(index);
       controller.clear();
       controller.add(createPointerRay(this.theme.accent));
-      const listener = () => this.onSelect(controller);
-      controller.addEventListener("select", listener);
-      this.controllerListeners.push({ controller, listener });
+      const listeners: Record<SelectEvent, () => void> = {
+        selectstart: () => this.onSelectStart(controller),
+        select: () => this.onSelect(controller),
+        selectend: () => this.onSelectEnd(controller),
+      };
+      for (const type of ["selectstart", "select", "selectend"] as const) {
+        controller.addEventListener(type, listeners[type]);
+        this.controllerListeners.push({ controller, type, listener: listeners[type] });
+      }
       this.scene.add(controller);
       this.controllers.push(controller);
     }
@@ -264,13 +441,21 @@ export class VrWall {
     return this.stateValue;
   }
 
-  private get size(): CardSize {
-    return CARD_SIZES[this.sizeIndex] ?? CARD_SIZES[DEFAULT_SIZE]!;
+  private get radius(): number {
+    return RADIUS + this.distance;
   }
 
-  /** Cards per wall page: a full grid at the chosen size, all in view at once. */
+  private get cardWidth(): number {
+    return CARD_SIZES[this.sizeIndex]!.width;
+  }
+
+  /** Cards per wall page: as many as were asked for and fit. */
   private get pageSize(): number {
-    return this.size.columns * this.size.rows;
+    return this.grid.count;
+  }
+
+  private fittingGrid(): Grid {
+    return gridFor(PAGE_COUNTS[this.countIndex]!, this.cardWidth, this.radius);
   }
 
   /** Lets a newly mounted list page receive this wall's events and become where "back" leads. */
@@ -313,7 +498,7 @@ export class VrWall {
     const session = (existingSession ?? (await requestImmersiveSession())) as XRSession;
     this.session = session;
     session.addEventListener("end", () => this.dispose());
-    await this.renderer.xr.setSession(session);
+    await withGrantedLayersOnly(session, () => this.renderer.xr.setSession(session));
     connectExistingControllers(session);
     this.renderer.setAnimationLoop(this.renderFrame);
     this.buildToolbar();
@@ -335,13 +520,99 @@ export class VrWall {
       this.renderer.resetState();
       return;
     }
+    const now = performance.now();
+    const passed = Math.min(100, now - this.lastFrameAt) / 1000;
+    this.lastFrameAt = now;
     this.pollButtons();
-    this.pollStick();
-    this.pollPointer();
-    // Ease the grid towards the row the focus is on.
-    this.cardGroup.position.y += (this.scrollTarget - this.cardGroup.position.y) * 0.18;
+    if (this.disposed) return;
+    if (this.triggerHeld && !this.triggerHeld.recentred && now - this.triggerHeld.since >= RECENTRE_HOLD_MS) {
+      this.triggerHeld.recentred = true;
+      this.recentreWanted = true;
+    }
+    if (frame) this.followHead(frame);
+    if (this.drag) {
+      this.dragWall(this.drag, passed);
+    } else {
+      this.pollStick();
+      this.pollPointer();
+    }
     this.renderer.render(this.scene, this.camera);
   };
+
+  // ---- Where the wall is ----------------------------------------------------------------------------------------
+
+  /** Puts the wall in front of the viewer at the start, and whenever they ask for it. */
+  private followHead(frame: XRFrame) {
+    const space = this.renderer.xr.getReferenceSpace();
+    const pose = space && frame.getViewerPose(space);
+    const view = pose?.views[0];
+    if (!pose || !view) return;
+    const settled = this.gaze.settled(view) && !this.used;
+    if (this.placed && !settled && !this.recentreWanted) return;
+    const { position, yaw, pitch } = placementFor(pose.transform.matrix, this.recentreWanted);
+    this.anchor.position.set(...position);
+    this.anchor.rotation.set(pitch, yaw, 0, "YXZ");
+    this.floorRing.position.set(position[0], position[1] - FLOOR_BELOW_EYES, position[2]);
+    this.placed = true;
+    this.recentreWanted = false;
+  }
+
+  private placeWall() {
+    this.wall.position.y = this.height;
+    this.arrangeCards();
+    for (const { mesh, along, y } of this.toolbar) placeOnWall(mesh, along, y, this.radius);
+    if (this.header) placeOnWall(this.header, 0, HEADER_Y, this.radius);
+  }
+
+  /** Where a controller aims, seen from the way the wall was turned when the drag began. */
+  private aimOf(controller: THREE.XRTargetRaySpace, turn: THREE.Quaternion): WallAim {
+    const ray = rayOf(controller).applyQuaternion(turn.clone().invert());
+    return { heading: Math.atan2(ray.x, -ray.z), slope: ray.y / Math.max(0.2, Math.hypot(ray.x, ray.z)) };
+  }
+
+  /** The wall goes where the controller aims; the stick pushes it away or pulls it closer. */
+  private dragWall({ controller, turn, height, aim }: WallDrag, passed: number) {
+    let push = 0;
+    for (const source of this.session?.inputSources ?? []) {
+      const y = source.gamepad && source.gamepad.axes.length >= 4 ? (source.gamepad.axes[3] ?? 0) : 0;
+      if (Math.abs(y) > Math.max(0.2, Math.abs(push))) push = y;
+    }
+    this.distance = clamp(this.distance - push * DISTANCE_SPEED * passed, ...DISTANCE_LIMITS);
+    const now = this.aimOf(controller, turn);
+    this.height = clamp(height + (now.slope - aim.slope) * this.radius, ...HEIGHT_LIMITS);
+    this.anchor.quaternion
+      .copy(turn)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), aim.heading - now.heading));
+    this.placeWall();
+  }
+
+  /** After a change of card size, count or distance: another arrangement, and another page if it holds more or less. */
+  private refit() {
+    const firstItem = (this.page - 1) * this.pageSize;
+    const before = this.pageSize;
+    this.grid = this.fittingGrid();
+    if (this.loading) return; // it notices by itself when the page arrives
+    if (this.pageSize !== before) void this.loadPage(Math.floor(firstItem / this.pageSize) + 1, true);
+    else this.placeWall();
+  }
+
+  private remember(key: string, value: number | string) {
+    try {
+      localStorage.setItem(key, typeof value === "number" ? String(Math.round(value * 100) / 100) : value);
+    } catch {
+      // The choice still applies to this session.
+    }
+  }
+
+  private endDrag() {
+    if (!this.drag) return;
+    this.drag = null;
+    this.remember(HEIGHT_KEY, this.height);
+    this.remember(DISTANCE_KEY, this.distance);
+    this.refit();
+    this.refreshToolbar();
+    this.refreshHeader();
+  }
 
   /** What we lend to the video page: our context, layer, reference space and a slot in the frame loop. */
   private presenter(): SessionPresenter | undefined {
@@ -397,6 +668,7 @@ export class VrWall {
       const last = this.stickMovedAt.get(key);
       if (last != null && now - last < STICK_REPEAT_MS) continue;
       this.stickMovedAt.set(key, now);
+      this.used = true;
       const direction = Math.abs(x) >= Math.abs(y) ? (x > 0 ? "right" : "left") : y < 0 ? "up" : "down";
       this.moveFocus(direction);
     }
@@ -419,6 +691,15 @@ export class VrWall {
   }
 
   private hitWidget(controller: THREE.XRTargetRaySpace): Widget | null {
+    const { repeat } = this;
+    if (repeat) {
+      const aim = repeat.aims.get(controller);
+      if (aim && aim.dot(rayOf(controller)) > REPEAT_WITHIN) {
+        const button = this.toolbar.find((widget) => sameAction(widget.action, repeat.action));
+        if (button) return button;
+      }
+      repeat.aims.delete(controller);
+    }
     this.raycaster.setFromXRController(controller);
     const widgets = this.widgets;
     const [intersection] = this.raycaster.intersectObjects(
@@ -426,10 +707,6 @@ export class VrWall {
       false,
     );
     return intersection ? (widgets.find((widget) => widget.mesh === intersection.object) ?? null) : null;
-  }
-
-  private worldY(widget: Widget): number {
-    return widget.y + (widget.scrolls ? this.scrollTarget : 0);
   }
 
   private moveFocus(direction: "left" | "right" | "up" | "down") {
@@ -445,8 +722,8 @@ export class VrWall {
     let bestScore = Infinity;
     for (const widget of this.widgets) {
       if (widget === from) continue;
-      const dx = (widget.angle - from.angle) * RADIUS;
-      const dy = this.worldY(widget) - this.worldY(from);
+      const dx = widget.along - from.along;
+      const dy = widget.y - from.y;
       let along: number;
       let across: number;
       switch (direction) {
@@ -488,21 +765,34 @@ export class VrWall {
     if (!widget) return;
     widget.mesh.scale.setScalar(FOCUS_SCALE);
     widget.ring.visible = true;
-    if (widget.scrolls) {
-      // Keep the focused row inside the view band.
-      const cardHeight = this.size.width * (COVER_RATIO + BAND_RATIO);
-      const top = widget.y + cardHeight / 2 + this.scrollTarget;
-      const bottom = widget.y - cardHeight / 2 + this.scrollTarget;
-      if (top > VIEW_TOP) this.scrollTarget -= top - VIEW_TOP;
-      else if (bottom < VIEW_BOTTOM) this.scrollTarget += VIEW_BOTTOM - bottom;
-    }
     if (widget.action.kind === "video") {
       this.previewTimer = window.setTimeout(() => this.startPreview(widget), PREVIEW_DELAY_MS);
     }
   }
 
-  private onSelect(controller: THREE.XRTargetRaySpace) {
+  private onSelectStart(controller: THREE.XRTargetRaySpace) {
     if (this.stateValue !== "browsing" || this.disposed) return;
+    this.used = true;
+    // Only when pointed at: the button keeps the focus after a drag, and must not catch the next hold.
+    if (this.hitWidget(controller)?.action.kind === "move") {
+      this.triggerHeld = null;
+      const turn = this.anchor.quaternion.clone();
+      this.drag = { controller, turn, height: this.height, aim: this.aimOf(controller, turn) };
+      this.refreshHeader();
+    } else if (!this.drag) {
+      this.triggerHeld = { controller, since: performance.now(), recentred: false };
+    }
+  }
+
+  private onSelectEnd(controller: THREE.XRTargetRaySpace) {
+    if (this.triggerHeld?.controller === controller) this.triggerHeld = null;
+    if (this.drag?.controller === controller) this.endDrag();
+  }
+
+  private onSelect(controller: THREE.XRTargetRaySpace) {
+    if (this.stateValue !== "browsing" || this.disposed || this.drag) return;
+    // Letting go after holding the trigger to recentre opens nothing.
+    if (this.triggerHeld?.controller === controller && this.triggerHeld.recentred) return;
     // The trigger acts on what the controller points at, or on what the stick moved the focus to.
     const widget = this.hitWidget(controller) ?? this.focused;
     if (widget) this.activate(widget.action);
@@ -519,37 +809,80 @@ export class VrWall {
         if (!this.loading && next >= 1 && next <= pages) void this.loadPage(next, true);
         break;
       }
-      case "size": {
-        if (action.index === this.sizeIndex || this.loading) break;
-        // Keep the first card in view on the new grid.
-        const firstItem = (this.page - 1) * this.pageSize;
-        this.sizeIndex = action.index;
-        try {
-          localStorage.setItem(SIZE_KEY, String(action.index));
-        } catch {
-          // The choice still applies to this session.
-        }
-        void this.loadPage(Math.floor(firstItem / this.pageSize) + 1, true);
+      case "items": {
+        const index = this.countIndex + action.delta;
+        // More than fit now would change nothing to see.
+        const full = action.delta > 0 && this.pageSize < PAGE_COUNTS[this.countIndex]!;
+        if (action.delta === 0 || !PAGE_COUNTS[index] || full || this.loading) break;
+        this.countIndex = index;
+        this.remember(COUNT_KEY, PAGE_COUNTS[index]!);
+        this.refit();
+        this.refreshToolbar();
         break;
       }
+      case "size": {
+        const size = CARD_SIZES[this.sizeIndex + action.delta];
+        if (action.delta === 0 || !size || this.loading) break;
+        this.sizeIndex += action.delta;
+        this.remember(CARD_SIZE_KEY, size.label);
+        const before = this.pageSize;
+        this.refit();
+        if (this.pageSize === before) this.layoutCards();
+        this.refreshToolbar();
+        break;
+      }
+      case "distance":
+        if (action.delta === 0) break;
+        this.distance = clamp(this.distance + action.delta, ...DISTANCE_LIMITS);
+        this.remember(DISTANCE_KEY, this.distance);
+        this.refit();
+        this.refreshToolbar();
+        this.repeat = { action, aims: new Map(this.controllers.map((controller) => [controller, rayOf(controller)])) };
+        break;
+      case "move":
+        // Held rather than pressed, see onSelectStart.
+        break;
       case "stereo":
         this.stereoCards = !this.stereoCards;
         writeFlag(STEREO_CARDS_KEY, this.stereoCards);
         this.layoutCards();
         this.refreshToolbar();
         break;
-      case "flat":
-        // VR only is a server-side restriction, so the page and count change with it.
-        this.showFlat = !this.showFlat;
-        writeFlag(SHOW_FLAT_KEY, this.showFlat);
+      case "showing": {
+        // These are server-side restrictions, so the page and count change with them.
+        const choices = vrListChoices();
+        const at = choices.findIndex(({ id }) => id === this.showing.id);
+        this.showingId = choices[(at + 1) % choices.length]!.id;
+        this.remember(SHOWING_KEY, this.showingId);
+        void this.loadPage(1, true);
+        break;
+      }
+      case "sort": {
+        const next = this.sortIndex == null ? 0 : this.sortIndex + 1;
+        this.sortIndex = next < WALL_SORTS.length ? next : null;
+        // A new order each time random is chosen.
+        this.sortSeed = Math.floor(Math.random() * 1_000_000_000);
+        this.refreshToolbar();
+        void this.loadPage(1, true);
+        break;
+      }
+      case "filter":
+        this.filters = nextFilterChoice(this.filters, action.key);
+        this.refreshToolbar();
         void this.loadPage(1, true);
         break;
     }
   }
 
+  /** What the list is narrowed to; VR videos when the extension that added the choice is gone. */
+  private get showing(): VrListChoice {
+    const choices = vrListChoices();
+    return choices.find(({ id }) => id === this.showingId) ?? choices[0]!;
+  }
+
   // ---- Toolbar ---------------------------------------------------------------------------------------------------
 
-  private button(label: string, width: number, angle: number, y: number, action: Action, accent = false): Widget {
+  private button(label: string, width: number, along: number, y: number, action: Action, accent = false): Widget {
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width, BUTTON_HEIGHT),
       new THREE.MeshBasicMaterial({
@@ -562,18 +895,19 @@ export class VrWall {
         ),
       }),
     );
-    placeOnWall(mesh, angle, y);
+    placeOnWall(mesh, along, y, this.radius);
     const ring = makeRing(width, BUTTON_HEIGHT, this.theme.accent);
     mesh.add(ring);
-    this.scene.add(mesh);
-    return { mesh, action, angle, y, scrolls: false, ring, preview: null, dispose: () => mesh.material.map?.dispose() };
+    this.wall.add(mesh);
+    return { mesh, action, along, y, ring, preview: null, dispose: () => mesh.material.map?.dispose() };
   }
 
   private buildToolbar() {
-    const focusedAction = this.focused && this.toolbar.includes(this.focused) ? this.focused.action.kind : null;
+    const focusedAction = this.focused && this.toolbar.includes(this.focused) ? this.focused.action : null;
     this.clearWidgets(this.toolbar);
     const pages = Math.max(1, Math.ceil(this.totalCount / this.pageSize));
-    const buttons: { label: string; width: number; action: Action; accent?: boolean }[] = [
+    type Button = { label: string; width: number; action: Action; accent?: boolean };
+    const list: Button[] = [
       { label: "◀", width: 0.14, action: { kind: "page", delta: -1 } },
       { label: `Page ${this.page} / ${pages}`, width: 0.42, action: { kind: "page", delta: 0 } },
       { label: "▶", width: 0.14, action: { kind: "page", delta: 1 } },
@@ -584,26 +918,52 @@ export class VrWall {
         accent: this.stereoCards,
       },
       {
-        label: this.showFlat ? "Showing: all videos" : "Showing: VR only",
+        label: `Showing: ${this.showing.label}`,
         width: 0.5,
-        action: { kind: "flat" },
-        accent: this.showFlat,
+        action: { kind: "showing" },
+        accent: this.showing.id !== "vr",
       },
-      ...CARD_SIZES.map((size, index) => ({
-        label: size.label,
-        width: 0.12,
-        action: { kind: "size", index } as Action,
-        accent: index === this.sizeIndex,
-      })),
+      {
+        label: `Sort: ${this.sortIndex == null ? "as in browser" : WALL_SORTS[this.sortIndex]!.label}`,
+        width: 0.56,
+        action: { kind: "sort" },
+        accent: this.sortIndex != null,
+      },
     ];
-    const total = buttons.reduce((sum, button) => sum + button.width, 0) + GAP * (buttons.length - 1);
-    let offset = -total / 2;
-    for (const button of buttons) {
-      const centre = offset + button.width / 2;
-      const widget = this.button(button.label, button.width, centre / RADIUS, TOOLBAR_Y, button.action, button.accent);
-      this.toolbar.push(widget);
-      if (focusedAction && button.action.kind === focusedAction) this.setFocus(widget);
-      offset += button.width + GAP;
+    const filters: Button[] = WALL_FILTERS.map(({ key, label, width, options }) => {
+      const chosen = options.find(({ id }) => id === this.filters[key]);
+      return {
+        label: `${label}: ${chosen?.label ?? "any"}`,
+        width,
+        action: { kind: "filter", key },
+        accent: chosen != null,
+      };
+    });
+    const arrangement: Button[] = [
+      { label: "−", width: 0.12, action: { kind: "size", delta: -1 } },
+      { label: `Card size: ${CARD_SIZES[this.sizeIndex]!.label}`, width: 0.4, action: { kind: "size", delta: 0 } },
+      { label: "+", width: 0.12, action: { kind: "size", delta: 1 } },
+      { label: "−", width: 0.12, action: { kind: "items", delta: -1 } },
+      { label: `${this.pageSize} per page`, width: 0.34, action: { kind: "items", delta: 0 } },
+      { label: "+", width: 0.12, action: { kind: "items", delta: 1 } },
+      { label: "−", width: 0.12, action: { kind: "distance", delta: -DISTANCE_STEP } },
+      {
+        label: `Distance ${this.radius.toFixed(1)} m`,
+        width: 0.44,
+        action: { kind: "distance", delta: 0 },
+      },
+      { label: "+", width: 0.12, action: { kind: "distance", delta: DISTANCE_STEP } },
+      { label: "Hold to move", width: 0.42, action: { kind: "move" } },
+    ];
+    for (const [row, buttons] of [list, filters, arrangement].entries()) {
+      const total = buttons.reduce((sum, button) => sum + button.width, 0) + GAP * (buttons.length - 1);
+      let offset = -total / 2;
+      for (const { label, width, action, accent } of buttons) {
+        const widget = this.button(label, width, offset + width / 2, TOOLBAR_Y + row * TOOLBAR_ROW, action, accent);
+        this.toolbar.push(widget);
+        if (focusedAction && sameAction(action, focusedAction)) this.setFocus(widget);
+        offset += width + GAP;
+      }
     }
   }
 
@@ -642,9 +1002,9 @@ export class VrWall {
     right.offset.set(stereo && this.stereoCards ? 0.5 : 0, 0);
 
     if (!widget.preview) {
-      const width = this.size.width;
+      const width = this.cardWidth;
       const coverHeight = width * COVER_RATIO;
-      const cardHeight = width * (COVER_RATIO + BAND_RATIO);
+      const cardHeight = cardHeightFor(width);
       const plane = new THREE.Mesh(
         new THREE.PlaneGeometry(width, coverHeight),
         new THREE.MeshBasicMaterial({ map: left }),
@@ -685,6 +1045,8 @@ export class VrWall {
     const session = this.session;
     if (!session) return;
     this.stopPreview();
+    this.endDrag();
+    this.triggerHeld = null;
     this.setState("watching");
     offerSessionHandoff(session, {
       presenter: this.presenter(),
@@ -719,18 +1081,27 @@ export class VrWall {
 
   // ---- The wall -----------------------------------------------------------------------------------------------
 
-  private async loadPage(page: number, announce: boolean) {
+  private async loadPage(page: number, announce: boolean): Promise<void> {
     this.loading = true;
+    const load = ++this.loads;
     const source = this.source;
+    const size = this.pageSize;
     try {
-      const result = await source.fetchPage(page, this.pageSize, !this.showFlat);
-      // The list changed while this page was on its way; whatever replaced it is loading its own.
-      if (this.disposed || this.source !== source) return;
+      const result = await source.fetchPage(
+        page,
+        size,
+        withWallFilters(this.showing.narrow, this.filters),
+        wallSort(this.sortIndex, this.sortSeed),
+      );
+      // The list or its filters changed while this page was on its way; whatever replaced it is loading its own.
+      if (this.disposed || this.source !== source || load !== this.loads) return;
+      if (size !== this.pageSize) {
+        // The wall was moved or resized meanwhile, and holds more or fewer cards now.
+        return await this.loadPage(Math.floor(((page - 1) * size) / this.pageSize) + 1, announce);
+      }
       this.page = page;
       this.totalCount = result.totalCount;
       this.videos = result.items;
-      this.scrollTarget = 0;
-      this.cardGroup.position.y = 0;
       this.layoutCards();
       this.refreshToolbar();
       if (announce && source.setPage) {
@@ -742,28 +1113,22 @@ export class VrWall {
         }
       }
     } catch (error) {
-      this.hooks.onError(error instanceof Error ? error.message : String(error));
+      if (load === this.loads) this.hooks.onError(error instanceof Error ? error.message : String(error));
     } finally {
-      this.loading = false;
+      if (load === this.loads) this.loading = false;
     }
   }
 
   private layoutCards() {
     const focusedId = this.focused?.action.kind === "video" ? this.focused.action.video.id : null;
     this.clearWidgets(this.cards);
-    const { width, columns, rows } = this.size;
-    const cardHeight = width * (COVER_RATIO + BAND_RATIO);
-    const step = (width + GAP) / RADIUS;
-    this.videos.forEach((video, index) => {
-      const row = Math.floor(index / columns);
-      const column = index % columns;
-      const angle = (column - (columns - 1) / 2) * step;
-      const y = GRID_CENTRE_Y + ((rows - 1) / 2 - row) * (cardHeight + GAP);
+    const width = this.cardWidth;
+    const cardHeight = cardHeightFor(width);
+    for (const video of this.videos) {
       const mesh = new THREE.Mesh(
         new THREE.PlaneGeometry(width, cardHeight),
         new THREE.MeshBasicMaterial({ color: 0xffffff }),
       );
-      placeOnWall(mesh, angle, y);
       const textures = videoCardTextures(video, this.stereoCards, this.theme);
       mesh.material.map = textures.left;
       // Each eye samples its own view of the scene, which is what makes a VR card look solid.
@@ -773,22 +1138,37 @@ export class VrWall {
       mesh.material.needsUpdate = true;
       const ring = makeRing(width, cardHeight, this.theme.accent);
       mesh.add(ring);
-      this.cardGroup.add(mesh);
+      this.wall.add(mesh);
       const widget: Widget = {
         mesh,
         action: { kind: "video", video },
-        angle,
-        y,
-        scrolls: true,
+        along: 0,
+        y: 0,
         ring,
         preview: null,
         dispose: textures.dispose,
       };
       this.cards.push(widget);
       if (video.id === focusedId) this.setFocus(widget);
-    });
-    if (!this.focused && this.cards[0]) this.setFocus(this.cards[0]);
+    }
+    this.arrangeCards();
+    if (!this.focused) {
+      const first = this.cards.find((card) => card.along / this.radius >= FIRST_FOCUS_ANGLE) ?? this.cards[0];
+      if (first) this.setFocus(first);
+    }
     this.refreshHeader();
+  }
+
+  private arrangeCards() {
+    const { columns, rows } = this.grid;
+    const cardHeight = cardHeightFor(this.cardWidth);
+    const height = rows * (cardHeight + GAP) - GAP;
+    const top = Math.min(GRID_TOP, GRID_CENTRE_Y + height / 2) - cardHeight / 2;
+    this.cards.forEach((card, index) => {
+      card.along = ((index % columns) - (columns - 1) / 2) * (this.cardWidth + GAP);
+      card.y = top - Math.floor(index / columns) * (cardHeight + GAP);
+      placeOnWall(card.mesh, card.along, card.y, this.radius);
+    });
   }
 
   private refreshHeader() {
@@ -796,13 +1176,17 @@ export class VrWall {
     this.header?.removeFromParent();
     disposeMesh(this.header);
     const back = this.hasBackButton ? "B or stick click" : "Stick click";
-    const counts = this.showFlat ? `${this.totalCount} videos` : `${this.totalCount} VR videos`;
+    const { id, label } = this.showing;
+    const counts = `${this.totalCount} ${id === "vr" ? "VR " : ""}videos${id === "vr" || id === "all" ? "" : ` (${label})`}`;
     this.header = createHeader(
       `${this.source.label}  ·  ${counts}  ·  page ${this.page}/${pages}`,
-      `Stick: move  ·  Trigger or A: open  ·  ${back}: leave VR`,
+      this.drag
+        ? "Aim where the wall should go  ·  Stick ▲ ▼: farther, closer  ·  Let go when done"
+        : `Stick: move  ·  Trigger or A: open  ·  Hold trigger: recentre  ·  ${back}: leave VR`,
       this.theme,
     );
-    this.scene.add(this.header);
+    placeOnWall(this.header, 0, HEADER_Y, this.radius);
+    this.wall.add(this.header);
   }
 
   private clearWidgets(widgets: Widget[]) {
@@ -828,8 +1212,8 @@ export class VrWall {
     this.disposed = true;
     cancelSessionHandoff();
     this.renderer.setAnimationLoop(null);
-    for (const { controller, listener } of this.controllerListeners) {
-      controller.removeEventListener("select", listener);
+    for (const { controller, type, listener } of this.controllerListeners) {
+      controller.removeEventListener(type, listener);
       controller.clear();
       controller.removeFromParent();
     }
@@ -842,6 +1226,16 @@ export class VrWall {
     if (activeWall === this) setActiveWall(null);
     this.hooks.onEnd();
   }
+}
+
+/** The direction a controller points in. */
+function rayOf(controller: THREE.Object3D): THREE.Vector3 {
+  return new THREE.Vector3(0, 0, -1).transformDirection(controller.matrixWorld);
+}
+
+function sameAction(a: Action, b: Action): boolean {
+  if (a.kind === "filter" && b.kind === "filter") return a.key === b.key;
+  return a.kind === b.kind && ("delta" in a ? a.delta : 0) === ("delta" in b ? b.delta : 0);
 }
 
 /** The wall page holding the first item of the browser's current page. Exported for tests. */
@@ -867,10 +1261,11 @@ const previewUrl = (video: Video) =>
 
 // ---- Geometry helpers -----------------------------------------------------------------------------------------
 
-/** Puts a plane on the wall at an angle (radians, 0 = straight ahead) and height, facing the viewer. */
-function placeOnWall(mesh: THREE.Object3D, angle: number, y: number, radius = RADIUS) {
+/** Puts a plane this many metres along the wall from its middle and at this height, facing the viewer. */
+function placeOnWall(mesh: THREE.Object3D, along: number, y: number, radius: number) {
+  const angle = along / radius;
   mesh.position.set(Math.sin(angle) * radius, y, -Math.cos(angle) * radius);
-  mesh.lookAt(0, y, 0);
+  mesh.rotation.y = -angle;
 }
 
 /** three.js enables layer 1 on the left XR camera and layer 2 on the right one. */
@@ -1130,7 +1525,6 @@ function createHeader(text: string, hint: string, theme: Theme) {
     new THREE.PlaneGeometry(1.6, 0.15),
     new THREE.MeshBasicMaterial({ map: toTexture(canvas), transparent: true }),
   );
-  placeOnWall(mesh, 0, HEADER_Y);
   return mesh;
 }
 
@@ -1140,7 +1534,7 @@ function createFloorRing(colour: string) {
     new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide }),
   );
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = -1.5;
+  ring.position.y = -FLOOR_BELOW_EYES;
   return ring;
 }
 
@@ -1159,7 +1553,7 @@ export function connectExistingControllers(session: Pick<XRSession, "inputSource
 function createPointerRay(colour: string) {
   const geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
   const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: colour }));
-  line.scale.z = RADIUS + 1;
+  line.scale.z = RADIUS + DISTANCE_LIMITS[1] + 1;
   return line;
 }
 

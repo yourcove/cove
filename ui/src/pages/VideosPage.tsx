@@ -81,7 +81,7 @@ import { MediaAggregateMetadata } from "../components/MediaAggregateMetadata";
 
 import { getDefaultFilter, resolveSavedDisplayMode } from "../components/SavedFilterMenu";
 import { VIDEO_MULTI_SORT_KEYS } from "../components/entityMultiSortKeys";
-import { listKey, vrOnlyFilter, type VrListSource } from "../vr/vrListRegistry";
+import { listKey, type VrListSource } from "../vr/vrListRegistry";
 import { LoadedImage } from "../components/LoadedImage";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
@@ -574,16 +574,14 @@ export function VideosPage({ onNavigate }: Props) {
             key: listKey({ ...filter }, backendObjectFilter, filterExpression ?? null),
             page: filter.page ?? 1,
             perPage: filter.perPage || 40,
-            fetchPage: (page, perPage, vrOnly) =>
-              hasObjectFilter || vrOnly
+            fetchPage: (page, perPage, narrow, sort) =>
+              hasObjectFilter || narrow
                 ? videos.findFiltered({
-                    findFilter: { ...filter, page, perPage },
-                    objectFilter: (vrOnly
-                      ? vrOnlyFilter(backendObjectFilter)
-                      : backendObjectFilter) as VideoFilterCriteria,
+                    findFilter: { ...filter, ...sort, page, perPage },
+                    objectFilter: (narrow ? narrow(backendObjectFilter) : backendObjectFilter) as VideoFilterCriteria,
                     filterExpression,
                   })
-                : videos.find({ ...filter, page, perPage }),
+                : videos.find({ ...filter, ...sort, page, perPage }),
             setPage: (page) => setFilter({ ...filter, page }),
           },
     [backendObjectFilter, filter, filterExpression, hasObjectFilter, setFilter, visualSearchActive],

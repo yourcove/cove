@@ -159,6 +159,7 @@ export default defineConfig({
                 { link: '/docs/user/library/list-pages/', label: 'Use list pages' },
                 { link: '/docs/user/library/detail-pages/', label: 'Use detail pages' },
                 { link: '/docs/user/library/playback/', label: 'Use playback and the timeline' },
+                { link: '/docs/user/library/virtual-reality/', label: 'Watch videos in VR' },
                 { link: '/docs/user/library/performers/', label: 'Browse performers' },
                 { link: '/docs/user/library/studios/', label: 'Browse studios' },
                 { link: '/docs/user/library/special-views/', label: 'Use feed, vertical, and graph views' },

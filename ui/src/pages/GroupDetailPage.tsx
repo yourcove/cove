@@ -128,7 +128,7 @@ import { parseDateFilterPeriod, parseDateFilterValue } from "../utils/relativeDa
 import { useDetailListUrlState } from "../hooks/useDetailListUrlState";
 import { compareNatural } from "../utils/naturalCompare";
 import { normalizeFolderPath } from "../utils/folderPaths";
-import { listKey, pageLabel, vrOnlyFilter } from "../vr/vrListRegistry";
+import { listKey, pageLabel } from "../vr/vrListRegistry";
 import { buildMixedGroupItems, toFeedItem, toMixedGroupItem, type MixedGroupItem } from "../utils/mixedGroupItems";
 import { AutoScrollControls } from "../components/AutoScrollControls";
 import { GroupFeedList, resolveGroupFeedHost } from "../components/GroupItemFeed";
@@ -3112,15 +3112,15 @@ function GroupVideosPanel({
         key: listKey({ ...filter }, objectFilter, groupId),
         page: filter.page ?? 1,
         perPage: filter.perPage || 24,
-        fetchPage: (page, perPage, vrOnly) =>
-          vrOnly
+        fetchPage: (page, perPage, narrow, sort) =>
+          narrow
             ? videos.findFiltered({
-                findFilter: { ...filter, page, perPage },
+                findFilter: { ...filter, ...sort, page, perPage },
                 ...splitFilterExpression(
-                  withRequiredMultiId(vrOnlyFilter(objectFilter) as VideoFilterCriteria, "groupsCriterion", groupId),
+                  withRequiredMultiId(narrow(objectFilter) as VideoFilterCriteria, "groupsCriterion", groupId),
                 ),
               })
-            : queryPage({ ...filter, page, perPage }),
+            : queryPage({ ...filter, ...sort, page, perPage }),
         setPage: (page) => setFilter({ ...filter, page }),
       }}
       sortOptions={[

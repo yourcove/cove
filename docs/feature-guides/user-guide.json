@@ -110,6 +110,11 @@
               "topicId": "detail-pages-playback"
             },
             {
+              "label": "Watch videos in VR",
+              "href": "/docs/user/library/virtual-reality/",
+              "topicId": "virtual-reality"
+            },
+            {
               "label": "Browse performers",
               "href": "/docs/user/library/performers/",
               "topicId": "content-performers"

@@ -2,6 +2,7 @@ using Cove.Api.Middleware;
 using Cove.Api.Services;
 using Cove.Api.Http;
 using Cove.Core.DTOs;
+using Cove.Core.Enums;
 using Cove.Core.Events;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -179,6 +180,8 @@ public class EntityEventFilterTests
             return "value";
         if (type == typeof(List<string>))
             return new List<string> { "date" };
+        if (type == typeof(VrDescriptorDto))
+            return new VrDescriptorDto(VrProjection.Equirectangular, 180, VrStereoMode.SideBySide);
         return Activator.CreateInstance(type)!;
     }
 

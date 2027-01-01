@@ -65,7 +65,14 @@ import type { Face, MetadataServer, Video, VideoUpdate, TagProvenance, VideoFilt
 import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
-import { InteractiveRating } from "../components/Rating";
+import {
+  convertFromRatingFormat,
+  convertToRatingFormat,
+  getRatingMax,
+  getRatingStep,
+  InteractiveRating,
+  useRatingOptions,
+} from "../components/Rating";
 import { VideoSegmentsPanel } from "../components/VideoSegmentsPanel";
 import { type SegmentFilterState, type SegmentFilterContext, EMPTY_SEGMENT_FILTER } from "../components/segmentFilter";
 import { MediaQueuePanel, MediaQueueToggle } from "../components/MediaQueuePanel";
@@ -325,6 +332,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   const metadataServers = config?.scraping?.metadataServers ?? [];
   const canSubmitDraft = canWriteVideo && metadataServers.length > 0;
   const seekRef = useRef<((time: number) => void) | null>(null);
+  const ratingOptions = useRatingOptions();
   const seekToTime = useCallback((time: number) => seekRef.current?.(time), []);
   const trackedPageVisitVideoIdRef = useRef<number | null>(null);
   const opsMenuRef = useRef<HTMLDivElement>(null);
@@ -1214,6 +1222,23 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       })()
     ) : null;
 
+  // What a headset's panel can do to this video. Its stars are always out of five, and a hand-held pointer
+  // hits half of one at best.
+  const pointsPerStar = getRatingMax(ratingOptions) / 5;
+  const vrControls = {
+    favorite: canEngageVideo
+      ? { on: videoFavorite, toggle: () => !videoFavoritePending && setVideoFavorite(!videoFavorite) }
+      : undefined,
+    rating: canEngageVideo
+      ? {
+          stars: (convertToRatingFormat(videoRating, ratingOptions) ?? 0) / pointsPerStar,
+          step: Math.max(0.5, getRatingStep(ratingOptions) / pointsPerStar),
+          set: (stars: number | null) =>
+            setVideoRating(stars == null ? undefined : convertFromRatingFormat(stars * pointsPerStar, ratingOptions)),
+        }
+      : undefined,
+  };
+
   // Below lg the media column stacks above the details, so size the player to the file instead of a
   // fixed viewport share; otherwise a landscape video leaves an empty black band under it. The 70vh cap
   // keeps portrait videos from pushing the details off screen. The ratio goes through a CSS variable
@@ -1272,6 +1297,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               videoStyle={videoStyle}
               vr={video.vr}
               vrTitle={video.title || file.basename}
+              vrControls={vrControls}
               seekPreviewSprites={alternateFileId == null ? sprites : null}
               onSeekRegister={(fn) => {
                 seekRef.current = fn;

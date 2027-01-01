@@ -8,6 +8,7 @@ import type { AffinityHostType, BulkUpdateMode, CustomFieldDefinition, CustomFie
 import { tagGroups } from "../api/client";
 import { StudioSelector } from "./StudioSelector";
 import { EntityReferenceMultiSelector, type EntityReferenceType } from "./EntityReferenceSelector";
+import { VR_LAYOUT_PRESETS } from "../vr/vrLayouts";
 import { CountrySelect } from "./Country";
 import { ConfiguredFieldInput, normalizeConfiguredFieldValue } from "./CustomFields";
 import { useCustomFieldDefinitions } from "../hooks/useCustomFieldDefinitions";
@@ -23,6 +24,8 @@ export interface BulkEditField {
   options?: { label: string; value: string | number }[];
   modeKey?: string;
   nullable?: boolean;
+  /** What leaving a nullable select empty stands for. */
+  emptyLabel?: string;
   /** Button labels for a bool field, when "True" and "False" would not say what happens to the selection. */
   trueLabel?: string;
   falseLabel?: string;
@@ -397,7 +400,7 @@ function BulkFieldEditor({
           }}
           className={INPUT_CLASS}
         >
-          <option value="">Select...</option>
+          <option value="">{field.emptyLabel ?? "Select..."}</option>
           {field.options?.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
@@ -837,6 +840,15 @@ export const VIDEO_BULK_FIELDS: BulkEditField[] = [
   saveForLaterField("video"),
   { key: "organized", label: "Organized", type: "bool" },
   { key: "isVr", label: "VR", type: "bool" },
+  {
+    key: "vr",
+    label: "VR Layout",
+    type: "select",
+    nullable: true,
+    emptyLabel: "Auto (detect from file)",
+    options: VR_LAYOUT_PRESETS.map((preset) => ({ value: preset.key, label: preset.label })),
+    serializeValue: (value) => VR_LAYOUT_PRESETS.find((preset) => preset.key === value)?.layout ?? null,
+  },
   { key: "studioId", label: "Studio", type: "select", entityType: "studios", nullable: true },
   { key: "date", label: "Date", type: "date" },
   { key: "code", label: "Studio Code", type: "string" },

@@ -1,6 +1,7 @@
 using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.DTOs;
+using Cove.Core.Enums;
 using Cove.Core.Interfaces;
 
 namespace Cove.ApiTests.Tests.Entities.Videos;
@@ -276,6 +277,7 @@ public sealed class VideoLifecycleAndQueryApiTests(
             Rating = 72,
             Organized = true,
             IsVr = true,
+            Vr = new VrDescriptorDto(VrProjection.Fisheye, 190, VrStereoMode.TopBottom),
             Code = "BULK-CODE",
             Director = "Bulk director",
             TagIds = [replacementTag.Id],
@@ -303,6 +305,7 @@ public sealed class VideoLifecycleAndQueryApiTests(
             video.Director.Should().Be("Bulk director");
             video.Organized.Should().BeTrue();
             video.IsVr.Should().BeTrue();
+            video.Vr.Should().Be(new VrDescriptorDto(VrProjection.Fisheye, 190, VrStereoMode.TopBottom, Inferred: false));
             video.StudioId.Should().BeNull();
             video.Date.Should().BeNull();
             video.Tags.Should().ContainSingle(tag => tag.Id == replacementTag.Id);
