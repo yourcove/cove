@@ -30,6 +30,7 @@ vi.mock("../api/client", () => ({
   entityImages: { videoCoverUrl: mocks.videoCoverUrl },
   videos: {
     previewUrl: mocks.previewUrl,
+    streamUrl: (id: number) => "/stream/" + id,
     screenshotUrl: mocks.screenshotUrl,
   },
 }));
@@ -55,6 +56,91 @@ const observe = vi.fn();
 const disconnect = vi.fn();
 
 describe("VideoPreviewThumbnail", () => {
+  it("temporarily overrides a working preview with Shift before or during hover", () => {
+    const { container } = render(
+      <div className="video-card">
+        <a href="/video/42">Open</a>
+        <VideoPreviewThumbnail video={video} fit="cover" originalPreview />
+      </div>,
+    );
+    const card = container.firstElementChild!;
+    const original = () => container.querySelector('video[src="/stream/42"]');
+    fireEvent.mouseEnter(card);
+    expect(screen.queryByRole("button", { name: /Preview original video/ })).toBeNull();
+    expect(original()).toBeNull();
+    fireEvent.keyDown(window, { key: "Shift" });
+    expect(original()).toBeTruthy();
+    fireEvent.keyUp(window, { key: "Shift" });
+    expect(original()).toBeNull();
+    fireEvent.mouseLeave(card);
+    fireEvent.error(container.querySelector(".video-card-preview-video")!);
+    fireEvent.mouseEnter(card);
+    expect(screen.queryByRole("button", { name: /Preview original video/ })).toBeNull();
+    expect(original()).toBeNull();
+    fireEvent.mouseLeave(card);
+    fireEvent.mouseEnter(card, { shiftKey: true });
+    expect(original()).toBeTruthy();
+    fireEvent.mouseLeave(card);
+    expect(original()).toBeNull();
+  });
+
+  it("keeps Research controls uncluttered and dismisses playback with Escape", () => {
+    const open = vi.fn();
+    const { container } = render(
+      <div onClick={open}>
+        <VideoPreviewThumbnail video={video} fit="cover" streamFallback />
+      </div>,
+    );
+    const thumbnail = container.querySelector(".video-card-preview")!;
+    fireEvent.mouseEnter(thumbnail);
+    expect(screen.queryByRole("button", { name: /Preview original video/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "Shift" });
+    expect(container.querySelector('video[src="/stream/42"]')).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.error(container.querySelector(".video-card-preview-video")!);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.mouseEnter(thumbnail, { shiftKey: true });
+    expect(container.querySelector('video[src="/stream/42"]')).toBeNull();
+    fireEvent.mouseLeave(thumbnail);
+    expect(container.querySelector('video[src="/stream/42"]')).toBeNull();
+  });
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+  ])("gates early preview errors by opt-in %s and hover support %s", (streamFallback, matches) => {
+    vi.stubGlobal("matchMedia", () => ({ matches }));
+    const { container } = render(<VideoPreviewThumbnail video={video} fit="cover" streamFallback={streamFallback} />);
+    fireEvent.error(container.querySelector(".video-card-preview-video")!);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    fireEvent.mouseEnter(container.querySelector(".video-card-preview")!);
+    expect(container.querySelectorAll("video")).toHaveLength(streamFallback && matches ? 2 : 1);
+    const player = container.querySelectorAll("video")[1];
+    if (player) {
+      fireEvent.loadedMetadata(player);
+      fireEvent.mouseLeave(container.querySelector(".video-card-preview")!);
+    }
+    expect(player?.currentTime).toBe(streamFallback && matches ? 35 : undefined);
+  });
+
+  it("streams only while hovering a research thumbnail with a broken preview", () => {
+    const { container } = render(<VideoPreviewThumbnail video={video} fit="cover" streamFallback />);
+    const thumbnail = container.querySelector(".video-card-preview")!;
+    const original = () => container.querySelector<HTMLVideoElement>('video[src="/stream/42"]');
+    fireEvent.mouseEnter(thumbnail);
+    expect(original()).toBeNull();
+    fireEvent.error(container.querySelector(".video-card-preview-video")!);
+    const player = original()!;
+    expect(player.muted).toBe(true);
+    vi.spyOn(player, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 320, 180));
+    fireEvent.mouseMove(player, { clientX: 170 });
+    fireEvent.loadedMetadata(player);
+    expect(player.currentTime).toBe(65);
+    fireEvent.mouseLeave(thumbnail);
+    expect(original()).toBeNull();
+    expect(player.pause).toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     mocks.videoCoverUrl.mockReset().mockReturnValue("/cover/42");
     mocks.previewUrl.mockReset().mockReturnValue("/preview/42");
@@ -76,6 +162,7 @@ describe("VideoPreviewThumbnail", () => {
     );
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   });
 
   afterEach(() => {

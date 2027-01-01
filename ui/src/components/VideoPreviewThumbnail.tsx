@@ -12,11 +12,13 @@ function NativeVideoPreview({
   coverUrl,
   coverAlt,
   previewUrl,
+  onError,
   fit,
 }: {
   coverUrl: string;
   coverAlt: string;
   previewUrl: string;
+  onError?: () => void;
   fit: EntityMediaFit;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -53,10 +55,83 @@ function NativeVideoPreview({
         loop
         preload="none"
         src={previewUrl}
+        onError={onError}
         className="video-card-preview-video"
         style={{ objectFit: fit }}
       />
     </>
+  );
+}
+
+function OriginalPreview({
+  id,
+  start,
+  duration,
+  bottom,
+  alignRight,
+}: {
+  id: number;
+  start: number;
+  duration: number;
+  bottom: number;
+  alignRight: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [time, setTime] = useState(start);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const player = ref.current!;
+    player.src = videos.streamUrl(id);
+    return () => {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+    };
+  }, [id]);
+  return (
+    <div
+      className="original-video-preview absolute top-full z-40 aspect-video min-w-full w-[min(22rem,65vw)] overflow-hidden rounded bg-black shadow-xl"
+      style={{ [alignRight ? "right" : "left"]: 0, transform: `translateY(max(-100%, ${8 - bottom}px))` }}
+    >
+      <video
+        ref={ref}
+        muted
+        playsInline
+        autoPlay
+        disableRemotePlayback
+        className="h-full w-full cursor-ew-resize object-contain"
+        onError={() => setFailed(true)}
+        onLoadedMetadata={(event) => {
+          event.currentTarget.currentTime = time;
+        }}
+        onTimeUpdate={(event) => {
+          const player = event.currentTarget;
+          if (duration > 0 && player.currentTime >= start + duration) player.currentTime = start;
+          setTime(player.currentTime);
+        }}
+        onEnded={(event) => {
+          event.currentTarget.currentTime = start;
+          void event.currentTarget.play().catch(() => {});
+        }}
+        onMouseMove={(event) => {
+          const player = event.currentTarget;
+          const { left, width } = player.getBoundingClientRect();
+          const length = duration || player.duration - start;
+          if (!width || !Number.isFinite(length) || length <= 0) return;
+          const target = start + Math.min(1, Math.max(0, (event.clientX - left) / width)) * length;
+          player.currentTime = target;
+          setTime(target);
+        }}
+      />
+      <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/75 px-1 text-xs text-white">
+        {failed ? "Preview unavailable" : formatDuration(time)}
+      </span>
+      {duration > 0 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/30">
+          <div className="h-full bg-accent" style={{ width: ((time - start) / duration) * 100 + "%" }} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -65,6 +140,8 @@ export function VideoPreviewThumbnail({
   fit,
   surface = "card",
   coverWidth = 1280,
+  originalPreview = false,
+  streamFallback = false,
   enableScrubbing = true,
   onScrubClick,
   className = "",
@@ -74,12 +151,71 @@ export function VideoPreviewThumbnail({
   fit: EntityMediaFit;
   surface?: EntityMediaSurface;
   coverWidth?: number;
+  originalPreview?: boolean;
+  streamFallback?: boolean;
   enableScrubbing?: boolean;
   /** Called with the media time under the pointer when the scrub bar is clicked. */
   onScrubClick?: (seconds: number) => void;
   className?: string;
   children?: ReactNode;
 }) {
+  const [failedPreview, setFailedPreview] = useState<number | null>(null);
+  const thumbnail = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [shiftHeld, setShiftHeld] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const canHover = window.matchMedia?.("(hover: hover) and (pointer: fine)").matches !== false;
+  const enabled = canHover && (streamFallback || originalPreview);
+  const streaming =
+    enabled && anchor != null && !dismissed && (shiftHeld || (streamFallback && failedPreview === video.id));
+
+  useEffect(() => {
+    const element = thumbnail.current;
+    if (!enabled || !element) return;
+    // The grid's navigation link covers the thumbnail and is its sibling.
+    const root = element.closest<HTMLElement>(".video-card") ?? element;
+    function enter(event: globalThis.MouseEvent) {
+      setAnchor(thumbnail.current!.getBoundingClientRect());
+      setShiftHeld(event.shiftKey);
+    }
+    function leave() {
+      setDismissed(false);
+      setAnchor(null);
+      setShiftHeld(false);
+    }
+    root.addEventListener("mouseenter", enter);
+    root.addEventListener("mouseleave", leave);
+    return () => {
+      root.removeEventListener("mouseenter", enter);
+      root.removeEventListener("mouseleave", leave);
+      leave();
+    };
+  }, [enabled, video.id]);
+
+  useEffect(() => {
+    if (!anchor) return;
+    function key(event: KeyboardEvent) {
+      if (event.key === "Shift" && event.type === "keydown" && !event.repeat) setDismissed(false);
+      if (event.key === "Shift") setShiftHeld(event.type === "keydown");
+      if (event.key === "Escape") {
+        setDismissed(true);
+        setShiftHeld(false);
+      }
+    }
+    function reset() {
+      setDismissed(false);
+      setShiftHeld(false);
+      setAnchor(null);
+    }
+    window.addEventListener("keydown", key);
+    window.addEventListener("keyup", key);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("keyup", key);
+      window.removeEventListener("blur", reset);
+    };
+  }, [anchor]);
   const file = video.files.find((candidate) => candidate.id === video.primaryFileId);
   const clipDuration =
     typeof video.clipStartSec === "number" && typeof video.clipEndSec === "number"
@@ -97,11 +233,7 @@ export function VideoPreviewThumbnail({
   // Touch screens have no hover to scrub with, and iOS Safari turns a tap on a hover-reactive strip into a
   // hover that never clicks. Without a precise hover pointer the strip is left out and taps open the card.
   // Scrub frames are cut from the sprite sheet, so a video without one has no frames to show and loses the strip.
-  const canScrub =
-    enableScrubbing &&
-    duration > 0 &&
-    spritesStatus !== "missing" &&
-    window.matchMedia?.("(hover: hover) and (pointer: fine)").matches !== false;
+  const canScrub = !streaming && enableScrubbing && duration > 0 && spritesStatus !== "missing" && canHover;
   // A strip removed under the pointer never sees it leave, so forget the hover rather than bring it back later.
   if (!canScrub && hoveredSeconds != null) setHoveredSeconds(null);
   // A sprite list whose sheet image is gone still has no frames to show; stop asking once one fails to load.
@@ -156,7 +288,10 @@ export function VideoPreviewThumbnail({
   );
 
   return (
-    <div className={`video-card-preview card-media relative aspect-video overflow-hidden bg-black ${className}`.trim()}>
+    <div
+      ref={thumbnail}
+      className={`video-card-preview card-media relative aspect-video ${streaming ? "!overflow-visible" : "overflow-hidden"} bg-black ${className}`.trim()}
+    >
       <EntityMedia
         entityType="video"
         entityId={video.id}
@@ -167,9 +302,25 @@ export function VideoPreviewThumbnail({
         loading="lazy"
         className="video-card-preview-image h-full w-full"
         renderDefault={() => (
-          <NativeVideoPreview coverUrl={coverUrl} coverAlt={coverAlt} previewUrl={previewUrl} fit={fit} />
+          <NativeVideoPreview
+            onError={streamFallback ? () => setFailedPreview(video.id) : undefined}
+            coverUrl={coverUrl}
+            coverAlt={coverAlt}
+            previewUrl={previewUrl}
+            fit={fit}
+          />
         )}
       />
+      {streaming && (
+        <OriginalPreview
+          key={video.id}
+          id={video.id}
+          start={clipStart}
+          duration={duration}
+          bottom={anchor.bottom}
+          alignRight={anchor.left > window.innerWidth / 2}
+        />
+      )}
       {scrubImageUrl ? (
         <LoadedImage
           src={scrubImageUrl}

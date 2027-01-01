@@ -2943,3 +2943,10 @@ html[data-component-style*="animated"] :is(button, a, [role="button"]).bg-accent
 [data-result-item] :focus-visible {
   scroll-margin-block: min(28vh, 12rem) min(15vh, 6rem);
 }
+
+/* Only the card showing the original needs to paint outside the grid cell. */
+.video-card:has(.original-video-preview) {
+  contain: layout style !important;
+  overflow: visible !important;
+  z-index: 40;
+}

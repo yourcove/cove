@@ -2911,6 +2911,7 @@ function TaggerVideoRow({
         >
           <div className="w-24 shrink-0">
             <VideoPreviewThumbnail
+              streamFallback={savedMode}
               video={video}
               fit={videoPreviewObjectFit}
               surface="list"
