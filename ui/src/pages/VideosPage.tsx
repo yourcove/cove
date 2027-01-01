@@ -1,8 +1,9 @@
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useMemo, useState, useCallback, useEffect, useRef, useSyncExternalStore, lazy, Suspense } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { entityEngagement, entityImages, videos } from "../api/client";
+import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { useQuery } from "@tanstack/react-query";
+import { entityImages, videos } from "../api/client";
 import type {
   BoolCriterion,
   EntityEngagement,
@@ -1350,7 +1351,10 @@ export function VideosPage({ onNavigate }: Props) {
 
 function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate: (r: any) => void }) {
   return (
-    <div className="entity-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded border border-border bg-card transition-colors hover:border-accent/60 group">
+    <div
+      data-result-item
+      className="entity-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded border border-border bg-card transition-colors hover:border-accent/60 group"
+    >
       <RouteCardLinkOverlay
         route={{ page: "compilation", id: group.id }}
         onClick={() => onNavigate({ page: "compilation", id: group.id })}
@@ -1538,16 +1542,11 @@ function VideoFeedCard({
   );
   const visitCount = engagement?.pageVisitCount ?? 0;
   const likeCount = engagement?.likeCount ?? 0;
-  const queryClient = useQueryClient();
-  const ratingMut = useMutation({
-    mutationFn: (value: number | undefined) =>
-      entityEngagement.setRating("video", video.id, { value: value ?? null, aspect: "overall" }),
-    onSuccess: (nextEngagement) => {
-      queryClient.setQueryData(["engagement", "video", video.id], nextEngagement);
-      queryClient.invalidateQueries({ queryKey: ["engagement", "video", "batch"] });
-    },
-  });
-  const ratingValue = ratingMut.data?.rating ?? engagement?.rating;
+  const {
+    rating: ratingValue,
+    setRating,
+    ratingPending,
+  } = useEntityEngagement("video", video.id, { enabled: false, fallbackRating: engagement?.rating });
   const visibleTags = videoTags.slice(0, 4);
   const hiddenTags = videoTags.slice(4);
   const renderVideoControls = (controls: WallMediaVideoControlsState) => (
@@ -1584,12 +1583,7 @@ function VideoFeedCard({
       }
       headerActions={
         <>
-          <FeedInlineRating
-            value={ratingValue}
-            onChange={(value) => ratingMut.mutate(value)}
-            readOnly={!canEngage}
-            pending={ratingMut.isPending}
-          />
+          <FeedInlineRating value={ratingValue} onChange={setRating} readOnly={!canEngage} pending={ratingPending} />
           <FeedActionPill>
             <ThumbsUp className={["h-3.5 w-3.5", likeCount > 0 ? "fill-accent text-accent" : ""].join(" ")} />
             {likeCount}

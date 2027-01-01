@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 interface StringListEditorProps {
   values: string[];
@@ -32,24 +32,34 @@ export function StringListEditor({
     setKeys(withFreshKeys(keys, renderedValues.length));
   }
 
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusIndex = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (focusIndex.current === null) return;
+    listRef.current?.querySelectorAll("input")[focusIndex.current]?.focus();
+    focusIndex.current = null;
+  }, [keys]);
+
   const updateValue = (index: number, nextValue: string) => {
     onChange(renderedValues.map((value, valueIndex) => (valueIndex === index ? nextValue : value)));
   };
 
   const removeValue = (index: number) => {
     const nextValues = renderedValues.filter((_, valueIndex) => valueIndex !== index);
+    focusIndex.current = Math.max(0, Math.min(index, nextValues.length - 1));
     setKeys(keys.filter((_, keyIndex) => keyIndex !== index));
     onChange(nextValues.length > 0 ? nextValues : [""]);
   };
 
   const addValue = () => {
+    focusIndex.current = keys.length;
     setKeys(withFreshKeys(keys, keys.length + 1));
     onChange([...renderedValues, ""]);
   };
 
   return (
     <div>
-      <div className="space-y-1.5">
+      <div ref={listRef} className="space-y-1.5">
         {renderedValues.map((value, index) => (
           <div key={keys[index]} className="flex items-center gap-1.5">
             <input
@@ -64,6 +74,7 @@ export function StringListEditor({
               onClick={() => removeValue(index)}
               className="p-1 text-muted hover:text-red-400 transition-colors flex-shrink-0"
               title="Remove entry"
+              aria-label={"Remove entry " + (index + 1)}
             >
               ×
             </button>

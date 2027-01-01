@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
@@ -651,6 +652,66 @@ describe("VideoDetailPage media-player extension surface", () => {
     expect(screen.getByRole("tab", { name: "Edit" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    "blurs on Escape and saves from an edit field with %o",
+    async (modifier) => {
+      const video = {
+        id: 14,
+        title: "Before",
+        organized: false,
+        files: [],
+        performers: [],
+        tags: [],
+        galleries: [],
+        groups: [],
+        urls: [],
+        remoteIds: [],
+        contextTagApplications: [],
+      };
+      mockVideos.get.mockResolvedValue(video);
+      mockVideos.update.mockResolvedValue(video);
+      renderVideoDetail();
+      const edit = await screen.findByRole("tab", { name: "Edit" });
+      expect(fireEvent.keyDown(edit, { key: "s", ...modifier })).toBe(true);
+      fireEvent.click(edit);
+      const input = screen.getByRole("textbox", { name: "Title" });
+      input.focus();
+      fireEvent.change(input, { target: { value: "After" } });
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(input).not.toHaveFocus();
+      expect(input).toHaveValue("After");
+      expect(edit).toHaveAttribute("aria-selected", "true");
+      input.focus();
+      expect(fireEvent.keyDown(input, { key: "s", ...modifier })).toBe(false);
+      await waitFor(() => expect(mockVideos.update).toHaveBeenCalledWith(14, { title: "After" }));
+    },
+  );
+  it("tabs straight to sourced edit fields and still shows the source on focus", async () => {
+    const user = userEvent.setup();
+    mockVideos.get.mockResolvedValue({
+      id: 14,
+      title: "Before",
+      organized: false,
+      files: [],
+      performers: [],
+      tags: [],
+      galleries: [],
+      groups: [],
+      urls: [],
+      remoteIds: [],
+      contextTagApplications: [],
+      fieldProvenance: [{ fieldKey: "director", sourceKey: "user", createdAt: "2026-01-01T00:00:00Z" }],
+    });
+    renderVideoDetail();
+    fireEvent.click(await screen.findByRole("tab", { name: "Edit" }));
+    const code = screen.getByRole("textbox", { name: "Studio Code" });
+    code.focus();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Director" })).toHaveFocus();
+    expect(screen.getAllByText("Director Sources").some((el) => !el.closest(".sr-only"))).toBe(true);
+    await user.tab({ shift: true });
+    expect(code).toHaveFocus();
+  });
   it("saves only the fields the user changed", async () => {
     const video = {
       id: 14,

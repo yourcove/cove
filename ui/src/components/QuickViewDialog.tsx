@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { videos, images, playback } from "../api/client";
 import { formatDuration, formatFileSize, formatDate, getResolutionLabel, TagBadge } from "./shared";
@@ -83,7 +84,11 @@ function VideoQuickView({ id, onClose, onNavigate }: Omit<VideoQuickViewProps, "
           >
             <ExternalLink className="w-3 h-3" /> Open
           </button>
-          <button onClick={onClose} className="p-1 rounded hover:bg-card-hover text-muted hover:text-foreground">
+          <button
+            aria-label="Close quick view"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-card-hover text-muted hover:text-foreground"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -322,7 +327,11 @@ function ImageQuickView({ id, onClose, onNavigate }: Omit<ImageQuickViewProps, "
           >
             <ExternalLink className="w-3 h-3" /> Open
           </button>
-          <button onClick={onClose} className="p-1 rounded hover:bg-card-hover text-muted hover:text-foreground">
+          <button
+            aria-label="Close quick view"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-card-hover text-muted hover:text-foreground"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -435,9 +444,17 @@ function ImageQuickView({ id, onClose, onNavigate }: Omit<ImageQuickViewProps, "
 }
 
 function Overlay({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(true, panelRef, onClose, "viewer");
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70" onClick={onClose}>
       <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        data-keyboard-viewer
+        aria-modal="true"
+        aria-label="Quick view"
         className="bg-surface border border-border rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >

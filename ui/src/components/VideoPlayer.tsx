@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import {
   useCallback,
   useEffect,
@@ -75,6 +76,8 @@ import {
 import type { HevcSourceDetails } from "../utils/hevcDirectPlay";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { useKeySequence } from "../hooks/useKeySequence";
+import { isPlainEscape } from "../keyboard/keybindings";
+import { hasPageKeyboardOverlay } from "../utils/overlayState";
 import { useDoubleTapSeek } from "../hooks/useDoubleTapSeek";
 import { DoubleTapSeekIndicator } from "./DoubleTapSeekIndicator";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../hooks/useVideoSprites";
@@ -1879,7 +1882,10 @@ export function VideoPlayer({
     video?.webkitEnterFullscreen?.();
   }, [currentTime, fullscreenTargetRef, trackPlayerInteraction]);
 
+  useOverlayFocus(showMobileOptions, mobileOptionsMenuRef, () => setShowMobileOptions(false));
+
   const playerKeyboardBindings = useMemo(() => {
+    const surface = extensionSurface === "quick-view" ? ("viewer" as const) : ("player" as const);
     const runWithPlayer = (action: (video: HTMLVideoElement) => void) => {
       const v = videoRef.current;
       if (!v) return;
@@ -1891,7 +1897,7 @@ export function VideoPlayer({
       {
         id: "player.playPause",
         keys: "Space",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             if (v.paused) playVideo();
@@ -1904,43 +1910,43 @@ export function VideoPlayer({
       {
         id: "player.seekBackward",
         keys: "ArrowLeft",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - 5)),
       },
       {
         id: "player.seekForward",
         keys: "ArrowRight",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + 5)),
       },
       {
         id: "player.seekBackwardLarge",
         keys: "Shift+ArrowLeft",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - 10)),
       },
       {
         id: "player.seekForwardLarge",
         keys: "Shift+ArrowRight",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + 10)),
       },
       {
         id: "player.seekBackwardLong",
         keys: "Shift+ArrowDown",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - LONG_SKIP_SECONDS)),
       },
       {
         id: "player.seekForwardLong",
         keys: "Shift+ArrowUp",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + LONG_SKIP_SECONDS)),
       },
       {
         id: "player.volumeUp",
         keys: "ArrowUp",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             v.volume = Math.min(1, v.volume + 0.1);
@@ -1951,7 +1957,7 @@ export function VideoPlayer({
       {
         id: "player.volumeDown",
         keys: "ArrowDown",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             v.volume = Math.max(0, v.volume - 0.1);
@@ -1962,7 +1968,7 @@ export function VideoPlayer({
       {
         id: "player.mute",
         keys: "m",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             v.muted = !v.muted;
@@ -1973,18 +1979,19 @@ export function VideoPlayer({
       {
         id: "player.fullscreen",
         keys: "f",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => toggleFullscreen()),
       },
       ...Array.from({ length: 10 }, (_, value) => ({
         id: `player.seekPercent.${value}`,
         keys: String(value),
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(timelineStart + timelineDuration * (value / 10))),
       })),
     ];
   }, [
     currentTime,
+    extensionSurface,
     playVideo,
     recordMediaUserPause,
     resetHideTimer,
@@ -1994,6 +2001,26 @@ export function VideoPlayer({
     toggleFullscreen,
   ]);
   useKeySequence(playerKeyboardBindings, keyboardShortcutsEnabled);
+
+  // A control outside the player, such as the rating, can also take over Space.
+  // Let the focused control or its popup consume Escape before releasing focus.
+  useEffect(() => {
+    if (!keyboardShortcutsEnabled || suspended || extensionSurface === "quick-view") return;
+    function handleEscape(event: KeyboardEvent) {
+      if (!isPlainEscape(event) || interactionSnapshotRef.current.active || document.fullscreenElement) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target !== document.activeElement || target.tabIndex < 0) return;
+      if (
+        hasPageKeyboardOverlay(target) ||
+        target.closest("dialog, [aria-haspopup][aria-expanded=true], [role=combobox][aria-expanded=true]")
+      )
+        return;
+      event.preventDefault();
+      target.blur();
+    }
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [keyboardShortcutsEnabled, suspended, extensionSurface]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -2028,12 +2055,9 @@ export function VideoPlayer({
     seekToAbsoluteTime(timelineStart + pct * timelineDuration);
   };
 
-  const setVolumeFromClientX = useCallback((clientX: number) => {
+  const setVolume = useCallback((pct: number) => {
     const v = videoRef.current;
-    const track = volumeTrackRef.current;
-    if (!v || !track) return;
-    const rect = track.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    if (!v) return;
     v.volume = pct;
     v.muted = false;
     setVol(pct);
@@ -2041,6 +2065,16 @@ export function VideoPlayer({
     localStorage.setItem(VOLUME_KEY, String(pct));
     localStorage.setItem(MUTED_KEY, "false");
   }, []);
+
+  const setVolumeFromClientX = useCallback(
+    (clientX: number) => {
+      const track = volumeTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      setVolume(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)));
+    },
+    [setVolume],
+  );
 
   const changeVolume = (event: React.MouseEvent<HTMLDivElement>) => {
     setVolumeFromClientX(event.clientX);
@@ -2716,8 +2750,15 @@ export function VideoPlayer({
     preload: "metadata",
     poster: posterUrl,
     playsInline: true,
+    // Anchor subsequent Tab presses to the player without adding a stop before Seek.
+    tabIndex: -1,
     onPointerDown: doubleTapSeek.onPointerDown,
-    onClick: interactionSnapshot.active ? undefined : doubleTapSeek.onClick,
+    onClick: interactionSnapshot.active
+      ? undefined
+      : (event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          doubleTapSeek.onClick(event);
+        },
     onDoubleClick: interactionSnapshot.active ? undefined : () => doubleTapSeek.onDoubleClick(toggleFullscreen),
     ...(airplayAvailable ? ({ "x-webkit-airplay": "allow" } as Record<string, string>) : {}),
   };
@@ -2825,18 +2866,31 @@ export function VideoPlayer({
 
       <div
         ref={controlsRef}
-        className={`absolute bottom-0 left-0 right-0 z-[5] bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity ${
+        inert={interactionSnapshot.hideNativeControls}
+        className={`absolute bottom-0 left-0 right-0 z-[5] bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto ${
           showControls && !interactionSnapshot.hideNativeControls ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
         style={{ padding: "40px 0 0 0" }}
       >
         <div className="px-3">
           <div
-            className="relative h-4 flex items-center cursor-pointer group/seek"
+            className="relative h-4 flex items-center cursor-pointer group/seek has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent"
             onClick={seekTo}
             onPointerMove={updateSeekHover}
             onPointerLeave={() => setSeekHover(null)}
           >
+            <input
+              type="range"
+              className="sr-only"
+              aria-label="Seek"
+              aria-valuetext={fmtTime(visibleCurrentTime)}
+              min={0}
+              max={timelineDuration}
+              step={1}
+              value={visibleCurrentTime}
+              onChange={(event) => seekToAbsoluteTime(timelineStart + event.currentTarget.valueAsNumber)}
+              onClick={(event) => event.stopPropagation()}
+            />
             {seekPreview}
             <div className="w-full h-1 bg-white/20 rounded-full group-hover/seek:h-1.5 transition-all relative">
               <div
@@ -2871,7 +2925,7 @@ export function VideoPlayer({
             </button>
           )}
 
-          <button onClick={togglePlay} className="hover:text-accent p-1">
+          <button aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} className="hover:text-accent p-1">
             {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
           </button>
 
@@ -2897,6 +2951,7 @@ export function VideoPlayer({
           </button>
 
           <button
+            aria-label={muted ? "Unmute" : "Mute"}
             onClick={() => {
               const v = videoRef.current;
               if (!v) return;
@@ -2910,10 +2965,18 @@ export function VideoPlayer({
           </button>
           <div
             ref={volumeTrackRef}
-            className="hidden w-20 h-3 items-center cursor-pointer group/vol touch-none md:flex"
+            className="hidden w-20 h-3 items-center cursor-pointer group/vol touch-none md:flex has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent"
             onClick={changeVolume}
             onPointerDown={startVolumeDrag}
           >
+            <input
+              type="range"
+              className="sr-only"
+              aria-label="Volume"
+              value={Math.round((muted ? 0 : vol) * 100)}
+              onChange={(event) => setVolume(event.currentTarget.valueAsNumber / 100)}
+              onClick={(event) => event.stopPropagation()}
+            />
             <div className="w-full h-1 bg-white/20 rounded-full relative">
               <div
                 className="absolute top-0 left-0 h-full bg-white rounded-full"
@@ -2954,6 +3017,7 @@ export function VideoPlayer({
                 ? createPortal(
                     <div
                       ref={mobileOptionsMenuRef}
+                      tabIndex={-1}
                       className="fixed z-[100] min-w-56 overflow-y-auto rounded border border-border bg-surface p-2 text-sm text-primary shadow-xl"
                       style={mobileOptionsStyle}
                       role="dialog"
@@ -3082,13 +3146,15 @@ export function VideoPlayer({
             </div>
             <div className="relative hidden md:block">
               <button
+                aria-haspopup="menu"
+                aria-expanded={showSpeed}
                 onClick={() => setShowSpeed(!showSpeed)}
                 className={`hover:text-accent p-1 text-xs font-medium flex items-center gap-1 ${rate !== 1 ? "text-accent" : ""}`}
               >
                 {rate}x
               </button>
               {showSpeed && (
-                <div className="absolute bottom-full right-0 mb-2 bg-surface border border-border rounded shadow-lg py-1 z-10">
+                <PlaybackMenu label="Playback speed" onClose={() => setShowSpeed(false)}>
                   {PLAYBACK_RATES.map((playbackRate) => (
                     <button
                       key={playbackRate}
@@ -3098,7 +3164,7 @@ export function VideoPlayer({
                       {playbackRate}x
                     </button>
                   ))}
-                </div>
+                </PlaybackMenu>
               )}
             </div>
 
@@ -3119,6 +3185,8 @@ export function VideoPlayer({
             {(availableQualities.length > 0 || selectedQuality !== "Direct") && (
               <div className="relative hidden md:block">
                 <button
+                  aria-haspopup="menu"
+                  aria-expanded={showQuality}
                   onClick={() => setShowQuality(!showQuality)}
                   className={`hover:text-accent p-1 text-xs font-medium ${selectedQuality !== "Direct" ? "text-accent" : ""}`}
                   title="Video quality"
@@ -3126,7 +3194,7 @@ export function VideoPlayer({
                   {selectedQuality === "Direct" ? "Direct" : selectedQuality}
                 </button>
                 {showQuality && (
-                  <div className="absolute bottom-full right-0 mb-2 bg-surface border border-border rounded shadow-lg py-1 z-10">
+                  <PlaybackMenu label="Video quality" onClose={() => setShowQuality(false)}>
                     <button
                       onClick={() => changeQuality("Direct")}
                       className={`block w-full text-left px-4 py-1 text-sm hover:bg-card ${selectedQuality === "Direct" ? "text-accent" : "text-white"}`}
@@ -3142,7 +3210,7 @@ export function VideoPlayer({
                         {quality}
                       </button>
                     ))}
-                  </div>
+                  </PlaybackMenu>
                 )}
               </div>
             )}
@@ -3154,12 +3222,13 @@ export function VideoPlayer({
                   className={`flex p-1 hover:text-accent ${chosenAudioTrack != null ? "text-accent" : ""}`}
                   title={`Audio track: ${audioTrackNames[audioTrack]}`}
                   aria-label="Audio track"
+                  aria-haspopup="menu"
                   aria-expanded={showAudioTracks}
                 >
                   <AudioLines className="h-4 w-4" />
                 </button>
                 {showAudioTracks && (
-                  <div className="absolute bottom-full right-0 z-10 mb-2 max-h-60 max-w-xs overflow-y-auto rounded border border-border bg-surface py-1 shadow-lg">
+                  <PlaybackMenu label="Audio tracks" onClose={() => setShowAudioTracks(false)}>
                     {audioTrackNames.map((name, index) => (
                       <button
                         key={index}
@@ -3170,7 +3239,7 @@ export function VideoPlayer({
                         {name}
                       </button>
                     ))}
-                  </div>
+                  </PlaybackMenu>
                 )}
               </div>
             )}
@@ -3200,12 +3269,13 @@ export function VideoPlayer({
                   className={`flex p-1 hover:text-accent ${selectedSubtitle ? "text-accent" : ""}`}
                   title={`Subtitles: ${selectedSubtitle?.label ?? "Off"}`}
                   aria-label="Subtitles"
+                  aria-haspopup="menu"
                   aria-expanded={showSubtitleMenu}
                 >
                   <Subtitles className="h-4 w-4" />
                 </button>
                 {showSubtitleMenu && (
-                  <div className="absolute bottom-full right-0 z-10 mb-2 max-h-60 max-w-xs overflow-y-auto rounded border border-border bg-surface py-1 shadow-lg">
+                  <PlaybackMenu label="Subtitles" onClose={() => setShowSubtitleMenu(false)}>
                     {[undefined, ...subtitles].map((option) => (
                       <button
                         key={option?.key ?? "off"}
@@ -3216,7 +3286,7 @@ export function VideoPlayer({
                         {option?.label ?? "Off"}
                       </button>
                     ))}
-                  </div>
+                  </PlaybackMenu>
                 )}
               </div>
             )}
@@ -3554,4 +3624,27 @@ function interpolateDetection(detections: Detection[], currentTime: number): Det
   }
 
   return last;
+}
+
+function PlaybackMenu({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(true, panelRef, onClose, "menu");
+  return (
+    <div
+      ref={panelRef}
+      role="menu"
+      aria-label={label}
+      tabIndex={-1}
+      onBlur={(event) => {
+        if (
+          !event.currentTarget.contains(event.relatedTarget) &&
+          event.relatedTarget !== event.currentTarget.previousElementSibling
+        )
+          onClose();
+      }}
+      className="absolute bottom-full right-0 z-10 mb-2 max-h-60 max-w-xs overflow-y-auto rounded border border-border bg-surface py-1 shadow-lg"
+    >
+      {children}
+    </div>
+  );
 }

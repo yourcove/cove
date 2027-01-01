@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useState, useEffect, useEffectEvent, useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { usePublishActiveMedia } from "./ActiveMedia";
@@ -178,6 +179,7 @@ export function Lightbox({
   }, [zoom, pan]);
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const likeButtonRef = useRef<HTMLButtonElement>(null);
   const slideshowTimer = useRef<ReturnType<typeof setInterval>>(undefined);
   const trackedOpen = useRef(false);
   const lastTrackedIndex = useRef<number | null>(null);
@@ -648,14 +650,48 @@ export function Lightbox({
     };
   }, [playing, open, goNext, currentSlideshowDelay]);
 
+  const panBy = useCallback(
+    (x: number, y: number) => {
+      if (zoom > 1) setPan((previous) => ({ x: previous.x + x, y: previous.y + y }));
+    },
+    [zoom],
+  );
+
   // Keyboard
   useKeySequence(
     useMemo(
       () =>
         open
           ? [
+              ...(canEngage
+                ? [
+                    {
+                      id: "detail.image.likes",
+                      keys: "l",
+                      surface: "viewer" as const,
+                      action: () => likeButtonRef.current?.click(),
+                    },
+                  ]
+                : []),
               { id: "viewer.previous", keys: "ArrowLeft", surface: "viewer" as const, action: goPrev },
               { id: "viewer.next", keys: "ArrowRight", surface: "viewer" as const, action: goNext },
+              { id: "viewer.zoomIn", keys: "+", surface: "viewer" as const, action: handleZoomIn },
+              { id: "viewer.zoomOut", keys: "-", surface: "viewer" as const, action: handleZoomOut },
+              { id: "viewer.reset", keys: "0", surface: "viewer" as const, action: resetView },
+              { id: "viewer.panLeft", keys: "Shift+ArrowLeft", surface: "viewer" as const, action: () => panBy(60, 0) },
+              {
+                id: "viewer.panRight",
+                keys: "Shift+ArrowRight",
+                surface: "viewer" as const,
+                action: () => panBy(-60, 0),
+              },
+              { id: "viewer.panUp", keys: "Shift+ArrowUp", surface: "viewer" as const, action: () => panBy(0, 60) },
+              {
+                id: "viewer.panDown",
+                keys: "Shift+ArrowDown",
+                surface: "viewer" as const,
+                action: () => panBy(0, -60),
+              },
               { id: "viewer.slideshow", keys: "Space", surface: "viewer" as const, action: toggleSlideshow },
               {
                 id: "viewer.fullscreen",
@@ -667,27 +703,32 @@ export function Lightbox({
               },
             ]
           : [],
-      [fullscreenSupported, goNext, goPrev, open, toggleFullscreen, toggleSlideshow],
+      [
+        canEngage,
+        fullscreenSupported,
+        goNext,
+        goPrev,
+        open,
+        toggleFullscreen,
+        toggleSlideshow,
+        handleZoomIn,
+        handleZoomOut,
+        resetView,
+        panBy,
+      ],
     ),
   );
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      switch (e.key) {
-        case "Escape":
-          e.preventDefault();
-          // Escape dismisses the settings panel before the lightbox itself, returning focus to its button
-          // so keyboard users are not dropped onto the page body.
-          if (settingsShown) {
-            setSettingsOpen(false);
-            settingsButtonRef.current?.focus();
-          } else handleClose();
-          break;
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [handleClose, open, settingsShown]);
+  useOverlayFocus(
+    open,
+    containerRef,
+    () => {
+      if (settingsShown) {
+        setSettingsOpen(false);
+        settingsButtonRef.current?.focus();
+      } else handleClose();
+    },
+    "viewer",
+  );
 
   // Scroll wheel zoom
   const handleWheel = useCallback((e: React.WheelEvent) => {
@@ -910,6 +951,11 @@ export function Lightbox({
   return createPortal(
     <div
       ref={containerRef}
+      tabIndex={-1}
+      role="dialog"
+      data-keyboard-viewer
+      aria-modal="true"
+      aria-label="Image viewer"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/90"
       onClick={(e) => {
         if (e.target === containerRef.current) handleClose();
@@ -1211,7 +1257,8 @@ export function Lightbox({
                 value={shownRating}
                 onChange={rateImage}
                 readOnly={!canEngage}
-                disabled={(loading && Boolean(displayed)) || ratingPending}
+                disabled={loading && Boolean(displayed)}
+                pending={ratingPending}
                 compact
               />
             </div>
@@ -1219,6 +1266,7 @@ export function Lightbox({
             <div className="flex items-center gap-1 max-sm:order-first">
               <button
                 type="button"
+                ref={likeButtonRef}
                 disabled={(loading && Boolean(displayed)) || !canEngage || likeMutation.isPending}
                 onClick={() => likeMutation.mutate(current.id)}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"

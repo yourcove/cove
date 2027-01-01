@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import {
   ReactNode,
   RefObject,
@@ -517,7 +518,7 @@ function GridFrame<TItem>({
   });
 
   return (
-    <div ref={parentRef} className={className} style={style}>
+    <div {...resultListProps} ref={parentRef} className={className} style={style}>
       <div style={{ position: "relative", width: "100%", height: totalSize }}>
         {virtualRows.map((virtualRow) => {
           const rowStartIndex = virtualRow.index * columns;

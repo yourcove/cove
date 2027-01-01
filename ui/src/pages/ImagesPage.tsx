@@ -1,7 +1,8 @@
 import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from "react";
 import { useEntityTags } from "../hooks/useEntityTags";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { entityEngagement, images } from "../api/client";
+import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { useQuery } from "@tanstack/react-query";
+import { images } from "../api/client";
 import type { EntityEngagement, FindFilter, Image, ImageFilterCriteria } from "../api/types";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import {
@@ -50,6 +51,7 @@ import { VirtualizedEntityGrid, VirtualizedWallColumns } from "../components/Vir
 import { useAppConfig } from "../state/AppConfigContext";
 import { IMAGE_MULTI_SORT_KEYS, IMAGE_SORT_OPTIONS } from "../components/imageSortOptions";
 import { usePaginatedImageLightbox } from "../hooks/usePaginatedImageLightbox";
+import { imagePreviewShortcut } from "../keyboard/resultNavigation";
 import { MediaAggregateMetadata } from "../components/MediaAggregateMetadata";
 
 const Lightbox = lazy(() => import("../components/Lightbox").then((module) => ({ default: module.Lightbox })));
@@ -478,6 +480,7 @@ export function ImagesPage({ onNavigate }: Props) {
               renderItem={({ item: img }) => (
                 <ImageFeedCard
                   image={img}
+                  onPreview={() => imageLightbox.openImage(img.id)}
                   engagement={engagementById.get(img.id)}
                   onNavigate={onNavigate}
                   canEngage={canEngageImage}
@@ -504,6 +507,7 @@ export function ImagesPage({ onNavigate }: Props) {
         ) : displayMode === "list" ? (
           <RelatedEntityListView
             entityType="images"
+            onImagePreview={(image) => imageLightbox.openImage(image.id)}
             items={items}
             displayMode="list"
             selectedIds={selectedIds}
@@ -536,20 +540,7 @@ export function ImagesPage({ onNavigate }: Props) {
                   }
                   onNavigate({ page: "image", id: img.id });
                 }}
-                onPreview={(toggleOptions) => {
-                  if (selecting) {
-                    toggle(img.id, toggleOptions);
-                    return;
-                  }
-                  imageLightbox.openImage(img.id);
-                }}
-                onDetails={() => {
-                  if (selecting) {
-                    toggle(img.id);
-                    return;
-                  }
-                  onNavigate({ page: "image", id: img.id });
-                }}
+                onPreview={() => imageLightbox.openImage(img.id)}
                 onNavigate={onNavigate}
                 selected={selectedIds.has(img.id)}
                 onSelect={(toggleOptions) => toggle(img.id, toggleOptions)}
@@ -571,6 +562,7 @@ export function ImagesPage({ onNavigate }: Props) {
             renderItem={(img) => (
               <ImageWallCard
                 image={img}
+                onPreview={() => imageLightbox.openImage(img.id)}
                 onClick={(toggleOptions) =>
                   selecting ? toggle(img.id, toggleOptions) : onNavigate({ page: "image", id: img.id })
                 }
@@ -606,6 +598,7 @@ export function ImagesPage({ onNavigate }: Props) {
 
 function ImageFeedCard({
   image,
+  onPreview,
   engagement,
   onNavigate,
   canEngage,
@@ -614,6 +607,7 @@ function ImageFeedCard({
   selecting,
 }: {
   image: Image;
+  onPreview: () => void;
   engagement?: EntityEngagement;
   onNavigate: (route: any) => void;
   canEngage: boolean;
@@ -630,16 +624,11 @@ function ImageFeedCard({
   const mediaIsPortrait = Boolean(mediaStyle);
   const likeCount = engagement?.likeCount ?? 0;
   const visitCount = engagement?.pageVisitCount ?? 0;
-  const queryClient = useQueryClient();
-  const ratingMut = useMutation({
-    mutationFn: (value: number | undefined) =>
-      entityEngagement.setRating("image", image.id, { value: value ?? null, aspect: "overall" }),
-    onSuccess: (nextEngagement) => {
-      queryClient.setQueryData(["engagement", "image", image.id], nextEngagement);
-      queryClient.invalidateQueries({ queryKey: ["engagement", "image", "batch"] });
-    },
-  });
-  const ratingValue = ratingMut.data?.rating ?? engagement?.rating;
+  const {
+    rating: ratingValue,
+    setRating,
+    ratingPending,
+  } = useEntityEngagement("image", image.id, { enabled: false, fallbackRating: engagement?.rating });
   const openOrSelect = (toggleOptions?: MultiSelectToggleOptions) => {
     if (selecting) {
       onSelect?.(toggleOptions);
@@ -655,6 +644,7 @@ function ImageFeedCard({
       <RouteCardLinkOverlay
         route={{ page: "image", id: image.id }}
         onClick={openOrSelect}
+        onPreview={onPreview}
         label={`Open image ${displayTitle}`}
         disabled={selecting}
         selectionSafeZone
@@ -677,12 +667,7 @@ function ImageFeedCard({
       }
       headerActions={
         <>
-          <FeedInlineRating
-            value={ratingValue}
-            onChange={(value) => ratingMut.mutate(value)}
-            readOnly={!canEngage}
-            pending={ratingMut.isPending}
-          />
+          <FeedInlineRating value={ratingValue} onChange={setRating} readOnly={!canEngage} pending={ratingPending} />
           <FeedActionPill>
             <ThumbsUp className={["h-3.5 w-3.5", likeCount > 0 ? "fill-accent text-accent" : ""].join(" ")} />
             {likeCount}
@@ -739,6 +724,7 @@ function ImageFeedCard({
       title={
         <button
           type="button"
+          {...imagePreviewShortcut(selecting ? undefined : onPreview)}
           onClick={(event) => {
             event.stopPropagation();
             openOrSelect(toggleOptionsFromEvent(event));
@@ -787,12 +773,14 @@ function ImageFeedCard({
 
 function ImageWallCard({
   image,
+  onPreview,
   onClick,
   selected,
   selecting,
   onSelect,
 }: {
   image: Image;
+  onPreview: () => void;
   onClick: BoundMultiSelectToggleHandler;
   selected?: boolean;
   selecting?: boolean;
@@ -814,6 +802,7 @@ function ImageWallCard({
       <RouteCardLinkOverlay
         route={{ page: "image", id: image.id }}
         onClick={onClick}
+        onPreview={onPreview}
         label={`Open image ${displayTitle}`}
         disabled={selecting}
         selectionSafeZone

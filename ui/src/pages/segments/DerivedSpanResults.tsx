@@ -176,6 +176,7 @@ function DerivedSpanListRow({
 
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onToggle(toggleOptionsFromEvent(event)) : undefined}
       className={`video-card group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
     >

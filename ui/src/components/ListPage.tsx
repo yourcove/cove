@@ -1,3 +1,5 @@
+import { useResultEscape } from "../hooks/useResultEscape";
+import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
 import {
   useCallback,
   useEffect,
@@ -419,6 +421,7 @@ export function ListPage({
   );
 
   const perPage = filter.perPage ?? 25;
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
   const infinitePageSize = allowInfinitePageSize && (perPage === 0 || infinitePageSizeOnly);
@@ -633,9 +636,33 @@ export function ListPage({
     [filter, onFilterChange, resolvedLoadState.status, totalCountPending, totalPages],
   );
 
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const previousResult = useRef<HTMLElement>(null);
+  useResultEscape(
+    showSelectionBar && (displayMode == null || displayMode === "grid") ? onSelectNone : undefined,
+    resultsRef,
+  );
+  const jumpToResults = useCallback(() => {
+    if (resultsRef.current?.ariaBusy !== "true") focusResults(resultsRef.current, previousResult.current);
+  }, []);
+
   // List-page keyboard shortcuts
   const listBindings = useMemo(
     () => [
+      { id: "list.focus.results", keys: "g r", surface: "list" as const, action: jumpToResults },
+      ...(showSelectionBar
+        ? [
+            {
+              id: "list.focus.selection",
+              keys: "s b",
+              surface: "list" as const,
+              action: () =>
+                selectionBarRef.current
+                  ?.querySelector<HTMLElement>("button:not(:disabled, [hidden]), a[href]")
+                  ?.focus(),
+            },
+          ]
+        : []),
       // "/" focuses search
       {
         id: "list.search",
@@ -804,6 +831,9 @@ export function ListPage({
       availableDisplayModes,
       cardSizeEntityType,
       goTo,
+      jumpToResults,
+      showSelectionBar,
+      selectionBarRef,
       keybindingOverrides,
       mergedCriteriaDefinitions,
       onDisplayModeChange,
@@ -851,6 +881,9 @@ export function ListPage({
 
   return (
     <div className="list-page space-y-0">
+      <button type="button" className="keyboard-skip" onClick={jumpToResults}>
+        Skip to results
+      </button>
       <div ref={stickyToolbarSentinelRef} aria-hidden="true" />
       {/* From lg, the toolbar, filter chips and selection bar stay pinned under the navbar. Once scrolled past, the
           same elements condense in place: secondary controls hide (staying mounted) and a compact pager replaces the
@@ -905,7 +938,9 @@ export function ListPage({
             <div className="list-page-controls flex min-w-0 flex-1 basis-0 flex-wrap items-center gap-2 max-sm:contents lg:flex-initial">
               {/* Search */}
               <ListSearchControl
+                ref={searchFormRef}
                 query={filter.q}
+                onFocusResults={jumpToResults}
                 onQueryChange={handleSearchChange}
                 placeholder={searchPlaceholder}
                 searchMode={searchMode}
@@ -927,6 +962,7 @@ export function ListPage({
               {/* Saved filters */}
               {resolvedSavedFilterScope && (
                 <SavedFilterMenu
+                  onBeginSave={() => searchFormRef.current?.requestSubmit()}
                   mode={resolvedSavedFilterScope}
                   currentFilter={filter}
                   currentObjectFilter={objectFilter}
@@ -1352,6 +1388,15 @@ export function ListPage({
           <ListPageCardSizeContext.Provider value={cardSizeContextValue}>
             <div
               aria-busy={reloading || undefined}
+              ref={resultsRef}
+              tabIndex={-1}
+              aria-label={title + " results"}
+              role="region"
+              {...resultListProps}
+              onFocus={(event) => {
+                const item = resultItem(event.target);
+                if (item) previousResult.current = item;
+              }}
               className="list-page-content pt-3"
               style={{ "--card-min-width": `${cardMinWidthPx}px` } as React.CSSProperties}
             >

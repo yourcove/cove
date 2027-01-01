@@ -1,4 +1,11 @@
 import {
+  useDashboardNavigation,
+  useDashboardTrack,
+  useDashboardTabStop,
+  navigateDashboardCards,
+  navigateDashboardLinks,
+} from "../hooks/useDashboardNavigation";
+import {
   useState,
   useRef,
   useEffect,
@@ -771,6 +778,9 @@ export function HomePage({ onNavigate, dashboardId }: Props) {
     await queryClient.invalidateQueries({ queryKey: ["dashboard-page"] });
   }, [queryClient]);
 
+  const dashboardNavigation = useDashboardNavigation(
+    !editingDashboard && !!dashboardQuery.data?.dashboard.widgets.some((widget) => widgetToContent(widget)),
+  );
   if (dashboardQuery.isLoading) return <DashboardSkeleton />;
   if (dashboardQuery.error || !dashboardQuery.data) {
     return <DashboardLoadError error={dashboardQuery.error} onRetry={() => dashboardQuery.refetch()} />;
@@ -841,7 +851,7 @@ export function HomePage({ onNavigate, dashboardId }: Props) {
         readOnly={readOnly}
       />
       <DashboardRowAlignmentProvider>
-        <div className={presentation === "canvas" ? "min-w-0" : "dashboard-widget-grid"}>
+        <div {...dashboardNavigation} className={presentation === "canvas" ? "min-w-0" : "dashboard-widget-grid"}>
           {dashboard.widgets.map((widget) => (
             <DashboardWidgetHost
               key={widget.instanceId}
@@ -984,6 +994,7 @@ function DashboardTabs({
 }) {
   const scroller = useRef<HTMLElement>(null);
   const currentLink = useRef<HTMLAnchorElement>(null);
+  const dashboardTabStop = useDashboardTabStop(current);
   useEffect(() => {
     const container = scroller.current;
     const link = currentLink.current;
@@ -1023,6 +1034,7 @@ function DashboardTabs({
     <nav
       ref={scroller}
       aria-label="Dashboards"
+      onKeyDown={disabled ? undefined : navigateDashboardLinks}
       data-fade-start={fade.start || undefined}
       data-fade-end={fade.end || undefined}
       className="dashboard-tabs-fade scrollbar-hide relative min-w-0 flex-1 overflow-x-auto sm:overflow-visible"
@@ -1041,6 +1053,7 @@ function DashboardTabs({
               <a
                 ref={isCurrent ? currentLink : undefined}
                 aria-current={isCurrent ? "page" : undefined}
+                {...dashboardTabStop(item.id)}
                 aria-disabled={disabled && !isCurrent ? true : undefined}
                 title={item.name}
                 {...createRouteLinkProps(route, () => {
@@ -3212,6 +3225,8 @@ function RecommendationRowShell({
 
   const pageCount = paged ? pagedPageCount : pageDestinations.length;
   const activePage = paged ? pagedPage : currentPage;
+  const pageTabStop = useDashboardTabStop(activePage);
+  const pendingCard = useDashboardTrack(scrollRef, rows, pagedStart);
 
   // Line card rows up with the other card-grid widgets in this dashboard row: measure this widget's
   // natural row heights (with any alignment lifted), report them, and apply the group maximum.
@@ -3260,6 +3275,16 @@ function RecommendationRowShell({
     });
   };
   const scroll = (dir: "left" | "right") => goToPage(activePage + (dir === "left" ? -1 : 1));
+  const handleTrackKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    navigateDashboardCards(event, (index, direction) => {
+      if (!paged || (direction > 0 ? !hasNext : !hasPrevious)) return;
+      // The final page overlaps its predecessor. Keep the absolute index across that change.
+      const target = pagedStart + index + direction * rows;
+      if (target >= loadedCount) return;
+      pendingCard.current = Math.max(0, target);
+      goToPage(pagedPage + direction);
+    });
+  };
   const viewAllRoute = {
     page: viewAllPage,
     ...(viewAllId !== undefined ? { id: viewAllId } : {}),
@@ -3335,6 +3360,10 @@ function RecommendationRowShell({
             className="gap-2 overflow-hidden px-1"
             style={{ ...dashboardPagedTrackStyle(rows), ...dashboardCardWidthStyle(cardWidthPx), ...alignedTrackStyle }}
             data-dashboard-rows={rows}
+            data-result-list
+            role="group"
+            aria-label={header}
+            onKeyDown={handleTrackKey}
             data-dashboard-page={pagedPage}
             aria-busy={loading || undefined}
           >
@@ -3343,9 +3372,13 @@ function RecommendationRowShell({
         ) : (
           <div
             ref={scrollRef}
-            className="flex gap-2 overflow-x-auto scrollbar-hide scroll-smooth px-1"
+            className="flex gap-2 overflow-x-auto scrollbar-hide scroll-smooth focus-within:scroll-auto px-1"
             style={{ scrollSnapType: "x mandatory", ...dashboardCardWidthStyle(cardWidthPx), ...alignedTrackStyle }}
             data-dashboard-rows={rows}
+            data-result-list
+            role="group"
+            aria-label={header}
+            onKeyDown={handleTrackKey}
             aria-busy={loading || undefined}
           >
             {loading ? recommendationCardSkeletons(cardShape) : childArray}
@@ -3366,11 +3399,16 @@ function RecommendationRowShell({
 
       {/* Page dots */}
       {pageCount > 1 && pageCount <= MAX_CAROUSEL_DOTS && (
-        <div className="mx-auto flex max-w-full justify-start gap-1.5 overflow-x-auto px-1 mt-2 scrollbar-hide sm:justify-center sm:overflow-visible">
+        <div
+          onKeyDown={navigateDashboardLinks}
+          className="mx-auto flex max-w-full justify-start gap-1.5 overflow-x-auto px-1 mt-2 scrollbar-hide sm:justify-center sm:overflow-visible"
+        >
           {Array.from({ length: pageCount }, (_, i) => (
             <button
               key={paged ? i : pageDestinations[i]}
               onClick={() => goToPage(i)}
+              {...pageTabStop(i)}
+              aria-current={i === activePage ? "page" : undefined}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full sm:h-1 sm:w-6"
               aria-label={`Go to carousel page ${i + 1}`}
             >

@@ -83,7 +83,7 @@ describe("Lightbox image references", () => {
     renderLightbox([taggedImage]);
     await loadImage("/tagged.jpg");
 
-    const tagsButton = screen.getByRole("button", { name: /^2$/ });
+    const tagsButton = screen.getByRole("button", { name: "Tags (2)" });
     expect(tagsButton).toHaveAttribute("title", "Tags");
     const galleriesButton = screen.getByTitle("Galleries");
     expect(galleriesButton).toHaveTextContent("1");

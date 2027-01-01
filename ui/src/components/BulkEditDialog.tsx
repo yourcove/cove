@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useCallback, useRef, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { InteractiveRating } from "./Rating";
@@ -180,14 +181,8 @@ export function BulkEditDialog({
     return result;
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open, panelRef, onClose);
 
   if (!open) return null;
 
@@ -206,6 +201,8 @@ export function BulkEditDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 md:p-4" onClick={onClose}>
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

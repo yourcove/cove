@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, MoreVertical, SlidersHorizontal } from "lucide-react";
 import type { FieldProvenance, Tag, TagProvenance } from "../api/types";
@@ -227,34 +228,14 @@ export function TagActionMenu({
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Keep the menu inside the viewport: a chip near the left or bottom edge would otherwise push it off-screen.
-  const { style: menuStyle } = usePopoverPosition(open, triggerRef, menuRef);
-
-  // Dismiss on scroll/resize rather than follow: the backdrop is invisible, so a menu scrolled out of view
-  // would leave it silently swallowing the next click.
-  useEffect(() => {
-    if (!open) return;
-    const close = () => setOpen(false);
-    const closeOnPageScroll = (event: Event) => {
-      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
-      close();
-    };
-    window.addEventListener("scroll", closeOnPageScroll, true);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("scroll", closeOnPageScroll, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [open]);
-
   if (!onReportIncorrect && !onAdjustThreshold) return null;
 
   return (
     <span className="inline-flex">
       <button
         ref={triggerRef}
+        aria-haspopup="menu"
+        aria-expanded={open}
         type="button"
         aria-label={`More actions for ${name}`}
         title="More actions"
@@ -267,60 +248,122 @@ export function TagActionMenu({
       >
         <MoreVertical className={iconClassName ?? "h-3.5 w-3.5"} />
       </button>
-      {open
-        ? createPortal(
-            <>
-              <div
-                className="fixed inset-0 z-[60]"
-                onClick={() => setOpen(false)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setOpen(false);
-                }}
-              />
-              <div
-                ref={menuRef}
-                className="fixed z-[61] w-64 overflow-y-auto rounded-md border border-border bg-surface p-1 shadow-xl"
-                style={menuStyle}
-              >
-                {onAdjustThreshold ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onAdjustThreshold();
-                    }}
-                    className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground transition hover:bg-card"
-                  >
-                    <SlidersHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
-                    <span>
-                      <span className="block font-medium">Adjust when this tag appears</span>
-                      <span className="block text-muted">Changes the tag's threshold — affects all videos</span>
-                    </span>
-                  </button>
-                ) : null}
-                {onReportIncorrect ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onReportIncorrect();
-                    }}
-                    className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-red-300 transition hover:bg-card"
-                  >
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      <span className="block font-medium">This detection is wrong</span>
-                      <span className="block text-red-300/70">Removes the AI's detection from this video</span>
-                    </span>
-                  </button>
-                ) : null}
-              </div>
-            </>,
-            document.body,
-          )
-        : null}
+      {open && (
+        <ChipActionMenu
+          anchorRef={triggerRef}
+          name={name}
+          onClose={() => setOpen(false)}
+          onAdjustThreshold={onAdjustThreshold}
+          onReportIncorrect={onReportIncorrect}
+        />
+      )}
     </span>
+  );
+}
+
+export function ChipActionMenu({
+  name,
+  anchorRef,
+  onClose,
+  onRemove,
+  onAdjustThreshold,
+  onReportIncorrect,
+}: {
+  name: string;
+  anchorRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onRemove?: () => void;
+  onAdjustThreshold?: () => void;
+  onReportIncorrect?: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const { style: menuStyle } = usePopoverPosition(true, anchorRef, menuRef);
+  useOverlayFocus(true, menuRef, onClose, "menu");
+  // Dismiss on page scroll so an off-screen menu cannot swallow subsequent clicks.
+  useEffect(() => {
+    const closeOnPageScroll = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      onClose();
+    };
+    window.addEventListener("scroll", closeOnPageScroll, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("scroll", closeOnPageScroll, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  return createPortal(
+    <>
+      <div
+        className="fixed inset-0 z-[210]"
+        onClick={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+      />
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={"Actions for " + name}
+        onFocus={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          // Holding the key that opened the menu must not activate its first action.
+          if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+        }}
+        className="fixed z-[211] w-64 overflow-y-auto rounded-md border border-border bg-surface p-1 shadow-xl"
+        style={menuStyle}
+      >
+        {onRemove && (
+          <button
+            type="button"
+            role="menuitem"
+            className="w-full break-words rounded px-2 py-1.5 text-left text-xs text-red-300 hover:bg-card"
+            onClick={() => {
+              onClose();
+              onRemove();
+            }}
+          >
+            Remove {name}
+          </button>
+        )}
+        {onAdjustThreshold ? (
+          <button
+            role="menuitem"
+            type="button"
+            onClick={() => {
+              onClose();
+              onAdjustThreshold();
+            }}
+            className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground transition hover:bg-card"
+          >
+            <SlidersHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
+            <span>
+              <span className="block font-medium">Adjust when this tag appears</span>
+              <span className="block text-muted">Changes the tag's threshold — affects all videos</span>
+            </span>
+          </button>
+        ) : null}
+        {onReportIncorrect ? (
+          <button
+            role="menuitem"
+            type="button"
+            onClick={() => {
+              onClose();
+              onReportIncorrect();
+            }}
+            className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-red-300 transition hover:bg-card"
+          >
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              <span className="block font-medium">This detection is wrong</span>
+              <span className="block text-red-300/70">Removes the AI's detection from this video</span>
+            </span>
+          </button>
+        ) : null}
+      </div>
+    </>,
+    document.body,
   );
 }
 

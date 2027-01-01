@@ -16,7 +16,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DetailSkeleton } from "../DetailSkeleton";
 import { EngagementBar } from "../EngagementBar";
 import { MediaDetailLayoutContent } from "./Content";
@@ -264,6 +264,12 @@ function moveTabFocus(currentTab: HTMLButtonElement, direction: "next" | "previo
   }
 }
 
+function focusFirstEditField(content: HTMLElement | null) {
+  content
+    ?.querySelector<HTMLElement>("input:not([type=hidden],:disabled),textarea:not(:disabled),select:not(:disabled)")
+    ?.focus();
+}
+
 function MediaDetailLayoutRoot({
   title,
   eyebrow,
@@ -288,7 +294,6 @@ function MediaDetailLayoutRoot({
   children,
   headerImage,
 }: MediaDetailLayoutProps) {
-  useMediaDetailLayout({ keyboardShortcuts });
   const [sidebarCollapsed, setSidebarCollapsed] = useSidebarCollapsed();
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const presentation = useMediaDetailPresentation();
@@ -305,12 +310,53 @@ function MediaDetailLayoutRoot({
   const canCollapseSidebar = Boolean(media) && presentation.sidebarCollapsible && showVerticalTabs;
   const effectiveSidebarCollapsed = canCollapseSidebar && sidebarCollapsed;
 
+  const contentRef = useRef<HTMLDivElement>(null);
+  const focusEdit = useRef(false);
+  useMediaDetailLayout({
+    keyboardShortcuts,
+    onEditShortcut: () => {
+      if (!tabs.some((tab) => tab.key === "edit" && !tab.disabled)) return;
+      if (activeTab === "edit" && !effectiveSidebarCollapsed) {
+        focusFirstEditField(contentRef.current);
+        return;
+      }
+      if (effectiveSidebarCollapsed) setSidebarCollapsed(false);
+      focusEdit.current = true;
+    },
+  });
+  useLayoutEffect(() => {
+    if (!focusEdit.current || activeTab !== "edit" || effectiveSidebarCollapsed) return;
+    focusEdit.current = false;
+    focusFirstEditField(contentRef.current);
+  }, [activeTab, effectiveSidebarCollapsed]);
+
   const handleTabChange = (key: string) => {
     onTabChange?.(key);
     if (canCollapseSidebar && effectiveSidebarCollapsed) {
       setSidebarCollapsed(false);
     }
   };
+
+  const handleTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const direction = {
+      ArrowRight: "next",
+      ArrowDown: "next",
+      ArrowLeft: "previous",
+      ArrowUp: "previous",
+      Home: "first",
+      End: "last",
+    } as const;
+    const move = direction[event.key as keyof typeof direction];
+    if (!move) return;
+    const next = moveTabFocus(event.currentTarget, move);
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+    next.click();
+  };
+  const firstEnabledTab =
+    activeTabDefinition && !activeTabDefinition.disabled ? activeTab : tabs.find((tab) => !tab.disabled)?.key;
 
   const tabsNav = showVerticalTabs ? (
     <div className="media-detail-layout-tabs-rail hidden w-11 shrink-0 flex-col border-r border-border bg-background/70 py-2 lg:flex">
@@ -341,38 +387,13 @@ function MediaDetailLayoutRoot({
               key={tab.key}
               type="button"
               role="tab"
+              tabIndex={firstEnabledTab === tab.key ? 0 : -1}
+              onKeyDown={handleTabKey}
               aria-label={typeof tab.count === "number" ? `${tab.label} (${tab.count})` : tab.label}
               aria-selected={isActive}
-              tabIndex={isActive ? 0 : -1}
               disabled={tab.disabled}
               onClick={() => handleTabChange(tab.key)}
               title={tab.label}
-              onKeyDown={(event) => {
-                let nextTab: HTMLButtonElement | null = null;
-                switch (event.key) {
-                  case "ArrowRight":
-                  case "ArrowDown":
-                    nextTab = moveTabFocus(event.currentTarget, "next");
-                    break;
-                  case "ArrowLeft":
-                  case "ArrowUp":
-                    nextTab = moveTabFocus(event.currentTarget, "previous");
-                    break;
-                  case "Home":
-                    nextTab = moveTabFocus(event.currentTarget, "first");
-                    break;
-                  case "End":
-                    nextTab = moveTabFocus(event.currentTarget, "last");
-                    break;
-                  default:
-                    return;
-                }
-                if (!nextTab) return;
-                event.preventDefault();
-                nextTab.focus();
-                if (nextTab.dataset.tabKey) handleTabChange(nextTab.dataset.tabKey);
-              }}
-              data-tab-key={tab.key}
               className={[
                 "group relative mx-1 flex h-8 items-center justify-center rounded-md px-0 text-xs transition-colors",
                 isActive ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground",
@@ -412,6 +433,8 @@ function MediaDetailLayoutRoot({
               key={tab.key}
               type="button"
               role="tab"
+              tabIndex={firstEnabledTab === tab.key ? 0 : -1}
+              onKeyDown={handleTabKey}
               aria-selected={isActive}
               disabled={tab.disabled}
               onClick={() => handleTabChange(tab.key)}
@@ -447,6 +470,8 @@ function MediaDetailLayoutRoot({
               key={tab.key}
               type="button"
               role="tab"
+              tabIndex={firstEnabledTab === tab.key ? 0 : -1}
+              onKeyDown={handleTabKey}
               aria-selected={isActive}
               disabled={tab.disabled}
               onClick={() => handleTabChange(tab.key)}
@@ -545,7 +570,9 @@ function MediaDetailLayoutRoot({
             {engagement ? <EngagementBar {...engagement} className="mt-3" actions={actions} /> : null}
           </div>
           {horizontalTabsNav}
-          <div className="px-4 py-4 sm:pl-7 sm:pr-6 lg:pl-8">{contentNode}</div>
+          <div ref={contentRef} className="px-4 py-4 sm:pl-7 sm:pr-6 lg:pl-8">
+            {contentNode}
+          </div>
         </div>
       </div>
     </div>

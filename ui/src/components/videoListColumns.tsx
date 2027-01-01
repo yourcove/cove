@@ -181,6 +181,7 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
       // toggles selection depending on the current selection state.
       return (
         <button
+          data-result-open
           type="button"
           className="block w-full truncate text-left font-medium text-foreground transition-colors hover:text-accent"
           title={title}

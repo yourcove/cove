@@ -336,6 +336,14 @@ describe("VideoListTable column resizing", () => {
     expect(document.querySelector("[data-resize-handle]")).toBeNull();
   });
 
+  it("resizes with arrows and resets with Enter", () => {
+    const onChange = renderResizable(vi.fn(), { date: 140 });
+    const handle = screen.getByRole("separator", { name: "Resize Date column" });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith({ date: 150 });
+    fireEvent.keyDown(handle, { key: "Enter" });
+    expect(onChange).toHaveBeenLastCalledWith({});
+  });
   it("commits a dragged width once on release and shows it live while dragging", () => {
     const onChange = renderResizable();
     const handle = handleFor("date");

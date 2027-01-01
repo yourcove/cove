@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { videoAlignments, videos } from "../api/client";
 import type { Video, VideoMergeFileHandling } from "../api/types";
@@ -95,6 +96,8 @@ export function VideoMergeEditor({
   };
   // Once the videos are merged, only the primary-file step is left: the review would show stale
   // copies and could merge them again, so the alignment dialog takes its place.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(!aligning, panelRef, onClose, "viewer");
   if (aligning)
     return (
       <VideoAlignmentDialog
@@ -107,6 +110,8 @@ export function VideoMergeEditor({
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 sm:p-3">
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="video-merge-title"

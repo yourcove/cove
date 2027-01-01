@@ -24,6 +24,7 @@ import {
   getRatingMax,
   getRatingPrecision,
   getRatingStep,
+  StarRatingControl,
   useRatingOptions,
 } from "./Rating";
 import { NULL_VALUE_MODIFIERS } from "./filterCriterionState";
@@ -194,10 +195,12 @@ export function NumberEditor({
 }
 
 function RatingStarInput({
+  label,
   displayValue,
   onChangeDisplay,
   step,
 }: {
+  label: string;
   displayValue: number;
   onChangeDisplay: (v: number) => void;
   step: number;
@@ -206,11 +209,18 @@ function RatingStarInput({
   const activeValue = hoverValue ?? displayValue;
 
   return (
-    <div className="flex items-center gap-0.5" onMouseLeave={() => setHoverValue(null)}>
+    <StarRatingControl
+      label={label}
+      value={displayValue}
+      step={step}
+      clearPreview={() => setHoverValue(null)}
+      onChange={onChangeDisplay}
+    >
       {[1, 2, 3, 4, 5].map((star) => (
         <button
           key={star}
           type="button"
+          tabIndex={-1}
           aria-label={`Set rating to ${star}`}
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -247,11 +257,19 @@ function RatingStarInput({
       {hoverValue != null && (
         <span className="text-xs text-secondary ml-1">{hoverValue.toFixed(step < 1 ? 1 : 0)}</span>
       )}
-    </div>
+    </StarRatingControl>
   );
 }
 
-function RatingFilterInput({ rawValue, onChangeRaw }: { rawValue: number; onChangeRaw: (v: number) => void }) {
+function RatingFilterInput({
+  label,
+  rawValue,
+  onChangeRaw,
+}: {
+  label: string;
+  rawValue: number;
+  onChangeRaw: (v: number) => void;
+}) {
   const options = useRatingOptions();
   const displayValue = convertToRatingFormat(rawValue || undefined, options) ?? 0;
   const max = getRatingMax(options);
@@ -266,6 +284,7 @@ function RatingFilterInput({ rawValue, onChangeRaw }: { rawValue: number; onChan
     return (
       <div className="flex items-center gap-2">
         <RatingStarInput
+          label={label}
           displayValue={displayValue}
           onChangeDisplay={setDisplay}
           step={getRatingPrecision(options.starPrecision)}
@@ -278,6 +297,7 @@ function RatingFilterInput({ rawValue, onChangeRaw }: { rawValue: number; onChan
   return (
     <input
       type="number"
+      aria-label={label}
       value={displayValue || ""}
       min={0}
       max={max}
@@ -313,11 +333,19 @@ export function RatingFilterEditor({
       <ModifierSelector modifiers={modifiers} selected={modifier} onSelect={(m) => update({ modifier: m })} />
       {!isNull && (
         <div className="space-y-2">
-          <RatingFilterInput rawValue={value?.value ?? 0} onChangeRaw={(v) => update({ value: v })} />
+          <RatingFilterInput
+            label={isBetween ? "Minimum rating" : "Rating"}
+            rawValue={value?.value ?? 0}
+            onChangeRaw={(v) => update({ value: v })}
+          />
           {isBetween && (
             <>
               <span className="text-xs text-muted">and</span>
-              <RatingFilterInput rawValue={value?.value2 ?? 0} onChangeRaw={(v) => update({ value2: v })} />
+              <RatingFilterInput
+                label="Maximum rating"
+                rawValue={value?.value2 ?? 0}
+                onChangeRaw={(v) => update({ value2: v })}
+              />
             </>
           )}
         </div>

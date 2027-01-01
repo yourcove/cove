@@ -1,5 +1,6 @@
 import { CARD_CONTROL_VISIBILITY } from "./cardControls";
 import { createRouteLinkProps } from "./cardNavigation";
+import { imagePreviewShortcut } from "../keyboard/resultNavigation";
 import type { Route } from "../router/location";
 import { createContext, useContext, type MouseEventHandler, type ReactNode } from "react";
 import { toggleOptionsFromEvent, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
@@ -23,6 +24,7 @@ function syncTooltipFromCard(link: HTMLAnchorElement, x: number, y: number) {
 export function RouteCardLinkOverlay({
   route,
   onClick,
+  onPreview,
   label,
   disabled,
   selectionSafeZone,
@@ -31,6 +33,7 @@ export function RouteCardLinkOverlay({
 }: {
   route: Route;
   onClick: () => void;
+  onPreview?: () => void;
   label: string;
   disabled?: boolean;
   selectionSafeZone?: boolean;
@@ -46,6 +49,8 @@ export function RouteCardLinkOverlay({
   return (
     <a
       {...linkProps}
+      {...imagePreviewShortcut(onPreview)}
+      data-result-open
       aria-label={label}
       onMouseMove={(event) => {
         syncTooltipFromCard(event.currentTarget, event.clientX, event.clientY);
@@ -92,6 +97,7 @@ export function CardSelectionToggle({
       <button
         type="button"
         aria-label={selected ? `Deselect ${label}` : `Select ${label}`}
+        data-result-select
         aria-pressed={selected}
         onClick={(event) => {
           event.preventDefault();
