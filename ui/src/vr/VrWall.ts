@@ -25,6 +25,8 @@ import {
   nextFilterChoice,
   vrListChoices,
   WALL_FILTERS,
+  WALL_SORTS,
+  wallSort,
   withWallFilters,
   type VrListChoice,
   type VrListSource,
@@ -136,6 +138,7 @@ type Action =
   | { kind: "page"; delta: number }
   | { kind: "stereo" }
   | { kind: "showing" }
+  | { kind: "sort" }
   | { kind: "filter"; key: keyof WallFilterChoice }
   | { kind: "items"; delta: number }
   | { kind: "size"; delta: number }
@@ -359,6 +362,9 @@ export class VrWall {
   private showingId = readText(SHOWING_KEY) ?? (readFlag(SHOW_FLAT_KEY, false) ? "all" : "vr");
   /** All at "any" each time, so that a forgotten filter never hides videos. */
   private filters: WallFilterChoice = {};
+  /** Where in {@link WALL_SORTS} the order is; null for the browser's. */
+  private sortIndex: number | null = null;
+  private sortSeed = 0;
   private countIndex = readChoice(COUNT_KEY, PAGE_COUNTS, DEFAULT_COUNT);
   private sizeIndex = readChoice(
     CARD_SIZE_KEY,
@@ -851,6 +857,15 @@ export class VrWall {
         void this.loadPage(1, true);
         break;
       }
+      case "sort": {
+        const next = this.sortIndex == null ? 0 : this.sortIndex + 1;
+        this.sortIndex = next < WALL_SORTS.length ? next : null;
+        // A new order each time random is chosen.
+        this.sortSeed = Math.floor(Math.random() * 1_000_000_000);
+        this.refreshToolbar();
+        void this.loadPage(1, true);
+        break;
+      }
       case "filter":
         this.filters = nextFilterChoice(this.filters, action.key);
         this.refreshToolbar();
@@ -907,6 +922,12 @@ export class VrWall {
         width: 0.5,
         action: { kind: "showing" },
         accent: this.showing.id !== "vr",
+      },
+      {
+        label: `Sort: ${this.sortIndex == null ? "as in browser" : WALL_SORTS[this.sortIndex]!.label}`,
+        width: 0.56,
+        action: { kind: "sort" },
+        accent: this.sortIndex != null,
       },
     ];
     const filters: Button[] = WALL_FILTERS.map(({ key, label, width, options }) => {
@@ -1066,7 +1087,12 @@ export class VrWall {
     const source = this.source;
     const size = this.pageSize;
     try {
-      const result = await source.fetchPage(page, size, withWallFilters(this.showing.narrow, this.filters));
+      const result = await source.fetchPage(
+        page,
+        size,
+        withWallFilters(this.showing.narrow, this.filters),
+        wallSort(this.sortIndex, this.sortSeed),
+      );
       // The list or its filters changed while this page was on its way; whatever replaced it is loading its own.
       if (this.disposed || this.source !== source || load !== this.loads) return;
       if (size !== this.pageSize) {

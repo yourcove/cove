@@ -950,10 +950,10 @@ function StudioVideosPanel({
         key: listKey({ ...filter }, objectFilter, studioId, includeSubStudios),
         page: filter.page ?? 1,
         perPage: filter.perPage || 24,
-        fetchPage: (page, perPage, narrow) =>
+        fetchPage: (page, perPage, narrow, sort) =>
           narrow
             ? videos.findFiltered({
-                findFilter: { ...filter, page, perPage },
+                findFilter: { ...filter, ...sort, page, perPage },
                 ...splitFilterExpression(
                   withRequiredSingleId(
                     narrow(objectFilter) as VideoFilterCriteria,
@@ -963,7 +963,7 @@ function StudioVideosPanel({
                   ),
                 ),
               })
-            : queryPage({ ...filter, page, perPage }),
+            : queryPage({ ...filter, ...sort, page, perPage }),
         setPage: (page) => setFilter({ ...filter, page }),
       }}
       aggregateObjectFilter={withRequiredMultiId(

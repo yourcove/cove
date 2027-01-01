@@ -12,6 +12,7 @@ import {
   registerVrListChoice,
   vrListChoices,
   vrOnlyFilter,
+  wallSort,
   withWallFilters,
   type VrListSource,
   type WallFilterChoice,
@@ -144,6 +145,13 @@ describe("VR wall cards", () => {
       vrProjectionCriterion: { value: "fisheye", modifier: "EQUALS" },
       vrFieldOfViewCriterion: { value: 190, modifier: "EQUALS" },
     });
+  });
+
+  it("replaces the browser's whole sort, and seeds only the random one", () => {
+    expect(wallSort(null, 7)).toBeNull();
+    const browser = { sort: "title", sorts: [{ key: "title", direction: "asc" as const }], seed: 3, q: "beach" };
+    expect({ ...browser, ...wallSort(0, 7) }).toEqual({ sort: "created_at", direction: "desc", q: "beach" });
+    expect(wallSort(5, 7)).toMatchObject({ sort: "random", seed: 7 });
   });
 
   it("names resolutions by the larger side", () => {

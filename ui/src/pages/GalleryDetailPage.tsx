@@ -726,15 +726,15 @@ function GalleryVideosPanel({ galleryId, onNavigate }: { galleryId: number; onNa
         key: listKey({ ...filter }, objectFilter, galleryId),
         page: filter.page ?? 1,
         perPage: filter.perPage || 24,
-        fetchPage: (page, perPage, narrow) =>
+        fetchPage: (page, perPage, narrow, sort) =>
           narrow
             ? videos.findFiltered({
-                findFilter: { ...filter, page, perPage },
+                findFilter: { ...filter, ...sort, page, perPage },
                 ...splitFilterExpression(
                   withRequiredMultiId(narrow(objectFilter) as VideoFilterCriteria, "galleriesCriterion", galleryId),
                 ),
               })
-            : queryPage({ ...filter, page, perPage }),
+            : queryPage({ ...filter, ...sort, page, perPage }),
         setPage: (page) => setFilter({ ...filter, page }),
       }}
       aggregateObjectFilter={withRequiredMultiId(objectFilter, "galleriesCriterion", galleryId)}

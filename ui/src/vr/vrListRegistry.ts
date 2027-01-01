@@ -1,6 +1,7 @@
 import type {
   CriterionModifier,
   ExtensionFilterCriterion,
+  FindFilter,
   PaginatedResponse,
   Video,
   VideoFilterCriteria,
@@ -23,8 +24,13 @@ export interface VrListSource {
   /** The list's current page and page size, so the wall starts near where the browser is. */
   page: number;
   perPage: number;
-  /** Fetches a page exactly as the browser's list would, or with its video filter narrowed when asked. */
-  fetchPage: (page: number, perPage: number, narrow: NarrowFilter | null) => Promise<PaginatedResponse<Video>>;
+  /** Fetches a page exactly as the browser's list would, or narrowed or in another order when asked. */
+  fetchPage: (
+    page: number,
+    perPage: number,
+    narrow: NarrowFilter | null,
+    sort: WallSort | null,
+  ) => Promise<PaginatedResponse<Video>>;
   /** Moves the browser's list to the page the headset moved to. */
   setPage?: (page: number) => void;
 }
@@ -110,6 +116,27 @@ export function vrOnlyFilter<T extends Record<string, unknown>>(
   objectFilter: T,
 ): T & { isVrCriterion: { value: boolean } } {
   return { ...objectFilter, isVrCriterion: { value: true } };
+}
+
+/** Replaces the browser's whole sort, so `sorts` is there to clear a sort by several things. */
+export type WallSort = Pick<FindFilter, "sort" | "direction" | "sorts" | "seed">;
+
+/** What the wall's Sort button goes through after the browser's own order. */
+export const WALL_SORTS: readonly { label: string; sort: string; direction: "asc" | "desc" }[] = [
+  { label: "newest", sort: "created_at", direction: "desc" },
+  { label: "release date", sort: "date", direction: "desc" },
+  { label: "rating", sort: "rating", direction: "desc" },
+  { label: "last played", sort: "last_played_at", direction: "desc" },
+  { label: "longest", sort: "duration", direction: "desc" },
+  { label: "random", sort: "random", direction: "asc" },
+];
+
+/** The sort at this place in {@link WALL_SORTS}, or null for the browser's. `seed` keeps random pages in step. */
+export function wallSort(index: number | null, seed: number): WallSort | null {
+  const chosen = index == null ? undefined : WALL_SORTS[index];
+  if (!chosen) return null;
+  const { sort, direction } = chosen;
+  return { sort, direction, sorts: undefined, seed: sort === "random" ? seed : undefined };
 }
 
 interface WallFilterOption {

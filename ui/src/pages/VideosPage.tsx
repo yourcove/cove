@@ -574,14 +574,14 @@ export function VideosPage({ onNavigate }: Props) {
             key: listKey({ ...filter }, backendObjectFilter, filterExpression ?? null),
             page: filter.page ?? 1,
             perPage: filter.perPage || 40,
-            fetchPage: (page, perPage, narrow) =>
+            fetchPage: (page, perPage, narrow, sort) =>
               hasObjectFilter || narrow
                 ? videos.findFiltered({
-                    findFilter: { ...filter, page, perPage },
+                    findFilter: { ...filter, ...sort, page, perPage },
                     objectFilter: (narrow ? narrow(backendObjectFilter) : backendObjectFilter) as VideoFilterCriteria,
                     filterExpression,
                   })
-                : videos.find({ ...filter, page, perPage }),
+                : videos.find({ ...filter, ...sort, page, perPage }),
             setPage: (page) => setFilter({ ...filter, page }),
           },
     [backendObjectFilter, filter, filterExpression, hasObjectFilter, setFilter, visualSearchActive],
