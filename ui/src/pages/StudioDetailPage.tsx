@@ -578,7 +578,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
           className="mt-6"
         />
         {activeTab !== "studios" && (
-          <div className="mx-auto mt-4 max-w-7xl px-4">
+          <div className="mt-4 px-4">
             <HierarchyContentToggle
               checked={includeSubStudios}
               label="Include sub-studio content"

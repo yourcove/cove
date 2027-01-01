@@ -520,7 +520,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
           activeTab={activeTab}
           onTabChange={(key) => setActiveTab(key as TabKey)}
         />
-        <div className="mx-auto mt-4 max-w-7xl px-4">
+        <div className="mt-4 px-4">
           <HierarchyContentToggle
             checked={includeSubTags}
             label="Include sub-tag content"
