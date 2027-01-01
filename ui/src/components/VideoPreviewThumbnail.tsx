@@ -1,4 +1,3 @@
-import { Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { entityImages, videos } from "../api/client";
 import type { Video } from "../api/types";
@@ -163,12 +162,12 @@ export function VideoPreviewThumbnail({
   const [failedPreview, setFailedPreview] = useState<number | null>(null);
   const thumbnail = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  const [override, setOverride] = useState<"shift" | "button" | null>(null);
+  const [shiftHeld, setShiftHeld] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const canHover = window.matchMedia?.("(hover: hover) and (pointer: fine)").matches !== false;
   const enabled = canHover && (streamFallback || originalPreview);
   const streaming =
-    enabled && anchor != null && !dismissed && (override != null || (streamFallback && failedPreview === video.id));
+    enabled && anchor != null && !dismissed && (shiftHeld || (streamFallback && failedPreview === video.id));
 
   useEffect(() => {
     const element = thumbnail.current;
@@ -177,12 +176,12 @@ export function VideoPreviewThumbnail({
     const root = element.closest<HTMLElement>(".video-card") ?? element;
     function enter(event: globalThis.MouseEvent) {
       setAnchor(thumbnail.current!.getBoundingClientRect());
-      if (event.shiftKey) setOverride("shift");
+      setShiftHeld(event.shiftKey);
     }
     function leave() {
       setDismissed(false);
       setAnchor(null);
-      setOverride(null);
+      setShiftHeld(false);
     }
     root.addEventListener("mouseenter", enter);
     root.addEventListener("mouseleave", leave);
@@ -197,16 +196,15 @@ export function VideoPreviewThumbnail({
     if (!anchor) return;
     function key(event: KeyboardEvent) {
       if (event.key === "Shift" && event.type === "keydown" && !event.repeat) setDismissed(false);
-      if (event.key === "Shift")
-        setOverride((previous) => (previous === "button" ? previous : event.type === "keydown" ? "shift" : null));
+      if (event.key === "Shift") setShiftHeld(event.type === "keydown");
       if (event.key === "Escape") {
         setDismissed(true);
-        setOverride(null);
+        setShiftHeld(false);
       }
     }
     function reset() {
       setDismissed(false);
-      setOverride(null);
+      setShiftHeld(false);
       setAnchor(null);
     }
     window.addEventListener("keydown", key);
@@ -313,31 +311,6 @@ export function VideoPreviewThumbnail({
           />
         )}
       />
-      {enabled && (
-        <button
-          type="button"
-          title="Preview original video (Shift + Hover)"
-          aria-label="Preview original video"
-          aria-expanded={streaming}
-          onBlur={() => {
-            if (!thumbnail.current?.matches(":hover")) {
-              setDismissed(false);
-              setAnchor(null);
-              setOverride(null);
-            }
-          }}
-          className={`absolute z-10 rounded bg-black/70 p-1 text-white hover:bg-black/90 focus-visible:opacity-100 ${surface === "card" ? "bottom-1 left-8" : "top-1 left-1"} ${anchor ? "" : "opacity-0"}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            event.preventDefault();
-            setAnchor(thumbnail.current!.getBoundingClientRect());
-            setDismissed(false);
-            setOverride("button");
-          }}
-        >
-          <Maximize2 size={15} />
-        </button>
-      )}
       {streaming && (
         <OriginalPreview
           key={video.id}

@@ -66,6 +66,7 @@ describe("VideoPreviewThumbnail", () => {
     const card = container.firstElementChild!;
     const original = () => container.querySelector('video[src="/stream/42"]');
     fireEvent.mouseEnter(card);
+    expect(screen.queryByRole("button", { name: /Preview original video/ })).toBeNull();
     expect(original()).toBeNull();
     fireEvent.keyDown(window, { key: "Shift" });
     expect(original()).toBeTruthy();
@@ -74,6 +75,7 @@ describe("VideoPreviewThumbnail", () => {
     fireEvent.mouseLeave(card);
     fireEvent.error(container.querySelector(".video-card-preview-video")!);
     fireEvent.mouseEnter(card);
+    expect(screen.queryByRole("button", { name: /Preview original video/ })).toBeNull();
     expect(original()).toBeNull();
     fireEvent.mouseLeave(card);
     fireEvent.mouseEnter(card, { shiftKey: true });
@@ -82,7 +84,7 @@ describe("VideoPreviewThumbnail", () => {
     expect(original()).toBeNull();
   });
 
-  it("opens the original by button without activating the card", () => {
+  it("keeps Research controls uncluttered and dismisses playback with Escape", () => {
     const open = vi.fn();
     const { container } = render(
       <div onClick={open}>
@@ -91,7 +93,8 @@ describe("VideoPreviewThumbnail", () => {
     );
     const thumbnail = container.querySelector(".video-card-preview")!;
     fireEvent.mouseEnter(thumbnail);
-    fireEvent.click(screen.getByRole("button", { name: /Preview original video/ }));
+    expect(screen.queryByRole("button", { name: /Preview original video/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "Shift" });
     expect(container.querySelector('video[src="/stream/42"]')).toBeTruthy();
     expect(open).not.toHaveBeenCalled();
     fireEvent.error(container.querySelector(".video-card-preview-video")!);
