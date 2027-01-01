@@ -31,7 +31,14 @@ import {
   type ViewerControls,
 } from "./playbackPanel";
 import { SUBTITLE_HEIGHT, SUBTITLE_WIDTH, Subtitles } from "./subtitles";
-import { CAMERA_HALF_SPACING, createCentreSampler, NO_ALIGNMENT, solveNearness, StereoFocus } from "./stereoFocus";
+import {
+  CAMERA_HALF_SPACING,
+  createCentreSampler,
+  NO_ALIGNMENT,
+  placeWatched,
+  solveNearness,
+  StereoFocus,
+} from "./stereoFocus";
 
 export { formatTime } from "./playbackPanel";
 export { registerImmersiveAddon } from "./immersiveAddons";
@@ -561,17 +568,11 @@ export async function playVideoInSession(
       case "speed":
         controls?.speed?.next();
         break;
-      case "loop":
-        controls?.loop?.next();
-        break;
-      case "segment":
-        panel?.markSegment();
-        break;
       case "subtitles":
         subtitles?.next();
         break;
       case "focus":
-        settings.setFocus(!settings.focus);
+        settings.nextFocus();
         break;
       case "sharpness":
         settings.nextSharpness();
@@ -1255,6 +1256,7 @@ uniform vec3 u_eyeOffset;   // this eye from the middle of the head, video axes,
 uniform float u_cameraX;    // the lens that filmed this eye's picture, likewise
 uniform float u_sharpen;    // how much fine detail is brought out; 0 when off
 uniform vec3 u_turn;        // small rotation (axis times radians) that straightens a crooked camera
+uniform float u_hold;       // radians to move the picture sideways, level with both lenses
 uniform mat3 u_orientation; // world to video: the video's centre sits where the viewer looked at the start
 const float PI = 3.141592653589793;
 
@@ -1273,6 +1275,10 @@ void main() {
   dir = u_eyeOffset + dir * (sqrt(along * along + 1.0 - dot(u_eyeOffset, u_eyeOffset)) - along);
   dir = normalize(dir - vec3(u_cameraX, 0.0, 0.0));
   dir = normalize(dir + cross(u_turn, dir));
+  if (u_hold != 0.0) {
+    float side = asin(clamp(dir.x, -1.0, 1.0)) + u_hold;
+    dir = vec3(sin(side), normalize(dir.yz) * cos(side));
+  }
   vec2 uv;
   if (u_projection == 2) {
     // A screen on the plane z = -1 in the video's frame, u_screenHalfWidth wide each side of centre.
@@ -1395,6 +1401,7 @@ function linkPicture(
     eyeOffset: gl.getUniformLocation(program, "u_eyeOffset"),
     cameraX: gl.getUniformLocation(program, "u_cameraX"),
     turn: gl.getUniformLocation(program, "u_turn"),
+    hold: gl.getUniformLocation(program, "u_hold"),
     sharpen: gl.getUniformLocation(program, "u_sharpen"),
     orientation: gl.getUniformLocation(program, "u_orientation"),
     screenHalfWidth: gl.getUniformLocation(program, "u_screenHalfWidth"),
@@ -1685,20 +1692,28 @@ function createWebGlRenderer(
       if (sampler) {
         const now = performance.now();
         const reading = sampler.collect();
-        if (reading?.match) {
-          if (reading.calibrating) focus.calibration.add(reading.match, reading.gaze);
-          else focus.measured(solveNearness(reading.match, reading.gaze, cameraHalfSpacing));
+        if (reading?.calibrating) {
+          if (reading.match) focus.calibration.add(reading.match, reading.gaze);
+        } else if (reading) {
+          const { match, gaze, wider } = reading;
+          focus.measured(match && solveNearness(match, gaze, cameraHalfSpacing), wider);
         }
-        if (settings.focus && sampler.due(now)) {
+        if (settings.focus !== "off" && sampler.due(now)) {
           gl.uniformMatrix3fv(uniforms.orientation, false, LEVEL_ORIENTATION);
           gl.uniform3f(uniforms.eyeOffset, 0, 0, 0);
           gl.uniform1f(uniforms.cameraX, 0);
+          gl.uniform1f(uniforms.hold, 0);
           gl.uniform1f(uniforms.sharpen, 0);
           // The lenses are measured in the picture as filmed; what is being watched, with their turn taken out.
           const lensGaze = focus.nextCalibrationGaze(video.currentTime);
           const [turnX, turnY, turnZ] = lensGaze ? [0, 0, 0] : zoomedTurn(focus.current.turn, settings.zoom);
           if (lensGaze) gl.uniform1f(uniforms.zoom, 1);
-          sampler.start(now, lensGaze ?? headDirection(pose.views, orientation), lensGaze != null, (eye, inverse) => {
+          const look = {
+            gaze: lensGaze ?? headDirection(pose.views, orientation),
+            calibrating: lensGaze != null,
+            wider: lensGaze == null && focus.wider,
+          };
+          sampler.start(now, look, (eye, inverse) => {
             const side = eye === 1 ? 1 : -1;
             gl.uniform3f(uniforms.turn, -side * turnX, -side * turnY, -side * turnZ);
             gl.uniformMatrix4fv(uniforms.inverse, false, inverse);
@@ -1711,20 +1726,29 @@ function createWebGlRenderer(
           gl.uniform1f(uniforms.sharpen, sharpen);
         }
         focus.advance(now);
-        if (settings.focus) alignment = focus.current;
+        if (settings.focus !== "off") alignment = focus.current;
       }
+      const turn = zoomedTurn(alignment.turn, settings.zoom);
+      const zoomed = { nearness: alignment.nearness, turn, hold: alignment.hold * settings.zoom };
+      const watched = headDirection(pose.views, orientation);
       for (const view of pose.views) {
         const viewport = targets(view);
         if (!viewport) continue;
         gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
         gl.uniformMatrix4fv(uniforms.inverse, false, inverseViewProjection(view));
         gl.uniform1f(uniforms.eye, view.eye === "right" ? 1 : 0);
-        const { nearness } = alignment;
-        const turn = zoomedTurn(alignment.turn, settings.zoom);
         const offset = eyeOffset(view, pose.views, orientation);
+        const { lens, eyes, hold } = placeWatched(
+          zoomed,
+          watched,
+          cameraHalfSpacing,
+          Math.hypot(...offset) || cameraHalfSpacing,
+          settings.focus === "closeUps",
+        );
         const side = view.eye === "right" ? 1 : -1;
-        gl.uniform3f(uniforms.eyeOffset, offset[0] * nearness, offset[1] * nearness, offset[2] * nearness);
-        gl.uniform1f(uniforms.cameraX, side * cameraHalfSpacing * nearness);
+        gl.uniform3f(uniforms.eyeOffset, offset[0] * eyes, offset[1] * eyes, offset[2] * eyes);
+        gl.uniform1f(uniforms.cameraX, side * lens);
+        gl.uniform1f(uniforms.hold, side * hold);
         gl.uniform3f(uniforms.turn, -side * turn[0], -side * turn[1], -side * turn[2]);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }

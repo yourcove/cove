@@ -265,8 +265,8 @@ export function VideoPlayer({
   vr?: VrDescriptor | null;
   /** Shown on the in-headset timeline during immersive playback. */
   vrTitle?: string;
-  /** What a headset's panel offers to do to the video; speed and looping are the player's own. */
-  vrControls?: Pick<ViewerControls, "favorite" | "rating" | "addSegment">;
+  /** What a headset's panel offers to do to the video; speed is the player's own. */
+  vrControls?: Pick<ViewerControls, "favorite" | "rating">;
   /** Sprite sheet shown as a frame preview while hovering the seek bar. Times are on the media's own timeline. */
   seekPreviewSprites?: VideoSprites | null;
 }) {
@@ -3076,10 +3076,6 @@ export function VideoPlayer({
                   speed: {
                     rate,
                     next: () => changeRate(PLAYBACK_RATES.find((faster) => faster > rate) ?? PLAYBACK_RATES[0]),
-                  },
-                  loop: {
-                    state: abLoop.a == null ? "off" : abLoop.b == null ? "started" : "on",
-                    next: cycleAbLoop,
                   },
                 }}
                 transport={{

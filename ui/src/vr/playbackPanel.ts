@@ -23,8 +23,6 @@ const BUTTON_GAP = 10;
 const ROW_HEIGHT = BUTTON_HEIGHT + BUTTON_GAP;
 const HINT_HEIGHT = 46;
 const STAR_SIZE = 40;
-/** A segment shorter than this was not meant: ending it at once takes the start back. */
-const SHORTEST_SEGMENT_S = 0.5;
 const PREVIEW_HEIGHT = 170;
 
 /** A stretch of the video marked on the timeline. */
@@ -53,10 +51,6 @@ export interface ViewerControls {
   /** In stars out of five, whatever scale the page uses; `step` is the smallest part of a star. */
   rating?: { stars: number; step: number; set: (stars: number | null) => void };
   speed?: { rate: number; next: () => void };
-  /** A stretch played over and over: its start is set first, then its end, then it is cleared. */
-  loop?: { state: "off" | "started" | "on"; next: () => void };
-  /** Saves a stretch of the video, in seconds, as a segment. */
-  addSegment?: (start: number, end: number) => Promise<unknown>;
 }
 
 // ---- Settings ---------------------------------------------------------------------------------------------
@@ -70,6 +64,13 @@ export const SHARPNESS_LEVELS = [
   { label: "off", amount: null },
 ] as const;
 
+const SHARPNESS_OFF = SHARPNESS_LEVELS.findIndex(({ label }) => label === "off");
+
+// In the order the button goes through them; stored by position.
+const FOCUS_MODES = ["off", "full", "closeUps"] as const;
+/** "closeUps" moves the picture away only while what is being watched is close; "full" at any distance. */
+export type FocusMode = (typeof FOCUS_MODES)[number];
+
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 2.0;
 const ZOOM_STEP = 0.1;
@@ -78,13 +79,12 @@ const ZOOM_STEP = 0.1;
 export class PlaybackSettings {
   /** How much closer the scene appears. 1 is the natural size. */
   zoom = clampZoom(readNumber("zoom", 1) || 1);
-  /** Line the pictures up with the viewer's eyes, see {@link StereoFocus}. */
-  focus = readNumber("focus", 1) === 1;
-  /** Index into {@link SHARPNESS_LEVELS}. */
-  sharpness = Math.max(
-    0,
-    SHARPNESS_LEVELS.findIndex((_, index) => index === readNumber("sharpness", 0)),
-  );
+  /** Line the pictures up with the viewer's eyes, see {@link StereoFocus} and {@link FocusMode}. */
+  focus: FocusMode = FOCUS_MODES[readNumber("focus", 1)] ?? "full";
+  /** Index into {@link SHARPNESS_LEVELS}; off until the viewer asks for some. */
+  sharpness = SHARPNESS_LEVELS[readNumber("sharpness", SHARPNESS_OFF)]
+    ? readNumber("sharpness", SHARPNESS_OFF)
+    : SHARPNESS_OFF;
 
   /** Decode the video ahead of time, see `SmoothPlayback`. */
   smooth = readNumber("smooth", 1) === 1;
@@ -104,9 +104,10 @@ export class PlaybackSettings {
     write("zoom", 1);
   }
 
-  setFocus(on: boolean) {
-    this.focus = on;
-    write("focus", on ? 1 : 0);
+  nextFocus() {
+    const next = (FOCUS_MODES.indexOf(this.focus) + 1) % FOCUS_MODES.length;
+    this.focus = FOCUS_MODES[next]!;
+    write("focus", next);
   }
 
   nextSharpness() {
@@ -149,8 +150,6 @@ export type PanelButton =
   | "favorite"
   | "rating"
   | "speed"
-  | "loop"
-  | "segment"
   | "subtitles"
   | AddonButton;
 
@@ -206,9 +205,6 @@ export class PlaybackPanel {
   private seeking: number | null = null;
   private seekTarget: number | null = null;
   private pointer: PanelTarget | null = null;
-  private segmentStart: number | null = null;
-  /** How saving the last segment went, until the next one. */
-  private segmentNote: string | null = null;
   private sheet: { url: string; image: HTMLImageElement } | null = null;
 
   constructor(
@@ -254,25 +250,6 @@ export class PlaybackPanel {
 
   setPointer(target: PanelTarget | null) {
     this.pointer = target;
-  }
-
-  /** Starts a segment here, or ends the one started and saves it. */
-  markSegment() {
-    const add = this.source.controls?.().addSegment;
-    if (!add) return;
-    const now = this.source.currentTime();
-    const start = this.segmentStart;
-    this.segmentNote = null;
-    this.segmentStart = start == null ? now : null;
-    if (start == null || Math.abs(now - start) < SHORTEST_SEGMENT_S) return;
-    this.segmentNote = "Saving…";
-    add(Math.min(start, now), Math.max(start, now)).then(
-      () => (this.segmentNote = "Segment saved"),
-      (error: unknown) => {
-        console.error("The segment could not be saved:", error);
-        this.segmentNote = "Not saved";
-      },
-    );
   }
 
   /** Rates by a spot on the stars; the rating it already has is taken away. */
@@ -327,19 +304,11 @@ export class PlaybackPanel {
   }
 
   private videoButtons(): RowButton[] {
-    const { favorite, rating, speed, loop, addSegment } = this.source.controls?.() ?? {};
+    const { favorite, rating, speed } = this.source.controls?.() ?? {};
     const all: RowButton[] = [];
     if (favorite) all.push({ button: "favorite", label: favorite.on ? "♥" : "♡", width: 76, on: favorite.on });
     if (rating) all.push({ button: "rating", label: String(rating.stars), width: 5 * STAR_SIZE + 24 });
     if (speed) all.push({ button: "speed", label: `Speed: ${speed.rate}×`, width: 186, on: speed.rate !== 1 });
-    if (loop) {
-      const label = { off: "Loop: off", started: "Set loop end", on: "Loop: on" }[loop.state];
-      all.push({ button: "loop", label, width: 184, on: loop.state !== "off" });
-    }
-    if (addSegment) {
-      const label = this.segmentStart != null ? "End segment" : (this.segmentNote ?? "Start segment");
-      all.push({ button: "segment", label, width: 200, on: this.segmentStart != null });
-    }
     const subtitles = this.source.subtitles?.();
     if (subtitles)
       all.push({ button: "subtitles", label: `Subtitles: ${subtitles}`, width: 260, on: subtitles !== "off" });
@@ -350,8 +319,9 @@ export class PlaybackPanel {
     const { settings } = this;
     const all: RowButton[] = [];
     if (this.source.filmedStereo) {
-      const label = `Focus: ${settings.focus ? this.focus.label : "off"}`;
-      all.push({ button: "focus", label, width: 210, on: settings.focus });
+      const label = { off: "Focus: off", full: "Focus: full", closeUps: "Focus: close-ups" }[settings.focus];
+      const on = settings.focus !== "off";
+      all.push({ button: "focus", label: on ? `${label}, ${this.focus.label}` : label, width: 330, on });
     }
     const { label, amount } = SHARPNESS_LEVELS[settings.sharpness];
     all.push({ button: "sharpness", label: `Sharpness: ${label}`, width: 270, on: !!amount });
@@ -423,14 +393,7 @@ export class PlaybackPanel {
       this.seeking == null ? "" : `${this.seeking < 0 ? "◀◀" : "▶▶"} ${formatStep(Math.abs(this.seeking))}   `;
     c.fillText(`${speed}${formatTime(currentTime)} / ${formatTime(duration)}`, PANEL_WIDTH - EDGE, BODY_TOP + 38);
 
-    // The segment being marked grows with the video.
-    const start = this.segmentStart;
-    const marking = {
-      start: Math.min(start ?? 0, currentTime),
-      end: Math.max(start ?? 0, currentTime),
-      colour: "#fff",
-    };
-    this.drawTimeline(c, currentTime, duration, [...(details.marks ?? []), ...(start == null ? [] : [marking])]);
+    this.drawTimeline(c, currentTime, duration, details.marks ?? []);
     for (const button of buttons) {
       const pointed = this.pointer?.kind === "button" && this.pointer.button === button.button;
       roundedRect(c, button.x, button.y, button.width, BUTTON_HEIGHT, 14);

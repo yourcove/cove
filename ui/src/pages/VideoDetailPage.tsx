@@ -1326,14 +1326,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
             setVideoRating(stars == null ? undefined : convertFromRatingFormat(stars * pointsPerStar, ratingOptions)),
         }
       : undefined,
-    addSegment:
-      canWriteSegments && alternateFileId == null
-        ? async (startSec: number, endSec: number) => {
-            await videos.segments.create(id, { startSec, endSec, title: "Marked in VR" });
-            void queryClient.invalidateQueries({ queryKey: ["video", id, "segments"] });
-            void queryClient.invalidateQueries({ queryKey: ["video", id, "resolved-spans"] });
-          }
-        : undefined,
   };
 
   // Below lg the media column stacks above the details, so size the player to the file instead of a

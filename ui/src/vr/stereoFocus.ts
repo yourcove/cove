@@ -13,7 +13,16 @@
  * All vectors are along the video's axes: x right, y up, -z ahead.
  */
 
-import { NARROW_RISE, PATCH_HALF_WIDTH, PATCH_HEIGHT, PATCH_WIDTH, WIDE_RISE, type StereoMatch } from "./stereoMatch";
+import {
+  NARROW_RISE,
+  PATCH_HALF_WIDTH,
+  PATCH_HEIGHT,
+  PATCH_WIDTH,
+  WIDE_RISE,
+  WIDER,
+  WIDER_RISE,
+  type StereoMatch,
+} from "./stereoMatch";
 import type { MatchReply, MatchRequest } from "./stereoMatch.worker";
 
 type Vec3 = readonly [number, number, number];
@@ -36,17 +45,59 @@ export interface Alignment {
   nearness: number;
   /** Turn the left eye's picture lookup by this (axis times radians), and the right eye's by the opposite. */
   turn: Vec3;
+  /** Radians to move each eye's picture back towards the other's, see {@link CameraCalibration.hold}. */
+  hold: number;
 }
 
-export const NO_ALIGNMENT: Alignment = { nearness: 0, turn: [0, 0, 0] };
+export const NO_ALIGNMENT: Alignment = { nearness: 0, turn: [0, 0, 0], hold: 0 };
 
-const MAX_NEARNESS = 6;
+const MAX_NEARNESS = 14;
 
 /** 1 / metres to what was matched along `gaze`, or null looking so far sideways that the lenses line up. */
 export function solveNearness(match: StereoMatch, gaze: Vec3, halfSpacing = CAMERA_HALF_SPACING): number | null {
   const across = gazeAxes(gaze).right[0];
   if (across < 0.35) return null;
   return Math.min(MAX_NEARNESS, Math.max(0, match.across / 2 / (halfSpacing * across)));
+}
+
+/** 1 / metres at which what is being watched along `gaze` is shown, which the hold changes. */
+export function shownNearness({ nearness, hold }: Alignment, gaze: Vec3, halfSpacing: number): number {
+  return Math.max(0, nearness + hold / (halfSpacing * Math.max(0.35, gazeAxes(gaze).right[0])));
+}
+
+// 1 / metres to what is being watched: up to the first "close-ups" shows it as far away as it was filmed, from
+// the second it treats it like "full".
+const NOT_CLOSE = 1.7;
+const CLOSE = 3;
+
+export interface Placement {
+  /** Half the lenses' spacing over the distance to what is being watched. */
+  lens: number;
+  /** What the viewer's eye offsets are multiplied by. */
+  eyes: number;
+  /** See {@link Alignment.hold}. */
+  hold: number;
+}
+
+/**
+ * How to draw what is being watched along `gaze`. Taking out the lenses' turn, and eyes closer together than the
+ * lenses, both move the whole picture away, which eases a close-up. With `onlyCloseUps` anything further keeps
+ * the distance it has without focus, and is still levelled and kept lined up as the head moves.
+ */
+export function placeWatched(
+  alignment: Alignment,
+  gaze: Vec3,
+  lensHalf: number,
+  viewerHalf: number,
+  onlyCloseUps: boolean,
+): Placement {
+  const { nearness, turn } = alignment;
+  const t = Math.min(1, Math.max(0, (nearness - NOT_CLOSE) / (CLOSE - NOT_CLOSE)));
+  const close = onlyCloseUps ? t * t * (3 - 2 * t) : 1;
+  const movedAway = (turn[1] * gaze[2] - turn[2] * gaze[1]) / Math.max(0.35, gazeAxes(gaze).right[0]);
+  const hold = alignment.hold + Math.max(0, movedAway - alignment.hold) * (movedAway > 0 ? 1 - close : 0);
+  const lens = lensHalf * shownNearness({ nearness, turn, hold }, gaze, lensHalf);
+  return { lens, eyes: lens / (viewerHalf + (lensHalf - viewerHalf) * close), hold };
 }
 
 // Where in the picture the lenses' turn is measured, in an order that covers all of it early on.
@@ -87,11 +138,22 @@ const RECENT_SAMPLES = 24;
 const FITTING_BEFORE = 0.5;
 const FITTING_AFTER = 0.75;
 const MISFIT = 3 * SAMPLE_NOISE;
+// What counts as the background: this share of what was seen may be further away, as false matches are.
+const FARTHEST = 0.02;
+// How far apart a background's copies may be brought: as for something 7 m away.
+const BELIEVABLE = (0.5 * Math.PI) / 180;
 
 /** Works out how the two lenses are turned relative to each other from height differences across the video. */
 export class CameraCalibration {
   /** See {@link Alignment.turn}. Zero until there is enough to go by. */
   turn: Vec3 = [0, 0, 0];
+  /**
+   * Taking out the turn also moves the whole picture nearer or further away. That is right only as far as it
+   * leaves the background somewhere believable: past infinity it looks wide and flat, and a background that
+   * was fine as filmed has no need to come nearer. This undoes the rest, never more than the turn did, in
+   * radians for each eye; above 0 brings the picture nearer.
+   */
+  hold = 0;
   private samples: TurnSample[] = [];
   private next = 0;
   private roundStartedAt: number | null = null;
@@ -114,7 +176,13 @@ export class CameraCalibration {
   add(match: StereoMatch, gaze: Vec3) {
     const [x, y, z] = gaze;
     const across = Math.sqrt(1 - x * x);
-    this.samples.push({ factors: [across, (-x * y) / across, (-x * z) / across], rise: match.rise });
+    this.samples.push({
+      factors: [across, (-x * y) / across, (-x * z) / across],
+      rise: match.rise,
+      // The sideways counterpart: how far apart the copies are, and how much a turn about each axis adds.
+      across: match.across / across,
+      spread: [0, z / across ** 2, -y / across ** 2],
+    });
     if (this.samples.length > MAX_SAMPLES) this.samples.shift();
     if (this.samples.length < MIN_SAMPLES) return;
     if (this.samples.length >= 2 * RECENT_SAMPLES) {
@@ -128,6 +196,16 @@ export class CameraCalibration {
       }
     }
     this.turn = solveTurn(this.samples);
+    const distances = this.samples
+      .filter((sample) => fits(sample, this.turn))
+      .map(({ across, spread }) => across - 2 * dot(spread, this.turn))
+      .sort((a, b) => a - b);
+    const farthest = distances[Math.floor(distances.length * FARTHEST)] ?? 0;
+    const pushed = -this.turn[1];
+    this.hold =
+      pushed > 0
+        ? Math.min(pushed, Math.max(0, -farthest / 2))
+        : Math.max(pushed, Math.min(0, (BELIEVABLE - farthest) / 2));
   }
 }
 
@@ -135,10 +213,16 @@ interface TurnSample {
   /** How much a small turn about each axis raises something seen along the sample's gaze. */
   factors: Vec3;
   rise: number;
+  across: number;
+  spread: Vec3;
+}
+
+function fits({ factors, rise }: TurnSample, turn: Vec3): boolean {
+  return Math.abs(rise - 2 * dot(factors, turn)) < MISFIT;
 }
 
 function countFitting(samples: readonly TurnSample[], turn: Vec3): number {
-  return samples.filter(({ factors, rise }) => Math.abs(rise - 2 * dot(factors, turn)) < MISFIT).length;
+  return samples.filter((sample) => fits(sample, turn)).length;
 }
 
 /** Least squares, over and over with less say for what disagrees, so false matches drop out. */
@@ -190,6 +274,8 @@ const FOLLOW_TURN_MS = 1000;
 // A reading this different from the last (1 / metres) needs a second one that agrees: a single one is as
 // likely a false match, and a real cut only waits one more measurement.
 const JUMP = 0.7;
+// Up close the same change in distance is a larger one in nearness.
+const JUMP_SHARE = 0.15;
 
 /** Follows the measurements smoothly, and holds the last good one while there is nothing to go by. */
 export class StereoFocus {
@@ -197,6 +283,9 @@ export class StereoFocus {
   readonly calibration = new CameraCalibration();
   private target = 0;
   private doubted: number | null = null;
+  private known = false;
+  /** The last look found nothing, so the next one should be {@link WIDER}. */
+  wider = false;
   private turns = 0;
   private lastFrame: number | null = null;
 
@@ -206,11 +295,13 @@ export class StereoFocus {
     return this.turns++ % every === 0 ? this.calibration.nextGaze(videoTime) : null;
   }
 
-  measured(reading: number | null) {
+  measured(reading: number | null, wasWider = false) {
+    this.wider = reading == null && !wasWider;
     if (reading == null) return;
-    const close = (other: number) => Math.abs(other - reading) < JUMP;
+    const close = (other: number) => Math.abs(other - reading) < Math.max(JUMP, JUMP_SHARE * reading);
     if (close(this.target) || (this.doubted != null && close(this.doubted))) {
       this.target = reading;
+      this.known = true;
       this.doubted = null;
     } else {
       this.doubted = reading;
@@ -222,7 +313,7 @@ export class StereoFocus {
     const passed = this.lastFrame == null ? 0 : Math.max(0, now - this.lastFrame);
     this.lastFrame = now;
     const ease = (from: number, to: number, ms: number) => from + (to - from) * (1 - Math.exp(-passed / ms));
-    const { nearness, turn } = this.current;
+    const { nearness, turn, hold } = this.current;
     const lenses = this.calibration.turn;
     this.current = {
       nearness: ease(nearness, this.target, FOLLOW_MS),
@@ -231,11 +322,13 @@ export class StereoFocus {
         ease(turn[1], lenses[1], FOLLOW_TURN_MS),
         ease(turn[2], lenses[2], FOLLOW_TURN_MS),
       ],
+      hold: ease(hold, this.calibration.hold, FOLLOW_TURN_MS),
     };
   }
 
   /** For the in-headset strip, rounded so that it does not flicker. */
   get label(): string {
+    if (!this.known) return "…";
     const { nearness } = this.current;
     if (nearness < 0.4) return "far";
     return nearness > 1 ? `${Math.round(20 / nearness) * 5} cm` : `${(1 / nearness).toFixed(1)} m`;
@@ -271,7 +364,7 @@ export function createCentreSampler(gl: WebGL2RenderingContext) {
   // each time or a COPY usage, which are quiet.
   gl.bufferData(gl.PIXEL_PACK_BUFFER, pixels.length, gl.STREAM_READ);
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-  type Measurement = { gaze: Vec3; calibrating: boolean };
+  type Measurement = { gaze: Vec3; calibrating: boolean; wider: boolean };
   let drawn: (Measurement & { fence: WebGLSync }) | null = null;
   let matching: Measurement | null = null;
   let finished: (Measurement & { match: StereoMatch | null }) | null = null;
@@ -279,7 +372,9 @@ export function createCentreSampler(gl: WebGL2RenderingContext) {
   const worker = new Worker(new URL("./stereoMatch.worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = ({ data }: MessageEvent<MatchReply>) => {
     pixels = data.pixels;
-    if (matching) finished = { ...matching, match: data.match };
+    const scale = matching?.wider ? WIDER : 1;
+    const match = data.match && { across: data.match.across * scale, rise: data.match.rise * scale };
+    if (matching) finished = { ...matching, match };
     matching = null;
   };
 
@@ -293,9 +388,10 @@ export function createCentreSampler(gl: WebGL2RenderingContext) {
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, packBuffer);
           gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-          matching = { gaze: drawn.gaze, calibrating: drawn.calibrating };
+          const { gaze, calibrating, wider } = drawn;
+          matching = { gaze, calibrating, wider };
           drawn = null;
-          const request: MatchRequest = { pixels, maxRise: matching.calibrating ? WIDE_RISE : NARROW_RISE };
+          const request: MatchRequest = { pixels, maxRise: calibrating ? WIDE_RISE : wider ? WIDER_RISE : NARROW_RISE };
           worker.postMessage(request, [pixels.buffer]);
         }
       }
@@ -310,10 +406,11 @@ export function createCentreSampler(gl: WebGL2RenderingContext) {
      * Starts a measurement along `gaze`. `draw` draws one eye's picture through the given inverse
      * view-projection. Leaves this sampler's texture and framebuffer bound.
      */
-    start(now: number, gaze: Vec3, calibrating: boolean, draw: (eye: 0 | 1, inverse: Float32Array) => void) {
+    start(now: number, { gaze, calibrating, wider }: Measurement, draw: (eye: 0 | 1, inverse: Float32Array) => void) {
       lastAt = now;
       const { right, up } = gazeAxes(gaze);
-      const [w, h] = [PATCH_HALF_WIDTH, (PATCH_HALF_WIDTH * PATCH_HEIGHT) / PATCH_WIDTH];
+      const w = PATCH_HALF_WIDTH * (wider ? WIDER : 1);
+      const h = (w * PATCH_HEIGHT) / PATCH_WIDTH;
       const inverse = new Float32Array([
         right[0] * w,
         right[1] * w,
@@ -345,7 +442,7 @@ export function createCentreSampler(gl: WebGL2RenderingContext) {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
-      if (fence) drawn = { fence, gaze, calibrating };
+      if (fence) drawn = { fence, gaze, calibrating, wider };
     },
     dispose() {
       worker.terminate();

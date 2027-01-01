@@ -108,46 +108,35 @@ describe("VR playback panel", () => {
     expect(target.open).toBe(true);
   });
 
-  it("cycles the sharpness through off, which takes away even the automatic part", () => {
+  it("starts with sharpness off, which takes away even the automatic part", () => {
     const settings = new PlaybackSettings();
     const seen = SHARPNESS_LEVELS.map(() => {
       settings.nextSharpness();
       return SHARPNESS_LEVELS[settings.sharpness].label;
     });
-    expect(seen).toEqual(["high", "extra high", "off", "auto"]);
+    expect(seen).toEqual(["auto", "high", "extra high", "off"]);
     expect(SHARPNESS_LEVELS.find(({ label }) => label === "off")!.amount).toBeNull();
   });
 
   it("offers what can be done to the video in a row above, and only what is given", () => {
-    const add = vi.fn().mockResolvedValue(undefined);
     const set = vi.fn();
-    let time = 10;
     const target = new PlaybackPanel(
       {
         paused: () => false,
-        currentTime: () => time,
+        currentTime: () => 0,
         duration: () => 100,
         filmedStereo: false,
         backHint: () => "B",
         controls: () => ({
           rating: { stars: 3, step: 0.5, set },
           speed: { rate: 1, next: () => {} },
-          addSegment: add,
         }),
         subtitles: () => null,
       },
       new PlaybackSettings(),
       new StereoFocus(),
     );
-    expect(buttonsOf(target)).toEqual(["rating", "speed", "segment"]);
-
-    target.markSegment();
-    time = 4;
-    target.markSegment(); // ended before its start, after seeking back
-    expect(add).toHaveBeenCalledExactlyOnceWith(4, 10);
-    target.markSegment();
-    target.markSegment(); // ended at once: never mind
-    expect(add).toHaveBeenCalledOnce();
+    expect(buttonsOf(target)).toEqual(["rating", "speed"]);
 
     target.rateAt(0.99);
     expect(set).toHaveBeenLastCalledWith(5);
@@ -174,11 +163,11 @@ describe("VR playback panel", () => {
 
   it("remembers the settings and keeps the zoom in range", () => {
     const settings = new PlaybackSettings();
-    expect([settings.focus, settings.sharpness, settings.zoom]).toEqual([true, 0, 1]);
-    settings.setFocus(false);
+    expect([settings.focus, settings.sharpness, settings.zoom]).toEqual(["full", 3, 1]);
+    settings.nextFocus();
     settings.nextSharpness();
     for (let i = 0; i < 30; i++) settings.stepZoom(1);
     const again = new PlaybackSettings();
-    expect([again.focus, again.sharpness, again.zoom]).toEqual([false, 1, 2]);
+    expect([again.focus, again.sharpness, again.zoom]).toEqual(["closeUps", 0, 2]);
   });
 });

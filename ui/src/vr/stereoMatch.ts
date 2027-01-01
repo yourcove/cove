@@ -18,6 +18,12 @@ const MAX_SHIFT = 80;
 /** How uneven the copies may be: before the lenses' turn is known, and once it is taken out. */
 export const WIDE_RISE = 8;
 export const NARROW_RISE = 2;
+/**
+ * Something closer than about 15 cm is further apart than is searched. When nothing is found, a picture this many
+ * times wider is tried, in which the copies are as many times closer together.
+ */
+export const WIDER = 2;
+export const WIDER_RISE = 4;
 // Only detail this fine is compared. Soft shading looks alike in too many places.
 const DETAIL_HALF = 6;
 // Below these a match is not trusted: plain walls and repeating patterns.

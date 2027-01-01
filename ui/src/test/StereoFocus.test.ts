@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { CAMERA_HALF_SPACING, CameraCalibration, gazeAxes, solveNearness, StereoFocus } from "../vr/stereoFocus";
+import {
+  CAMERA_HALF_SPACING,
+  CameraCalibration,
+  gazeAxes,
+  placeWatched,
+  shownNearness,
+  solveNearness,
+  StereoFocus,
+} from "../vr/stereoFocus";
 import { matchCentre, PATCH_HALF_WIDTH, PATCH_HEIGHT, PATCH_WIDTH, WIDE_RISE } from "../vr/stereoMatch";
 
 const PIXEL = (2 * PATCH_HALF_WIDTH) / PATCH_WIDTH;
@@ -85,6 +93,71 @@ describe("stereo focus", () => {
     expect(measured).toBe(20);
     expect(calibration.nextGaze(5)).toBeNull();
     expect(calibration.nextGaze(6)).not.toBeNull();
+  });
+
+  it("takes out the lenses' turn only as far as the background stays believable", () => {
+    // The turn moves everything 0.02 away or nearer. Half of what is seen is close, half is the background.
+    const holdFor = (background: number, push = -0.01) => {
+      const calibration = new CameraCalibration();
+      for (let i = 0; i < 80; i++) {
+        const gaze = calibration.nextGaze(i)!;
+        const { right, up } = gazeAxes(gaze);
+        const moved = [push * gaze[2], 0, -push * gaze[0]];
+        const along = (axis: readonly number[]) => 2 * (moved[0] * axis[0] + moved[2] * axis[2]);
+        const filmed = (i % 2 ? 0.1 : background) * right[0];
+        calibration.add({ across: filmed + along(right), rise: along(up) }, gaze);
+      }
+      return calibration.hold;
+    };
+    expect(holdFor(0.01)).toBe(0); // believable, so the whole turn is taken out
+    expect(holdFor(-0.012)).toBeCloseTo(0.006, 3);
+    expect(holdFor(-0.05)).toBeCloseTo(0.01, 3); // never nearer than it was filmed
+    // A turn that brings things nearer: needed in full, in part, and not at all.
+    expect(holdFor(0.005, 0.01)).toBe(0);
+    expect(holdFor(0.02, 0.01)).toBeCloseTo(-0.0056, 3);
+    expect(holdFor(0.05, 0.01)).toBeCloseTo(-0.01, 3);
+  });
+
+  it("shows what is watched nearer by what was held back", () => {
+    const ahead = [0, 0, -1] as const;
+    const alignment = { nearness: 1, turn: [0, 0, 0] as const, hold: CAMERA_HALF_SPACING };
+    expect(shownNearness(alignment, ahead, CAMERA_HALF_SPACING)).toBeCloseTo(2);
+    expect(shownNearness({ ...alignment, hold: -1 }, ahead, CAMERA_HALF_SPACING)).toBe(0);
+    expect(shownNearness({ ...alignment, hold: 0 }, ahead, CAMERA_HALF_SPACING)).toBe(1);
+  });
+
+  it("looks wider once when nothing is found, and says when it knows no distance yet", () => {
+    const focus = new StereoFocus();
+    expect(focus.label).toBe("…");
+    focus.measured(null);
+    expect(focus.wider).toBe(true);
+    focus.measured(null, true);
+    expect(focus.wider).toBe(false);
+    // Something 8 cm away, whose readings differ more than those of something further would.
+    focus.measured(null);
+    focus.measured(12, true);
+    focus.measured(13, true);
+    for (let now = 0; now < 2000; now += 11) focus.advance(now);
+    expect(focus.label).toBe("10 cm");
+  });
+
+  it("can move only close-ups away, and leave the rest where it was filmed", () => {
+    const ahead = [0, 0, -1] as const;
+    const away = 0.01; // the lenses' turn moves each eye's picture out by this
+    const full = { turn: [0, -away, 0] as const, hold: 0.004 };
+    const place = (nearness: number, viewerHalf: number, onlyCloseUps: boolean) =>
+      placeWatched({ ...full, nearness }, ahead, CAMERA_HALF_SPACING, viewerHalf, onlyCloseUps);
+    for (const viewerHalf of [0.03, 0.035]) {
+      // How much nearer than as filmed it appears to a level head, in radians for each eye.
+      const { lens, eyes, hold } = place(1, viewerHalf, true);
+      expect(eyes * viewerHalf - lens + hold - away).toBeCloseTo(0);
+      // A close-up is placed just as "full" places it, and "full" is the same at every distance.
+      expect(place(4, viewerHalf, true)).toEqual(place(4, viewerHalf, false));
+    }
+    expect(place(1, 0.03, false).hold).toBe(0.004);
+    // Pulling a background back from past infinity is kept at any distance.
+    const pulled = { nearness: 1, turn: [0, 0.01, 0] as const, hold: -0.004 };
+    expect(placeWatched(pulled, ahead, CAMERA_HALF_SPACING, 0.03, true).hold).toBe(-0.004);
   });
 
   it("follows a change smoothly, ignores one odd reading, and holds when unsure", () => {
