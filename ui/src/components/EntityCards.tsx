@@ -1428,6 +1428,7 @@ export function VideoCard({
       <VideoPreviewThumbnail
         video={video}
         fit={videoPreviewObjectFit}
+        originalPreview={!selecting}
         enableScrubbing={!selecting}
         onScrubClick={
           onNavigate ? (seconds) => onNavigate({ page: "video", id: video.id, seekTo: seconds }) : undefined

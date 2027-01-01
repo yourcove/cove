@@ -2889,35 +2889,36 @@ function TaggerVideoRow({
           </button>
         )}
         {/* Video preview */}
-        <a
-          {...videoLinkProps}
+        <div
           className="video-card-preview-trigger group/video flex min-w-0 flex-[1_1_14rem] items-center gap-2.5"
           title={`Open video ${video.title || file?.basename || "Untitled"}`}
         >
           <div className="w-24 shrink-0">
             <VideoPreviewThumbnail
+              streamFallback={savedMode}
               video={video}
               fit={videoPreviewObjectFit}
               surface="list"
               coverWidth={640}
               className="rounded bg-card"
             >
+              <a {...videoLinkProps} aria-label="Open video" tabIndex={-1} className="absolute inset-0 z-[1]" />
               {file && file.duration > 0 && (
-                <span className="video-specs-overlay absolute bottom-0.5 right-0.5 z-[5] rounded bg-black/70 px-0.5 text-[8px] text-white transition-opacity">
+                <span className="pointer-events-none video-specs-overlay absolute bottom-0.5 right-0.5 z-[5] rounded bg-black/70 px-0.5 text-[8px] text-white transition-opacity">
                   {formatDuration(file.duration)}
                 </span>
               )}
             </VideoPreviewThumbnail>
           </div>
-          <div className="flex min-w-0 flex-col">
+          <a {...videoLinkProps} className="flex min-w-0 flex-col">
             <span className="truncate text-xs font-medium leading-snug text-accent group-hover/video:underline">
               {video.title || file?.basename || "Untitled"}
             </span>
             <span className="truncate text-[11px] leading-snug text-muted">
               {[video.studioName, file && getResolutionLabel(file.width, file.height)].filter(Boolean).join(" · ")}
             </span>
-          </div>
-        </a>
+          </a>
+        </div>
 
         {wasApplied && (
           <AppliedResearchLine
